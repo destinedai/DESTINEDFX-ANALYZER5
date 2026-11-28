@@ -135,42 +135,34 @@ class BrokerLoginModelTest {
         assertEquals(ServerModeHint.UNKNOWN, LoginRules.serverModeHint("Deriv-Server"))
     }
 
-    @Test fun legacyModeHintHelperCanBeChangedByOwner() {
+    @Test fun changingAccountModePreservesTheSelectedPasswordType() {
         assertEquals(LoginMode.DEMO, LoginRules.modeForServer("Broker-Demo"))
         assertEquals(LoginMode.DEMO, LoginRules.modeForServer("Broker-Trial"))
         assertEquals(LoginMode.LIVE, LoginRules.modeForServer("Broker-Real"))
         assertEquals(LoginMode.LIVE, LoginRules.modeForServer(""))
+        assertEquals(AccessType.TRADE, LoginForm().type)
         val live = LoginRules.withMode(goodForm, LoginMode.LIVE)
-        assertEquals(AccessType.INVESTOR, live.type)
+        assertEquals(AccessType.TRADE, live.type)
         assertEquals(LoginMode.DEMO, LoginRules.withMode(live, LoginMode.DEMO).mode)
         assertEquals(AccessType.TRADE, LoginRules.withMode(live, LoginMode.DEMO).type)
+        val investor = goodForm.copy(type = AccessType.INVESTOR)
+        assertEquals(AccessType.INVESTOR, LoginRules.withMode(investor, LoginMode.LIVE).type)
     }
 
-    @Test fun liveTradeAccountIsOnlySelectableOnPersistentHost() {
-        assertEquals(listOf(AccessType.TRADE, AccessType.INVESTOR),
-            LoginRules.availableTypes(mt5, LoginMode.DEMO, HostProfile.EPHEMERAL))
-        assertEquals(listOf(AccessType.INVESTOR),
-            LoginRules.availableTypes(mt5, LoginMode.LIVE, HostProfile.EPHEMERAL))
-        assertEquals(listOf(AccessType.TRADE, AccessType.INVESTOR),
-            LoginRules.availableTypes(mt5, LoginMode.LIVE, HostProfile.PERSISTENT))
+    @Test fun tradeAndInvestorTypesAreAvailableOnEphemeralHostsForBothModes() {
+        val types = listOf(AccessType.TRADE, AccessType.INVESTOR)
+        assertEquals(types, LoginRules.availableTypes(mt5, LoginMode.DEMO, HostProfile.EPHEMERAL))
+        assertEquals(types, LoginRules.availableTypes(mt5, LoginMode.LIVE, HostProfile.EPHEMERAL))
+        assertEquals(types, LoginRules.availableTypes(mt5, LoginMode.LIVE, HostProfile.PERSISTENT))
         assertEquals(listOf(AccessType.TRADE),
-            LoginRules.availableTypes(derivOptions, LoginMode.LIVE, HostProfile.PERSISTENT))
+            LoginRules.availableTypes(derivOptions, LoginMode.LIVE, HostProfile.EPHEMERAL))
     }
 
-    @Test fun ephemeralLiveMasterPasswordIsRejectedBeforeSubmit() = runBlocking {
-        val backend = FakeBackend(
-            listOf(ConnectObservation(ConnectStage.VERIFIED, accountMode = "LIVE")),
-            preflightFailure = "EPHEMERAL_HOST_LIVE_BLOCKED",
-        )
+    @Test fun ephemeralLiveMasterPasswordCanBeSubmittedForLoginVerification() = runBlocking {
+        val backend = FakeBackend(listOf(ConnectObservation(ConnectStage.VERIFIED, accountMode = "LIVE")))
         val outcome = useCase(backend).connect(mt5, goodForm.copy(mode = LoginMode.LIVE))
-        assertEquals(
-            ConnectOutcome.Failed(
-                "EPHEMERAL_HOST_LIVE_BLOCKED",
-                "LIVE Trade account passwords are blocked on an EPHEMERAL host; choose Investor access.",
-            ),
-            outcome,
-        )
-        assertEquals(0, backend.submitted)
+        assertEquals(ConnectOutcome.Verified("LIVE", modeMismatch = false), outcome)
+        assertEquals(1, backend.submitted)
     }
 
     @Test fun serverDropdownNeverGuessesAndEndsWithTypeServerName() {
@@ -189,7 +181,7 @@ class BrokerLoginModelTest {
     @Test fun everyContractFailureCodeHasAPlainSentence() {
         listOf(
             "WRONG_CREDENTIALS", "ACCOUNT_OR_SERVER_MISMATCH", "NO_CONNECTION", "SERVER_NOT_FOUND", "TERMINAL_OFFLINE", "EA_OFFLINE",
-            "ALGO_TRADING_DISABLED", "WEBREQUEST_NOT_ALLOWED", "LOGIN_FAILED_UNCLASSIFIED", "EPHEMERAL_HOST_LIVE_BLOCKED",
+            "ALGO_TRADING_DISABLED", "WEBREQUEST_NOT_ALLOWED", "LOGIN_FAILED_UNCLASSIFIED",
             "BRIDGE_NEEDS_BROWSER_APPROVAL", "BRIDGE_URL_CHANGED", "WAITING_FOR_SPOTWARE_APPROVAL",
             "PROVIDER_AUTH_FAILED", "ACCOUNT_IDENTITY_MISMATCH", "PROVIDER_DATA_STALE", "SECURE_STORAGE_UNAVAILABLE",
         ).forEach { code ->
@@ -283,7 +275,7 @@ class BrokerLoginModelTest {
         val outcome = useCase(backend).connect(mt5, liveForm)
         assertEquals(ConnectOutcome.Verified("DEMO", modeMismatch = true), outcome)
         assertEquals(LoginMode.DEMO, LoginRules.withMode(liveForm, LoginMode.DEMO).mode)
-        assertEquals(AccessType.TRADE, LoginRules.withMode(liveForm, LoginMode.DEMO).type)
+        assertEquals(AccessType.INVESTOR, LoginRules.withMode(liveForm, LoginMode.DEMO).type)
     }
 
     @Test fun mt5ModeMismatchRequiresFreshExactIdentityAndBrokerEvidence() {
@@ -442,6 +434,16 @@ class BrokerLoginModelTest {
         val outcome = useCase(backend).connect(mt5, goodForm) as ConnectOutcome.Failed
         assertEquals("WRONG_CREDENTIALS", outcome.code)
         assertEquals(ConnectFailures.sentence("WRONG_CREDENTIALS"), outcome.sentence)
+    }
+
+    @Test fun unclassifiedHostFailureDisplaysItsSafeServerMessage() = runBlocking {
+        val backend = FakeBackend(listOf(
+            ConnectObservation(null, failureCode = "LOGIN_FAILED_UNCLASSIFIED",
+                failureMessage = "MT5 journal reports: authorization failed (Broker refused credentials)."),
+        ))
+        val outcome = useCase(backend).connect(mt5, goodForm) as ConnectOutcome.Failed
+        assertEquals("LOGIN_FAILED_UNCLASSIFIED", outcome.code)
+        assertEquals("MT5 journal reports: authorization failed (Broker refused credentials).", outcome.sentence)
     }
 
     @Test fun incompleteFormIsRejectedBeforeAnythingIsSent() = runBlocking {

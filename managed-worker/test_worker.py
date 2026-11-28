@@ -94,6 +94,22 @@ class WorkerTests(unittest.TestCase):
         matching_alias = {**self.job, "account": {**self.job["account"], "broker": " fbs "}}
         self.assertEqual(worker.validate_job(matching_alias)["account"]["broker_brand"], "FBS")
 
+    def test_journal_failure_details_expose_safe_mt5_reason_and_missing_journal(self):
+        code, detail = worker.journal_failure_details({})
+        self.assertEqual(code, "LOGIN_FAILED_UNCLASSIFIED")
+        self.assertIn("journal_path is not configured", detail)
+
+        log_dir = self.root / "Logs"
+        log_dir.mkdir()
+        (log_dir / "terminal.log").write_text(
+            '2026.11.28 10:00:00.000 Network "123456": authorization on Deriv-Demo failed (Invalid account)\n',
+            encoding="utf-8",
+        )
+        code, detail = worker.journal_failure_details({"journal_path": str(log_dir)})
+        self.assertEqual(code, "WRONG_CREDENTIALS")
+        self.assertEqual(detail, "Invalid account")
+        self.assertNotIn("123456", detail)
+
     def test_malformed_account_and_missing_required_claim_fields_fail_closed(self):
         for job in ({**self.job, "account": None}, {**self.job, "account": []},
                     {key: value for key, value in self.job.items() if key != "job_id"}):

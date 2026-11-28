@@ -31,6 +31,11 @@ sys.path.insert(0, str(ROOT / "managed-worker"))
 sys.path.insert(0, str(ROOT / "scripts" / "linux-host"))
 
 import worker  # noqa: E402
+from mt5_journal import (  # noqa: E402
+    classify_mt5_journal_failure,
+    latest_journal_file,
+    read_recent_mt5_journal,
+)
 from linux_isolation import (  # noqa: E402
     IsolationError,
     LinuxSlotManager,
@@ -510,12 +515,34 @@ def _remove_startup_credentials(reservation: SlotReservation) -> None:
     _MANAGER.run_as_slot(reservation, ["rm", "-f", str(ini), str(preset)], timeout=15)
 
 
+def _validate_slot_login_mode(account: dict[str, Any]) -> None:
+    # Both account modes may be authenticated and verified on an isolated Linux slot.
+    # This function grants no permission to place LIVE orders.
+    if account.get("account_mode") not in {"DEMO", "LIVE"}:
+        raise SlotWorkerError("ACCOUNT_MODE_UNVERIFIED")
+
+
+def _slot_journal_failure_details(reservation: SlotReservation) -> tuple[str, str]:
+    logs = reservation.terminal_home / "Logs"
+    journal = latest_journal_file(logs)
+    if journal is None:
+        return (
+            "LOGIN_FAILED_UNCLASSIFIED",
+            "No MT5 journal file was found in this isolated terminal's portable Logs directory.",
+        )
+    try:
+        return classify_mt5_journal_failure(read_recent_mt5_journal(journal))
+    except OSError:
+        return (
+            "LOGIN_FAILED_UNCLASSIFIED",
+            "The isolated MT5 terminal journal exists but could not be read.",
+        )
+
+
 def _prepare_and_launch(job: dict, reservation: SlotReservation) -> dict[str, int]:
     validated = worker.validate_job(job)
     account = validated["account"]
-    if account.get("account_mode") != "DEMO":
-        # Isolation supports per-user sessions, but new Linux provisioning remains DEMO-only.
-        raise SlotWorkerError("LINUX_LIVE_PROVISIONING_DISABLED")
+    _validate_slot_login_mode(account)
     _copy_clean_terminal(reservation)
     _MANAGER.run_as_slot(reservation, ["wineboot", "-u"], timeout=180)
     _copy_ea_and_compile(reservation)
@@ -683,6 +710,18 @@ def _run_once_unlocked() -> str:
         row = _manifest_from_reservation(reservation, "OPERATOR_REVIEW")
         row.update(process_pid=identity["pid"], process_start_ticks=identity["start_ticks"])
         _write_manifest(row)
+        if status in {"FAILED", "TIMEOUT"}:
+            code, detail = _slot_journal_failure_details(reservation)
+            # On TIMEOUT the lease is still active; this stores the classified
+            # terminal reason before the Bridge's longer lease timeout expires.
+            # If Bridge already marked FAILED, preserve its existing failure state.
+            try:
+                worker.post_state(
+                    CONTROL_URL, WORKER_TOKEN, job["job_id"], WORKER_ID,
+                    "FAILED", code, detail,
+                )
+            except Exception:
+                pass
         if status == "FAILED":
             return "FAILED_OPERATOR_REVIEW"
         return "AUTH_TIMEOUT_OPERATOR_REVIEW"

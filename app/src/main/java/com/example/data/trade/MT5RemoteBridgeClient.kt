@@ -885,17 +885,26 @@ class MT5RemoteBridgeClient(
         http.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty().take(256 * 1024)
             if (!response.isSuccessful) {
-                val detail = runCatching {
-                    val value = JSONObject(text).opt("detail")
-                    if (value is JSONObject) value.optString("code", "") else value?.toString().orEmpty()
-                }.getOrDefault("")
-                val normalizedDetail = when (detail) {
+                val payload = runCatching { JSONObject(text) }.getOrNull()
+                val detail = payload?.opt("detail")
+                val detailObject = detail as? JSONObject
+                val detailText = detail as? String ?: ""
+                val rawCode = detailObject?.optString("code").orEmpty().ifBlank {
+                    detailText.takeIf { it.matches(Regex("[A-Z0-9_]{1,64}")) }.orEmpty()
+                }
+                val rawMessage = detailObject?.optString("message").orEmpty().ifBlank {
+                    payload?.optString("message").orEmpty().ifBlank {
+                        detailText.takeIf { it.isNotBlank() && !it.matches(Regex("[A-Z0-9_]{1,64}")) }.orEmpty()
+                    }
+                }
+                val normalizedCode = when (rawCode.ifBlank { detailText }) {
                     "Owner bootstrap code required" -> "OWNER_BOOTSTRAP_REQUIRED"
                     "Management identity required", "MANAGEMENT_IDENTITY_REQUIRED", "MANAGEMENT_IDENTITY_NOT_CONFIGURED", "MANAGEMENT_IDENTITY_INVALID" -> "MANAGEMENT_SIGN_IN_REQUIRED"
-                    else -> detail
+                    else -> rawCode
                 }
-                val safe = normalizedDetail.takeIf { it.matches(Regex("[A-Z0-9_]{1,64}")) } ?: "Bridge request failed (${response.code})."
-                throw BridgeHttpException(response.code, safe)
+                val safeCode = normalizedCode.takeIf { it.matches(Regex("[A-Z0-9_]{1,64}")) }
+                    ?: "BRIDGE_HTTP_${response.code}"
+                throw BridgeHttpException(response.code, safeCode, sanitizeBridgeErrorMessage(rawMessage))
             }
             if (text.isBlank()) JSONObject() else try { JSONObject(text) } catch (_: Exception) { throw IllegalStateException("Bridge returned invalid JSON.") }
         }
@@ -915,8 +924,27 @@ class MT5RemoteBridgeClient(
     }
     private fun finite(obj: JSONObject, key: String): Double? = obj.optDouble(key).takeIf { it.isFinite() }
     private fun finiteInt(obj: JSONObject, key: String): Int? = obj.optInt(key).takeIf { it > 0 }
-    private fun safeMessage(e: Exception) = (e as? BridgeHttpException)?.safeDescription ?: "No confirmed response; reconcile the same request before any recovery."
-    class BridgeHttpException(val status: Int, val safeDescription: String) : Exception(safeDescription)
+    private fun sanitizeBridgeErrorMessage(raw: String?): String? = raw.orEmpty()
+        .replace(Regex("[\\r\\n\\t]+"), " ")
+        .replace(
+            Regex("(?i)\\b(password|token|secret|authorization)\\b\\s*[:=]\\s*[^\\s,;]+"),
+            "$1=[REDACTED]",
+        )
+        .filter { it == ' ' || (it.code >= 32 && it.code != 127) }
+        .trim()
+        .take(180)
+        .takeIf { it.isNotBlank() }
+
+    private fun safeMessage(e: Exception) =
+        (e as? BridgeHttpException)?.serverMessage?.takeIf { it.isNotBlank() }
+            ?: (e as? BridgeHttpException)?.safeDescription
+            ?: "No confirmed response; reconcile the same request before any recovery."
+
+    class BridgeHttpException(
+        val status: Int,
+        val safeDescription: String,
+        val serverMessage: String? = null,
+    ) : Exception(serverMessage ?: safeDescription)
 
     companion object {
         internal fun addOwnerBootstrapHeader(

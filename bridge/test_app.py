@@ -336,7 +336,7 @@ def test_ephemeral_linux_host_allows_isolated_demo_registration(monkeypatch):
     assert job['status'] == 'AWAITING_ATTESTATION' and job['requested_account_mode'] == 'DEMO'
 
 
-def test_ephemeral_linux_host_rejects_live_before_storage_or_job(monkeypatch):
+def test_ephemeral_linux_host_accepts_live_login_after_isolation_check(monkeypatch):
     managed_env(monkeypatch)
     monkeypatch.setattr(app, 'LINUX_HOST_MODE', True)
     monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
@@ -350,11 +350,14 @@ def test_ephemeral_linux_host_rejects_live_before_storage_or_job(monkeypatch):
         'access_type':'MASTER', 'account_mode':'LIVE', 'broker_brand':'FBS',
         'consent':True,
     })
-    assert response.status_code == 409
-    assert response.json()['detail']['code'] == 'LINUX_HOST_DEMO_ONLY'
+    assert response.status_code == 202, response.text
+    assert response.json()['status'] == 'AWAITING_WORKER_ATTESTATION'
     with app.tx() as c:
-        assert c.execute('SELECT COUNT(*) FROM managed_accounts WHERE pairing_id=?', (p['pairing_id'],)).fetchone()[0] == 0
-        assert c.execute('SELECT COUNT(*) FROM worker_jobs WHERE pairing_id=?', (p['pairing_id'],)).fetchone()[0] == 0
+        account = c.execute('SELECT * FROM managed_accounts WHERE pairing_id=?', (p['pairing_id'],)).fetchone()
+        job = c.execute('SELECT status,requested_account_mode FROM worker_jobs WHERE pairing_id=?', (p['pairing_id'],)).fetchone()
+    assert account is not None and account['account_mode'] == 'LIVE'
+    assert 'live-secret' not in str(dict(account))
+    assert job['status'] == 'AWAITING_ATTESTATION' and job['requested_account_mode'] == 'LIVE'
 
 
 def test_ephemeral_linux_host_rejects_unready_isolation_before_storage(monkeypatch):
@@ -615,6 +618,30 @@ def test_managed_credentials_encrypted_and_worker_claim(monkeypatch):
     blocked=client.post('/v1/app/managed-account',headers=ah,json={'login':'98765','server':'S','password':'p','access_type':'MASTER','account_mode':'DEMO','broker_brand':'FBS','consent':True})
     assert blocked.status_code==409
     assert blocked.json()['detail']['code']=='PAIRING_TERMINAL_ALREADY_ACTIVE'
+
+def test_worker_reported_mt5_reason_is_preserved_in_app_state(monkeypatch):
+    managed_env(monkeypatch)
+    monkeypatch.setattr(app, '_isolation_evidence_verified', lambda: True)
+    p, ah = managed_pair()
+    registered = client.post('/v1/app/managed-account', headers=ah, json={
+        'login':'556677', 'server':'FBS-Demo-Server', 'password':'fixture-secret',
+        'access_type':'MASTER', 'account_mode':'DEMO', 'broker_brand':'FBS', 'consent':True
+    })
+    assert registered.status_code == 202
+    worker_headers = {'Authorization':'Bearer ' + os.environ['WORKER_TOKEN']}
+    claimed = client.post('/v1/worker/jobs/claim', headers=worker_headers,
+                          json={'worker_id':'journal-detail-worker'}).json()
+    assert claimed.get('job_id')
+    updated = client.patch('/v1/worker/jobs/' + claimed['job_id'], headers=worker_headers, json={
+        'status':'FAILED', 'worker_id':'journal-detail-worker',
+        'error_code':'LOGIN_FAILED_UNCLASSIFIED',
+        'error_message':'MT5 journal reason: Invalid account',
+    })
+    assert updated.status_code == 200, updated.text
+    state = client.get('/v1/app/state', headers=ah).json()
+    assert state['managed_execution']['error_code'] == 'LOGIN_FAILED_UNCLASSIFIED'
+    assert state['managed_execution']['error_message'] == 'MT5 journal reason: Invalid account'
+
 
 def test_worker_account_mode_unverified_failure_is_reported_safely(monkeypatch):
     managed_env(monkeypatch)

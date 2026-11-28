@@ -566,7 +566,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         terminalOnline = if (broker.usesManagedMt5Terminal) mt5Snapshot?.terminalOnline else null,
         heartbeatFresh = if (broker.usesManagedMt5Terminal) mt5Snapshot?.heartbeatFresh else null,
         terminalState = if (broker.usesManagedMt5Terminal) mt5Snapshot?.state else if (running) "RUNNING" else null,
-        blocked = broker.usesManagedMt5Terminal && mt5Mode == "LIVE" && mt5Snapshot?.liveAuthorized != true,
+        blocked = false, // This badge reports login/terminal state; LIVE order authorization is displayed separately.
         error = message?.contains("failed", ignoreCase = true) == true,
     )
 

@@ -99,7 +99,7 @@ enum class AccessType(val label: String, val wireValue: String) {
 }
 
 data class LoginForm(
-    val type: AccessType = AccessType.INVESTOR,
+    val type: AccessType = AccessType.TRADE,
     val mode: LoginMode = LoginMode.LIVE,
     val accountId: String? = null,
     val login: String = "",
@@ -134,24 +134,14 @@ object LoginRules {
         spec: BrokerLoginSpec,
         mode: LoginMode = LoginMode.DEMO,
         hostProfile: HostProfile = HostProfile.PERSISTENT,
-    ): List<AccessType> = when {
-        !spec.investorAccess -> listOf(AccessType.TRADE)
-        mode == LoginMode.LIVE && hostProfile != HostProfile.PERSISTENT -> listOf(AccessType.INVESTOR)
-        else -> AccessType.values().toList()
-    }
+    ): List<AccessType> =
+        if (spec.investorAccess) AccessType.values().toList() else listOf(AccessType.TRADE)
 
     fun modeForServer(server: String): LoginMode =
         if (server.contains("demo", ignoreCase = true) || server.contains("trial", ignoreCase = true)) LoginMode.DEMO
         else LoginMode.LIVE
 
-    fun withMode(form: LoginForm, mode: LoginMode): LoginForm = form.copy(
-        mode = mode,
-        type = when {
-            mode == LoginMode.LIVE -> AccessType.INVESTOR
-            form.type == AccessType.INVESTOR -> AccessType.TRADE
-            else -> form.type
-        },
-    )
+    fun withMode(form: LoginForm, mode: LoginMode): LoginForm = form.copy(mode = mode)
 
     /** Save password is ON by default only with a secure lock screen or biometrics; otherwise OFF, disabled, and says why. */
     fun savePasswordPolicy(secureLockAvailable: Boolean): SavePasswordPolicy =
@@ -201,7 +191,6 @@ object ConnectFailures {
         "OWNER_BOOTSTRAP_REQUIRED" to "Enter the one-time owner bootstrap code for this first public bridge pairing. It expires after 10 minutes.",
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
         "MANAGEMENT_SERVICE_UNAVAILABLE" to "The DestinedFX management service is not reachable. Broker credentials were not submitted.",
-        "EPHEMERAL_HOST_LIVE_BLOCKED" to "LIVE Trade account passwords are blocked on an EPHEMERAL host; choose Investor access.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
         "PROVIDER_AUTH_FAILED" to "Provider authorization failed. Check the grant and try again.",
         "ACCOUNT_IDENTITY_MISMATCH" to "Provider account identity did not match the selected authorized account.",
@@ -228,6 +217,7 @@ data class ConnectObservation(
     val accountMode: String? = null,
     val accountChoices: List<LoginAccountChoice>? = null,
     val account: VerifiedAccountDetails? = null,
+    val failureMessage: String? = null,
 )
 
 data class VerifiedAccountDetails(
@@ -287,7 +277,7 @@ sealed interface ConnectOutcome {
     data class SelectAccount(val accounts: List<LoginAccountChoice>) : ConnectOutcome
 }
 
-class ConnectSubmissionFailure(val code: String) : Exception(code)
+class ConnectSubmissionFailure(val code: String, val serverMessage: String? = null) : Exception(code)
 
 fun interface ProviderLoginVerifier {
     suspend fun verify(spec: BrokerLoginSpec, form: LoginForm): ConnectObservation
@@ -321,7 +311,7 @@ class ConnectUseCase(
             val deadline = clock() + timeoutMs
             while (true) {
                 val seen = backend.observe()
-                seen.failureCode?.let { return failed(it) }
+                seen.failureCode?.let { return failed(it, seen.failureMessage) }
                 seen.accountChoices?.takeIf { it.isNotEmpty() }?.let { return ConnectOutcome.SelectAccount(it) }
                 seen.stage?.takeIf { it.ordinal > reached.ordinal }?.let { reached = it; onStage(it) }
                 if (reached == ConnectStage.VERIFIED) {
@@ -339,7 +329,7 @@ class ConnectUseCase(
         } catch (e: BridgeGatewayException) {
             return failed(e.failure.name)
         } catch (e: ConnectSubmissionFailure) {
-            return failed(e.code)
+            return failed(e.code, e.serverMessage)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -347,7 +337,19 @@ class ConnectUseCase(
         }
     }
 
-    private fun failed(code: String) = ConnectOutcome.Failed(code, ConnectFailures.sentence(code))
+    private fun failed(code: String, serverMessage: String? = null): ConnectOutcome.Failed {
+        val safeMessage = serverMessage
+            ?.replace(Regex("[\\r\\n\\t]+"), " ")
+            ?.replace(
+                Regex("(?i)\\b(password|token|secret|authorization)\\b\\s*[:=]\\s*[^\\s,;]+"),
+                "$1=[REDACTED]",
+            )
+            ?.filter { it == ' ' || (it.code >= 32 && it.code != 127) }
+            ?.trim()
+            ?.take(180)
+            ?.takeIf { it.isNotBlank() }
+        return ConnectOutcome.Failed(code, safeMessage ?: ConnectFailures.sentence(code))
+    }
 }
 
 /** Shared evidence gate used by both the primary Bot workspace and the broker-login adapter. */

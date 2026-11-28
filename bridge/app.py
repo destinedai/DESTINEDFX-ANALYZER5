@@ -1458,11 +1458,9 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
         isolation=linux_slot_isolation(host)
         if not isolation.get('enabled') or not isolation.get('ready'):
             raise HTTPException(503,detail={'code':'PER_USER_TERMINAL_ISOLATION_REQUIRED','message':'Root host agent has not verified isolated per-user MT5 slot capacity'})
-        # The isolated Linux slot worker is DEMO-only regardless of host profile.
-        # In particular, EPHEMERAL Codespaces must be able to enrol DEMO profiles,
-        # but LIVE must be rejected before credential encryption/storage or job creation.
-        if x.account_mode != 'DEMO':
-            raise HTTPException(409,detail={'code':'LINUX_HOST_DEMO_ONLY','message':'This isolated Linux MT5 worker accepts DEMO profiles only; LIVE requires a separately approved persistent Windows host'})
+        # This gate protects login provisioning, not order execution. Both DEMO
+        # and LIVE may be authenticated after isolated per-user slot readiness;
+        # persistent-host LIVE authorization remains enforced by order routes.
     p=auth(authorization,'app')
     if not x_management_identity:
         raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_REQUIRED','message':'Re-authenticate to the DestinedFX management account before registering broker credentials'})
@@ -1782,7 +1780,12 @@ def worker_update(job_id:str,x:WorkerUpdate,authorization:str|None=Header(defaul
     if x.status not in ('PROVISIONING','AUTHENTICATING','READY','FAILED','REVOKED'): raise HTTPException(422,'Invalid provisioning status')
     code=(x.error_code or '')[:64]
     safe_messages={'terminal_auth_failed':'Terminal authentication failed','bridge_unavailable':'Bridge unavailable','terminal_launch_failed':'Terminal launch failed','WRONG_CREDENTIALS':'Terminal rejected the supplied credentials','ACCOUNT_OR_SERVER_MISMATCH':'Terminal account or server did not match the requested identity','NO_CONNECTION':'Terminal could not connect to the broker','SERVER_NOT_FOUND':'Terminal could not find the requested server','ACCOUNT_DISABLED':'Broker reported the account as disabled','TERMINAL_VERSION_UNSUPPORTED':'The terminal or broker version is unsupported','LOGIN_FAILED_UNCLASSIFIED':'Terminal login failed for an unclassified reason; review current terminal logs','TERMINAL_LAUNCH_FAILED':'Terminal launch or service control failed','TERMINAL_OWNERSHIP_UNVERIFIED':'Terminal could not be stopped; operator review is required','REVOKE_PROCESS_NOT_TERMINATED':'Terminal could not be stopped during account revocation','TERMINAL_BUSY':'The terminal already has an active account job','TERMINAL_OFFLINE':'Terminal is offline','EA_OFFLINE':'DestinedFX EA is offline','ALGO_TRADING_DISABLED':'Algorithmic trading is disabled in the terminal','WEBREQUEST_NOT_ALLOWED':'Terminal WebRequest allowlist is not configured','REVOKE_PROCESS_ID_MISMATCH':'Terminal process identity could not be verified','REVOKE_PROCESS_ID_MISSING':'Terminal process identity is missing','REVOKE_MARKER_NOT_FOUND':'Terminal ownership marker was not found; operator review is required','REVOKE_CLEANUP_FAILED':'Terminal cleanup could not be verified','ACCOUNT_REVOKED':'Account was revoked before provisioning','ACCOUNT_MODE_UNVERIFIED':'The terminal could not verify whether this account is DEMO or LIVE'}
-    message=safe_messages.get(code,'')
+    reported=(x.error_message or '')
+    reported=re.sub(r'[\r\n\t]+',' ',reported)
+    reported=re.sub(r'(?i)\b(password|token|secret|authorization)\b\s*[:=]\s*[^\s,;]+',
+                    r'\1=[REDACTED]',reported)
+    reported=re.sub(r'[\x00-\x1f\x7f]+',' ',reported).strip()[:200]
+    message=reported or safe_messages.get(code,'')
     with tx(True) as c:
         r=c.execute('SELECT * FROM worker_jobs WHERE id=?',(job_id,)).fetchone()
         if not r: raise HTTPException(404,'Job not found')

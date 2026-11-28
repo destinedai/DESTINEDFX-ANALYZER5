@@ -146,7 +146,7 @@ fun MetaTraderBrokerFlow(
                     accountChoices = outcome.accounts
                     page = FlowPage.PICK_ACCOUNT
                 }
-                is ConnectOutcome.Failed -> failure = outcome.sentence
+                is ConnectOutcome.Failed -> failure = "${outcome.code}: ${outcome.sentence}"
             }
             busy = false
         }
@@ -423,9 +423,6 @@ fun MetaTraderBrokerFlow(
                     DropdownMenu(typeMenu, { typeMenu = false }) { LoginRules.availableTypes(spec, form.mode, hostProfile).forEach { type -> DropdownMenuItem(text = { Text(type.label) }, onClick = { form = form.copy(type = type); typeMenu = false }) } }
                     if (form.mode == LoginMode.LIVE && form.type == AccessType.INVESTOR) {
                         Text("Investor access cannot trade", color = WarningAmber, fontSize = 14.sp)
-                    }
-                    if (form.mode == LoginMode.LIVE && hostProfile != HostProfile.PERSISTENT) {
-                        Text("LIVE Trade account passwords are blocked on an EPHEMERAL host; choose Investor access.", color = WarningAmber, fontSize = 14.sp)
                     }
                     LoginInput("Login", form.login, { form = form.copy(login = it.filter(Char::isDigit)) }, KeyboardType.Number)
                     LoginInput("Password", form.password, { form = form.copy(password = it) }, KeyboardType.Password, true, ImeAction.Next)

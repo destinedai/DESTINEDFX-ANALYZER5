@@ -19,6 +19,17 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(linux_slot_worker)
 
 
+def test_linux_slot_login_verification_accepts_demo_and_live_but_not_unknown():
+    for mode in ("DEMO", "LIVE"):
+        linux_slot_worker._validate_slot_login_mode({"account_mode": mode})
+    try:
+        linux_slot_worker._validate_slot_login_mode({"account_mode": "UNVERIFIED"})
+    except linux_slot_worker.SlotWorkerError as exc:
+        assert exc.code == "ACCOUNT_MODE_UNVERIFIED"
+    else:
+        raise AssertionError("Unverified account mode must not be provisioned")
+
+
 def test_slot_capacity_is_zero_when_total_ram_cannot_reserve_os_and_terminal(monkeypatch):
     monkeypatch.setattr(linux_slot_worker, "_memory_total_bytes", lambda: 4 * 1024**3)
     monkeypatch.setattr(linux_slot_worker.os, "cpu_count", lambda: 8)

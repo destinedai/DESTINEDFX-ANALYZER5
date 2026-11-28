@@ -1,8 +1,6 @@
 package com.example.ui.bot
 
 import com.example.data.broker.BrokerLoginSpec
-import com.example.data.broker.HostProfile
-import com.example.data.broker.LoginMode
 import com.example.data.management.ManagementException
 import com.example.data.management.ManagementFailure
 import com.example.data.trade.MT5ManagedAccountGateway
@@ -17,15 +15,9 @@ import org.json.JSONObject
 class MT5BridgeConnectBackend(private val client: MT5ManagedAccountGateway) : ConnectBackend {
     private var requestedForm: LoginForm? = null
 
-    override suspend fun preflight(spec: BrokerLoginSpec, form: LoginForm): String? {
-        if (form.mode == LoginMode.LIVE && form.type == AccessType.TRADE) {
-            // /v1/app/state requires an app bearer and cannot be called before a new profile is paired.
-            // /health is deliberately public and reports only the host's configured profile.
-            val hostProfile = client.hostProfile()
-            if (hostProfile != HostProfile.PERSISTENT) return "EPHEMERAL_HOST_LIVE_BLOCKED"
-        }
-        return null
-    }
+    // DEMO/LIVE and MASTER/INVESTOR are login inputs, not host-profile policy.
+    // Execution authorization is evaluated separately after a real terminal heartbeat.
+    override suspend fun preflight(spec: BrokerLoginSpec, form: LoginForm): String? = null
 
     override suspend fun submit(spec: BrokerLoginSpec, form: LoginForm) {
         // Keep only non-secret identity fields for later heartbeat comparison.
@@ -44,8 +36,7 @@ class MT5BridgeConnectBackend(private val client: MT5ManagedAccountGateway) : Co
                 )
             )
         } catch (e: MT5RemoteBridgeClient.BridgeHttpException) {
-            if (e.safeDescription in ConnectFailures.knownCodes) throw ConnectSubmissionFailure(e.safeDescription)
-            throw e
+            throw asSubmissionFailure(e)
         } catch (e: ManagementException) {
             val code = when (e.failure) {
                 ManagementFailure.UNCONFIGURED,
@@ -63,6 +54,12 @@ class MT5BridgeConnectBackend(private val client: MT5ManagedAccountGateway) : Co
         }
     }
 
+    private fun asSubmissionFailure(e: MT5RemoteBridgeClient.BridgeHttpException): ConnectSubmissionFailure {
+        val code = e.safeDescription.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,63}")) }
+            ?: "BRIDGE_HTTP_${e.status}"
+        return ConnectSubmissionFailure(code, e.serverMessage)
+    }
+
     private fun mapConfigurationFailure(message: String?): String? = when {
         message.orEmpty().contains("MANAGEMENT_SIGN_IN_REQUIRED") -> "MANAGEMENT_SIGN_IN_REQUIRED"
         message.orEmpty().contains("OWNER_BOOTSTRAP_REQUIRED") -> "OWNER_BOOTSTRAP_REQUIRED"
@@ -70,7 +67,11 @@ class MT5BridgeConnectBackend(private val client: MT5ManagedAccountGateway) : Co
     }
 
     override suspend fun observe(): ConnectObservation {
-        val s = client.state()
+        val s = try {
+            client.state()
+        } catch (e: MT5RemoteBridgeClient.BridgeHttpException) {
+            throw asSubmissionFailure(e)
+        }
         val managed: JSONObject? = s.raw.optJSONObject("managed_execution")
         val code = managed?.takeIf { !it.isNull("error_code") }?.optString("error_code").orEmpty().takeIf { it.isNotBlank() }
         val form = requestedForm
@@ -121,6 +122,8 @@ class MT5BridgeConnectBackend(private val client: MT5ManagedAccountGateway) : Co
             failureCode = code.takeUnless { modeMismatchEvidence },
             accountMode = s.actualAccountMode.takeIf { verified },
             account = account,
+            failureMessage = managed?.optString("error_message")
+                ?.takeIf { code != null && !it.isNullOrBlank() },
         )
     }
 }
