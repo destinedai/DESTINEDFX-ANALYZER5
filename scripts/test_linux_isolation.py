@@ -140,7 +140,7 @@ def test_unreadable_existing_pairing_marker_blocks_reprovisioning(monkeypatch, t
         raise AssertionError("An unreadable process-ownership marker must fail closed")
 
 
-def test_linux_worker_demo_only_gate_rejects_live_before_terminal_launch(monkeypatch, tmp_path):
+def test_linux_worker_accepts_demo_and_live_login_modes_but_rejects_unverified():
     module_path = ROOT / "scripts" / "linux-host" / "linux-slot-worker.py"
     import importlib.util
 
@@ -152,20 +152,11 @@ def test_linux_worker_demo_only_gate_rejects_live_before_terminal_launch(monkeyp
     assert spec and spec.loader
     spec.loader.exec_module(slot_worker)
 
-    fake_reservation = SimpleNamespace()
-    monkeypatch.setattr(slot_worker.worker, "validate_job", lambda job: job)
-    monkeypatch.setattr(slot_worker, "_copy_clean_terminal", lambda *_: (_ for _ in ()).throw(AssertionError("must not copy terminal")))
-    live_job = {
-        "account": {
-            "account_mode": "LIVE",
-            "login": "123456",
-            "server": "Broker-Live",
-            "password": "fixture",
-        }
-    }
+    slot_worker._validate_slot_login_mode({"account_mode": "DEMO"})
+    slot_worker._validate_slot_login_mode({"account_mode": "LIVE"})
     try:
-        slot_worker._prepare_and_launch(live_job, fake_reservation)
+        slot_worker._validate_slot_login_mode({"account_mode": "UNVERIFIED"})
     except slot_worker.SlotWorkerError as exc:
-        assert exc.code == "LINUX_LIVE_PROVISIONING_DISABLED"
+        assert exc.code == "ACCOUNT_MODE_UNVERIFIED"
     else:
-        raise AssertionError("Linux Codespaces worker must not accept LIVE account provisioning")
+        raise AssertionError("An unverified account mode must not be provisioned")

@@ -6,7 +6,7 @@
     "broker_brand": "FBS",
     "login": "123456",
     "server": "Fixture-Demo",
-    "access_type": "INVESTOR",
+    "access_type": "MASTER",
     "requested_mode": "DEMO"
   },
   "statuses": [
@@ -41,7 +41,6 @@
     "MANAGEMENT_SIGN_IN_REQUIRED",
     "MANAGEMENT_SERVICE_UNAVAILABLE",
     "ACCOUNT_DISABLED",
-    "EPHEMERAL_HOST_LIVE_BLOCKED",
     "WAITING_FOR_SPOTWARE_APPROVAL",
     "PROVIDER_AUTH_FAILED",
     "ACCOUNT_IDENTITY_MISMATCH",

@@ -310,10 +310,14 @@ def run_acceptance(args: argparse.Namespace) -> dict[str, Any]:
         ),
     )
 
-    # Runtime source must still enforce the Linux DEMO-only provisioning gate.
+    # Runtime source must allow both account modes for authentication after
+    # root-verified per-user isolation; this does not authorize LIVE orders.
     worker_source = (ROOT / "scripts" / "linux-host" / "linux-slot-worker.py").read_text(encoding="utf-8")
-    if 'account.get("account_mode") != "DEMO"' not in worker_source:
-        raise AcceptanceError("LINUX_DEMO_ONLY_GUARD_NOT_FOUND")
+    if (
+        "def _validate_slot_login_mode" not in worker_source
+        or 'account.get("account_mode") not in {"DEMO", "LIVE"}' not in worker_source
+    ):
+        raise AcceptanceError("LINUX_LOGIN_MODE_ALLOWLIST_NOT_FOUND")
 
     checked: list[tuple[int, str, Path]] = []
     for manifest_path, row in active:
@@ -339,7 +343,7 @@ def run_acceptance(args: argparse.Namespace) -> dict[str, Any]:
         "cross_user_xauthority_read_write_denied": True,
         "cross_user_permission_probes": cross_user_probes,
         "startup_credentials_removed": True,
-        "linux_demo_only_guard_present": True,
+        "linux_login_modes_verified": True,
         "host_agent_ready": True,
         "credentials_or_account_identifiers_emitted": False,
     }
