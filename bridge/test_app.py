@@ -635,12 +635,12 @@ def test_worker_reported_mt5_reason_is_preserved_in_app_state(monkeypatch):
     assert claimed.get('job_id')
     updated = client.patch('/v1/worker/jobs/' + claimed['job_id'], headers=worker_headers, json={
         'status':'FAILED', 'worker_id':'journal-detail-worker',
-        'error_code':'LOGIN_FAILED_UNCLASSIFIED',
+        'error_code':'INVALID_ACCOUNT',
         'error_message':'MT5 journal reason: Invalid account',
     })
     assert updated.status_code == 200, updated.text
     state = client.get('/v1/app/state', headers=ah).json()
-    assert state['managed_execution']['error_code'] == 'LOGIN_FAILED_UNCLASSIFIED'
+    assert state['managed_execution']['error_code'] == 'INVALID_ACCOUNT'
     assert state['managed_execution']['error_message'] == 'MT5 journal reason: Invalid account'
 
 
