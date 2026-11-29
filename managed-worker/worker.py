@@ -509,7 +509,7 @@ def validate_job(job: Any) -> dict[str, Any]:
 
 def _journal_diagnostic_failure(message: str) -> tuple[str, str]:
     """Log missing/unreadable MT5 journal diagnostics in the same shape as parsed responses."""
-    safe_message = re.sub(r"[\\x00-\\x1f\\x7f]+", " ", message).strip()[:160]
+    safe_message = re.sub(r"\\s+", " ", "".join(ch if ch.isprintable() else " " for ch in message)).strip()[:160]
     logging.getLogger("destinedfx.mt5.login").warning(
         "MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=%s",
         safe_message,

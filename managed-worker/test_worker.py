@@ -95,9 +95,12 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(worker.validate_job(matching_alias)["account"]["broker_brand"], "FBS")
 
     def test_journal_failure_details_expose_safe_mt5_reason_and_missing_journal(self):
-        code, detail = worker.journal_failure_details({})
+        with self.assertLogs("destinedfx.mt5.login", level="WARNING") as captured:
+            code, detail = worker.journal_failure_details({})
         self.assertEqual(code, "MT5_LOGIN_ERROR")
         self.assertIn("journal_path is not configured", detail)
+        self.assertIn("MT5_LOGIN_RAW_RESPONSE", captured.output[0])
+        self.assertIn("MT5_LOGIN_CLASSIFIED code=MT5_LOGIN_ERROR", captured.output[1])
 
         log_dir = self.root / "Logs"
         log_dir.mkdir()
