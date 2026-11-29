@@ -507,22 +507,38 @@ def validate_job(job: Any) -> dict[str, Any]:
     result["bridge_url"] = normalized
     return result
 
+def _journal_diagnostic_failure(message: str) -> tuple[str, str]:
+    """Log missing/unreadable MT5 journal diagnostics in the same shape as parsed responses."""
+    safe_message = re.sub(r"[\\x00-\\x1f\\x7f]+", " ", message).strip()[:160]
+    logging.getLogger("destinedfx.mt5.login").warning(
+        "MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=%s",
+        safe_message,
+    )
+    logging.getLogger("destinedfx.mt5.login").warning(
+        "MT5_LOGIN_CLASSIFIED code=MT5_LOGIN_ERROR"
+    )
+    return "MT5_LOGIN_ERROR", safe_message or "MT5 terminal journal diagnostics are unavailable."
+
+
 def journal_failure_details(
     settings: dict, connect_started_at: float | None = None
 ) -> tuple[str, str]:
     path = settings.get("journal_path")
     if not isinstance(path, str) or not path:
-        return "MT5_LOGIN_ERROR", "MT5 journal_path is not configured on this worker."
+        return _journal_diagnostic_failure("MT5 journal_path is not configured on this worker.")
     try:
         journal = Path(path)
         if journal.is_dir():
             journal = latest_journal_file(journal)
         if journal is None or not journal.is_file():
-            return "MT5_LOGIN_ERROR", "No MT5 terminal journal was found at the configured worker path."
+            return _journal_diagnostic_failure(
+                "No MT5 terminal journal was found at the configured worker path."
+            )
         return classify_mt5_journal_failure(read_recent_mt5_journal(journal), connect_started_at)
     except OSError:
-        return "MT5_LOGIN_ERROR", "The configured MT5 terminal journal could not be read by the worker."
-
+        return _journal_diagnostic_failure(
+            "The configured MT5 terminal journal could not be read by the worker."
+        )
 
 def journal_failure_code(settings: dict, connect_started_at: float | None = None) -> str:
     return journal_failure_details(settings, connect_started_at)[0]
