@@ -128,9 +128,15 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
+      // Robolectric downloads Android SDK runtime jars outside Gradle's dependency resolver.
+      // Prefer Google's mirror; CI can override this for bounded mirror fallback retries.
+      val robolectricRepository = providers.environmentVariable("ROBOLECTRIC_DEPENDENCY_REPO_URL")
+        .orElse("https://maven-central.storage-download.googleapis.com/maven2/")
+      val robolectricRepositoryId = providers.environmentVariable("ROBOLECTRIC_DEPENDENCY_REPO_ID")
+        .orElse("MavenCentralGoogleMirror")
       all {
-        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
-        it.systemProperty("robolectric.dependency.repo.id", "mavenCentral")
+        it.systemProperty("robolectric.dependency.repo.url", robolectricRepository.get())
+        it.systemProperty("robolectric.dependency.repo.id", robolectricRepositoryId.get())
       }
     }
   }
