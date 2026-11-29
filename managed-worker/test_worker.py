@@ -96,7 +96,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_journal_failure_details_expose_safe_mt5_reason_and_missing_journal(self):
         code, detail = worker.journal_failure_details({})
-        self.assertEqual(code, "LOGIN_FAILED_UNCLASSIFIED")
+        self.assertEqual(code, "MT5_LOGIN_ERROR")
         self.assertIn("journal_path is not configured", detail)
 
         log_dir = self.root / "Logs"
@@ -106,7 +106,7 @@ class WorkerTests(unittest.TestCase):
             encoding="utf-8",
         )
         code, detail = worker.journal_failure_details({"journal_path": str(log_dir)})
-        self.assertEqual(code, "WRONG_CREDENTIALS")
+        self.assertEqual(code, "INVALID_ACCOUNT")
         self.assertEqual(detail, "Invalid account")
         self.assertNotIn("123456", detail)
 
