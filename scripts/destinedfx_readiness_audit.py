@@ -131,32 +131,36 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "MT5 Analyzer uses the app-lifetime Bridge snapshot; existing provider and multi-timeframe operations retain bounded timeouts.",
     )
 
-    chart_ui = read_text(root, "app/src/main/java/com/example/ui/TradingViewEmbedChart.kt")
     analyzer_math = read_text(root, "app/src/main/java/com/example/ui/MT5AnalyzerMath.kt")
     diagnostics_ok = (
         "managedMt5BridgeSnapshot" in analyzer_ui
         and "startSelectedMt5AnalyzerBridgeMonitor" in analyzer_ui
         and "MT5_TERMINAL" in analyzer_ui
         and "activeChartSymbol" in analyzer_ui
-        and "TradingViewEmbedChart" in analyzer_ui
-        and "Waiting for MT5..." in analyzer_ui
+        and "AnalyzerTradingViewChart" in analyzer_ui
+        and "val chartTicker = analyzerTradingViewTicker(symbol)" in analyzer_ui
+        and '?: "EURUSD"' in analyzer_ui
+        and "val brokerDataReady = connected && quote != null" in analyzer_ui
+        and "if (brokerDataReady)" in analyzer_ui
+        and 'Text("Waiting for MT5..."' in analyzer_ui
+        and "TradingView chart is unavailable for this symbol" in analyzer_ui
+        and "settings.javaScriptEnabled = true" in analyzer_ui
+        and "settings.domStorageEnabled = true" in analyzer_ui
+        and "Loading chart..." in analyzer_ui
+        and "Retry" in analyzer_ui
         and "Deriv public WebSocket" not in analyzer_ui
         and "refreshMarketData(" not in analyzer_ui
         and "runSignalScan(" not in analyzer_ui
         and "ChartSymbol(0)" in ea
         and "active_chart_symbol" in ea
         and "active_chart_timeframe" in ea
-        and "settings.javaScriptEnabled=true" in chart_ui
-        and "settings.domStorageEnabled=true" in chart_ui
-        and "Loading chart..." in chart_ui
-        and "RETRY" in chart_ui
         and "MT5_TERMINAL" in analyzer_math
     )
     add_check(
         checks,
         "Analyzer provider diagnostics",
         diagnostics_ok,
-        "The Analyzer follows the paired MT5 Bridge snapshot and active MT5 chart, computes from MT5 quotes/closed candles only, and maps TradingView to that symbol with Loading/Retry handling.",
+        "TradingView renders independently using a public chart symbol before MT5 login; broker quote, signal, and levels remain gated on a verified MT5 quote, with WebView loading and retry handling.",
     )
 
     ephemeral_live_risk_acceptance = "I UNDERSTAND, I ACCEPT RISK, CONTINUE WITH LIVE TRADE"

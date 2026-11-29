@@ -65,6 +65,19 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("persistent Azure host is not falsely marked ready", names)
         self.assertIn("Windows owner host background startup", names)
 
+    def test_analyzer_chart_is_available_before_mt5_login(self):
+        source = (audit.ROOT / "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt").read_text()
+        self.assertIn('?: "EURUSD"', source)
+        self.assertIn("val chartTicker = analyzerTradingViewTicker(symbol)", source)
+        self.assertIn("val brokerDataReady = connected && quote != null", source)
+        chart_call = source.index("AnalyzerTradingViewChart(chartTicker, timeframe")
+        broker_signal_gate = source.index("if (brokerDataReady)", chart_call)
+        self.assertLess(chart_call, broker_signal_gate)
+        self.assertIn('Text("Waiting for MT5..."', source)
+        self.assertIn("TradingView chart is unavailable for this symbol", source)
+        self.assertNotIn('val chartTicker = if (connected && symbol.isNotBlank())', source)
+        self.assertNotIn("if (!connected || quote == null)", source)
+
     def test_bridge_probe_distinguishes_ephemeral_liveness_from_readiness(self):
         requests = []
 

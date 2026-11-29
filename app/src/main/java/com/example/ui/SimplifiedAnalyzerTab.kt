@@ -73,9 +73,14 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
         it.connected && it.terminalConnected && it.terminalOnline && it.heartbeatFresh &&
             it.accountVerified && it.brokerIdentityVerified && it.actualAccountMode == mode
     } == true
+    // The TradingView chart is public market content and must not depend on an MT5 session.
+    // EURUSD is only the initial chart selection; it is never treated as a broker quote.
     val symbol = snapshot?.activeChartSymbol?.takeIf { it.isNotBlank() }
-        ?: snapshot?.brokerQuotes?.firstOrNull()?.symbol.orEmpty()
+        ?: snapshot?.brokerQuotes?.firstOrNull()?.symbol?.takeIf { it.isNotBlank() }
+        ?: "EURUSD"
     val timeframe = snapshot?.activeChartTimeframe?.takeIf { it.isNotBlank() } ?: "M15"
+
+    // Only an identity-verified, live MT5 snapshot may supply broker quotes/candles or analysis.
     val quote = if (connected && symbol.isNotBlank()) snapshot?.brokerQuotes?.firstOrNull {
         it.symbol.equals(symbol, true) && it.source == "MT5_TERMINAL"
     } else null
@@ -83,63 +88,69 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
         it.symbol.equals(symbol, true) && it.timeframe.equals(timeframe, true) &&
             it.source == "MT5_TERMINAL" && it.complete
     } else emptyList()
+    val brokerDataReady = connected && quote != null
     val insight = remember(quote, candles) { MT5AnalyzerMath.analyze(quote, candles) }
     val price = quote?.let { (it.bid + it.ask) / 2.0 }
     val spread = quote?.let { it.ask - it.bid }
-    val chartTicker = if (connected && symbol.isNotBlank()) analyzerTradingViewTicker(symbol) else null
 
-    if (!connected || quote == null) {
-        Column(
-            Modifier.fillMaxSize().background(DarkBackground).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(symbol.ifBlank { "—" }, color = TextPrimary, fontSize = 21.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                        Box(Modifier.size(10.dp).background(if (connected) ProfitGreen else Color.Gray, CircleShape))
-                    }
-                    Text("Waiting for MT5...", color = TextSecondary, fontSize = 14.sp)
+    // Public chart symbol resolution is deliberately independent of connected / brokerDataReady.
+    val chartTicker = analyzerTradingViewTicker(symbol)
+
+    Column(
+        Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(symbol, color = TextPrimary, fontSize = 21.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                    Box(Modifier.size(10.dp).background(if (brokerDataReady) ProfitGreen else Color.Gray, CircleShape))
                 }
-            }
-        }
-    } else {
-        Column(Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(symbol, color = TextPrimary, fontSize = 21.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                        Box(Modifier.size(10.dp).background(if (connected) ProfitGreen else Color.Gray, CircleShape))
-                    }
+                if (brokerDataReady) {
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("PRICE", color = TextSecondary, fontSize = 9.sp)
+                            Text("MT5 PRICE", color = TextSecondary, fontSize = 9.sp)
                             Text(price?.let { formatPrice(it, symbol) } ?: "—", color = TextPrimary, fontSize = 29.sp,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("SPREAD", color = TextSecondary, fontSize = 9.sp)
+                            Text("MT5 SPREAD", color = TextSecondary, fontSize = 9.sp)
                             Text(spread?.let { formatPrice(it, symbol) } ?: "—", color = TextPrimary, fontSize = 15.sp,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                         }
                     }
+                    Text("$brand MT5 $mode · account identity and terminal heartbeat verified",
+                        color = ProfitGreen, fontSize = 10.sp)
+                } else {
+                    Text("Waiting for MT5...", color = WarningAmber, fontSize = 14.sp)
+                    Text(
+                        "Broker price and signal analysis are not verified. Connect the selected MT5 account to enable them.",
+                        color = TextSecondary, fontSize = 10.sp
+                    )
                 }
             }
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    AnalyzerTradingViewChart(chartTicker, timeframe, Modifier.fillMaxWidth().height(270.dp))
-                }
+        }
+
+        // This public TradingView chart is composed for both logged-out and connected states.
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("TRADINGVIEW · $symbol · PUBLIC CHART", color = ElectricCyan, fontSize = 10.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                AnalyzerTradingViewChart(chartTicker, timeframe, Modifier.fillMaxWidth().height(270.dp))
             }
+        }
+
+        // Signal and levels remain broker-dependent and are withheld until a verified MT5 quote exists.
+        if (brokerDataReady) {
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("SIGNAL", color = ElectricCyan, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                    Text("SIGNAL", color = ElectricCyan, fontSize = 11.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(insight.trend,
                             color = when (insight.trend) { "BUY" -> ProfitGreen; "SELL" -> LossRed; else -> WarningAmber },
@@ -162,11 +173,11 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                     AnalyzerLevelValue("TP suggestion", insight.takeProfit, symbol)
                 }
             }
-            EconomicCalendarCard(symbol)
         }
+
+        EconomicCalendarCard(symbol)
     }
 }
-
 @Composable
 private fun AnalyzerLevelValue(label: String, value: Double?, symbol: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -231,7 +242,7 @@ private fun AnalyzerTradingViewChart(ticker: String?, timeframe: String, modifie
 
     Box(modifier.background(Color(0xFF171B27))) {
         if (url == null) {
-            Text("Waiting for MT5...", color = TextSecondary, fontSize = 12.sp,
+            Text("TradingView chart is unavailable for this symbol", color = WarningAmber, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.Center))
         } else {
             AndroidView(
