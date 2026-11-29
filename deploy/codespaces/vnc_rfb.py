@@ -112,13 +112,13 @@ def read_password_file(path: Path, expected_uid: int) -> str:
             if not part:
                 break
             raw.extend(part)
-            if b"\\n" in raw:
+            if b"\n" in raw:
                 break
         if len(raw) > 4096:
             raise ValueError("VNC password file exceeds the size limit")
     finally:
         os.close(fd)
-    first_line = bytes(raw).split(b"\\n", 1)[0].removesuffix(b"\\r")
+    first_line = bytes(raw).split(b"\n", 1)[0].removesuffix(b"\r")
     try:
         password = first_line.decode("ascii")
     except UnicodeDecodeError as exc:
