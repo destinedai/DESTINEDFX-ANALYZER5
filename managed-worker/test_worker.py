@@ -76,23 +76,29 @@ class WorkerTests(unittest.TestCase):
             worker.request_json("https://bridge.invalid/health/ready", "worker-token", "GET")
         self.assertFalse(any(key.lower().startswith("cf-access-client-") for key, _ in captured.items()))
 
-    def test_supported_broker_brands_are_normalized_without_legacy_broker_property(self):
-        for brand in ("FBS", "EXNESS", "HFM", "DERIV", "XM", "FTMO", "IC_MARKETS", "PEPPERSTONE", "OANDA"):
+    def test_user_declared_broker_brand_is_generic_and_legacy_broker_is_not_required(self):
+        brands = ("FBS", "EXNESS", "HFM", "DERIV", "XM", "FTMO", "IC_MARKETS",
+                  "PEPPERSTONE", "OANDA", "FBS/EXNESS", "My Broker+ CFD")
+        for brand in brands:
             for mode in ("DEMO", "LIVE"):
                 account = {k: v for k, v in self.job["account"].items() if k != "broker"}
                 job = {**self.job, "account": {**account, "broker_brand": brand.lower(), "account_mode": mode}}
-                self.assertEqual(worker.validate_job(job)["account"]["broker_brand"], brand)
-        for brand in ("", None, "x" * 41, "FBS/EXNESS"):
-            job = {**self.job, "account": {**self.job["account"], "broker_brand": brand}}
-            with self.assertRaises(worker.ProvisionError):
-                worker.validate_job(job)
-        for legacy in ("EXNESS", "UNKNOWN", None):
-            job = {**self.job, "account": {**self.job["account"], "broker": legacy}}
+                expected = " ".join(brand.upper().split())
+                validated = worker.validate_job(job)
+                self.assertEqual(validated["account"]["broker_brand"], expected)
+                self.assertNotIn("broker", validated["account"])
+
+        for invalid_brand in ("", None, "x" * 41, "bad;label"):
+            job = {**self.job, "account": {**self.job["account"], "broker_brand": invalid_brand}}
             with self.assertRaises(worker.ProvisionError) as error:
                 worker.validate_job(job)
-            self.assertEqual(error.exception.code, "CONFLICTING_BROKER_IDENTITY")
-        matching_alias = {**self.job, "account": {**self.job["account"], "broker": " fbs "}}
-        self.assertEqual(worker.validate_job(matching_alias)["account"]["broker_brand"], "FBS")
+            self.assertEqual(error.exception.code, "INVALID_BROKER_LABEL")
+
+        # Conflicting legacy payloads are rejected; the generic contract needs only broker_brand.
+        legacy = {**self.job, "account": {**self.job["account"], "broker": "EXNESS"}}
+        with self.assertRaises(worker.ProvisionError) as error:
+            worker.validate_job(legacy)
+        self.assertEqual(error.exception.code, "CONFLICTING_BROKER_IDENTITY")
 
     def test_journal_failure_details_expose_safe_mt5_reason_and_missing_journal(self):
         with self.assertLogs("destinedfx.mt5.login", level="WARNING") as captured:
@@ -100,7 +106,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(code, "MT5_LOGIN_ERROR")
         self.assertIn("journal_path is not configured", detail)
         self.assertIn("MT5_LOGIN_RAW_RESPONSE", captured.output[0])
-        self.assertIn("MT5_LOGIN_CLASSIFIED code=MT5_LOGIN_ERROR", captured.output[1])
+        self.assertIn("MT5_LOGIN_CLASSIFIED broker= server= code=MT5_LOGIN_ERROR", captured.output[1])
 
         log_dir = self.root / "Logs"
         log_dir.mkdir()
@@ -124,7 +130,7 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(worker.ProvisionError, msg=f"missing account.{field}"):
                 worker.validate_job({**self.job, "account": account})
 
-    def test_broker_specific_terminal_mapping_is_explicit(self):
+    def test_generic_terminal_is_used_when_no_label_specific_mapping_exists(self):
         mapped = {
             **self.settings,
             "broker_terminals": {
@@ -133,8 +139,13 @@ class WorkerTests(unittest.TestCase):
             },
         }
         self.assertEqual(worker.settings_for_broker(mapped, "EXNESS")["mt5_install"], "C:/Exness")
-        with self.assertRaises(worker.ProvisionError):
-            worker.settings_for_broker(mapped, "HFM")
+        fallback = worker.settings_for_broker(mapped, "HFM")
+        self.assertEqual(fallback["mt5_install"], self.settings["mt5_install"])
+        self.assertEqual(fallback["terminal_exe"], self.settings["terminal_exe"])
+        self.assertEqual(fallback["metaeditor_exe"], self.settings["metaeditor_exe"])
+        self.assertEqual(fallback["selected_broker_brand"], "HFM")
+        generic_label = worker.settings_for_broker(mapped, "My Broker+ CFD")
+        self.assertEqual(generic_label["mt5_install"], self.settings["mt5_install"])
 
     def test_mapping_only_configuration_loads_all_four_brokers_without_global_terminal(self):
         config = self.root / "mapping-only-worker.toml"
@@ -212,7 +223,7 @@ class WorkerTests(unittest.TestCase):
         with patch.object(worker, "process_is_owned", return_value=worker.ProcessState.UNKNOWN):
             self.assertEqual(worker.active_terminal_count(self.settings), 1)
 
-    def test_load_settings_requires_brand_binding_and_bounded_capacity(self):
+    def test_load_settings_uses_generic_terminal_without_brand_binding_and_bounds_capacity(self):
         config = self.root / "worker.toml"
         lines = [
             'control_plane_url = "https://bridge.realcop.com"',
@@ -221,20 +232,23 @@ class WorkerTests(unittest.TestCase):
             f'terminal_exe = "{self.term}"',
             f'metaeditor_exe = "{self.meta}"',
             f'ea_source = "{self.source}"',
-            'single_broker_brand = "fbs"',
             'max_terminals = 1',
         ]
         config.write_text("\n".join(lines) + "\n", encoding="utf-8")
         loaded = worker.load_settings(config)
-        self.assertEqual(loaded["single_broker_brand"], "FBS")
+        self.assertNotIn("single_broker_brand", loaded)
+        self.assertEqual(loaded["mt5_install"], str(self.install))
+        self.assertEqual(loaded["terminal_exe"], str(self.term))
+        self.assertEqual(loaded["metaeditor_exe"], str(self.meta))
+        self.assertEqual(loaded["max_terminals"], 1)
+
         config.write_text(
-            config.read_text(encoding="utf-8").replace(
-                'single_broker_brand = "fbs"', 'single_broker_brand = "UNKNOWN"'
-            ),
-            encoding="utf-8"
+            config.read_text(encoding="utf-8").replace("max_terminals = 1", "max_terminals = 17"),
+            encoding="utf-8",
         )
-        with self.assertRaises(worker.ProvisionError):
+        with self.assertRaises(worker.ProvisionError) as error:
             worker.load_settings(config)
+        self.assertEqual(error.exception.code, "INVALID_WORKER_CONFIG")
 
     def test_investor_ini_disables_expert_trading(self):
         text = worker.ini_text(self.job, "INVESTOR", "EURUSD")
