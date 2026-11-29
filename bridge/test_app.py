@@ -1513,6 +1513,13 @@ def test_unverified_registration_resolves_to_both_demo_and_live_terminal_modes(m
             'account':account
         })
         assert response.status_code == 200, response.text
+        terminal_token = response.json()['terminal_token']
+        heartbeat_account = {**account, 'balance':10000, 'equity':9990, 'margin':100,
+                             'free_margin':9890, 'margin_level':9990, 'leverage':100}
+        beat = client.post('/v1/terminal/heartbeat',
+            headers={'Authorization':'Bearer '+terminal_token},
+            json=heartbeat_data(account=heartbeat_account))
+        assert beat.status_code == 200, beat.text
         state = client.get('/v1/app/state', headers=headers).json()
         assert state['managed_execution']['account_mode'] == mode
         assert state['account_identity_verified'] is True
