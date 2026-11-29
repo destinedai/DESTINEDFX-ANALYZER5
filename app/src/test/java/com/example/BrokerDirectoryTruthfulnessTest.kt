@@ -8,10 +8,14 @@ import org.junit.Test
 
 class BrokerDirectoryTruthfulnessTest {
     @Test
-    fun onlyTheFourRequestedMt5BrokerBrandsAreInTheManagedPicker() {
-        assertEquals(setOf("FBS", "EXNESS", "HFM", "DERIV"), BrokerDirectory.allBrokers.map { it.brandId }.toSet())
-        assertEquals(4, BrokerDirectory.allBrokers.size)
+    fun requestedMt5BrandsAreSuggestionsAndCustomLabelsRemainSupported() {
+        val suggestedBrands = BrokerDirectory.allBrokers.map { it.brandId }.toSet()
+        assertTrue(suggestedBrands.containsAll(setOf("FBS", "EXNESS", "HFM", "DERIV")))
         assertTrue(BrokerDirectory.allBrokers.all { it.servers.isEmpty() })
+
+        val customBroker = BrokerDirectory.byBrandId("My Custom Broker")
+        assertEquals("MY_CUSTOM_BROKER", customBroker?.brandId)
+        assertEquals("MY CUSTOM BROKER", customBroker?.name)
     }
 
     @Test

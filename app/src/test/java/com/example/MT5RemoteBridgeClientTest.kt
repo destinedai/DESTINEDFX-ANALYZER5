@@ -92,18 +92,15 @@ class MT5RemoteBridgeClientTest {
         }
     }
 
-    @Test fun allFourRequestedBrokerBrandsAreValidForTheirMT5AccountRoute() {
+    @Test fun knownAndCustomBrokerLabelsAreValidForTheirMt5AccountRoute() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val secrets = SecretsManager(context) { throw IllegalStateException("simulated keystore failure") }
-        listOf("FBS", "EXNESS", "DERIV", "HFM").forEach { brand ->
+        listOf("FBS", "EXNESS", "DERIV", "HFM", "XM", "MY_CUSTOM_BROKER").forEach { brand ->
             val client = MT5RemoteBridgeClient(
                 secrets, "${brand}_DEMO", { true }, accountMode = "DEMO", brokerBrand = brand
             )
             assertEquals(brand, client.brokerBrand)
             assertEquals("DEMO", client.accountMode)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            MT5RemoteBridgeClient(secrets, "UNKNOWN_DEMO", { true }, accountMode = "DEMO", brokerBrand = "UNKNOWN")
         }
     }
 
