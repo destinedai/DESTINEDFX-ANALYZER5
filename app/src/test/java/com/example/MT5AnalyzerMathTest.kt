@@ -3,8 +3,8 @@ package com.example
 import com.example.data.trade.VerifiedBrokerCandle
 import com.example.data.trade.VerifiedBrokerQuote
 import com.example.ui.MT5AnalyzerMath
-import com.example.ui.tradingViewIntervalForMt5
-import com.example.ui.tradingViewSymbolForMt5
+import com.example.ui.analyzerTradingViewInterval
+import com.example.ui.analyzerTradingViewTicker
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -26,9 +26,10 @@ class MT5AnalyzerMathTest{
         assertTrue(result.confidence in 0..92);assertNotNull(result.support);assertNotNull(result.resistance)
         assertTrue(result.support!!<=result.resistance!!)
     }
-    @Test fun TradingViewMapsCurrentMT5SymbolAndTimeframe(){
-        assertEquals("OANDA:EURUSD",tradingViewSymbolForMt5("EURUSD.a"))
-        assertEquals("OANDA:XAUUSD",tradingViewSymbolForMt5("XAUUSDm"))
-        assertEquals("60",tradingViewIntervalForMt5("H1"));assertEquals("1D",tradingViewIntervalForMt5("D1"))
+    @Test fun PublicTradingViewMapsSymbolsIndependentlyOfBrokerQuote(){
+        assertEquals("FX:EURUSD",analyzerTradingViewTicker("EURUSD.a"))
+        assertEquals("TVC:GOLD",analyzerTradingViewTicker("XAUUSDm"))
+        assertEquals("TVC:SILVER",analyzerTradingViewTicker("XAGUSD"))
+        assertEquals("60",analyzerTradingViewInterval("H1"));assertEquals("1D",analyzerTradingViewInterval("D1"))
     }
 }

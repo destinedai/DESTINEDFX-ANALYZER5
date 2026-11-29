@@ -192,7 +192,7 @@ private val analyzerCalendarCurrencies = setOf(
     "DKK", "SGD", "HKD", "CNH", "CNY", "MXN", "ZAR", "TRY", "PLN", "HUF", "CZK"
 )
 
-private fun analyzerTradingViewTicker(mt5Symbol: String): String? {
+internal fun analyzerTradingViewTicker(mt5Symbol: String): String? {
     val raw = mt5Symbol.trim().uppercase(Locale.ROOT).substringAfterLast(':').substringBefore('.')
     val compact = raw.filter { it in 'A'..'Z' }
     if (compact.length < 6) return null
@@ -204,7 +204,7 @@ private fun analyzerTradingViewTicker(mt5Symbol: String): String? {
     return if (base in analyzerCalendarCurrencies && quote in analyzerCalendarCurrencies) "FX:$pair" else null
 }
 
-private fun analyzerTradingViewInterval(timeframe: String): String = when (timeframe.trim().uppercase(Locale.ROOT)) {
+internal fun analyzerTradingViewInterval(timeframe: String): String = when (timeframe.trim().uppercase(Locale.ROOT)) {
     "M1" -> "1"
     "M5" -> "5"
     "M15" -> "15"
