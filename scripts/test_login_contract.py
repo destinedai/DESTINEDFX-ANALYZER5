@@ -90,7 +90,7 @@ def test_unknown_mt5_journal_reason_returns_specific_generic_error_with_raw_mess
 def test_fake_deriv_exness_and_xm_servers_share_the_same_worker_login_contract():
     base = {
         "job_id": "fixture_job", "pairing_id": "fixture_pair", "pairing_code": "abcdefgh1234",
-        "bridge_url": "https://bridge.fixture.invalid",
+        "bridge_url": "https://bridge.realcop.com",
         "account": {"login": "123456", "server": "Fixture-Demo", "password": "fixture-secret",
                     "access_type": "MASTER", "account_mode": "DEMO", "broker_brand": "DERIV"},
     }
