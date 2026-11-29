@@ -17,6 +17,8 @@ class MT5AccountSessionRegistryTest {
         assertEquals("EXNESS" to "DEMO", AccountSessionRegistry.brandAndMode("EXNESS_DEMO"))
         assertEquals("HFM" to "LIVE", AccountSessionRegistry.brandAndMode("HFM_LIVE"))
         assertEquals("DERIV" to "DEMO", AccountSessionRegistry.brandAndMode("DERIV_DEMO"))
+        assertEquals("XM" to "DEMO", AccountSessionRegistry.brandAndMode("XM_DEMO"))
+        assertEquals("IC_MARKETS" to "LIVE", AccountSessionRegistry.brandAndMode("IC_MARKETS_LIVE"))
     }
 
     @Test fun managedAccountProjectionRequiresExactProfileAndFreshTerminalHeartbeat() {
@@ -102,9 +104,11 @@ class MT5AccountSessionRegistryTest {
         ))
     }
 
-    @Test fun unknownOrIncompleteProfilesAreRejected() {
-        assertNull(AccountSessionRegistry.brandAndMode("UNKNOWN_DEMO"))
+    @Test fun customBrokerLabelsAreAcceptedButMalformedProfilesAreRejected() {
+        assertEquals("UNKNOWN" to "DEMO", AccountSessionRegistry.brandAndMode("UNKNOWN_DEMO"))
+        assertEquals("CUSTOM_BROKER" to "LIVE", AccountSessionRegistry.brandAndMode("CUSTOM_BROKER_LIVE"))
         assertNull(AccountSessionRegistry.brandAndMode("FBS"))
+        assertNull(AccountSessionRegistry.brandAndMode("BAD/NAME_DEMO"))
         assertNull(AccountSessionRegistry.brandAndMode("FBS_PAPER"))
     }
 }

@@ -38,7 +38,14 @@ LOGIN = re.compile(r"^[0-9]{1,20}$")
 SAFE_SERVER = re.compile(r"^[A-Za-z0-9 ._:-]{1,128}$")
 SAFE_SYMBOL = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 VALID_ACCESS = {"MASTER", "INVESTOR"}
-SUPPORTED_BROKER_BRANDS = {"FBS", "EXNESS", "HFM", "DERIV"}
+BROKER_LABEL_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._&()/'-+")
+
+def normalize_broker_label(value: Any) -> str:
+    label = re.sub(r"\s+", " ", str(value or "")).strip().upper()
+    if not label or len(label) > 40 or any(ch not in BROKER_LABEL_CHARS for ch in label):
+        raise ProvisionError("INVALID_BROKER_LABEL")
+    return label
+
 
 def classify_terminal_journal(text: str, since_epoch: float | None = None) -> str:
     """Return a bounded code for a real MT5 authorization-failure line only."""
@@ -237,8 +244,13 @@ def restart_ini_contents(record: dict[str, Any]) -> str:
     access = record.get("access_type", "")
     brand = record.get("broker_brand", "")
     bridge_url = record.get("bridge_url", "")
+    try:
+        normalize_broker_label(brand)
+        valid_brand = True
+    except ProvisionError:
+        valid_brand = False
     if not (LOGIN.fullmatch(str(login)) and SAFE_SERVER.fullmatch(str(server)) and mode in {"DEMO", "LIVE", "UNVERIFIED", ""}
-            and access in VALID_ACCESS and brand in SUPPORTED_BROKER_BRANDS and validate_origin(str(bridge_url))):
+            and access in VALID_ACCESS and valid_brand and validate_origin(str(bridge_url))):
         raise ProvisionError("RESTART_CONFIGURATION_UNVERIFIED")
     expected_mode = mode if mode in {"DEMO", "LIVE"} else ""
     allow_trade = "1" if access == "MASTER" else "0"
@@ -416,16 +428,17 @@ def quarantine_terminal(settings: dict, job_id: str) -> str:
 
 
 def settings_for_broker(settings: dict, broker_brand: str) -> dict:
-    """Resolve a declared broker terminal install; never guess a brand from a path."""
-    brand = str(broker_brand or "").strip().upper()
-    if brand not in SUPPORTED_BROKER_BRANDS:
-        raise ProvisionError("BROKER_BRAND_REQUIRED")
+    """Use a label-specific terminal install when configured, otherwise the generic MT5 terminal."""
+    brand = normalize_broker_label(broker_brand)
     mapping = settings.get("broker_terminals")
-    if isinstance(mapping, dict) and mapping:
-        item = mapping.get(brand)
+    item = None
+    if isinstance(mapping, dict):
+        item = next((value for key, value in mapping.items()
+                     if str(key).strip().upper() == brand), None)
+    resolved = dict(settings)
+    if item is not None:
         if not isinstance(item, dict):
-            raise ProvisionError("BROKER_TERMINAL_NOT_CONFIGURED")
-        resolved = dict(settings)
+            raise ProvisionError("BROKER_TERMINAL_CONFIG_INVALID")
         for key in ("mt5_install", "terminal_exe", "metaeditor_exe"):
             value = item.get(key)
             if not isinstance(value, str) or not value.strip():
@@ -433,11 +446,9 @@ def settings_for_broker(settings: dict, broker_brand: str) -> dict:
             resolved[key] = value
         if isinstance(item.get("compiled_ea"), str):
             resolved["compiled_ea"] = item["compiled_ea"]
-        resolved["selected_broker_brand"] = brand
-        return resolved
-    if str(settings.get("single_broker_brand", "")).strip().upper() != brand:
-        raise ProvisionError("BROKER_TERMINAL_NOT_CONFIGURED")
-    resolved = dict(settings)
+    if any(not isinstance(resolved.get(key), str) or not resolved[key].strip()
+           for key in ("mt5_install", "terminal_exe", "metaeditor_exe")):
+        raise ProvisionError("MT5_TERMINAL_NOT_CONFIGURED")
     resolved["selected_broker_brand"] = brand
     return resolved
 
@@ -493,51 +504,52 @@ def validate_job(job: Any) -> dict[str, Any]:
         raise ProvisionError("INVALID_ACCESS_TYPE")
     if mode not in {"DEMO", "LIVE", "UNVERIFIED", ""}:
         raise ProvisionError("INVALID_ACCOUNT_MODE")
-    brand = str(account.get("broker_brand") or "").strip().upper()
-    if brand not in SUPPORTED_BROKER_BRANDS:
-        raise ProvisionError("INVALID_BROKER_BRAND")
-    # Accept a legacy alias only when it explicitly agrees; it never supplies
-    # or overrides the canonical broker identity.
-    if "broker" in account:
-        legacy_brand = str(account.get("broker") or "").strip().upper()
-        if legacy_brand not in SUPPORTED_BROKER_BRANDS or legacy_brand != brand:
-            raise ProvisionError("CONFLICTING_BROKER_IDENTITY")
+    brand = normalize_broker_label(account.get("broker_brand"))
+    # Broker name is a user-declared profile/log label. Terminal-reported login,
+    # exact server and account mode are the authentication identity.
+    if "broker" in account and normalize_broker_label(account.get("broker")) != brand:
+        raise ProvisionError("CONFLICTING_BROKER_IDENTITY")
     result = dict(job)
     result["account"] = dict(account, broker_brand=brand)
     result["bridge_url"] = normalized
     return result
 
-def _journal_diagnostic_failure(message: str) -> tuple[str, str]:
+def _safe_log_identity(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9 ._&()/'-]", "_", str(value or ""))[:80]
+
+
+def _journal_diagnostic_failure(message: str, broker: str = "", server: str = "") -> tuple[str, str]:
     """Log missing/unreadable MT5 journal diagnostics in the same shape as parsed responses."""
-    safe_message = re.sub(r"\\s+", " ", "".join(ch if ch.isprintable() else " " for ch in message)).strip()[:160]
+    safe_message = re.sub(r"\s+", " ", "".join(ch if ch.isprintable() else " " for ch in message)).strip()[:160]
+    identity = f"broker={_safe_log_identity(broker)} server={_safe_log_identity(server)}"
     logging.getLogger("destinedfx.mt5.login").warning(
-        "MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=%s",
-        safe_message,
+        "MT5_LOGIN_RAW_RESPONSE %s mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=%s",
+        identity, safe_message,
     )
-    logging.getLogger("destinedfx.mt5.login").warning(
-        "MT5_LOGIN_CLASSIFIED code=MT5_LOGIN_ERROR"
-    )
+    logging.getLogger("destinedfx.mt5.login").warning("MT5_LOGIN_CLASSIFIED %s code=MT5_LOGIN_ERROR", identity)
     return "MT5_LOGIN_ERROR", safe_message or "MT5 terminal journal diagnostics are unavailable."
 
 
 def journal_failure_details(
-    settings: dict, connect_started_at: float | None = None
+    settings: dict, connect_started_at: float | None = None, broker: str = "", server: str = ""
 ) -> tuple[str, str]:
     path = settings.get("journal_path")
     if not isinstance(path, str) or not path:
-        return _journal_diagnostic_failure("MT5 journal_path is not configured on this worker.")
+        return _journal_diagnostic_failure("MT5 journal_path is not configured on this worker.", broker, server)
     try:
         journal = Path(path)
         if journal.is_dir():
             journal = latest_journal_file(journal)
         if journal is None or not journal.is_file():
             return _journal_diagnostic_failure(
-                "No MT5 terminal journal was found at the configured worker path."
+                "No MT5 terminal journal was found at the configured worker path.", broker, server
             )
-        return classify_mt5_journal_failure(read_recent_mt5_journal(journal), connect_started_at)
+        return classify_mt5_journal_failure(
+            read_recent_mt5_journal(journal), connect_started_at, broker=broker, server=server
+        )
     except OSError:
         return _journal_diagnostic_failure(
-            "The configured MT5 terminal journal could not be read by the worker."
+            "The configured MT5 terminal journal could not be read by the worker.", broker, server
         )
 
 def journal_failure_code(settings: dict, connect_started_at: float | None = None) -> str:
@@ -951,10 +963,7 @@ def provision(job: dict, settings: dict, *, launch: bool = True) -> Path:
     """Provision with evidence-based cleanup; never delete a possibly live tree."""
     job = validate_job(job)
     brand = job["account"]["broker_brand"]
-    selected_brand = settings.get("selected_broker_brand")
-    if selected_brand is not None and selected_brand != brand:
-        raise ProvisionError("BROKER_TERMINAL_NOT_CONFIGURED")
-    if selected_brand is None:
+    if settings.get("selected_broker_brand") != brand:
         settings = settings_for_broker(settings, brand)
     root = Path(settings["data_root"]).resolve()
     account_dir = safe_child(root, job["job_id"])
@@ -1044,7 +1053,7 @@ def run_once(settings: dict, operator_token: str, worker_id: str) -> None:
             remove_terminal_configs(safe_child(Path(settings["data_root"]), job_id))
             LOG.info("Terminal authenticated and fresh for job %s", job_id)
         elif terminal_status == "FAILED":
-            code, detail = journal_failure_details(settings, attempt_started_at)
+            code, detail = journal_failure_details(settings, attempt_started_at, job["account"]["broker_brand"], job["account"]["server"])
             try:
                 post_state(base, operator_token, job_id, worker_id, "FAILED", code, detail)
             except ProvisionError:
@@ -1052,7 +1061,7 @@ def run_once(settings: dict, operator_token: str, worker_id: str) -> None:
             quarantine_terminal(settings, job_id)
             LOG.error("Terminal authentication failed for job %s (%s)", job_id, code)
         elif terminal_status == "TIMEOUT":
-            code, detail = journal_failure_details(settings, attempt_started_at)
+            code, detail = journal_failure_details(settings, attempt_started_at, job["account"]["broker_brand"], job["account"]["server"])
             post_state(base, operator_token, job_id, worker_id, "FAILED", code, detail)
             stop_terminal_for_timeout(settings, job_id)
             LOG.error("Terminal authentication timed out for job %s (%s)", job_id, code)
@@ -1085,15 +1094,14 @@ def load_settings(path: Path) -> dict:
             if not isinstance(mapping, dict) or not mapping:
                 raise ValueError
             for brand, item in mapping.items():
-                if brand not in SUPPORTED_BROKER_BRANDS or not isinstance(item, dict):
+                normalize_broker_label(brand)
+                if not isinstance(item, dict):
                     raise ValueError
                 if any(not isinstance(item.get(k), str) or not item[k] for k in ("mt5_install", "terminal_exe", "metaeditor_exe")):
                     raise ValueError
-        else:
-            cfg["single_broker_brand"] = str(cfg.get("single_broker_brand", "")).strip().upper()
-            if cfg["single_broker_brand"] not in SUPPORTED_BROKER_BRANDS:
-                raise ValueError
-            if any(not isinstance(cfg.get(k), str) or not cfg[k] for k in ("mt5_install", "terminal_exe", "metaeditor_exe")):
+        if any(not isinstance(cfg.get(k), str) or not cfg[k]
+               for k in ("mt5_install", "terminal_exe", "metaeditor_exe")):
+            if not isinstance(mapping, dict) or not mapping:
                 raise ValueError
         normalized = validate_origin(cfg["control_plane_url"])
         if normalized is None:

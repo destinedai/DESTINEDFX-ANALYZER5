@@ -11,12 +11,13 @@ import org.junit.Test
 
 class BrokerLoginSpecTest {
     @Test
-    fun c1ContainsExactlyTheRequestedLoginPaths() {
-        assertEquals(
-            setOf("DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER"),
-            BrokerLoginSpecs.all.map { it.id }.toSet(),
-        )
-        assertEquals(7, BrokerLoginSpecs.all.size)
+    fun commonMt5ProvidersAndAdditionalBrokerLabelsShareTheSameLoginRoute() {
+        val ids = BrokerLoginSpecs.all.map { it.id }.toSet()
+        assertTrue(ids.containsAll(setOf(
+            "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER",
+            "XM_MT5", "FTMO_MT5", "IC_MARKETS_MT5", "PEPPERSTONE_MT5", "OANDA_MT5"
+        )))
+        assertEquals(12, BrokerLoginSpecs.all.size)
     }
 
     @Test
@@ -65,7 +66,7 @@ class BrokerLoginSpecTest {
         BrokerLoginSpecs.all.forEach { spec ->
             assertEquals(1, BrokerLoginSpecs.forConnector(spec.connector).count { it.id == spec.id })
         }
-        assertEquals(4, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
+        assertEquals(9, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
         assertEquals(2, BrokerLoginSpecs.forConnector(LoginConnector.CTRADER).size)
     }
 
@@ -73,7 +74,7 @@ class BrokerLoginSpecTest {
     fun derivServerSuggestionsAreClearlyUnverifiedAndMt5DoesNotAskForClientId() {
         val deriv = BrokerLoginSpecs.byId("DERIV_MT5")!!
         assertEquals(
-            setOf("Deriv-Demo", "Deriv-Server", "Deriv-Server-02", "Deriv-Server-03"),
+            setOf("Deriv-Demo", "Deriv-Real", "Deriv-Server", "Deriv-Server-02", "Deriv-Server-03"),
             deriv.serverSuggestions.filter { it.value.isNotBlank() }.map { it.value }.toSet(),
         )
         assertTrue(deriv.serverSuggestions.filter { it.value.isNotBlank() }
@@ -95,10 +96,11 @@ class BrokerLoginSpecTest {
         val now = 1_800_000_000_000L
         val policy = com.example.data.broker.ModeArmingPolicy(nowMs = { now })
         val mt5Specs = BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL)
-        assertEquals(paths.keys, mt5Specs.map { it.id }.toSet())
+        assertTrue(mt5Specs.map { it.id }.toSet().containsAll(paths.keys))
+        assertEquals(9, mt5Specs.size)
         mt5Specs.forEach { spec ->
             val identity = com.example.data.broker.ModeAccountIdentity(
-                path = paths.getValue(spec.id),
+                path = paths[spec.id] ?: com.example.data.broker.ModePath.mt5Broker(spec.id.substringBefore("_MT5")),
                 broker = spec.id.substringBefore("_MT5"),
                 accountId = "12345678",
                 server = "Broker-Demo",

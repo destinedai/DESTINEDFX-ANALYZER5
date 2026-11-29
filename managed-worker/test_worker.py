@@ -77,12 +77,12 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(any(key.lower().startswith("cf-access-client-") for key, _ in captured.items()))
 
     def test_supported_broker_brands_are_normalized_without_legacy_broker_property(self):
-        for brand in ("FBS", "EXNESS", "HFM", "DERIV"):
+        for brand in ("FBS", "EXNESS", "HFM", "DERIV", "XM", "FTMO", "IC_MARKETS", "PEPPERSTONE", "OANDA"):
             for mode in ("DEMO", "LIVE"):
                 account = {k: v for k, v in self.job["account"].items() if k != "broker"}
                 job = {**self.job, "account": {**account, "broker_brand": brand.lower(), "account_mode": mode}}
                 self.assertEqual(worker.validate_job(job)["account"]["broker_brand"], brand)
-        for brand in ("UNKNOWN", "OTHER", None, "FBS/EXNESS"):
+        for brand in ("", None, "x" * 41, "FBS/EXNESS"):
             job = {**self.job, "account": {**self.job["account"], "broker_brand": brand}}
             with self.assertRaises(worker.ProvisionError):
                 worker.validate_job(job)
@@ -164,7 +164,7 @@ class WorkerTests(unittest.TestCase):
         loaded = worker.load_settings(config)
         self.assertNotIn("terminal_exe", loaded)
         self.assertEqual(set(loaded["broker_terminals"]), {"FBS", "EXNESS", "HFM", "DERIV"})
-        for brand in worker.SUPPORTED_BROKER_BRANDS:
+        for brand in ("FBS", "EXNESS", "HFM", "DERIV"):
             self.assertEqual(worker.settings_for_broker(loaded, brand)["selected_broker_brand"], brand)
 
     def test_mapping_only_provisions_two_brokers_and_supervises_recorded_executables(self):

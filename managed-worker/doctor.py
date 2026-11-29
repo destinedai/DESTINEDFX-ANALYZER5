@@ -176,7 +176,7 @@ def inspect_one(brand: str, settings: dict[str, Any], token: str, args: argparse
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only DestinedFX MT5 connection doctor")
     parser.add_argument("--config", type=Path, default=Path("worker.toml"))
-    parser.add_argument("--broker", choices=sorted(worker.SUPPORTED_BROKER_BRANDS), action="append")
+    parser.add_argument("--broker", action="append", help="broker label to resolve; any user-entered MT5 broker name is accepted")
     parser.add_argument("--python-check", action="store_true", help="also query the installed MetaTrader5 Python package read-only")
     parser.add_argument("--login", help="optional login for the read-only Python check; never printed")
     parser.add_argument("--server", help="optional server for the read-only Python check; never printed")
@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
             args.password = getpass.getpass("MT5 read-only password (not stored or printed): ")
         else:
             args.password = None
-        brands = args.broker or sorted((settings.get("broker_terminals") or {settings.get("single_broker_brand"): {}}).keys())
+        brands = args.broker or sorted((settings.get("broker_terminals") or {}).keys()) or ["MT5"]
         results = []
         for brand in brands:
             try:

@@ -4,12 +4,22 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 enum class ModePath {
-    DERIV_OPTIONS, CTRADER_ACCOUNT, FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5;
+    DERIV_OPTIONS, CTRADER_ACCOUNT, FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5, MT5_CUSTOM;
+
+    companion object {
+        fun mt5Broker(broker: String): ModePath = when (broker.trim().uppercase()) {
+            "FBS" -> FBS_MT5
+            "EXNESS" -> EXNESS_MT5
+            "HFM" -> HFM_MT5
+            "DERIV" -> DERIV_MT5
+            else -> MT5_CUSTOM
+        }
+    }
 
     val leaseDurationMs: Long
         get() = when (this) {
             DERIV_OPTIONS -> 60L * 60L * 1000L
-            FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5 -> 15L * 60L * 1000L
+            FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5, MT5_CUSTOM -> 15L * 60L * 1000L
             CTRADER_ACCOUNT -> 0L
         }
 }
@@ -28,7 +38,7 @@ data class ModeAccountIdentity(
 ) {
     fun isValid(): Boolean =
         mode != AccountMode.UNKNOWN && broker.isNotBlank() && accountId.isNotBlank() && credentialGeneration.isNotBlank() &&
-            (path !in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5) || server.isNotBlank())
+            (path !in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5, ModePath.MT5_CUSTOM) || server.isNotBlank())
 
     fun sameLogicalAccount(other: ModeAccountIdentity): Boolean =
         path == other.path && broker.equals(other.broker, true) && accountId == other.accountId && server == other.server

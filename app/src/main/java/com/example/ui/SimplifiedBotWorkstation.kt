@@ -249,6 +249,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var pendingMt5DemoPassDocument by remember { mutableStateOf<String?>(null) }
     var pendingMt5DemoPassIdentity by remember { mutableStateOf<com.example.data.broker.ModeAccountIdentity?>(null) }
     val secrets = viewModel.app.secretsManager
+    val mt5Brands = (listOf("FBS", "EXNESS", "HFM", "DERIV") + secrets.getManualMT5Brokers().map { it.first } +
+        secrets.getConfiguredMT5AccountProfileKeys().map { it.substringBeforeLast('_') }).distinct()
     fun mt5Client(profile: String, mode: String, brand: String): MT5RemoteBridgeClient =
         MT5RemoteBridgeClient(
             secrets, profile, { AppSecurityGuard.authorizeSensitiveAction() },
@@ -315,10 +317,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         while (true) {
             val now = System.currentTimeMillis()
             val activeLeases = buildList {
-                listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
+                mt5Brands.forEach { brand ->
                     val generation = secrets.getManagedMT5CredentialGeneration("${brand}_LIVE")
                     val identity = com.example.data.broker.ModeAccountIdentity(
-                        com.example.data.broker.ModePath.valueOf("${brand}_MT5"), brand,
+                        com.example.data.broker.ModePath.mt5Broker(brand), brand,
                         secrets.getManagedMT5AccountLogin("${brand}_LIVE"),
                         secrets.getManagedMT5AccountServer("${brand}_LIVE"),
                         com.example.data.broker.AccountMode.LIVE, generation
@@ -362,9 +364,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
     }
     val bridge = remember(mt5Profile, selectedMt5Broker, mt5Mode) {
-        if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
-            mt5Client(mt5Profile, mt5Mode, selectedMt5Broker)
-        } else null
+        mt5Client(mt5Profile, mt5Mode, selectedMt5Broker)
     }
     val githubCodespacesClient = remember(secrets) { GitHubCodespacesClient(secrets) }
     var githubCodespacesClientId by remember {
@@ -437,7 +437,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 require(generation.isNotBlank()) { "Current MT5 credential generation is unavailable; reconnect the DEMO account." }
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
                 val modeIdentity = com.example.data.broker.ModeAccountIdentity(
-                    path = com.example.data.broker.ModePath.valueOf("${broker}_MT5"),
+                    path = com.example.data.broker.ModePath.mt5Broker(broker),
                     broker = broker, accountId = demoLogin, server = demoServer,
                     mode = com.example.data.broker.AccountMode.DEMO, credentialGeneration = generation
                 )
@@ -455,7 +455,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     val selectMt5Slot: (String, String) -> Unit = { brand, mode ->
         val storedDemoIdentity = com.example.data.broker.ModeAccountIdentity(
-            com.example.data.broker.ModePath.valueOf(brand + "_MT5"), brand,
+            com.example.data.broker.ModePath.mt5Broker(brand), brand,
             secrets.getManagedMT5AccountLogin(brand + "_DEMO"),
             secrets.getManagedMT5AccountServer(brand + "_DEMO"),
             com.example.data.broker.AccountMode.DEMO,
@@ -512,7 +512,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
     LaunchedEffect(broker, mt5Profile) {
-        if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
+        if (selectedMt5Broker.isNotBlank()) {
             login = secrets.getManagedMT5AccountLogin(mt5Profile)
             server = secrets.getManagedMT5AccountServer(mt5Profile)
             accessType = secrets.getManagedMT5AccountAccessType(mt5Profile)
@@ -617,7 +617,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         ))
                     ).connect(spec, form, onStage)
                     LoginConnector.MT5_TERMINAL -> {
-                        val brand = spec.id.removeSuffix("_MT5")
+                        val brand = form.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") }
                         val mode = form.mode.name
                         val client = mt5Client("${brand}_${mode}", mode, brand)
                         ConnectUseCase(MT5BridgeConnectBackend(client)).connect(spec, form, onStage)
@@ -627,7 +627,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             onRefreshAccount = { spec, loginForm ->
                 when (spec.connector) {
                     LoginConnector.MT5_TERMINAL -> {
-                        val brand = spec.id.removeSuffix("_MT5")
+                        val brand = loginForm.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") }
                         val mode = loginForm.mode.name
                         val profile = "${brand}_${mode}"
                         val client = mt5Client(profile, mode, brand)
@@ -709,14 +709,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             },
             onAccountCommand = { spec, loginForm, action, ticket ->
                 if (spec.connector == LoginConnector.MT5_TERMINAL) {
-                    val brand = spec.id.removeSuffix("_MT5")
+                    val brand = loginForm.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") }
                     val mode = loginForm.mode.name
                     val profile = "${brand}_${mode}"
                     val client = mt5Client(profile, mode, brand)
                     when (action) {
                         "CHECK_MODE" -> {
                             val snapshot = client.state()
-                            val path = com.example.data.broker.ModePath.valueOf("${brand}_MT5")
+                            val path = com.example.data.broker.ModePath.mt5Broker(brand)
                             val identity = com.example.data.broker.ModeAccountIdentity(
                                 path,
                                 brand,
@@ -900,7 +900,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 }.getOrElse { "Deriv service stop failed: verify and stop manually" }
                 val mt5Result = if (spec.connector == LoginConnector.MT5_TERMINAL) {
                     runCatching {
-                        val brand = spec.id.removeSuffix("_MT5")
+                        val brand = loginForm.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") }
                         val mode = loginForm.mode.name
                         val client = mt5Client("${brand}_${mode}", mode, brand)
                         client.command(UUID.randomUUID().toString(), "EMERGENCY_STOP")
@@ -914,9 +914,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             onAcceptDemo = { spec, loginForm ->
                 when (spec.connector) {
                     LoginConnector.MT5_TERMINAL -> {
-                        val brand = spec.id.removeSuffix("_MT5")
+                        val brand = loginForm.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") }
                         val profile = "${brand}_DEMO"
-                        val path = com.example.data.broker.ModePath.valueOf("${brand}_MT5")
+                        val path = com.example.data.broker.ModePath.mt5Broker(brand)
                         val identity = com.example.data.broker.ModeAccountIdentity(
                             path, brand,
                             secrets.getManagedMT5AccountLogin(profile),
@@ -1036,7 +1036,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         require(loginForm.mode == LoginMode.LIVE) {
                             "LIVE_PROFILE_REQUIRED: select and verify the broker's separate LIVE account first."
                         }
-                        selectedMt5Broker = spec.id.removeSuffix("_MT5")
+                        selectedMt5Broker = loginForm.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") }
                         mt5Mode = "LIVE"
                         liveTypedConfirmation = typedConfirmation
                         liveMinimumLot = minimumLot
@@ -1149,8 +1149,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     cTraderAccepted -> "ACCEPTED FOR CURRENT ACCOUNT"
                     else -> "BLOCKED · read-only verify and accept a fresh matching quote"
                 } + " · LIVE: TRADING NOT IMPLEMENTED", color = if (cTraderAccepted) ProfitGreen else WarningAmber, fontSize = 9.sp)
-                listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
-                    val path = com.example.data.broker.ModePath.valueOf(brand + "_MT5")
+                mt5Brands.forEach { brand ->
+                    val path = com.example.data.broker.ModePath.mt5Broker(brand)
                     val demoIdentity = com.example.data.broker.ModeAccountIdentity(
                         path, brand, secrets.getManagedMT5AccountLogin(brand + "_DEMO"),
                         secrets.getManagedMT5AccountServer(brand + "_DEMO"),
@@ -1706,7 +1706,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         require(isVerifiedMt5Connection(fresh.connected, fresh.workerStatus == "READY", fresh.terminalOnline, fresh.heartbeatFresh, fresh.accountVerified, fresh.brokerIdentityVerified, fresh.actualAccountMode, "DEMO", fresh.actualLogin, expectedLogin, fresh.actualServer, expectedServer) && fresh.snapshotsValid) { "Current read-only DEMO identity/heartbeat/snapshot check no longer passes; verify again." }
                                         val generation = secrets.getManagedMT5CredentialGeneration("${selectedMt5Broker}_DEMO")
                                         require(generation.isNotBlank()) { "Current credential generation unavailable; reconnect DEMO." }
-                                        val identity = com.example.data.broker.ModeAccountIdentity(com.example.data.broker.ModePath.valueOf("${selectedMt5Broker}_MT5"), selectedMt5Broker, expectedLogin, expectedServer, com.example.data.broker.AccountMode.DEMO, generation)
+                                        val identity = com.example.data.broker.ModeAccountIdentity(com.example.data.broker.ModePath.mt5Broker(selectedMt5Broker), selectedMt5Broker, expectedLogin, expectedServer, com.example.data.broker.AccountMode.DEMO, generation)
                                         require(identity == pendingMt5DemoPassIdentity) { "Account identity or credential generation changed after PASS validation; import and verify again." }
                                         val passDigest = requireNotNull(pendingMt5DemoPassDigest)
                                         val demoClient = mt5Client("${selectedMt5Broker}_DEMO", "DEMO", selectedMt5Broker)
@@ -1763,7 +1763,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     LoginField("Login", login, { login = it.filter(Char::isDigit) }, KeyboardType.Number)
                     LoginField("Password", password, { password = it }, KeyboardType.Password, true)
                     LoginField("Exact broker server", server, { server = it }, KeyboardType.Text)
-                    val savedServerSuggestions = listOf("FBS", "EXNESS", "HFM", "DERIV").flatMap { brand ->
+                    val savedServerSuggestions = mt5Brands.flatMap { brand ->
                         listOf("DEMO", "LIVE").map { mode -> secrets.getManagedMT5AccountServer("${brand}_${mode}").trim() }
                     }.filter { it.isNotBlank() && !it.equals(server.trim(), ignoreCase = true) }.distinct().take(6)
                     if (savedServerSuggestions.isNotEmpty()) {
@@ -2005,7 +2005,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             busy = true; message = null
                             try {
                                 if (broker.usesManagedMt5Terminal) {
-                                    require(selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) { "Select an MT5 broker before connecting." }
+                                    require(selectedMt5Broker.isNotBlank()) { "Enter a broker name and exact MT5 server." }
                                     val snapshot = requireNotNull(bridge) { "Select an MT5 broker." }.registerManagedAccount(login = login, password = password, server = server, accessType = accessType, consent = consent, savePasswordLocally = savePassword)
                                     mt5Snapshot = snapshot
                                     message = when {
@@ -2254,7 +2254,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 liveSnapshot.actualLogin == secrets.getManagedMT5AccountLogin(liveProfileKey) &&
                                 liveSnapshot.actualServer == secrets.getManagedMT5AccountServer(liveProfileKey)
                             ) { "LIVE_ARMING_BLOCKED: the exact MASTER LIVE pairing is not freshly verified on a PERSISTENT host." }
-                            val path = com.example.data.broker.ModePath.valueOf("${selectedMt5Broker}_MT5")
+                            val path = com.example.data.broker.ModePath.mt5Broker(selectedMt5Broker)
                             val verifiedLiveIdentity = com.example.data.broker.ModeAccountIdentity(
                                 path, selectedMt5Broker, liveSnapshot.actualLogin, liveSnapshot.actualServer,
                                 com.example.data.broker.AccountMode.LIVE,

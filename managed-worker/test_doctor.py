@@ -111,6 +111,25 @@ def test_main_never_prints_worker_or_mt5_password(monkeypatch, tmp_path, capsys)
     assert payload["brokers"][0]["doctor_status"] == "BLOCKED"
 
 
+
+def test_any_broker_label_can_use_the_generic_mt5_install(tmp_path):
+    settings = _settings(tmp_path)
+    install = tmp_path / "terminal-install"
+    install.mkdir()
+    terminal = install / "terminal64.exe"
+    metaeditor = install / "metaeditor64.exe"
+    terminal.write_text("terminal")
+    metaeditor.write_text("metaeditor")
+    settings.pop("broker_terminals")
+    settings.update({
+        "mt5_install": str(install),
+        "terminal_exe": str(terminal),
+        "metaeditor_exe": str(metaeditor),
+    })
+    resolved = doctor.worker.settings_for_broker(settings, "OANDA")
+    assert resolved["selected_broker_brand"] == "OANDA"
+    assert resolved["terminal_exe"] == str(terminal)
+
 def test_safe_request_attaches_optional_cloudflare_headers(monkeypatch, caplog):
     import io
     import urllib.request

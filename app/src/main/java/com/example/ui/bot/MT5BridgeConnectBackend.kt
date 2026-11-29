@@ -25,7 +25,7 @@ class MT5BridgeConnectBackend(private val client: MT5ManagedAccountGateway) : Co
         try {
             client.registerManagedAccount(
                 MT5ManagedAccountLogin(
-                    brokerBrand = spec.id.removeSuffix("_MT5"),
+                    brokerBrand = form.brokerBrand.ifBlank { spec.id.removeSuffix("_MT5") },
                     accountMode = form.mode.name,
                     login = form.login.trim(),
                     password = form.password,

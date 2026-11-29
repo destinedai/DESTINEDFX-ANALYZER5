@@ -89,11 +89,16 @@ class BrokerLoginModelTest {
         assertTrue(BrokerCatalog.search(rows, "zzzz-no-such-broker").isEmpty())
     }
 
-    @Test fun cantFindYourBrokerCreatesAnUnverifiedManualProfile() {
-        val profile = ManualBrokerProfile.create("  Some Broker Ltd  ")!!
+    @Test fun manualBrokerSaveKeepsTheBrokerLabelAndExactServerSeparate() {
+        val profile = ManualBrokerProfile.create("  Some Broker Ltd  ", "Broker-Demo-2")!!
         assertEquals("unverified broker", profile.status)
-        assertEquals("Some Broker Ltd", profile.server)
-        assertNull(ManualBrokerProfile.create("   "))
+        assertEquals("Some Broker Ltd", profile.brokerName)
+        assertEquals("SOME_BROKER_LTD", profile.brandId)
+        assertEquals("Broker-Demo-2", profile.server)
+        assertEquals("CUSTOM_SOME_BROKER_LTD_MT5", profile.toSpec().id)
+        assertEquals("Broker-Demo-2", profile.toSpec().serverSuggestions.single().value)
+        assertNull(ManualBrokerProfile.create("   ", "Broker-Demo"))
+        assertNull(ManualBrokerProfile.create("XM", " "))
     }
 
     // ---- Login form rules ----

@@ -100,6 +100,8 @@ fun MetaTraderBrokerFlow(
     var query by remember { mutableStateOf("") }
     var manualDialog by remember { mutableStateOf(false) }
     var manualName by remember { mutableStateOf("") }
+    var manualServer by remember { mutableStateOf("") }
+    var manualBrokers by remember { mutableStateOf(secrets.getManualMT5Brokers()) }
     var form by remember { mutableStateOf(LoginForm()) }
     var modeHintChosen by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf<ConnectStage?>(null) }
@@ -124,7 +126,8 @@ fun MetaTraderBrokerFlow(
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val loginScrollState = rememberScrollState()
-    val rows = remember { BrokerCatalog.rows() }
+    val customBrokerSpecs = manualBrokers.map { (brand, savedServer) -> ManualBrokerProfile(brand, savedServer).toSpec() }
+    val rows = BrokerCatalog.rows(BrokerLoginSpecs.all + customBrokerSpecs)
     val filtered = BrokerCatalog.search(rows, query)
     val securePolicy = LoginRules.savePasswordPolicy(secrets.isSecureStorageAvailable)
     val openUrl: (String) -> Unit = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -339,7 +342,11 @@ fun MetaTraderBrokerFlow(
                 } else LazyColumn(verticalArrangement = Arrangement.spacedBy(1.dp), modifier = Modifier.weight(1f).testTag("broker_list")) {
                     items(filtered, key = { it.specId }) { row ->
                         BrokerRowCard(row) {
-                            selected = BrokerLoginSpecs.byId(row.specId)
+                            val manual = manualBrokers.firstOrNull { (brand, savedServer) ->
+                            ManualBrokerProfile(brand, savedServer).toSpec().id == row.specId
+                        }
+                        selected = customBrokerSpecs.firstOrNull { it.id == row.specId }
+                            ?: BrokerLoginSpecs.byId(row.specId)
                         modeHintChosen = false
                         val spec = selected
                             form = when (spec?.connector) {
@@ -355,7 +362,10 @@ fun MetaTraderBrokerFlow(
                                     appId = secrets.getCTraderClientId(),
                                     token = "",
                                 )
-                                else -> LoginForm()
+                                else -> LoginForm(
+                                    brokerBrand = manual?.first ?: spec?.id?.removeSuffix("_MT5").orEmpty(),
+                                    server = manual?.second.orEmpty(),
+                                )
                             }
                             failure = null
                             page = FlowPage.LOGIN
@@ -373,17 +383,23 @@ fun MetaTraderBrokerFlow(
                     Modifier.weight(1f).fillMaxWidth().imePadding().verticalScroll(loginScrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { openUrl(spec.demoSignupUrl) },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("open_demo"),
-                        colors = ButtonDefaults.buttonColors(containerColor = LoginBlue),
-                    ) { Text("Open a demo account") }
-                    Button(
-                        onClick = { openUrl(spec.realAccountUrl) },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("open_real"),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
-                    ) { Text("Open a real account", color = TextPrimary) }
+                if (spec.connector != LoginConnector.MT5_TERMINAL ||
+                    spec.id in setOf("DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5")) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { openUrl(spec.demoSignupUrl) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("open_demo"),
+                            colors = ButtonDefaults.buttonColors(containerColor = LoginBlue),
+                        ) { Text("Open a demo account") }
+                        Button(
+                            onClick = { openUrl(spec.realAccountUrl) },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("open_real"),
+                            colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
+                        ) { Text("Open a real account", color = TextPrimary) }
+                    }
+                } else {
+                    Text("Open demo or real account from your broker's official portal. DestinedFX will not guess account links or server names.",
+                        color = TextSecondary, fontSize = 11.sp)
                 }
                 Text(
                     if (spec.connector == LoginConnector.MT5_TERMINAL) "Test and verify an existing MT5 broker login" else "Login to an existing account",
@@ -604,7 +620,33 @@ fun MetaTraderBrokerFlow(
             }
         }
     }
-    if (manualDialog) AlertDialog(onDismissRequest = { manualDialog = false }, title = { Text("Find your broker") }, text = { OutlinedTextField(manualName, { manualName = it }, label = { Text("Company or server name") }, singleLine = true) }, confirmButton = { TextButton(onClick = { ManualBrokerProfile.create(manualName); manualDialog = false; manualName = "" }) { Text("SAVE") } }, dismissButton = { TextButton(onClick = { manualDialog = false }) { Text("CANCEL") } })
+    if (manualDialog) AlertDialog(
+        onDismissRequest = { manualDialog = false },
+        title = { Text("Add any MT5 broker") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(manualName, { manualName = it }, modifier = Modifier.fillMaxWidth().testTag("manual_broker_name"), label = { Text("Broker name") }, singleLine = true)
+                OutlinedTextField(manualServer, { manualServer = it }, modifier = Modifier.fillMaxWidth().testTag("manual_broker_server"), label = { Text("Exact MT5 server") }, singleLine = true)
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            val profile = ManualBrokerProfile.create(manualName, manualServer)
+            if (profile == null || !secrets.saveManualMT5Broker(profile.brandId, profile.server)) {
+                failure = "Enter a broker name and exact MT5 server; secure local save must succeed."
+            } else {
+                manualBrokers = (manualBrokers.filterNot { ManualBrokerProfile(it.first, it.second).brandId == profile.brandId } + (profile.brokerName to profile.server)).sortedBy { it.first }
+                selected = profile.toSpec()
+                form = LoginForm(mode = LoginMode.DEMO, brokerBrand = profile.brandId, server = profile.server)
+                modeHintChosen = true
+                failure = null
+                page = FlowPage.LOGIN
+                manualName = ""
+                manualServer = ""
+                manualDialog = false
+            }
+        }) { Text("SAVE") } },
+        dismissButton = { TextButton(onClick = { manualDialog = false }) { Text("CANCEL") } }
+    )
     if (showInfoSheet) AlertDialog(
         onDismissRequest = { showInfoSheet = false },
         title = { Text("Account safety") },

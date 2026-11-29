@@ -523,19 +523,26 @@ def _validate_slot_login_mode(account: dict[str, Any]) -> None:
 
 
 def _slot_journal_failure_details(
-    reservation: SlotReservation, connect_started_at: float | None = None
+    reservation: SlotReservation, connect_started_at: float | None = None,
+    broker: str = "", server: str = "",
 ) -> tuple[str, str]:
     logs = reservation.terminal_home / "Logs"
     journal = latest_journal_file(logs)
     if journal is None:
         message = "No MT5 journal file was found in this isolated terminal's portable Logs directory."
-        _log("MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=" + message)
+        identity = f"broker={broker[:80]} server={server[:80]}"
+        _log(f"MT5_LOGIN_RAW_RESPONSE {identity} mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message={message}")
+        _log(f"MT5_LOGIN_CLASSIFIED {identity} code=MT5_LOGIN_ERROR")
         return "MT5_LOGIN_ERROR", message
     try:
-        return classify_mt5_journal_failure(read_recent_mt5_journal(journal), connect_started_at)
+        return classify_mt5_journal_failure(
+            read_recent_mt5_journal(journal), connect_started_at, broker=broker, server=server
+        )
     except OSError:
         message = "The isolated MT5 terminal journal exists but could not be read."
-        _log("MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=" + message)
+        identity = f"broker={broker[:80]} server={server[:80]}"
+        _log(f"MT5_LOGIN_RAW_RESPONSE {identity} mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message={message}")
+        _log(f"MT5_LOGIN_CLASSIFIED {identity} code=MT5_LOGIN_ERROR")
         return "MT5_LOGIN_ERROR", message
 
 
@@ -714,7 +721,8 @@ def _run_once_unlocked() -> str:
         _write_manifest(row)
         if status in {"FAILED", "TIMEOUT"}:
             code, detail = _slot_journal_failure_details(
-                reservation, identity.get("connect_started_at")
+                reservation, identity.get("connect_started_at"),
+                job["account"]["broker_brand"], job["account"]["server"],
             )
             # On TIMEOUT the lease is still active; this stores the classified
             # terminal reason before the Bridge's longer lease timeout expires.

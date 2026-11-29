@@ -19,13 +19,14 @@ def test_journal_failure_classes_are_bounded_and_secret_free(caplog):
         "2026.11.08 07:05:00.000 Network '00000000': authorization on Fixture-Demo failed (Connection timed out)": "TIMEOUT",
     }
     for text, expected in cases.items():
-        code, message = worker.classify_mt5_journal_failure(text)
+        code, message = worker.classify_mt5_journal_failure(text, broker="XM", server="XM-Demo")
         assert code == expected
         assert message
     unknown = "2026.11.08 07:06:00.000 Network '00000000': authorization on Fixture-Demo failed (MT5 error code: 451 - Synthetic Deriv response)"
-    code, message = worker.classify_mt5_journal_failure(unknown)
+    code, message = worker.classify_mt5_journal_failure(unknown, broker="Deriv", server="Deriv-Demo")
     assert code == "MT5_LOGIN_ERROR"
     assert message == "MT5 error code: 451 - Synthetic Deriv response"
+    assert "broker=Deriv server=Deriv-Demo" in caplog.text
     assert "mt5_error_code=451" in caplog.text
     assert "raw_message=MT5 error code: 451 - Synthetic Deriv response" in caplog.text
     assert "00000000" not in caplog.text

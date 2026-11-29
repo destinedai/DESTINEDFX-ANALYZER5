@@ -7,6 +7,8 @@ ROOT = Path(__file__).parent.parent
 CONTRACT = ROOT / "docs/contracts/mt5-login.json"
 sys.path.insert(0, str(ROOT / "managed-worker"))
 from mt5_journal import classify_mt5_journal
+sys.path.insert(0, str(ROOT / "managed-worker"))
+import worker
 
 
 def test_shared_contract_contains_all_required_statuses_and_fixture_label():
@@ -72,8 +74,7 @@ def test_linux_journal_runner_emits_each_contract_failure_code():
         assert classify_mt5_journal(journal) == code
 
 
-def test_mt5_classifier_never_returns_the_retired_generic_code():
-    retired_code = "LOGIN_FAILED_" + "UNCLASSIFIED"
+def test_unknown_mt5_journal_reason_returns_specific_generic_error_with_raw_message():
     from mt5_journal import classify_mt5_journal_failure
     for journal in (
         "2026.11.08 07:04:00.000 Network '123456': authorization on Fixture-Demo failed (Unlisted response)",
@@ -81,10 +82,27 @@ def test_mt5_classifier_never_returns_the_retired_generic_code():
         "",
     ):
         code, message = classify_mt5_journal_failure(journal)
-        assert code != retired_code
         assert code == "MT5_LOGIN_ERROR"
         assert message
 
+
+
+def test_fake_deriv_exness_and_xm_servers_share_the_same_worker_login_contract():
+    base = {
+        "job_id": "fixture_job", "pairing_id": "fixture_pair", "pairing_code": "abcdefgh1234",
+        "bridge_url": "https://bridge.fixture.invalid",
+        "account": {"login": "123456", "server": "Fixture-Demo", "password": "fixture-secret",
+                    "access_type": "MASTER", "account_mode": "DEMO", "broker_brand": "DERIV"},
+    }
+    fixtures = (("DERIV", "Deriv-Demo"), ("EXNESS", "Exness-MT5Trial"), ("XM", "XMGlobal-MT5 2"))
+    for brand, server in fixtures:
+        for mode in ("DEMO", "LIVE"):
+            job = {**base, "account": {**base["account"], "broker_brand": brand,
+                                       "server": server, "account_mode": mode}}
+            accepted = worker.validate_job(job)["account"]
+            assert accepted["broker_brand"] == brand
+            assert accepted["server"] == server
+            assert accepted["account_mode"] == mode
 
 def test_fake_terminal_harness_emits_utf16le_journal_and_heartbeat(tmp_path):
     journal, heartbeat = tmp_path / "journal.log", tmp_path / "heartbeat.json"

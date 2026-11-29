@@ -139,7 +139,7 @@ class MT5RemoteBridgeClient(
         require(it == "DEMO" || it == "LIVE") { "Account mode must be DEMO or LIVE." }
     }
     val brokerBrand: String = brokerBrand.trim().uppercase().also {
-        require(it in setOf("FBS", "EXNESS", "HFM", "DERIV")) { "Unsupported MT5 broker brand." }
+        require(it.matches(Regex("[A-Z0-9_-]{1,40}"))) { "Enter a valid broker label." }
     }
     init { require(this.profile == "${this.brokerBrand}_${this.accountMode}") { "MT5 profile must be the explicit broker/mode slot." } }
     private val http = OkHttpClient.Builder()
@@ -276,7 +276,7 @@ class MT5RemoteBridgeClient(
             "PER_USER_TERMINAL_ISOLATION_REQUIRED: this host has not attested an accepted per-user MT5 terminal-isolation path. Broker credentials were not submitted."
         }
         require(accessType == "MASTER" || accessType == "INVESTOR")
-        require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV")) { "Unsupported MT5 broker brand." }
+        require(brokerBrand.matches(Regex("[A-Z0-9_-]{1,40}"))) { "Enter a valid broker label." }
         require(consent) { "Explicit consent is required before sending broker credentials." }
         require(login.trim().matches(Regex("[0-9]{1,20}"))) { "Account login must contain digits only." }
         require(server.isNotBlank() && password.isNotBlank()) { "Exact broker server and password are required." }
@@ -630,13 +630,7 @@ class MT5RemoteBridgeClient(
     }
 
     private fun modeIdentity(snapshot: Snapshot): ModeAccountIdentity {
-        val path = when (brokerBrand) {
-            "FBS" -> ModePath.FBS_MT5
-            "EXNESS" -> ModePath.EXNESS_MT5
-            "HFM" -> ModePath.HFM_MT5
-            "DERIV" -> ModePath.DERIV_MT5
-            else -> throw IllegalStateException("Unsupported MT5 broker brand")
-        }
+        val path = ModePath.mt5Broker(brokerBrand)
         return ModeAccountIdentity(
             path = path, broker = brokerBrand, accountId = snapshot.actualLogin, server = snapshot.actualServer,
             mode = if (accountMode == "DEMO") AccountMode.DEMO else AccountMode.LIVE,
@@ -781,13 +775,9 @@ class MT5RemoteBridgeClient(
         return proof
     }
 
-    private fun modePath(brand: String): ModePath? = when (brand.uppercase()) {
-        "FBS" -> ModePath.FBS_MT5
-        "EXNESS" -> ModePath.EXNESS_MT5
-        "HFM" -> ModePath.HFM_MT5
-        "DERIV" -> ModePath.DERIV_MT5
-        else -> null
-    }
+    private fun modePath(brand: String): ModePath? =
+        brand.trim().uppercase().takeIf { it.matches(Regex("[A-Z0-9_-]{1,40}")) }
+            ?.let(ModePath::mt5Broker)
 
     private fun parseServerTimeMillis(value: String): Long {
         val match = Regex("""^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$""")

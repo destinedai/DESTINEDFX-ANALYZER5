@@ -39,7 +39,8 @@ object SavedLoginAccounts {
         providerProfiles: List<SavedBrokerAccountProfile>,
     ): List<SavedLoginAccount> {
         val mt5 = mt5Profiles.mapNotNull { profile ->
-            val spec = BrokerLoginSpecs.byId("${profile.broker}_MT5") ?: return@mapNotNull null
+            val spec = BrokerLoginSpecs.byId("${profile.broker}_MT5")
+                ?: ManualBrokerProfile(profile.broker, profile.server).toSpec()
             val mode = runCatching { LoginMode.valueOf(profile.accountMode) }.getOrNull() ?: return@mapNotNull null
             if (profile.login.isBlank()) return@mapNotNull null
             SavedLoginAccount(spec, profile.accountId, profile.login, profile.server, mode)
@@ -84,11 +85,26 @@ object BrokerCatalog {
 }
 
 /** A broker the owner typed in manually. It is never treated as verified. */
-data class ManualBrokerProfile(val companyOrServer: String, val server: String, val status: String = BrokerCatalog.UNVERIFIED_STATUS) {
+data class ManualBrokerProfile(val brokerName: String, val server: String, val status: String = BrokerCatalog.UNVERIFIED_STATUS) {
+    val brandId: String get() = brokerName.trim().uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_').take(40)
+    fun toSpec(): BrokerLoginSpec {
+        val template = requireNotNull(BrokerLoginSpecs.byId("FBS_MT5"))
+        return template.copy(
+            id = "CUSTOM_${brandId}_MT5",
+            displayName = "$brokerName MT5",
+            serverSuggestions = listOf(ServerSuggestion(server, ServerSuggestionSource.USER_SUPPLIED_REFERENCE)),
+            companyAliases = listOf(brokerName),
+            capabilityRow = "User-entered MT5 broker label; terminal login, exact server and account mode are verified by MT5."
+        )
+    }
     companion object {
-        fun create(name: String): ManualBrokerProfile? {
+        fun create(name: String, serverName: String): ManualBrokerProfile? {
             val trimmed = name.trim().take(128)
-            return if (trimmed.isEmpty()) null else ManualBrokerProfile(trimmed, trimmed)
+            val exactServer = serverName.trim().take(128)
+            val brand = trimmed.uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_')
+            return if (trimmed.isEmpty() || exactServer.isEmpty() || brand.isEmpty() ||
+                exactServer.any { it.code < 32 || it.code == 127 }) null
+            else ManualBrokerProfile(trimmed, exactServer)
         }
     }
 }
@@ -110,6 +126,7 @@ data class LoginForm(
     val savePassword: Boolean = false,
     /** One-use public bridge bootstrap; never persisted with broker credentials. */
     val ownerBootstrapCode: String = "",
+    val brokerBrand: String = "",
 ) {
     // Never print secrets, even in logs or test failures.
     override fun toString(): String = "LoginForm(type=$type, login=${login.length} chars, server=$server, secrets=<redacted>)"

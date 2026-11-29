@@ -20,11 +20,11 @@ class BrokerDirectoryTruthfulnessTest {
         assertTrue(BrokerDirectory.allBrokers.all { it.servers.isEmpty() })
         assertEquals("HFM", BrokerDirectory.byBrandId("hfm")?.brandId)
         assertEquals("DERIV", BrokerDirectory.byBrandId("deriv")?.brandId)
-        assertEquals(null, BrokerDirectory.byBrandId("UNKNOWN"))
+        assertEquals("UNKNOWN", BrokerDirectory.byBrandId("UNKNOWN")?.brandId)
     }
 
     @Test
-    fun brokerSearchReturnsOnlySupportedBrands() {
+    fun brokerSearchReturnsMatchingSuggestionsWithoutRestrictingCustomLabels() {
         assertEquals(listOf("EXNESS"), BrokerDirectory.searchBrokers("exness").map { it.brandId })
         assertEquals(listOf("HFM"), BrokerDirectory.searchBrokers("HF Markets").map { it.brandId })
     }

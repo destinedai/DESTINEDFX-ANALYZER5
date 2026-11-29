@@ -723,43 +723,41 @@ def test_terminal_reported_mode_resolves_registration_not_mode_hint(monkeypatch)
         row=c.execute('SELECT account_mode FROM managed_accounts WHERE pairing_id=?',(p['pairing_id'],)).fetchone()
     assert row['account_mode'] == 'LIVE'
 
-def test_selected_mt5_broker_brand_is_checked_against_terminal_company(monkeypatch):
+def test_user_entered_broker_label_does_not_gate_terminal_company_identity(monkeypatch):
     managed_env(monkeypatch)
     p,ah=managed_pair()
     response=client.post('/v1/app/managed-account',headers=ah,json={
-        'login':'556677','server':'FBS-Demo-Server','password':'demo-secret',
-        'access_type':'MASTER','account_mode':'DEMO','broker_brand':'FBS','consent':True
+        'login':'556677','server':'XMGlobal-MT5 2','password':'demo-secret',
+        'access_type':'MASTER','account_mode':'DEMO','broker_brand':'XM','consent':True
     })
     assert response.status_code==202
     wh={'Authorization':'Bearer operator-secret-test-fixture-2026-very-long'}
-    job=client.post('/v1/worker/jobs/claim',headers=wh,json={'worker_id':'brand-worker'}).json()
+    job=client.post('/v1/worker/jobs/claim',headers=wh,json={'worker_id':'generic-brand-worker'}).json()
     assert job['pairing_code']
-    wrong={**ACCOUNT,'login':'556677','server':'FBS-Demo-Server','company':'Exness Technologies Ltd.'}
-    rejected=client.post('/v1/terminal/claim',json={
-        'pairing_code':job['pairing_code'],'terminal_instance_id':'wrong-brand','account':wrong
-    })
-    assert rejected.status_code==401
-    correct={**wrong,'company':'FBS Markets Inc.'}
+    # The broker company string is not compared to the user-entered label.
+    account={**ACCOUNT,'login':'556677','server':'XMGlobal-MT5 2','company':'','currency':''}
     accepted=client.post('/v1/terminal/claim',json={
-        'pairing_code':job['pairing_code'],'terminal_instance_id':'correct-brand','account':correct
+        'pairing_code':job['pairing_code'],'terminal_instance_id':'xm-terminal','account':account
     })
     assert accepted.status_code==200
     state=client.get('/v1/app/state',headers=ah).json()
-    assert state['managed_execution']['broker_brand']=='FBS'
+    assert state['managed_execution']['broker_brand']=='XM'
 
-def test_mt5_broker_company_aliases_are_verified_not_guessed():
-    assert app.broker_company_matches('FBS','FBS Markets Inc.')
-    assert app.broker_company_matches('EXNESS','Exness Technologies Ltd')
-    assert app.broker_company_matches('HFM','HF Markets (SV) Ltd')
-    assert app.broker_company_matches('DERIV','Deriv Limited')
-    assert not app.broker_company_matches('FBS','Exness Technologies Ltd')
-    assert not app.broker_company_matches('EXNESS','HF Markets (SV) Ltd')
-    assert not app.broker_company_matches('DERIV','Demo Broker')
-    assert not app.broker_company_matches('UNKNOWN','FBS Markets Inc.')
-    assert app.broker_server_matches('FBS','FBS-Demo01','FBS-Demo01')
-    assert app.broker_server_matches('EXNESS','Exness-MT5Trial','Exness-MT5Trial')
-    assert not app.broker_server_matches('FBS','FBS-Demo01','FBS-Real01')
-    assert not app.broker_server_matches('UNKNOWN','FBS-Demo01','FBS-Demo01')
+def test_mt5_terminal_identity_uses_any_broker_label_and_exact_server():
+    for label, server, company in (
+        ('DERIV', 'Deriv-Demo', 'Deriv Limited'),
+        ('EXNESS', 'Exness-MT5Trial', 'Exness Technologies Ltd'),
+        ('XM', 'XMGlobal-MT5 2', 'XM Global Ltd'),
+        ('FTMO', 'FTMO-Demo', 'FTMO Global Markets'),
+    ):
+        assert app.broker_company_matches(label, company)
+        assert app.broker_server_matches(label, server, server)
+        assert app.broker_server_matches(label, server, server + '-wrong') is False
+    assert app.broker_company_matches('FBS', 'Exness Technologies Ltd')
+    assert app.broker_company_matches('CUSTOM_LABEL', 'Any broker legal name')
+    assert app.broker_server_matches('CUSTOM_LABEL', 'Demo-Server', 'Demo-Server')
+    assert app.broker_company_matches('CUSTOM_LABEL', '')
+    assert not app.broker_server_matches('', 'Demo-Server', 'Demo-Server')
 
 def test_simultaneous_fbs_and_exness_demo_pairings_keep_tokens_telemetry_and_ledgers_isolated(monkeypatch):
     managed_env(monkeypatch)
@@ -889,7 +887,7 @@ def test_bridge_claim_payload_validates_in_worker_for_all_canonical_brands_and_m
     import worker
     managed_env(monkeypatch)
     wh={'Authorization':'Bearer operator-secret-test-fixture-2026-very-long'}
-    for index, brand in enumerate(('FBS','EXNESS','HFM','DERIV')):
+    for index, brand in enumerate(('FBS','EXNESS','HFM','DERIV','XM','FTMO','IC_MARKETS','PEPPERSTONE')):
         for mode in ('DEMO','LIVE'):
             _, headers = managed_pair()
             assert client.post('/v1/app/managed-account', headers=headers, json={
@@ -903,16 +901,18 @@ def test_bridge_claim_payload_validates_in_worker_for_all_canonical_brands_and_m
             assert payload['account']['account_mode'] == mode
             assert worker.validate_job(payload)['account']['broker_brand'] == brand
 
-def test_only_supported_mt5_broker_brands_can_be_registered(monkeypatch):
+def test_any_valid_custom_mt5_broker_label_can_be_registered(monkeypatch):
     managed_env(monkeypatch)
-    p,ah=managed_pair()
-    payload={'login':'123','server':'S','password':'secret','access_type':'MASTER',
-             'account_mode':'DEMO','broker_brand':'UNSUPPORTED','consent':True}
-    assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==422
-    payload['broker_brand']='UNKNOWN'
-    assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==422
-    payload['broker_brand']='DERIV'
+    _,ah=managed_pair()
+    payload={'login':'123','server':'XMGlobal-MT5 2','password':'secret','access_type':'MASTER',
+             'account_mode':'DEMO','broker_brand':'XM','consent':True}
     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==202
+    _,other_headers=managed_pair()
+    payload['broker_brand']='IC_MARKETS'
+    payload['server']='ICMarketsSC-Demo'
+    assert client.post('/v1/app/managed-account',headers=other_headers,json=payload).status_code==202
+    payload['broker_brand']=''
+    assert client.post('/v1/app/managed-account',headers=other_headers,json=payload).status_code==422
 
 def test_managed_tenant_auth_and_master_readiness_gate(monkeypatch):
     managed_env(monkeypatch)
@@ -1495,23 +1495,28 @@ def test_registration_does_not_require_mode_but_terminal_report_must_include_it(
     assert client.post('/v1/terminal/claim',json={'pairing_code':job['pairing_code'],'terminal_instance_id':'no-mode','account':no_mode}).status_code==422
 
 
-def test_unverified_registration_cannot_be_promoted_to_live_by_terminal_claim(monkeypatch):
+def test_unverified_registration_resolves_to_both_demo_and_live_terminal_modes(monkeypatch):
     managed_env(monkeypatch)
-    p, ah = managed_pair()
-    assert client.post('/v1/app/managed-account', headers=ah, json={
-        'login':'444', 'server':'S', 'password':'x', 'access_type':'MASTER',
-        'broker_brand':'FBS', 'consent':True
-    }).status_code == 202
-    job = client.post('/v1/worker/jobs/claim',
-                      headers={'Authorization':'Bearer '+os.environ['WORKER_TOKEN']},
-                      json={'worker_id':'unverified-live-worker'}).json()
-    live = {'login':'444', 'server':'S', 'company':'FBS Markets Inc.',
-            'currency':'USD', 'account_mode':'LIVE'}
-    assert client.post('/v1/terminal/claim', json={
-        'pairing_code':job['pairing_code'], 'terminal_instance_id':'live-escalation',
-        'account':live
-    }).status_code == 401
-    assert client.get('/v1/app/state', headers=ah).json()['managed_execution']['account_mode'] == 'UNVERIFIED'
+    for index, mode in enumerate(('DEMO', 'LIVE')):
+        pairing, headers = managed_pair()
+        login = str(444 + index)
+        assert client.post('/v1/app/managed-account', headers=headers, json={
+            'login':login, 'server':'S', 'password':'x', 'access_type':'MASTER',
+            'broker_brand':'XM', 'consent':True
+        }).status_code == 202
+        job = client.post('/v1/worker/jobs/claim',
+                          headers={'Authorization':'Bearer '+os.environ['WORKER_TOKEN']},
+                          json={'worker_id':f'unverified-{mode.lower()}-worker'}).json()
+        account = {'login':login, 'server':'S', 'company':'', 'currency':'', 'account_mode':mode}
+        response = client.post('/v1/terminal/claim', json={
+            'pairing_code':job['pairing_code'], 'terminal_instance_id':f'xm-{mode.lower()}',
+            'account':account
+        })
+        assert response.status_code == 200, response.text
+        state = client.get('/v1/app/state', headers=headers).json()
+        assert state['managed_execution']['account_mode'] == mode
+        assert state['account_identity_verified'] is True
+        assert state['broker_identity_verified'] is True
 
 
 def test_live_authorization_revocation_and_profile_pairing_isolation(monkeypatch):

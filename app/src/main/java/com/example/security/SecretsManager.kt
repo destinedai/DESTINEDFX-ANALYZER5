@@ -1005,15 +1005,40 @@ class SecretsManager internal constructor(
         }
     }
     
+    private fun normalizedMt5BrokerLabel(value: String): String =
+        value.trim().uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_').take(40)
+
     fun getSelectedMT5BrokerBrand(): String =
-        (prefs.getString("mt5_selected_broker_brand", "FBS") ?: "FBS").uppercase()
-            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV") } ?: "FBS"
+        normalizedMt5BrokerLabel(prefs.getString("mt5_selected_broker_brand", "FBS") ?: "FBS")
+            .ifBlank { "FBS" }
 
     fun saveSelectedMT5BrokerBrand(brand: String): Boolean {
-        val normalized = brand.trim().uppercase()
-        if (!isSecureStorageAvailable || normalized !in setOf("FBS", "EXNESS", "HFM", "DERIV")) return false
+        val normalized = normalizedMt5BrokerLabel(brand)
+        if (!isSecureStorageAvailable || normalized.isBlank()) return false
         return prefs.edit().putString("mt5_selected_broker_brand", normalized).commit()
     }
+
+    fun saveManualMT5Broker(name: String, server: String): Boolean {
+        val displayName = name.trim().take(128)
+        val label = normalizedMt5BrokerLabel(displayName)
+        val exactServer = server.trim()
+        if (!isSecureStorageAvailable || displayName.isBlank() || label.isBlank() || exactServer.isBlank() ||
+            displayName.any { it.code < 32 || it.code == 127 } || exactServer.length > 128 ||
+            exactServer.any { it.code < 32 || it.code == 127 }) return false
+        val entry = "$displayName\u0009$exactServer"
+        val current = prefs.getStringSet("mt5_manual_brokers", emptySet()).orEmpty().toMutableSet()
+        current.removeAll { normalizedMt5BrokerLabel(it.substringBefore('\u0009')) == label }
+        current += entry
+        return prefs.edit().putStringSet("mt5_manual_brokers", current).commit()
+    }
+
+    fun getManualMT5Brokers(): List<Pair<String, String>> =
+        if (!isSecureStorageAvailable) emptyList() else prefs.getStringSet("mt5_manual_brokers", emptySet()).orEmpty()
+            .mapNotNull { entry ->
+                val split = entry.indexOf('\u0009')
+                if (split <= 0 || split == entry.lastIndex) null
+                else entry.substring(0, split) to entry.substring(split + 1)
+            }.sortedBy { it.first }
 
     /**
      * Broker-qualified MT5 profiles keep each broker/mode pairing independent.
@@ -1100,14 +1125,12 @@ class SecretsManager internal constructor(
     /** Configured profile namespaces that have a saved opaque app token; no token values are returned. */
     fun getConfiguredMT5AccountProfileKeys(): List<String> {
         if (!isSecureStorageAvailable) return emptyList()
-        val knownBrands = setOf("FBS", "EXNESS", "HFM", "DERIV")
         return prefs.all.keys.asSequence()
             .filter { it.startsWith("mt5_account_") && it.endsWith("_bridge_token") }
             .map { it.removePrefix("mt5_account_").removeSuffix("_bridge_token").uppercase() }
             .filter { profile ->
                 val separator = profile.lastIndexOf('_')
                 separator > 0 &&
-                    profile.substringBeforeLast('_') in knownBrands &&
                     profile.substring(separator + 1) in setOf("DEMO", "LIVE") &&
                     prefs.getString(mt5AccountKey("bridge_token", profile), "").orEmpty().isNotBlank()
             }
@@ -1158,7 +1181,10 @@ class SecretsManager internal constructor(
 
     /** Stable account slots. Each slot is an independent encrypted namespace; no DEMO/LIVE values are shared. */
     fun getManagedMT5AccountRegistry(): List<com.example.data.mt5.MT5AccountSlot> {
-        val slots = listOf("FBS", "EXNESS", "HFM", "DERIV").flatMap { brand ->
+        val brands = (listOf("FBS", "EXNESS", "HFM", "DERIV") +
+            getManualMT5Brokers().map { it.first } +
+            getConfiguredMT5AccountProfileKeys().map { it.substringBeforeLast('_') }).distinct()
+        val slots = brands.flatMap { brand ->
             listOf("DEMO", "LIVE").map { mode ->
                 val key = "${brand}_${mode}"
                 com.example.data.mt5.MT5AccountSlot(

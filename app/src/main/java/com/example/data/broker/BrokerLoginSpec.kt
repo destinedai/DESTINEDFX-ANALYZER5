@@ -97,6 +97,7 @@ object BrokerLoginSpecs {
             // issuing company and must still be confirmed by the live MT5 terminal.
             "DERIV" -> listOf(
                 "Deriv-Demo",
+                "Deriv-Real",
                 "Deriv-Server",
                 "Deriv-Server-02",
                 "Deriv-Server-03",
@@ -123,7 +124,10 @@ object BrokerLoginSpecs {
             fields = derivFields, fieldLabels = derivLabels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = false,
             connectedEvidence = setOf("authenticated Deriv session", "fresh account data", "fresh quote", "account identity match"),
             demoSignupUrl = DERIV_SIGNUP, realAccountUrl = DERIV_LOGIN, passwordRecoveryUrl = DERIV_LOGIN, sourceUrls = listOf(DERIV_AUTH, DERIV_SIGNUP, DERIV_LOGIN),
-            serverSuggestions = noServers, companyAliases = noAliases,
+            serverSuggestions = listOf(
+                    ServerSuggestion("", ServerSuggestionSource.OWNER_HISTORY),
+                    ServerSuggestion("", ServerSuggestionSource.HOST_REPORTED),
+                ), companyAliases = noAliases,
             capabilityRow = "Phone API login; read-only verification and DEMO acceptance required; LIVE remains owner-armed.",
         ),
         BrokerLoginSpec(
@@ -174,7 +178,22 @@ object BrokerLoginSpecs {
             serverSuggestions = noServers, companyAliases = noAliases,
             capabilityRow = "Generic cTrader Open API grant flow; broker/account enablement remains owner-verification dependent.",
         ),
-    )
+    ).let { specs ->
+        val mt5Template = specs.first { it.id == "FBS_MT5" }
+        specs + listOf("XM", "FTMO", "IC MARKETS", "PEPPERSTONE", "OANDA").map { label ->
+            val brand = label.replace(Regex("[^A-Z0-9]+"), "_").trim('_')
+            mt5Template.copy(
+                id = "${brand}_MT5",
+                displayName = "$label MT5",
+                serverSuggestions = listOf(
+                    ServerSuggestion("", ServerSuggestionSource.OWNER_HISTORY),
+                    ServerSuggestion("", ServerSuggestionSource.HOST_REPORTED),
+                ),
+                companyAliases = listOf(label),
+                capabilityRow = "Generic MT5 terminal login; enter the exact broker-issued server."
+            )
+        }
+    }
 
     fun byId(id: String): BrokerLoginSpec? = all.firstOrNull { it.id == id.trim().uppercase() }
     fun forConnector(connector: LoginConnector): List<BrokerLoginSpec> = all.filter { it.connector == connector }

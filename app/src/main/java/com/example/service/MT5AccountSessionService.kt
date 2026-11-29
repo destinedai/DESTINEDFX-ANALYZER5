@@ -94,7 +94,7 @@ object AccountSessionRegistry {
         val profile = profileKey.trim().uppercase()
         val mode = profile.substringAfterLast('_', "")
         val brand = profile.substringBeforeLast('_', "")
-        if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV") || mode !in setOf("DEMO", "LIVE")) return null
+        if (!brand.matches(Regex("[A-Z0-9_-]{1,40}")) || mode !in setOf("DEMO", "LIVE")) return null
         return brand to mode
     }
 

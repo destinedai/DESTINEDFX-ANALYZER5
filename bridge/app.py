@@ -265,27 +265,20 @@ def verify_linux_job_process(row, pid=None, start_ticks=None):
         raise HTTPException(409,detail={'code':'LINUX_SLOT_EVIDENCE_INCOMPLETE','message':'Finalized per-user MT5 process evidence is incomplete'})
     host_agent_slot_request('/internal/slot/process',_slot_process_payload(row,pid,start_ticks))
     return True
+def normalize_broker_label(value):
+    label=re.sub(r'\s+',' ',str(value or '')).strip().upper()
+    allowed=set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._&()/'-+")
+    return label if label and len(label)<=40 and all(ch in allowed for ch in label) else ''
+
 def broker_company_matches(brand, company):
-    """Bind an MT5 profile to the broker identity actually reported by its terminal."""
-    key=str(brand or 'UNKNOWN').strip().upper()
-    normalized=''.join(ch for ch in str(company or '').upper() if ch.isalnum())
-    if key not in ('FBS', 'EXNESS', 'HFM', 'DERIV'):
-        return False
-    aliases={
-        'FBS': ('FBS',),
-        'EXNESS': ('EXNESS',),
-        'HFM': ('HFMARKETS', 'HOTFOREX'),
-        'DERIV': ('DERIV',),
-    }
-    markers=aliases.get(key)
-    return bool(normalized and markers and any(marker in normalized for marker in markers))
+    """Broker legal/company text is informational, not a brand allow-list."""
+    return bool(normalize_broker_label(brand))
 
 def broker_server_matches(brand, expected_server, actual_server):
-    """Require the authenticated terminal to use the exact server pinned for this broker profile."""
-    key=str(brand or 'UNKNOWN').strip().upper()
+    """Exact broker-issued server is verified; broker label is user-entered."""
     expected=str(expected_server or '').strip()
     actual=str(actual_server or '').strip()
-    return key in ('FBS', 'EXNESS', 'HFM', 'DERIV') and bool(expected) and hmac.compare_digest(expected, actual)
+    return bool(normalize_broker_label(brand) and expected and hmac.compare_digest(expected, actual))
 
 def token(): return secrets.token_urlsafe(32)
 def db():
@@ -586,7 +579,7 @@ class GitHubTokenRevoke(BaseModel):
 class ManagedAccount(BaseModel):
     model_config=ConfigDict(extra='forbid')
     login:str=Field(min_length=1,max_length=20); server:str=Field(min_length=1,max_length=128); password:str=Field(min_length=1,max_length=512); access_type:str; account_mode:str|None=None; consent:bool
-    broker_brand:str=Field(default='UNKNOWN',min_length=1,max_length=20)
+    broker_brand:str=Field(default='UNKNOWN',min_length=1,max_length=40)
     cost_model:str=Field(default='OBSERVED_ROUND_TURN',min_length=1,max_length=40)
     commission_per_lot:float=Field(default=0.0,ge=0,allow_inf_nan=False)
     cost_evidence:str=Field(default='',max_length=512)
@@ -621,10 +614,10 @@ class WorkerAttestation(BaseModel):
     xvfb_start_ticks:int|None=Field(default=None,gt=0)
     process_identity:str=Field(min_length=1,max_length=512)
     ea_identity:str=Field(min_length=1,max_length=256)
-    broker_brand:str=Field(min_length=1,max_length=20)
+    broker_brand:str=Field(min_length=1,max_length=40)
     login:str=Field(pattern=r'^[0-9]{1,20}$')
     server:str=Field(min_length=1,max_length=128)
-    account_mode:str=Field(pattern=r'^(DEMO|LIVE)$')
+    account_mode:str=Field(pattern=r'^(DEMO|LIVE|UNVERIFIED)$')
     host_generation:str=Field(min_length=1,max_length=128)
     issued_at:float=Field(gt=0)
     expires_at:float=Field(gt=0)
@@ -656,7 +649,7 @@ class LiveAuthorization(BaseModel):
     step_up_assertion:str=Field(min_length=100,max_length=8192)
 class DemoPassEvidence(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    broker:StrictStr=Field(min_length=1,max_length=20)
+    broker:StrictStr=Field(min_length=1,max_length=40)
     mode:StrictStr=Field(min_length=1,max_length=16)
     status:StrictStr=Field(min_length=1,max_length=16)
     account_login:StrictStr=Field(pattern=r'^[0-9]{1,20}$')
@@ -776,7 +769,7 @@ class ActiveOrder(BaseModel):
     managed_by_ea:StrictBool|None=None
 class Account(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    login:str=Field(min_length=1,max_length=128); server:str=Field(min_length=1,max_length=128); company:str=Field(min_length=1,max_length=128); currency:str=Field(min_length=1,max_length=16); account_mode:str
+    login:str=Field(min_length=1,max_length=128); server:str=Field(min_length=1,max_length=128); company:str=Field(default='',max_length=128); currency:str=Field(default='',max_length=16); account_mode:str
     balance:float|None=Field(default=None,ge=0,allow_inf_nan=False); equity:float|None=Field(default=None,ge=0,allow_inf_nan=False); margin:float|None=Field(default=None,ge=0,allow_inf_nan=False); free_margin:float|None=Field(default=None,ge=0,allow_inf_nan=False); margin_level:float|None=Field(default=None,ge=0,allow_inf_nan=False); leverage:int|None=Field(default=None,gt=0)
 class TerminalQuote(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -1155,7 +1148,7 @@ def terminal_identity_matches(p, account_mode, beat):
         claimed=json.loads(p['account']) if p and p['account'] else {}
         actual=beat.get('account') if beat else None
         return bool(account_mode in ('DEMO','LIVE') and isinstance(actual,dict) and
-                    all(actual.get(k)==claimed.get(k) for k in ('login','server','company','currency','account_mode')) and
+                    all(actual.get(k)==claimed.get(k) for k in ('login','server','account_mode')) and
                     actual.get('account_mode')==account_mode)
     except Exception: return False
 
@@ -1470,8 +1463,8 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
         raise HTTPException(403,detail={'code':'MANAGEMENT_IDENTITY_MISMATCH','message':'The current management user does not own this account pairing'})
     fernet,worker_secret=managed_config()
     if not x.consent or x.access_type not in ('MASTER','INVESTOR') or x.account_mode not in (None,'DEMO','LIVE') or not x.login.isdigit() or not 1 <= len(x.login) <= 20 or not x.server.strip() or any(ord(ch)<32 or ord(ch)==127 for ch in x.server+x.password): raise HTTPException(422,'Consent, account number, server, account mode, and valid access_type are required')
-    brand=x.broker_brand.strip().upper()
-    if brand not in ('FBS','EXNESS','HFM','DERIV'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
+    brand=normalize_broker_label(x.broker_brand)
+    if not brand: raise HTTPException(422,'Enter a valid MT5 broker name or user-defined label (maximum 40 characters)')
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -1495,7 +1488,7 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
             attestation['broker_brand'] != brand,
             attestation['login'] != x.login,
             attestation['server'] != x.server,
-            attestation['account_mode'] != (x.account_mode or ''),
+            attestation['account_mode'] != (x.account_mode or 'UNVERIFIED'),
         )):
             raise HTTPException(503,detail={'code':'PER_USER_TERMINAL_ISOLATION_REQUIRED','message':'Isolation attestation does not match the selected account'})
     elif not _isolation_evidence_verified():
@@ -1993,8 +1986,10 @@ def create_pair(request:Request, x_owner_bootstrap:str|None=Header(default=None)
 @app.post('/v1/terminal/claim')
 def claim(x:Claim):
     require_durable_execution()
-    for k in ('login','server','company','currency','account_mode'):
+    for k in ('login','server','account_mode'):
         if k not in x.account or not x.account[k] or len(x.account[k])>128: raise HTTPException(422,'Invalid account identity')
+    x.account.setdefault('company','')
+    x.account.setdefault('currency','')
     if x.account['account_mode'] not in ('DEMO','LIVE'): raise HTTPException(422,'Unverified account mode')
     terminal_token=token(); terminal_id=str(uuid.uuid4()); t=time.time()
     with tx(True) as c:
@@ -2008,15 +2003,14 @@ def claim(x:Claim):
             expected_server=fernet.decrypt(managed['server_enc'].encode()).decode()
             reported_mode=x.account.get('account_mode')
             if (reported_mode not in ('DEMO','LIVE') or x.account['login']!=expected_login or
-                not broker_server_matches(managed['broker_brand'],expected_server,x.account['server']) or
-                not broker_company_matches(managed['broker_brand'],x.account.get('company'))):
-                raise HTTPException(401,'Terminal-reported broker, login, server or mode does not match the managed account')
+                not broker_server_matches(managed['broker_brand'],expected_server,x.account['server'])):
+                raise HTTPException(401,'Terminal-reported login, exact server or account mode does not match the managed account')
             if managed['account_mode']=='UNVERIFIED':
-                if reported_mode != 'DEMO':
-                    raise HTTPException(401,'An unverified profile may only be enrolled as DEMO')
-                c.execute("UPDATE managed_accounts SET account_mode='DEMO' WHERE pairing_id=? AND account_mode='UNVERIFIED'",(found['id'],))
+                # Resolve unverified registration to the mode reported by the genuine MT5 terminal.
+                c.execute("UPDATE managed_accounts SET account_mode=? WHERE pairing_id=? AND account_mode='UNVERIFIED'",
+                          (reported_mode,found['id']))
             elif reported_mode != managed['account_mode']:
-                raise HTTPException(401,'Terminal-reported broker, login, server or mode does not match the managed account')
+                raise HTTPException(401,'Terminal-reported login, exact server or account mode does not match the managed account')
         c.execute('UPDATE pairings SET consumed=1,terminal_hash=?,terminal_id=?,instance_id=?,account=? WHERE id=? AND consumed=0',(digest(terminal_token),terminal_id,x.terminal_instance_id,json.dumps(x.account,separators=(',',':')),found['id']))
         if c.total_changes<1: raise HTTPException(409,'Pairing code already consumed')
     return {'terminal_id':terminal_id,'terminal_token':terminal_token,'poll_seconds':2}
@@ -2163,10 +2157,10 @@ def state(authorization:str|None=Header(default=None)):
     if m:
         actual=fresh_heartbeat(p); worker_ready=bool(job and job['status']=='READY')
         claimed=json.loads(p['account']) if p['account'] else {}
-        identity_verified=bool(actual and m['account_mode'] in ('DEMO','LIVE') and actual.get('account') and all(actual['account'].get(k)==claimed.get(k) for k in ('login','server','company','currency','account_mode')) and actual['account'].get('account_mode')==m['account_mode'])
+        identity_verified=bool(actual and m['account_mode'] in ('DEMO','LIVE') and actual.get('account') and all(actual['account'].get(k)==claimed.get(k) for k in ('login','server','account_mode')) and actual['account'].get('account_mode')==m['account_mode'])
         fernet,_=managed_config()
         expected_server=fernet.decrypt(m['server_enc']).decode()
-        broker_identity_verified=bool(actual and actual.get('account') and broker_company_matches(m['broker_brand'], actual['account'].get('company','')) and broker_server_matches(m['broker_brand'], expected_server, actual['account'].get('server','')))
+        broker_identity_verified=bool(actual and actual.get('account') and broker_server_matches(m['broker_brand'], expected_server, actual['account'].get('server','')) and terminal_identity_matches(p,m['account_mode'],actual))
         app_status='READY' if identity_verified and worker_ready and execution_state_eligible(actual) and heartbeat_news_clear(actual) else ('STALE' if worker_ready and p['heartbeat'] else ('AUTHENTICATING' if worker_ready else (job['status'] if job else 'QUEUED')))
         live_auth=live_authorization_valid(p,m,actual) if m['account_mode']=='LIVE' else False
         managed={'status':app_status,'worker_status':job['status'] if job else 'NOT_CONFIGURED','access_type':m['access_type'],'account_mode':m['account_mode'],'broker_brand':m['broker_brand'],'terminal_fresh':bool(actual),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified,'execution_state_eligible':execution_state_eligible(actual),'news_ready':heartbeat_news_clear(actual),'live_authorized':live_auth,'live_authorized_until':iso(datetime.fromtimestamp(p['live_authorized_until'],timezone.utc)) if p['live_authorized_until'] else None,'trade_allowed':bool(actual and actual.get('trade_allowed')),'error_code':job['error_code'] if job else None,'error_message':job['error_message'] if job else None}
@@ -2914,7 +2908,7 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
     except Exception: raise HTTPException(422,'Invalid UTC timestamp')
     if dt.tzinfo is None or abs((now()-dt.astimezone(timezone.utc)).total_seconds())>STALE: raise HTTPException(422,'Stale or future heartbeat timestamp')
     expected=json.loads(p['account'])
-    if x.account.account_mode not in ('DEMO','LIVE') or any(getattr(x.account,k)!=expected.get(k) for k in ('login','server','company','currency','account_mode')):
+    if x.account.account_mode not in ('DEMO','LIVE') or any(getattr(x.account,k)!=expected.get(k) for k in ('login','server','account_mode')):
         with tx(True) as c:
             c.execute('UPDATE pairings SET heartbeat=NULL,live_authorized_until=NULL,live_authorized_login=NULL,live_authorized_server=NULL WHERE id=?',(p['id'],))
             c.execute("UPDATE worker_jobs SET status='FAILED',error_code='TERMINAL_IDENTITY_MISMATCH',error_message='Terminal identity or account mode changed' WHERE pairing_id=? AND kind='PROVISION' AND status='READY'",(p['id'],))

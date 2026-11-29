@@ -88,7 +88,7 @@ def _latest_diagnostic_message(
 
 
 def classify_mt5_journal_failure(
-    text: str, since_epoch: float | None = None
+    text: str, since_epoch: float | None = None, *, broker: str = "", server: str = ""
 ) -> tuple[str, str]:
     """Log the sanitized MT5 response first, then return a concrete code plus its message."""
     events: list[tuple[float, str]] = []
@@ -108,10 +108,12 @@ def classify_mt5_journal_failure(
 
     # MT5 authorization journal rows usually expose text, not a numeric retcode.
     # Never invent a numeric Deriv/MT5 code when the terminal did not write one.
+    safe_broker = re.sub(r"[^A-Za-z0-9 ._&()/'-]", "_", str(broker or ""))[:80]
+    safe_server = re.sub(r"[^A-Za-z0-9 ._&()/'-]", "_", str(server or ""))[:80]
+    identity = f"broker={safe_broker} server={safe_server}"
     logging.getLogger("destinedfx.mt5.login").warning(
-        "MT5_LOGIN_RAW_RESPONSE mt5_error_code=%s raw_message=%s",
-        _journal_error_code(reason),
-        safe_reason,
+        "MT5_LOGIN_RAW_RESPONSE %s mt5_error_code=%s raw_message=%s",
+        identity, _journal_error_code(reason), safe_reason,
     )
 
     compact = re.sub(r"[^a-z0-9]+", " ", reason.casefold()).strip()
@@ -147,7 +149,7 @@ def classify_mt5_journal_failure(
     else:
         code = "MT5_LOGIN_ERROR"
 
-    logging.getLogger("destinedfx.mt5.login").warning("MT5_LOGIN_CLASSIFIED code=%s", code)
+    logging.getLogger("destinedfx.mt5.login").warning("MT5_LOGIN_CLASSIFIED %s code=%s", identity, code)
     return code, safe_reason
 
 def classify_mt5_journal(text: str, since_epoch: float | None = None) -> str:

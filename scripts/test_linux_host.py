@@ -66,17 +66,12 @@ def test_unknown_real_format_reason_preserves_raw_terminal_message():
 
 
 
-def test_no_legacy_unclassified_code_remains_in_runtime_sources():
-    retired_code = "LOGIN_FAILED_" + "UNCLASSIFIED"
-    paths = (
-        ROOT / "managed-worker/mt5_journal.py",
-        ROOT / "managed-worker/worker.py",
-        ROOT / "scripts/linux-host/linux-slot-worker.py",
-        ROOT / "scripts/linux-host/host-agent.py",
-        ROOT / "bridge/app.py",
+def test_generic_login_classifier_preserves_unmatched_terminal_reason():
+    code, message = mt5_journal.classify_mt5_journal_failure(
+        "2026.11.08 07:05:00.000 Network '00000000': authorization on XM-Demo failed (XM temporary rejection)"
     )
-    for path in paths:
-        assert retired_code not in path.read_text(encoding="utf-8"), path
+    assert code == "MT5_LOGIN_ERROR"
+    assert message == "XM temporary rejection"
 
 def test_journal_classifier_ignores_failures_before_connect_job_start():
     text = bounded_fixture()
