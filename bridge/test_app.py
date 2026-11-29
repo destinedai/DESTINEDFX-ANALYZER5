@@ -351,13 +351,13 @@ def test_ephemeral_linux_host_accepts_live_login_after_isolation_check(monkeypat
         'consent':True,
     })
     assert response.status_code == 202, response.text
-    assert response.json()['status'] == 'AWAITING_WORKER_ATTESTATION'
+    assert response.json()['status'] == 'QUEUED'
     with app.tx() as c:
         account = c.execute('SELECT * FROM managed_accounts WHERE pairing_id=?', (p['pairing_id'],)).fetchone()
         job = c.execute('SELECT status,requested_account_mode FROM worker_jobs WHERE pairing_id=?', (p['pairing_id'],)).fetchone()
     assert account is not None and account['account_mode'] == 'LIVE'
     assert 'live-secret' not in str(dict(account))
-    assert job['status'] == 'AWAITING_ATTESTATION' and job['requested_account_mode'] == 'LIVE'
+    assert job['status'] == 'QUEUED' and job['requested_account_mode'] == 'LIVE'
 
 
 def test_ephemeral_linux_host_rejects_unready_isolation_before_storage(monkeypatch):
@@ -473,8 +473,9 @@ def test_worker_attestation_is_signed_bound_and_single_use(monkeypatch):
         'consent':True, 'isolation_attestation_id':attestation_id,
     }).status_code == 503
 
-def test_worker_attestation_rejects_client_auth_and_replay(monkeypatch):
+def test_ephemeral_host_accepts_live_worker_attestation_but_rejects_client_auth_and_replay(monkeypatch):
     managed_env(monkeypatch)
+    monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
     p, _ = managed_pair()
     now = time.time()
     evidence = {
@@ -482,8 +483,8 @@ def test_worker_attestation_rejects_client_auth_and_replay(monkeypatch):
         'linux_uid': 2001, 'wine_prefix': '/srv/slots/slot-a/wine',
         'terminal_path': '/srv/slots/slot-a/terminal/terminal64.exe',
         'process_identity': 'pid=1234', 'ea_identity': 'DestinedFXEA',
-        'broker_brand': 'FBS', 'login': '123456', 'server': 'Demo-Server',
-        'account_mode': 'DEMO', 'host_generation': app.HOST_GENERATION,
+        'broker_brand': 'FBS', 'login': '123456', 'server': 'FBS-Live',
+        'account_mode': 'LIVE', 'host_generation': app.HOST_GENERATION,
         'issued_at': now, 'expires_at': now + 300, 'nonce': uuid.uuid4().hex,
     }
     evidence = signed_worker_attestation(evidence)
@@ -493,7 +494,7 @@ def test_worker_attestation_rejects_client_auth_and_replay(monkeypatch):
     first = client.post('/v1/worker/attestations',
                         headers={'Authorization':'Bearer '+os.environ['WORKER_TOKEN']},
                         json=evidence)
-    assert first.status_code == 201
+    assert first.status_code == 201, first.text
     assert client.post('/v1/worker/attestations',
                        headers={'Authorization':'Bearer '+os.environ['WORKER_TOKEN']},
                        json=evidence).status_code == 409
@@ -2135,11 +2136,11 @@ def test_ephemeral_blocks_live_auth_and_start_with_stable_reason(monkeypatch):
     monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
     auth_response=client.post('/v1/app/live-challenge',headers=ah)
     assert auth_response.status_code==409
-    assert auth_response.json()['detail']['code']=='EPHEMERAL_HOST_LIVE_BLOCKED'
+    assert auth_response.json()['detail']['code']=='LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST'
     for action in ('START','RESUME'):
         response=client.post('/v1/app/commands',headers=ah,json=command_req(action))
         assert response.status_code==409
-        assert response.json()['detail']['code']=='EPHEMERAL_HOST_LIVE_BLOCKED'
+        assert response.json()['detail']['code']=='LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST'
     assert client.get('/v1/app/state',headers=ah).json()['host_profile']=='EPHEMERAL'
 
 

@@ -808,7 +808,7 @@ class MT5RemoteBridgeClient(
         require(sensitiveActionAuthorized()) { "REAUTHENTICATION_REQUIRED: authenticate again before LIVE authorization" }
         require(accountMode == "LIVE") { "LIVE authorization is available only for the LIVE profile." }
         val fresh = state()
-        require(fresh.hostProfile == HostProfile.PERSISTENT) { "MODE_ARMING_BLOCKED: EPHEMERAL_HOST_LIVE_BLOCKED" }
+        require(fresh.hostProfile == HostProfile.PERSISTENT) { "MODE_ARMING_BLOCKED: LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST" }
         val reason = gateFailure(fresh, requireLiveAuthorization = false)
         require(reason == null) { reason ?: "LIVE profile is not ready." }
         val result = request("POST", "/v1/app/live-challenge")
@@ -855,7 +855,7 @@ class MT5RemoteBridgeClient(
         val expectedLogin = secrets.getManagedMT5AccountLogin(profile)
         val expectedServer = secrets.getManagedMT5AccountServer(profile)
         return when {
-            snapshot.hostProfile != HostProfile.PERSISTENT && accountMode == "LIVE" -> "EPHEMERAL_HOST_LIVE_BLOCKED"
+            snapshot.hostProfile != HostProfile.PERSISTENT && accountMode == "LIVE" -> "LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST"
             accountMode !in setOf("DEMO", "LIVE") -> "Selected account mode is not DEMO or LIVE."
             snapshot.profileMode != accountMode -> "Selected $brokerBrand $accountMode profile does not match the server-managed account mode."
             snapshot.accessType != "MASTER" -> "INVESTOR access is read-only and cannot execute trading commands."

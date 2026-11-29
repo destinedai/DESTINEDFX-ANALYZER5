@@ -1616,8 +1616,6 @@ def worker_attestation(x:WorkerAttestation, authorization:str|None=Header(defaul
         raise HTTPException(422,'Worker attestation expiry is invalid')
     if x.host_generation != HOST_GENERATION:
         raise HTTPException(409,detail={'code':'HOST_GENERATION_MISMATCH','message':'Worker attestation belongs to a different host generation'})
-    if x.account_mode == 'LIVE' and HOST_PROFILE == 'EPHEMERAL':
-        raise HTTPException(409,detail={'code':'EPHEMERAL_HOST_LIVE_BLOCKED','message':'LIVE isolation attestations are unavailable on ephemeral hosts'})
     with tx(True) as c:
         if not c.execute('SELECT 1 FROM pairings WHERE id=? AND expires>?',(x.pairing_id,now_epoch)).fetchone():
             raise HTTPException(404,'Pairing not found or expired')
@@ -1785,7 +1783,10 @@ def worker_update(job_id:str,x:WorkerUpdate,authorization:str|None=Header(defaul
     reported=re.sub(r'(?i)\b(password|token|secret|authorization)\b\s*[:=]\s*[^\s,;]+',
                     r'\1=[REDACTED]',reported)
     reported=re.sub(r'[\x00-\x1f\x7f]+',' ',reported).strip()[:200]
-    message=reported or safe_messages.get(code,'')
+    login_failure_codes={'WRONG_CREDENTIALS','ACCOUNT_OR_SERVER_MISMATCH','NO_CONNECTION',
+                          'SERVER_NOT_FOUND','ACCOUNT_DISABLED','TERMINAL_VERSION_UNSUPPORTED',
+                          'LOGIN_FAILED_UNCLASSIFIED'}
+    message=reported if reported and code in login_failure_codes else safe_messages.get(code,'')
     with tx(True) as c:
         r=c.execute('SELECT * FROM worker_jobs WHERE id=?',(job_id,)).fetchone()
         if not r: raise HTTPException(404,'Job not found')
@@ -2587,7 +2588,7 @@ def revoke_demo_acceptance(authorization:str|None=Header(default=None)):
 @app.post('/v1/app/live-challenge')
 def create_live_challenge(authorization:str|None=Header(default=None)):
     if HOST_PROFILE=='EPHEMERAL':
-        raise HTTPException(409,detail={'code':'EPHEMERAL_HOST_LIVE_BLOCKED','message':'LIVE authorization is unavailable on ephemeral hosts'})
+        raise HTTPException(409,detail={'code':'LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST','message':'LIVE authorization is unavailable on ephemeral hosts'})
     require_durable_execution()
     p=auth(authorization,'app')
     managed,job,worker,beat=_current_ready_context(p,'LIVE')
@@ -2615,7 +2616,7 @@ def create_live_challenge(authorization:str|None=Header(default=None)):
 @app.post('/v1/app/live-authorization')
 def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=None)):
     if HOST_PROFILE=='EPHEMERAL':
-        raise HTTPException(409,detail={'code':'EPHEMERAL_HOST_LIVE_BLOCKED','message':'LIVE authorization is unavailable on ephemeral hosts'})
+        raise HTTPException(409,detail={'code':'LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST','message':'LIVE authorization is unavailable on ephemeral hosts'})
     require_durable_execution()
     p=auth(authorization,'app')
     with tx(True) as c:
@@ -2812,7 +2813,7 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         m=c.execute('SELECT access_type,revoked,account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
     if x.action in ('START','RESUME'):
         if HOST_PROFILE=='EPHEMERAL' and m and m['account_mode']=='LIVE':
-            raise HTTPException(409,detail={'code':'EPHEMERAL_HOST_LIVE_BLOCKED','message':'LIVE START and RESUME are unavailable on ephemeral hosts'})
+            raise HTTPException(409,detail={'code':'LIVE_EXECUTION_REQUIRES_PERSISTENT_HOST','message':'LIVE START and RESUME are unavailable on ephemeral hosts'})
         if not m: raise HTTPException(409,'Managed account provisioning is required before trading can be enabled')
         beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()

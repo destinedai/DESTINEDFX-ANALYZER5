@@ -16,11 +16,32 @@ def test_shared_contract_contains_all_required_statuses_and_fixture_label():
     assert set(payload["failures"]) == {
         "WRONG_CREDENTIALS", "ACCOUNT_OR_SERVER_MISMATCH", "NO_CONNECTION", "SERVER_NOT_FOUND",
         "TERMINAL_OFFLINE", "EA_OFFLINE", "ALGO_TRADING_DISABLED", "WEBREQUEST_NOT_ALLOWED",
-        "ACCOUNT_DISABLED", "OWNER_BOOTSTRAP_REQUIRED", "MANAGEMENT_SIGN_IN_REQUIRED", "MANAGEMENT_SERVICE_UNAVAILABLE", "EPHEMERAL_HOST_LIVE_BLOCKED", "WAITING_FOR_SPOTWARE_APPROVAL",
+        "ACCOUNT_DISABLED", "OWNER_BOOTSTRAP_REQUIRED", "MANAGEMENT_SIGN_IN_REQUIRED", "MANAGEMENT_SERVICE_UNAVAILABLE", "WAITING_FOR_SPOTWARE_APPROVAL",
         "PROVIDER_AUTH_FAILED", "ACCOUNT_IDENTITY_MISMATCH", "PROVIDER_DATA_STALE",
         "SECURE_STORAGE_UNAVAILABLE", "CONNECT_TIMEOUT", "FORM_INCOMPLETE",
         "LOGIN_FAILED_UNCLASSIFIED", "BRIDGE_NEEDS_BROWSER_APPROVAL", "BRIDGE_URL_CHANGED",
     }
+
+
+def test_removed_live_login_gates_stay_absent_from_runtime():
+    source_paths = (
+        ROOT / "app/src/main/java/com/example/ui/bot/BrokerLoginModel.kt",
+        ROOT / "app/src/main/java/com/example/ui/bot/MT5BridgeConnectBackend.kt",
+        ROOT / "app/src/main/java/com/example/ui/bot/MetaTraderBrokerFlow.kt",
+        ROOT / "bridge/app.py",
+        ROOT / "scripts/linux-host/linux-slot-worker.py",
+        ROOT / "docs/contracts/mt5-login.json",
+        ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt",
+        ROOT / "app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt",
+    )
+    obsolete_codes = (
+        "EPHEMERAL_HOST" + "_LIVE_BLOCKED",
+        "LINUX_HOST_" + "DEMO_ONLY",
+        "LINUX_LIVE_" + "PROVISIONING_DISABLED",
+    )
+    source = "\\n".join(path.read_text() for path in source_paths)
+    for code in obsolete_codes:
+        assert code not in source
 
 
 def test_bridge_and_linux_failure_codes_are_present_in_the_shared_fixture():
