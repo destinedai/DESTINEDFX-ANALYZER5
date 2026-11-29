@@ -468,7 +468,7 @@ class BrokerLoginModelTest {
     @Test fun unexpectedExceptionsUseSafeFallbackAndDoNotLeakTheirMessage() = runBlocking {
         val backend = FakeBackend(emptyList(), failSubmit = IllegalStateException("secret fixture-secret leaked"))
         val outcome = useCase(backend).connect(mt5, goodForm) as ConnectOutcome.Failed
-        assertEquals("LOGIN_FAILED_UNCLASSIFIED", outcome.code)
+        assertEquals("MT5_LOGIN_ERROR", outcome.code)
         assertFalse(outcome.toString().contains("fixture-secret"))
     }
 

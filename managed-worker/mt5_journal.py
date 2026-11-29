@@ -71,10 +71,16 @@ def _journal_error_code(message: str) -> str:
     return match.group(1) if match else "NOT_EXPOSED_BY_MT5_JOURNAL"
 
 
-def _latest_diagnostic_message(text: str) -> str:
-    """Return the latest relevant non-auth line when MT5 changes its journal wording."""
+def _latest_diagnostic_message(
+    text: str, since_epoch: float | None = None
+) -> str:
+    """Return only a relevant diagnostic line from the active login attempt."""
     terms = ("authorization", "login", "account", "server", "connection", "timeout", "timed out", "network", "error")
     for line in reversed((text or "").splitlines()):
+        if since_epoch is not None:
+            stamp = _line_epoch(line)
+            if stamp is None or stamp < since_epoch:
+                continue
         if any(term in line.casefold() for term in terms):
             line = _TIMESTAMP.sub("", line).strip()
             return _safe_journal_message(line)
@@ -95,7 +101,7 @@ def classify_mt5_journal_failure(
             continue
         events.append((stamp if stamp is not None else 0.0, match.group("reason").strip()))
 
-    reason = events[-1][1] if events else _latest_diagnostic_message(text)
+    reason = events[-1][1] if events else _latest_diagnostic_message(text, since_epoch)
     safe_reason = _safe_journal_message(reason)
     if not safe_reason:
         safe_reason = "No matching MT5 login response was found in the current terminal journal window."
