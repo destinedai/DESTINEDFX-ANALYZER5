@@ -55,7 +55,8 @@ if ($AddBroker) {
 }
 $brokerInput = (Read-Host 'Broker label for this MT5 install (any broker name, e.g. FTMO, XM, IC Markets)').Trim().ToUpperInvariant()
 $broker = [regex]::Replace($brokerInput, '[^A-Z0-9]+', '_').Trim('_')
-if ($broker -notmatch '^[A-Z0-9][A-Z0-9_]{0,39}$terminalInstall = (Resolve-Path (Read-Host "Exact genuine $broker MT5 installation directory")).Path
+if ($broker -notmatch '^[A-Z0-9][A-Z0-9_]{0,39}$') { throw 'Enter a broker label containing 1-40 letters, digits, or underscores.' }
+$terminalInstall = (Resolve-Path (Read-Host "Exact genuine $broker MT5 installation directory")).Path
 $terminalExe = Join-Path $terminalInstall 'terminal64.exe'
 $metaEditor = Join-Path $terminalInstall 'metaeditor64.exe'
 if (-not (Test-Path $terminalExe -PathType Leaf) -or -not (Test-Path $metaEditor -PathType Leaf)) { throw "Both terminal64.exe and metaeditor64.exe must exist in the supplied genuine $broker installation." }
