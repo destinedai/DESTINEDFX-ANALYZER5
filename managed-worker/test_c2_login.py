@@ -9,18 +9,30 @@ worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
 
 
-def test_journal_failure_classes_are_bounded_and_secret_free():
+def test_journal_failure_classes_are_bounded_and_secret_free(caplog):
     cases = {
-        "2026.11.08 07:00:00.000 Network '00000000': authorization on Fixture-Demo failed (Invalid account)": "WRONG_CREDENTIALS",
-        "2026.11.08 07:01:00.000 Network '00000000': authorization on Fixture-Demo failed (Invalid password)": "WRONG_CREDENTIALS",
+        "2026.11.08 07:00:00.000 Network '00000000': authorization on Fixture-Demo failed (Invalid account)": "INVALID_ACCOUNT",
+        "2026.11.08 07:01:00.000 Network '00000000': authorization on Fixture-Demo failed (Invalid password)": "WRONG_PASSWORD",
         "2026.11.08 07:02:00.000 Network '00000000': authorization on Fixture-Demo failed (No connection)": "NO_CONNECTION",
         "2026.11.08 07:03:00.000 Network '00000000': authorization on Fixture-Demo failed (Server not found)": "SERVER_NOT_FOUND",
-        "2026.11.08 07:04:00.000 Network '00000000': authorization on Fixture-Demo failed (Synthetic reason)": "LOGIN_FAILED_UNCLASSIFIED",
-        "2026.11.08 07:05:00.000 Network status: network not allowed": "LOGIN_FAILED_UNCLASSIFIED",
+        "2026.11.08 07:04:00.000 Network '00000000': authorization on Fixture-Demo failed (Account disabled)": "ACCOUNT_DISABLED",
+        "2026.11.08 07:05:00.000 Network '00000000': authorization on Fixture-Demo failed (Connection timed out)": "TIMEOUT",
     }
     for text, expected in cases.items():
-        assert worker.classify_terminal_journal(text) == expected
-        assert "password" not in worker.classify_terminal_journal(text).lower()
+        code, message = worker.classify_mt5_journal_failure(text)
+        assert code == expected
+        assert message
+    unknown = "2026.11.08 07:06:00.000 Network '00000000': authorization on Fixture-Demo failed (MT5 error code: 451 - Synthetic Deriv response)"
+    code, message = worker.classify_mt5_journal_failure(unknown)
+    assert code == "MT5_LOGIN_ERROR"
+    assert message == "MT5 error code: 451 - Synthetic Deriv response"
+    assert "mt5_error_code=451" in caplog.text
+    assert "raw_message=MT5 error code: 451 - Synthetic Deriv response" in caplog.text
+    assert "00000000" not in caplog.text
+    unrelated = "2026.11.08 07:07:00.000 Network status: network not allowed"
+    code, message = worker.classify_mt5_journal_failure(unrelated)
+    assert code == "MT5_LOGIN_ERROR"
+    assert "network not allowed" in message.lower()
 
 
 def test_investor_password_is_preferred_without_logging_or_persisting_it():

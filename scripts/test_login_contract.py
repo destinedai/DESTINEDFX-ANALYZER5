@@ -14,12 +14,13 @@ def test_shared_contract_contains_all_required_statuses_and_fixture_label():
     assert payload["fixture"] is True
     assert [item["stage"] for item in payload["statuses"]] == ["SENT", "TERMINAL_LOGGING_IN", "HEARTBEAT", "VERIFIED"]
     assert set(payload["failures"]) == {
-        "WRONG_CREDENTIALS", "ACCOUNT_OR_SERVER_MISMATCH", "NO_CONNECTION", "SERVER_NOT_FOUND",
+        "WRONG_CREDENTIALS", "WRONG_PASSWORD", "INVALID_ACCOUNT", "ACCOUNT_OR_SERVER_MISMATCH",
+        "NO_CONNECTION", "SERVER_NOT_FOUND", "TIMEOUT", "MT5_LOGIN_ERROR",
         "TERMINAL_OFFLINE", "EA_OFFLINE", "ALGO_TRADING_DISABLED", "WEBREQUEST_NOT_ALLOWED",
         "ACCOUNT_DISABLED", "OWNER_BOOTSTRAP_REQUIRED", "MANAGEMENT_SIGN_IN_REQUIRED", "MANAGEMENT_SERVICE_UNAVAILABLE", "WAITING_FOR_SPOTWARE_APPROVAL",
         "PROVIDER_AUTH_FAILED", "ACCOUNT_IDENTITY_MISMATCH", "PROVIDER_DATA_STALE",
-        "SECURE_STORAGE_UNAVAILABLE", "CONNECT_TIMEOUT", "FORM_INCOMPLETE",
-        "LOGIN_FAILED_UNCLASSIFIED", "BRIDGE_NEEDS_BROWSER_APPROVAL", "BRIDGE_URL_CHANGED",
+        "SECURE_STORAGE_UNAVAILABLE", "CONNECT_TIMEOUT", "FORM_INCOMPLETE", "ACCOUNT_MODE_UNVERIFIED",
+        "BRIDGE_NEEDS_BROWSER_APPROVAL", "BRIDGE_URL_CHANGED",
     }
 
 
@@ -56,17 +57,33 @@ def test_bridge_and_linux_failure_codes_are_present_in_the_shared_fixture():
 def test_linux_journal_runner_emits_each_contract_failure_code():
     payload = json.loads(CONTRACT.read_text())
     reasons = {
-        "WRONG_CREDENTIALS": "Invalid password",
+        "WRONG_PASSWORD": "Invalid password",
+        "INVALID_ACCOUNT": "Invalid account",
         "NO_CONNECTION": "No connection",
         "SERVER_NOT_FOUND": "Server not found",
         "ACCOUNT_DISABLED": "Account disabled",
+        "TIMEOUT": "Connection timed out",
         "TERMINAL_VERSION_UNSUPPORTED": "Client version too old",
-        "LOGIN_FAILED_UNCLASSIFIED": "Authorization failed",
+        "MT5_LOGIN_ERROR": "Authorization failed",
     }
     assert set(reasons) == set(payload["linux_journal_failures"])
     for code, reason in reasons.items():
         journal = f"2026.11.08 07:01:00.000 Network '123456': authorization on Fixture-Demo failed ({reason})"
         assert classify_mt5_journal(journal) == code
+
+
+def test_mt5_classifier_never_returns_the_retired_generic_code():
+    retired_code = "LOGIN_FAILED_" + "UNCLASSIFIED"
+    from mt5_journal import classify_mt5_journal_failure
+    for journal in (
+        "2026.11.08 07:04:00.000 Network '123456': authorization on Fixture-Demo failed (Unlisted response)",
+        "unrelated network response",
+        "",
+    ):
+        code, message = classify_mt5_journal_failure(journal)
+        assert code != retired_code
+        assert code == "MT5_LOGIN_ERROR"
+        assert message
 
 
 def test_fake_terminal_harness_emits_utf16le_journal_and_heartbeat(tmp_path):

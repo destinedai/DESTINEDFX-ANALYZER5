@@ -512,16 +512,16 @@ def journal_failure_details(
 ) -> tuple[str, str]:
     path = settings.get("journal_path")
     if not isinstance(path, str) or not path:
-        return "LOGIN_FAILED_UNCLASSIFIED", "MT5 journal_path is not configured on this worker."
+        return "MT5_LOGIN_ERROR", "MT5 journal_path is not configured on this worker."
     try:
         journal = Path(path)
         if journal.is_dir():
             journal = latest_journal_file(journal)
         if journal is None or not journal.is_file():
-            return "LOGIN_FAILED_UNCLASSIFIED", "No MT5 terminal journal was found at the configured worker path."
+            return "MT5_LOGIN_ERROR", "No MT5 terminal journal was found at the configured worker path."
         return classify_mt5_journal_failure(read_recent_mt5_journal(journal), connect_started_at)
     except OSError:
-        return "LOGIN_FAILED_UNCLASSIFIED", "The configured MT5 terminal journal could not be read by the worker."
+        return "MT5_LOGIN_ERROR", "The configured MT5 terminal journal could not be read by the worker."
 
 
 def journal_failure_code(settings: dict, connect_started_at: float | None = None) -> str:

@@ -181,14 +181,14 @@ class BrokerLoginModelTest {
     @Test fun everyContractFailureCodeHasAPlainSentence() {
         listOf(
             "WRONG_CREDENTIALS", "ACCOUNT_OR_SERVER_MISMATCH", "NO_CONNECTION", "SERVER_NOT_FOUND", "TERMINAL_OFFLINE", "EA_OFFLINE",
-            "ALGO_TRADING_DISABLED", "WEBREQUEST_NOT_ALLOWED", "LOGIN_FAILED_UNCLASSIFIED",
+            "ALGO_TRADING_DISABLED", "WEBREQUEST_NOT_ALLOWED", "WRONG_PASSWORD", "INVALID_ACCOUNT", "TIMEOUT", "MT5_LOGIN_ERROR",
             "BRIDGE_NEEDS_BROWSER_APPROVAL", "BRIDGE_URL_CHANGED", "WAITING_FOR_SPOTWARE_APPROVAL",
             "PROVIDER_AUTH_FAILED", "ACCOUNT_IDENTITY_MISMATCH", "PROVIDER_DATA_STALE", "SECURE_STORAGE_UNAVAILABLE",
         ).forEach { code ->
             assertTrue(code, ConnectFailures.knownCodes.contains(code))
             assertTrue(code, ConnectFailures.sentence(code).let { it.isNotBlank() && !it.contains("\n") })
         }
-        assertEquals(ConnectFailures.sentence("LOGIN_FAILED_UNCLASSIFIED"), ConnectFailures.sentence("SOMETHING_NEW"))
+        assertTrue(ConnectFailures.sentence("SOMETHING_NEW").contains("SOMETHING_NEW"))
     }
 
     // ---- Connect flow ----
@@ -436,13 +436,13 @@ class BrokerLoginModelTest {
         assertEquals(ConnectFailures.sentence("WRONG_CREDENTIALS"), outcome.sentence)
     }
 
-    @Test fun unclassifiedHostFailureDisplaysItsSafeServerMessage() = runBlocking {
+    @Test fun unknownHostFailureDisplaysItsSafeServerMessage() = runBlocking {
         val backend = FakeBackend(listOf(
-            ConnectObservation(null, failureCode = "LOGIN_FAILED_UNCLASSIFIED",
+            ConnectObservation(null, failureCode = "MT5_LOGIN_ERROR",
                 failureMessage = "MT5 journal reports: authorization failed (Broker refused credentials)."),
         ))
         val outcome = useCase(backend).connect(mt5, goodForm) as ConnectOutcome.Failed
-        assertEquals("LOGIN_FAILED_UNCLASSIFIED", outcome.code)
+        assertEquals("MT5_LOGIN_ERROR", outcome.code)
         assertEquals("MT5 journal reports: authorization failed (Broker refused credentials).", outcome.sentence)
     }
 
@@ -465,7 +465,7 @@ class BrokerLoginModelTest {
         assertEquals("BRIDGE_NEEDS_BROWSER_APPROVAL", outcome.code)
     }
 
-    @Test fun unexpectedExceptionsAreUnclassifiedAndDoNotLeakTheirMessage() = runBlocking {
+    @Test fun unexpectedExceptionsUseSafeFallbackAndDoNotLeakTheirMessage() = runBlocking {
         val backend = FakeBackend(emptyList(), failSubmit = IllegalStateException("secret fixture-secret leaked"))
         val outcome = useCase(backend).connect(mt5, goodForm) as ConnectOutcome.Failed
         assertEquals("LOGIN_FAILED_UNCLASSIFIED", outcome.code)

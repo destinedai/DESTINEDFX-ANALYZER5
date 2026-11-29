@@ -48,9 +48,13 @@
     "SECURE_STORAGE_UNAVAILABLE",
     "CONNECT_TIMEOUT",
     "FORM_INCOMPLETE",
-    "LOGIN_FAILED_UNCLASSIFIED",
     "BRIDGE_NEEDS_BROWSER_APPROVAL",
-    "BRIDGE_URL_CHANGED"
+    "BRIDGE_URL_CHANGED",
+    "WRONG_PASSWORD",
+    "INVALID_ACCOUNT",
+    "TIMEOUT",
+    "MT5_LOGIN_ERROR",
+    "ACCOUNT_MODE_UNVERIFIED"
   ],
   "bridge_worker_failures": [
     "ACCOUNT_REVOKED",
@@ -61,18 +65,25 @@
     "TERMINAL_IDENTITY_MISMATCH"
   ],
   "linux_journal_failures": [
-    "WRONG_CREDENTIALS",
+    "WRONG_PASSWORD",
+    "INVALID_ACCOUNT",
     "NO_CONNECTION",
     "SERVER_NOT_FOUND",
     "ACCOUNT_DISABLED",
+    "TIMEOUT",
     "TERMINAL_VERSION_UNSUPPORTED",
-    "LOGIN_FAILED_UNCLASSIFIED"
+    "MT5_LOGIN_ERROR"
   ],
   "scenarios": [
     {
+      "name": "invalid_account",
+      "journal_reason": "Invalid account",
+      "failure_code": "INVALID_ACCOUNT"
+    },
+    {
       "name": "wrong_password",
       "journal_reason": "Invalid password",
-      "failure_code": "WRONG_CREDENTIALS"
+      "failure_code": "WRONG_PASSWORD"
     },
     {
       "name": "wrong_server",
@@ -99,7 +110,7 @@
     {
       "name": "mode_mismatch",
       "account_mode": "LIVE",
-      "failure_code": "LOGIN_FAILED_UNCLASSIFIED"
+      "failure_code": "ACCOUNT_MODE_UNVERIFIED"
     }
   ]
 }

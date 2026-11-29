@@ -180,6 +180,11 @@ object ServerOptions {
 object ConnectFailures {
     private val sentences = mapOf(
         "WRONG_CREDENTIALS" to "The broker rejected the login or password.",
+        "WRONG_PASSWORD" to "The broker rejected the password.",
+        "INVALID_ACCOUNT" to "The broker did not recognize this account number.",
+        "TIMEOUT" to "The MT5 login attempt timed out.",
+        "MT5_LOGIN_ERROR" to "MT5 login failed: the host returned this terminal message.",
+        "ACCOUNT_MODE_UNVERIFIED" to "The terminal could not verify whether this account is DEMO or LIVE.",
         "ACCOUNT_OR_SERVER_MISMATCH" to "The terminal logged in to a different account or server than the one entered.",
         "NO_CONNECTION" to "The test host could not reach the broker. Check the server name and try again.",
         "SERVER_NOT_FOUND" to "That server name was not found. Enter it exactly as your broker issued it.",
@@ -198,11 +203,10 @@ object ConnectFailures {
         "SECURE_STORAGE_UNAVAILABLE" to "Secure device storage is unavailable; provider login is blocked.",
         "CONNECT_TIMEOUT" to "The terminal did not answer in time. Retry.",
         "FORM_INCOMPLETE" to "Fill in every field first.",
-        "LOGIN_FAILED_UNCLASSIFIED" to "Login failed for a reason the host could not classify.",
     ) + BridgeGatewayFailure.values().associate { it.name to it.userMessage }
 
     val knownCodes: Set<String> get() = sentences.keys
-    fun sentence(code: String): String = sentences[code] ?: sentences.getValue("LOGIN_FAILED_UNCLASSIFIED")
+    fun sentence(code: String): String = sentences[code] ?: "The MT5 host returned $code without a known explanation."
 }
 
 enum class ConnectStage(val label: String) {
@@ -316,7 +320,7 @@ class ConnectUseCase(
                 seen.stage?.takeIf { it.ordinal > reached.ordinal }?.let { reached = it; onStage(it) }
                 if (reached == ConnectStage.VERIFIED) {
                     val actual = seen.accountMode?.uppercase().orEmpty()
-                    if (actual != "DEMO" && actual != "LIVE") return failed("LOGIN_FAILED_UNCLASSIFIED")
+                    if (actual != "DEMO" && actual != "LIVE") return failed("ACCOUNT_MODE_UNVERIFIED")
                     return ConnectOutcome.Verified(
                         actual,
                         modeMismatch = actual != form.mode.name,
@@ -333,7 +337,7 @@ class ConnectUseCase(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            return failed("LOGIN_FAILED_UNCLASSIFIED")
+            return failed("MT5_LOGIN_ERROR", "The host failed before returning a terminal journal message.")
         }
     }
 

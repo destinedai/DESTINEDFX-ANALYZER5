@@ -43,6 +43,20 @@ The Windows owner-stack installer is a local single-broker staging path: install
 
 The owner scheduled task is configured for **interactive logon**, not unattended 24/7 operation. Windows must remain signed in, powered on, awake and network-connected; logout, sleep, shutdown/reboot, or network loss interrupts the stack. No Tailscale Funnel, public exposure, paid VPS, or paid service is required or configured. `doctor.py` reports host Python/Tailscale status, terminal/MetaEditor/EA files, configured (not measured) capacity, and broker/account identity evidence. Only actual authenticated, fresh, account-matched EA heartbeat status can yield READY; broker label, selected path and HTTP reachability cannot.
 
+## Login-failure diagnostics
+
+The shared `managed-worker/mt5_journal.py` module is used by both the Windows worker and the Codespaces Linux slot worker. It writes a bounded, credential-redacted `MT5_LOGIN_RAW_RESPONSE` entry before classification. Unknown or missing journal responses become `MT5_LOGIN_ERROR` with diagnostic text, never a generic unclassified result. Standard MT5 authorization journal rows may contain a message but no numeric Deriv/MT5 retcode; in that case the log says `NOT_EXPOSED_BY_MT5_JOURNAL` rather than inventing a number.
+
+For the Windows owner stack, worker output is written under `%ProgramData%\\DestinedFX\\logs\\worker-*.err.log`. Follow the newest worker log live in PowerShell:
+
+```powershell
+$log = Get-ChildItem "$env:ProgramData\\DestinedFX\\logs\\worker-*.err.log" |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+Get-Content -LiteralPath $log.FullName -Wait
+```
+
+For the Codespaces deployment, follow `~/.local/share/destinedfx-codespaces/runtime/linux-slot-worker.log` with `tail -F`.
+
 ## Quick-start worker kit
 
 The GitHub Actions workflow publishes the DestinedFX-Windows-Worker-Kit artifact with the Python worker, sample config, EA source and launch-worker.ps1. Extract on Windows with the genuine broker MT5 desktop terminal and MetaEditor installed. The launcher prompts for the service URL and paths, reads the worker token through hidden input, and never writes the token into worker.toml. It runs in the foreground. MT5 WebRequest allowlisting is still a manual step. Running the worker process alone is not proof of account readiness.

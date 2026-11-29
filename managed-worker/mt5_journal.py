@@ -6,6 +6,7 @@ it never returns or logs complete journal lines, login values, or passwords.
 from __future__ import annotations
 
 import datetime as _datetime
+import logging
 import re
 from pathlib import Path
 
@@ -52,10 +53,38 @@ def _line_epoch(line: str) -> float | None:
         return None
 
 
+def _safe_journal_message(value: str) -> str:
+    """Keep a useful bounded reason while removing credentials and account identifiers."""
+    message = re.sub(
+        r"(?i)\b(password|token|secret|authorization)\b\s*[:=]\s*[^\s,;]+",
+        r"\1=[REDACTED]",
+        value or "",
+    )
+    message = re.sub(r"(?i)\bNetwork\s+['\"]\d{1,20}['\"]\s*:", "Network [ACCOUNT]:", message)
+    message = re.sub(r"[\x00-\x1f\x7f]+", " ", message)
+    return re.sub(r"\s+", " ", message).strip()[:160]
+
+
+def _journal_error_code(message: str) -> str:
+    """Extract a numeric code only when the terminal actually writes one."""
+    match = re.search(r"(?i)\b(?:mt5\s+)?(?:error(?:\s+code)?|code|retcode)\s*[:=#]?\s*(\d{1,10})\b", message or "")
+    return match.group(1) if match else "NOT_EXPOSED_BY_MT5_JOURNAL"
+
+
+def _latest_diagnostic_message(text: str) -> str:
+    """Return the latest relevant non-auth line when MT5 changes its journal wording."""
+    terms = ("authorization", "login", "account", "server", "connection", "timeout", "timed out", "network", "error")
+    for line in reversed((text or "").splitlines()):
+        if any(term in line.casefold() for term in terms):
+            line = _TIMESTAMP.sub("", line).strip()
+            return _safe_journal_message(line)
+    return ""
+
+
 def classify_mt5_journal_failure(
     text: str, since_epoch: float | None = None
 ) -> tuple[str, str]:
-    """Return a bounded code and the broker's short authorization reason, never a full log line."""
+    """Log the sanitized MT5 response first, then return a concrete code plus its message."""
     events: list[tuple[float, str]] = []
     for line in (text or "").splitlines():
         match = _AUTH_FAILURE.search(line)
@@ -65,38 +94,55 @@ def classify_mt5_journal_failure(
         if since_epoch is not None and (stamp is None or stamp < since_epoch):
             continue
         events.append((stamp if stamp is not None else 0.0, match.group("reason").strip()))
-    if not events:
-        return (
-            "LOGIN_FAILED_UNCLASSIFIED",
-            "No matching MT5 authorization-failure entry was found in the recent terminal journal.",
-        )
 
-    reason = events[-1][1]
+    reason = events[-1][1] if events else _latest_diagnostic_message(text)
+    safe_reason = _safe_journal_message(reason)
+    if not safe_reason:
+        safe_reason = "No matching MT5 login response was found in the current terminal journal window."
+
+    # MT5 authorization journal rows usually expose text, not a numeric retcode.
+    # Never invent a numeric Deriv/MT5 code when the terminal did not write one.
+    logging.getLogger("destinedfx.mt5.login").warning(
+        "MT5_LOGIN_RAW_RESPONSE mt5_error_code=%s raw_message=%s",
+        _journal_error_code(reason),
+        safe_reason,
+    )
+
     compact = re.sub(r"[^a-z0-9]+", " ", reason.casefold()).strip()
     if any(term in compact for term in (
-        "invalid account", "invalid password", "wrong password", "incorrect password",
-        "password incorrect", "invalid credentials",
+        "invalid account", "invalid login", "unknown account", "account not found",
+        "account does not exist", "login does not exist", "incorrect account",
     )):
-        code = "WRONG_CREDENTIALS"
-    elif any(term in compact for term in ("no connection", "connection failed", "connection lost")):
-        code = "NO_CONNECTION"
-    elif any(term in compact for term in ("server not found", "unknown server")):
-        code = "SERVER_NOT_FOUND"
-    elif any(term in compact for term in ("account disabled", "account is disabled", "account blocked")):
+        code = "INVALID_ACCOUNT"
+    elif any(term in compact for term in (
+        "account disabled", "account is disabled", "account blocked", "account disabled by",
+    )):
         code = "ACCOUNT_DISABLED"
+    elif any(term in compact for term in (
+        "invalid password", "wrong password", "incorrect password", "password incorrect",
+        "invalid credentials", "wrong credentials",
+    )):
+        code = "WRONG_PASSWORD"
+    elif any(term in compact for term in (
+        "no connection", "connection failed", "connection lost", "connection closed",
+        "failed to connect", "connection refused", "disconnected",
+    )):
+        code = "NO_CONNECTION"
+    elif any(term in compact for term in (
+        "server not found", "unknown server", "invalid server", "server unavailable",
+    )):
+        code = "SERVER_NOT_FOUND"
+    elif any(term in compact for term in (
+        "timeout", "timed out", "request expired", "connection timed out",
+    )):
+        code = "TIMEOUT"
     elif any(term in compact for term in ("old version", "client version too old")):
         code = "TERMINAL_VERSION_UNSUPPORTED"
     else:
-        code = "LOGIN_FAILED_UNCLASSIFIED"
+        code = "MT5_LOGIN_ERROR"
 
-    safe_reason = re.sub(
-        r"(?i)\b(password|token|secret|authorization)\b\s*[:=]\s*[^\s,;]+",
-        r"\1=[REDACTED]",
-        reason,
-    )
-    safe_reason = re.sub(r"[\x00-\x1f\x7f]+", " ", safe_reason).strip()[:160]
-    return code, safe_reason or "MT5 reported an authorization failure without a reason string."
-
+    logging.getLogger("destinedfx.mt5.login").warning("MT5_LOGIN_CLASSIFIED code=%s", code)
+    return code, safe_reason
 
 def classify_mt5_journal(text: str, since_epoch: float | None = None) -> str:
     """Return only the bounded failure code for compatibility with existing callers."""

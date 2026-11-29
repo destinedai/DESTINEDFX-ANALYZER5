@@ -522,21 +522,21 @@ def _validate_slot_login_mode(account: dict[str, Any]) -> None:
         raise SlotWorkerError("ACCOUNT_MODE_UNVERIFIED")
 
 
-def _slot_journal_failure_details(reservation: SlotReservation) -> tuple[str, str]:
+def _slot_journal_failure_details(
+    reservation: SlotReservation, connect_started_at: float | None = None
+) -> tuple[str, str]:
     logs = reservation.terminal_home / "Logs"
     journal = latest_journal_file(logs)
     if journal is None:
-        return (
-            "LOGIN_FAILED_UNCLASSIFIED",
-            "No MT5 journal file was found in this isolated terminal's portable Logs directory.",
-        )
+        message = "No MT5 journal file was found in this isolated terminal's portable Logs directory."
+        _log("MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=" + message)
+        return "MT5_LOGIN_ERROR", message
     try:
-        return classify_mt5_journal_failure(read_recent_mt5_journal(journal))
+        return classify_mt5_journal_failure(read_recent_mt5_journal(journal), connect_started_at)
     except OSError:
-        return (
-            "LOGIN_FAILED_UNCLASSIFIED",
-            "The isolated MT5 terminal journal exists but could not be read.",
-        )
+        message = "The isolated MT5 terminal journal exists but could not be read."
+        _log("MT5_LOGIN_RAW_RESPONSE mt5_error_code=NOT_EXPOSED_BY_MT5_JOURNAL raw_message=" + message)
+        return "MT5_LOGIN_ERROR", message
 
 
 def _prepare_and_launch(job: dict, reservation: SlotReservation) -> dict[str, int]:
@@ -558,6 +558,7 @@ def _prepare_and_launch(job: dict, reservation: SlotReservation) -> dict[str, in
     log_path = (RUNTIME / f"terminal-{pairing_key(reservation.pairing_id)}.log")
     log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(log_path.parent, 0o700)
+    connect_started_at = time.time()
     fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "ab") as sink:
         _MANAGER.popen_as_slot(
@@ -575,6 +576,7 @@ def _prepare_and_launch(job: dict, reservation: SlotReservation) -> dict[str, in
     row.update(process_pid=identity["pid"], process_start_ticks=identity["start_ticks"])
     _write_manifest(row)
     _finalize_attestation(validated, reservation, identity)
+    identity["connect_started_at"] = connect_started_at
     return identity
 
 
@@ -711,7 +713,9 @@ def _run_once_unlocked() -> str:
         row.update(process_pid=identity["pid"], process_start_ticks=identity["start_ticks"])
         _write_manifest(row)
         if status in {"FAILED", "TIMEOUT"}:
-            code, detail = _slot_journal_failure_details(reservation)
+            code, detail = _slot_journal_failure_details(
+                reservation, identity.get("connect_started_at")
+            )
             # On TIMEOUT the lease is still active; this stores the classified
             # terminal reason before the Bridge's longer lease timeout expires.
             # If Bridge already marked FAILED, preserve its existing failure state.

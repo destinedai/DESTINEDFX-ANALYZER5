@@ -529,7 +529,7 @@ jobs:
         run: |
           kit="dist/DestinedFX-Windows-Worker-Kit"
           mkdir -p "$kit/managed-worker" "$kit/managed-worker/windows" "$kit/bridge" "$kit/mt5-ea"
-          cp managed-worker/worker.py managed-worker/worker.example.toml managed-worker/README.md managed-worker/launch-worker.ps1 "$kit/managed-worker/"
+          cp managed-worker/worker.py managed-worker/mt5_journal.py managed-worker/worker.example.toml managed-worker/README.md managed-worker/launch-worker.ps1 "$kit/managed-worker/"
           cp -R managed-worker/windows/. "$kit/managed-worker/windows/"
           cp bridge/app.py bridge/quantitative.py bridge/requirements.txt "$kit/bridge/"
           cp mt5-ea/DestinedFXTraderEA.mq5 "$kit/mt5-ea/"

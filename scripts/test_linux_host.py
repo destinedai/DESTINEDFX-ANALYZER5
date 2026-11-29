@@ -43,28 +43,45 @@ def test_utf16le_bom_fixture_decodes_as_labeled_synthetic_mt5_journal():
 def test_real_format_reason_mapping_is_conservative():
     lines = [line for line in fixture_text().splitlines() if "Network '00000000'" in line]
     expected = [
-        "WRONG_CREDENTIALS",
-        "WRONG_CREDENTIALS",
+        "INVALID_ACCOUNT",
+        "WRONG_PASSWORD",
         "NO_CONNECTION",
         "SERVER_NOT_FOUND",
         "ACCOUNT_DISABLED",
-        "LOGIN_FAILED_UNCLASSIFIED",
-        "LOGIN_FAILED_UNCLASSIFIED",
+        "MT5_LOGIN_ERROR",
+        "MT5_LOGIN_ERROR",
     ]
     assert [mt5_journal.classify_mt5_journal(line) for line in lines] == expected
-    assert worker.classify_terminal_journal("2026.11.08 07:08:00.000 Network status: network not allowed") == "LOGIN_FAILED_UNCLASSIFIED"
+    assert worker.classify_terminal_journal("2026.11.08 07:08:00.000 Network status: network not allowed") == "MT5_LOGIN_ERROR"
 
 
-def test_unknown_real_format_reason_maps_to_unclassified_not_generic_auth_failure():
+def test_unknown_real_format_reason_preserves_raw_terminal_message():
     line = "2026.11.08 07:05:00.000 Network '00000000': authorization on Fixture-Demo failed (Synthetic unrecognized reason)"
-    assert mt5_journal.classify_mt5_journal(line) == "LOGIN_FAILED_UNCLASSIFIED"
-    assert worker.classify_terminal_journal("unrelated network not allowed") == "LOGIN_FAILED_UNCLASSIFIED"
+    code, message = mt5_journal.classify_mt5_journal_failure(line)
+    assert code == "MT5_LOGIN_ERROR"
+    assert message == "Synthetic unrecognized reason"
+    code, message = mt5_journal.classify_mt5_journal_failure("unrelated network not allowed")
+    assert code == "MT5_LOGIN_ERROR"
+    assert "network not allowed" in message.lower()
 
+
+
+def test_no_legacy_unclassified_code_remains_in_runtime_sources():
+    retired_code = "LOGIN_FAILED_" + "UNCLASSIFIED"
+    paths = (
+        ROOT / "managed-worker/mt5_journal.py",
+        ROOT / "managed-worker/worker.py",
+        ROOT / "scripts/linux-host/linux-slot-worker.py",
+        ROOT / "scripts/linux-host/host-agent.py",
+        ROOT / "bridge/app.py",
+    )
+    for path in paths:
+        assert retired_code not in path.read_text(encoding="utf-8"), path
 
 def test_journal_classifier_ignores_failures_before_connect_job_start():
     text = bounded_fixture()
     assert mt5_journal.classify_mt5_journal(text, epoch("2026.11.08 07:01:30")) == "NO_CONNECTION"
-    assert mt5_journal.classify_mt5_journal(text, epoch("2026.11.08 07:02:30")) == "LOGIN_FAILED_UNCLASSIFIED"
+    assert mt5_journal.classify_mt5_journal(text, epoch("2026.11.08 07:02:30")) == "MT5_LOGIN_ERROR"
 
 
 def test_worker_journal_failure_code_reads_utf16_and_applies_cutoff(tmp_path):

@@ -144,7 +144,7 @@ def journal_classification():
         return {"status": "UNAVAILABLE", "class": "NO_JOURNAL"}
     code = classify_mt5_journal(text, started_at)
     return {
-        "status": "PRESENT" if code == "LOGIN_FAILED_UNCLASSIFIED" else "CLASSIFIED",
+        "status": "PRESENT" if code == "MT5_LOGIN_ERROR" else "CLASSIFIED",
         "class": code,
     }
 
