@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
@@ -15,16 +15,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.ui.StrategyWorkbench
 import com.example.ui.theme.DestinedFXTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w320dp-h640dp")
+/**
+ * These are real Compose layout/interaction tests. They run on the Android emulator,
+ * not Robolectric: Robolectric's Compose idling strategy never settles while measuring
+ * the LazyColumn/TextField tree (AppNotIdleException before the assertions execute).
+ *
+ * The scenarios and assertions from the former JVM tests are retained unchanged.
+ */
+@RunWith(AndroidJUnit4::class)
 class StrategyWorkbenchCompactResponsiveTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -53,8 +58,7 @@ class StrategyWorkbenchCompactResponsiveTest {
     }
 }
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h640dp")
+@RunWith(AndroidJUnit4::class)
 class StrategyWorkbenchStandardResponsiveTest {
     @get:Rule
     val composeRule = createComposeRule()

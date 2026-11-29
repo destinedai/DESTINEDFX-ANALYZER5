@@ -51,6 +51,7 @@ class ReadinessAuditTests(unittest.TestCase):
     def test_static_source_audit_checks_real_repository_contracts(self):
         report = audit.audit_repository(audit.ROOT)
         self.assertEqual("PASS", report["status"], report["failed_checks"])
+        self.assertEqual([], report["failed_checks"])
         names = {item["name"] for item in report["checks"]}
         self.assertIn("MT5 EA order and management path", names)
         self.assertIn("phone MT5 orders and position protection route through the Windows EA", names)
@@ -77,6 +78,26 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("TradingView chart is unavailable for this symbol", source)
         self.assertNotIn('val chartTicker = if (connected && symbol.isNotBlank())', source)
         self.assertNotIn("if (!connected || quote == null)", source)
+
+    def test_analyzer_broker_data_remains_gated_on_verified_mt5_quote(self):
+        source = (audit.ROOT / "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt").read_text()
+
+        quote_start = source.index("val quote =")
+        candles_start = source.index("val candles =", quote_start)
+        readiness_start = source.index("val brokerDataReady =", candles_start)
+        broker_data = source[quote_start:readiness_start]
+        self.assertIn("if (connected && symbol.isNotBlank())", broker_data)
+        self.assertIn('it.source == "MT5_TERMINAL"', broker_data)
+        self.assertIn("else null", broker_data)
+        self.assertIn("else emptyList()", broker_data)
+
+        chart_call = source.index("AnalyzerTradingViewChart(chartTicker, timeframe")
+        broker_panels = source.index("if (brokerDataReady)", chart_call)
+        protected_panels = source[broker_panels:]
+        self.assertIn('Text("SIGNAL"', protected_panels)
+        self.assertIn('Text("LEVELS"', protected_panels)
+        self.assertNotIn("Text(\"PRICE\"", protected_panels[:protected_panels.index('Text("SIGNAL"')])
+        self.assertIn("Waiting for MT5...", source)
 
     def test_bridge_probe_distinguishes_ephemeral_liveness_from_readiness(self):
         requests = []

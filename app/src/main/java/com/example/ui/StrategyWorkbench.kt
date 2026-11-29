@@ -26,7 +26,7 @@ import com.example.ui.theme.*
 import java.util.Locale
 
 @Composable
-internal fun StrategyWorkbench(
+fun StrategyWorkbench(
     selectedStrategyId: String,
     onSelect: (String) -> Unit,
     onOpenAnalyzer: () -> Unit,

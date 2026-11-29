@@ -141,6 +141,10 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "val chartTicker = analyzerTradingViewTicker(symbol)" in analyzer_ui
         and '?: "EURUSD"' in analyzer_ui
         and "val brokerDataReady = connected && quote != null" in analyzer_ui
+        and "val quote = if (connected && symbol.isNotBlank())" in analyzer_ui
+        and "val candles = if (connected && symbol.isNotBlank())" in analyzer_ui
+        and 'it.source == "MT5_TERMINAL"' in analyzer_ui
+        and "AnalyzerTradingViewChart(chartTicker, timeframe" in analyzer_ui
         and "if (brokerDataReady)" in analyzer_ui
         and 'Text("Waiting for MT5..."' in analyzer_ui
         and "TradingView chart is unavailable for this symbol" in analyzer_ui
