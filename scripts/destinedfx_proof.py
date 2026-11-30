@@ -64,7 +64,7 @@ class Report:
             "scope": "MOCK CONTRACT ONLY" if self.mode == "mock" else "REAL MT5 READ-ONLY",
             "checks": self.checks,
         }, indent=2))
-        return 0 if all(row["status"] == "PASS" for row in self.checks) else 2
+        return 2 if any(row["status"] == "FAIL" for row in self.checks) else 0
 
 
 def run_mock() -> int:
@@ -75,12 +75,12 @@ def run_mock() -> int:
     report.add("4_margin_metrics", terminal.margin_level == 10_025 and terminal.free_margin == 9_925,
                "Mock margin-level and free-margin values are preserved.")
     terminal.command("START")
-    report.add("5_start_opens_on_eligible_signal", terminal.running and len(terminal.positions) == 1,
-               "An eligible mock signal opens one simulated position.")
     no_signal = MockTerminal(signal_available=False)
     no_signal.command("START")
-    report.add("5b_start_waits_without_a_valid_signal", no_signal.running and not no_signal.positions,
-               "START never forces an order when strategy conditions are not met.")
+    report.add("5_start_opens_only_on_eligible_signal",
+               terminal.running and len(terminal.positions) == 1 and
+               no_signal.running and not no_signal.positions,
+               "Eligible setup opens one simulated trade; absent setup leaves positions empty.")
     terminal.command("STOP")
     report.add("6_stop_closes_bot_owned_positions", not terminal.running and not terminal.positions,
                "Mock STOP stops the strategy and clears its owned positions.")

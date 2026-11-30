@@ -2792,7 +2792,10 @@ def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
         raise ValueError('UNSUPPORTED_SYMBOL')
     if clean_timeframe not in ANALYSIS_TIMEFRAME_POLICY:
         raise ValueError('UNSUPPORTED_TIMEFRAME')
-    raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id,broker_snapshot=broker_snapshot)
+    if broker_snapshot is None:
+        raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id)
+    else:
+        raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id,broker_snapshot=broker_snapshot)
     snapshot=broker_snapshot if broker_snapshot is not None else market_engine.snapshot(clean_symbol,clean_timeframe)
     if not snapshot:
         raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')

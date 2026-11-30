@@ -57,6 +57,27 @@ class MarketSocketTest {
     }
 
     @Test
+    fun analyzerVerdictParserAcceptsBtcAndUs30ForM15AndM30() {
+        for (symbol in listOf("BTCUSD", "US30")) {
+            for (timeframe in listOf("M15", "M30")) {
+                val parsed = parseMarketEngineVerdict(
+                    JSONObject()
+                        .put("symbol", symbol)
+                        .put("timeframe", timeframe)
+                        .put("direction", "WAIT")
+                        .put("price_used", 65000.0)
+                        .put("chart_price", 65000.0)
+                        .put("tick_age_ms", 0)
+                        .put("timestamp_ms", 1_800_000_000_000L)
+                )
+                assertNotNull("$symbol $timeframe must be accepted", parsed)
+                assertEquals(symbol, parsed!!.symbol)
+                assertEquals(timeframe, parsed.timeframe)
+            }
+        }
+    }
+
+    @Test
     fun rejectsInvalidAndClosedMarketQuotes() {
         val now = System.currentTimeMillis()
         val valid = JSONObject().put("symbol", "GBPUSD").put("bid", 1.25)

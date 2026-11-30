@@ -2309,7 +2309,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
                             FilterChip(
                                 selected = selectedMt5Broker == brand,
-                                onClick = { if (!busy) selectedMt5Broker = brand },
+                                onClick = { if (!busy) selectMt5Slot(brand, "DEMO") },
                                 label = { Text(brand, fontSize = 9.sp) }
                             )
                         }

@@ -76,7 +76,7 @@ class MarketEngineTests(unittest.TestCase):
         self.assertNotIn("source", snapshot)
         self.assertNotIn("provider", snapshot)
 
-    def test_reject_stale_tick_over_1500ms(self):
+    def test_reject_stale_tick_over_5000ms(self):
         now_ms = int(time.time() * 1000)
         accepted = self.engine.ingest_source_quote(
             "EURUSD", "biquote", 1.0999, 1.1001,
@@ -86,11 +86,11 @@ class MarketEngineTests(unittest.TestCase):
         self.assertFalse(accepted)
         self.assertIsNone(self.engine.snapshot("EURUSD", "M15"))
 
-    def test_accept_tick_at_exact_1500ms_boundary(self):
+    def test_accept_tick_at_exact_5000ms_boundary(self):
         now_ms = int(time.time() * 1000)
         self.assertTrue(self.engine.ingest_source_quote(
             "EURUSD", "biquote", 1.0999, 1.1001,
-            timestamp_ms=now_ms - 1_500, received_ms=now_ms,
+            timestamp_ms=now_ms - 5_000, received_ms=now_ms,
         ))
         self.assertIsNotNone(self.engine.snapshot("EURUSD", "M15", now_ms=now_ms))
 

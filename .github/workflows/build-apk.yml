@@ -48,8 +48,8 @@ jobs:
         run: python -m pytest -q scripts/test_deriv_demo_smoke.py
       - name: Run Linux MT5 host runtime and recovery tests
         run: python -m pytest -q scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/linux-host/test_check_slot_worker.py scripts/linux-host/test_public_endpoints.py scripts/host/test_destinedfx_trigger_host.py scripts/test_linux_worker.py scripts/test_linux_tools.py scripts/test_self_hosted_linux_host.py scripts/test_linux_host_acceptance.py
-      - name: Run bridge tests
-        run: python -m pytest -q bridge
+      - name: Run bridge and DestinedFX proof-mode tests
+        run: python -m pytest -q bridge scripts/test_destinedfx_proof.py
       - name: Run LIVE activation preflight tests (read-only)
         run: python -m pytest -q scripts/test_live_activation_preflight.py
       - name: Run phone-to-MT5 remote-controller preflight tests (read-only)
