@@ -793,9 +793,9 @@ class SecretsManager internal constructor(
         return prefs.edit().putString(BOT_RISK_PERCENT, v.toString()).commit()
     }
     fun getBotRiskPercent(): Double = if (isSecureStorageAvailable) {
-        prefs.getString(BOT_RISK_PERCENT, "0.25")?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() && it > 0.0 && it <= 1.0 } ?: 0.25
-    } else 0.25
+        prefs.getString(BOT_RISK_PERCENT, "1.0")?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 && it <= 1.0 } ?: 1.0
+    } else 1.0
     fun saveBotLot(value: Double): Boolean = isSecureStorageAvailable &&
         value.isFinite() && value >= 0.01 && value <= 100.0 &&
         prefs.edit().putString(BOT_LOT, value.toString()).commit()
@@ -1142,6 +1142,25 @@ class SecretsManager internal constructor(
         if (refreshExpiresAtMillis > 0L) edit.putLong(GITHUB_CODESPACES_REFRESH_EXPIRES_AT, refreshExpiresAtMillis)
         else edit.remove(GITHUB_CODESPACES_REFRESH_EXPIRES_AT)
         return edit.commit()
+    }
+
+    /**
+     * Stable per-feature request IDs. These values are not credentials and are never
+     * accepted as authorization; Analyzer and Bot use separate encrypted preference keys.
+     */
+    fun getOrCreateSessionId(sessionName: String): String {
+        val name = sessionName.trim().lowercase(java.util.Locale.ROOT)
+        require(name in setOf("analyzer_session", "bot_1_session", "bot_2_session")) {
+            "Unknown DestinedFX feature session."
+        }
+        if (!isSecureStorageAvailable) return ""
+        synchronized(MODE_ARMING_AUDIT_LOCK) {
+            val key = "feature_session_id_$name"
+            val current = prefs.getString(key, "").orEmpty()
+            if (current.matches(Regex("[0-9a-fA-F-]{36}"))) return current
+            val created = java.util.UUID.randomUUID().toString()
+            return if (prefs.edit().putString(key, created).commit()) created else ""
+        }
     }
 
     fun getCodespacesGitHubAccessToken(): String =

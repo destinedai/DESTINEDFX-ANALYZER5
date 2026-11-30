@@ -52,6 +52,31 @@ class MarketEngineClientTest {
     }
 
     @Test
+    fun marketSnapshotParserAcceptsM1AndM30() {
+        listOf("M1", "M30").forEach { timeframe ->
+            val snapshot = parseMarketEngineSnapshot(
+                marketFrame().put("timeframe", timeframe),
+                observedAtMs = 1_800_000_000_100L
+            )
+            assertNotNull("Expected $timeframe snapshot", snapshot)
+            assertEquals(timeframe, snapshot!!.timeframe)
+        }
+    }
+
+    @Test
+    fun marketVerdictParserAcceptsM1AndM30() {
+        listOf("M1", "M30").forEach { timeframe ->
+            val json = JSONObject()
+                .put("symbol", "EURUSD").put("timeframe", timeframe)
+                .put("direction", "WAIT").put("price_used", 1.1)
+                .put("chart_price", 1.1).put("tick_age_ms", 250L)
+            val verdict = parseMarketEngineVerdict(json)
+            assertNotNull("Expected $timeframe verdict", verdict)
+            assertEquals(timeframe, verdict!!.timeframe)
+        }
+    }
+
+    @Test
     fun verdictParserKeepsPriceUsedAndChartPriceBoundTogether() {
         val json = JSONObject()
             .put("symbol", "EURUSD").put("timeframe", "M15")

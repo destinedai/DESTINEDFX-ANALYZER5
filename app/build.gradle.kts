@@ -107,6 +107,13 @@ val destinedFxEmulatorAccepted = when (emulatorAcceptedRaw.lowercase()) {
 
 android {
   namespace = "com.example"
+  ndkVersion = "27.2.12479018"
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "3.22.1"
+    }
+  }
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
@@ -124,6 +131,9 @@ android {
     buildConfigField("boolean", "DESTINEDFX_CODESPACES_HOST_DISCOVERY", destinedFxCodespacesHostDiscovery.toString())
     buildConfigField("boolean", "DESTINEDFX_EMULATOR_ACCEPTED", destinedFxEmulatorAccepted.toString())
     ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    externalNativeBuild {
+      cmake { cppFlags += listOf("-std=c++17") }
+    }
   }
 
   signingConfigs {

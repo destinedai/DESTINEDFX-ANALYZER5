@@ -24,6 +24,8 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -36,6 +38,54 @@ class MyApplication : Application() {
         data class Failed(val error: Throwable) : InitState()
     }
     val initStatus = MutableStateFlow<InitState>(InitState.Initializing)
+    val hostAutoConnectStatus = MutableStateFlow("NOT_STARTED")
+    val hostAutoConnectMessage = MutableStateFlow("Host auto-connect has not run yet.")
+    private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var hostConnectJob: Job? = null
+
+    /**
+     * Reused by startup and the in-app session recovery control. The Analyzer's own
+     * session ID is correlation-only; this lifecycle call uses only GitHub owner auth.
+     */
+    suspend fun connectHostFromApp(): String {
+        hostAutoConnectStatus.value = "CONNECTING"
+        hostAutoConnectMessage.value = "Starting the saved DestinedFX host and verifying its Bridge."
+        return try {
+            val origin = com.example.data.codespaces.CodespacesLifecycleClient(secretsManager)
+                .autoConnectSavedHost()
+            hostAutoConnectStatus.value = "CONNECTED"
+            hostAutoConnectMessage.value = "Host Bridge and Management API passed their configured health checks."
+            origin
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            hostAutoConnectStatus.value = "NOT_STARTED"
+            throw cancelled
+        } catch (error: Exception) {
+            val message = error.message.orEmpty()
+            val expired = message.contains("expired", ignoreCase = true)
+            val loginRequired = message.contains("GITHUB_LOGIN_REQUIRED", ignoreCase = true) ||
+                message.contains("authorize", ignoreCase = true)
+            hostAutoConnectStatus.value = when {
+                expired -> "SESSION_EXPIRED"
+                loginRequired -> "LOGIN_REQUIRED"
+                else -> "HOST_ERROR"
+            }
+            hostAutoConnectMessage.value = message.take(180).ifBlank { "Host auto-connect failed." }
+            throw error
+        }
+    }
+
+    private fun startHostAutoConnect() {
+        hostConnectJob?.cancel()
+        hostConnectJob = hostScope.launch {
+            try {
+                connectHostFromApp()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The Analyzer screen presents a one-tap recovery control.
+            }
+        }
+    }
 
     private var _db: AppDatabase? = null
     val db: AppDatabase get() = _db ?: throw IllegalStateException("AppDatabase not initialized")
@@ -219,6 +269,7 @@ class MyApplication : Application() {
             )
             
             initStatus.value = InitState.Ready
+            startHostAutoConnect()
             
             // No public Deriv market-data socket is started at app launch.
             // The Analyzer uses the unauthenticated public Deriv market feed; MT5 account state remains separate.

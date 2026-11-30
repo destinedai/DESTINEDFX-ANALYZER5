@@ -76,7 +76,58 @@ data class MarketEngineVerdict(
     val executable: Boolean
 )
 
+data class CalibrationProgress(
+    val symbol: String,
+    val completedBars: Int,
+    val minimumBars: Int,
+    val minimumDirectionalTrades: Int,
+    val minimumWilsonLowerBound: Int,
+    val longTrades: Int,
+    val shortTrades: Int,
+    val longWilsonLowerBound: Int,
+    val shortWilsonLowerBound: Int,
+    val calibratedDirections: Set<String>,
+    val backtestStatus: String
+) {
+    val progressPercent: Int get() {
+        val bars = (completedBars.toFloat() / minimumBars.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val trades = (maxOf(longTrades, shortTrades).toFloat() /
+            minimumDirectionalTrades.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val bound = (maxOf(longWilsonLowerBound, shortWilsonLowerBound).toFloat() /
+            minimumWilsonLowerBound.coerceAtLeast(1)).coerceIn(0f, 1f)
+        return (minOf(bars, trades, bound) * 100f).toInt()
+    }
+}
+
+internal fun parseCalibrationProgress(json: JSONObject): CalibrationProgress? {
+    val symbol = json.optString("symbol").uppercase(Locale.ROOT)
+    if (symbol !in setOf("EURUSD", "XAUUSD", "BTCUSD")) return null
+    val directions = json.optJSONObject("by_direction") ?: JSONObject()
+    val long = directions.optJSONObject("LONG") ?: JSONObject()
+    val short = directions.optJSONObject("SHORT") ?: JSONObject()
+    val calibrated = json.optJSONArray("calibrated_directions") ?: JSONArray()
+    val calibratedSet = buildSet {
+        for (i in 0 until calibrated.length()) {
+            calibrated.optString(i).uppercase(Locale.ROOT).takeIf { it in setOf("LONG", "SHORT") }?.let(::add)
+        }
+    }
+    return CalibrationProgress(
+        symbol = symbol,
+        completedBars = json.optInt("completed_bars", 0).coerceAtLeast(0),
+        minimumBars = json.optInt("minimum_bars_for_backtest", 80).coerceAtLeast(1),
+        minimumDirectionalTrades = json.optInt("minimum_directional_trades", 20).coerceAtLeast(1),
+        minimumWilsonLowerBound = json.optInt("minimum_calibrated_confidence", 70).coerceIn(1, 100),
+        longTrades = long.optInt("trades", 0).coerceAtLeast(0),
+        shortTrades = short.optInt("trades", 0).coerceAtLeast(0),
+        longWilsonLowerBound = long.optInt("confidence_score", 0).coerceIn(0, 100),
+        shortWilsonLowerBound = short.optInt("confidence_score", 0).coerceIn(0, 100),
+        calibratedDirections = calibratedSet,
+        backtestStatus = json.optString("backtest_status", "INSUFFICIENT_HISTORY").take(64)
+    )
+}
+
 internal fun parseMarketEngineSnapshot(
+
     json: JSONObject,
     observedAtMs: Long = System.currentTimeMillis()
 ): MarketEngineSnapshot? {
@@ -85,7 +136,7 @@ internal fun parseMarketEngineSnapshot(
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
     if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD") ||
-        timeframe !in setOf("M5", "M15", "H1", "H4", "D1")) return null
+        timeframe !in setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")) return null
     val bid = json.optDouble("bid", Double.NaN)
     val ask = json.optDouble("ask", Double.NaN)
     val mid = json.optDouble("mid", Double.NaN)
@@ -135,7 +186,7 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
     if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD") ||
-        timeframe !in setOf("M5", "M15", "H1", "H4", "D1")) return null
+        timeframe !in setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")) return null
     val direction = json.optString("direction", "WAIT").uppercase(Locale.ROOT)
     if (direction !in setOf("LONG", "SHORT", "WAIT")) return null
     val priceUsed = json.optDouble("price_used", Double.NaN)
@@ -220,6 +271,7 @@ class MarketEngineClient(private val secrets: SecretsManager) {
             .url("$wsOrigin/v1/market/stream?symbol=$encodedSymbol&timeframe=$encodedTimeframe")
             .header("Accept", "application/json")
             .header("X-Tunnel-Skip-AntiPhishing-Page", "true")
+            .apply { secrets.getOrCreateSessionId("analyzer_session").takeIf { it.isNotBlank() }?.let { header("X-DestinedFX-Session", it) } }
             .apply {
                 val accessId = secrets.getCloudflareAccessClientId()
                 val accessSecret = secrets.getCloudflareAccessClientSecret()
@@ -280,6 +332,7 @@ class MarketEngineClient(private val secrets: SecretsManager) {
                 .url("$origin/v1/market/analyze")
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
+                .apply { secrets.getOrCreateSessionId("analyzer_session").takeIf { it.isNotBlank() }?.let { header("X-DestinedFX-Session", it) } }
                 .apply {
                     val accessId = secrets.getCloudflareAccessClientId()
                     val accessSecret = secrets.getCloudflareAccessClientSecret()
@@ -295,6 +348,36 @@ class MarketEngineClient(private val secrets: SecretsManager) {
                 check(response.isSuccessful) { "ANALYSIS_HTTP_" + response.code }
                 parseMarketEngineVerdict(JSONObject(body))
                     ?: throw IllegalStateException("ANALYSIS_RESPONSE_INVALID")
+            }
+        }
+
+    /** Public aggregate calibration only; never reads or forwards any Bot pairing token. */
+    suspend fun calibrationStatus(symbol: String): CalibrationProgress =
+        withContext(Dispatchers.IO) {
+            val clean = symbol.trim().uppercase(Locale.ROOT)
+            require(clean in setOf("EURUSD", "XAUUSD", "BTCUSD")) {
+                "CALIBRATION_NOT_COLLECTED_FOR_SYMBOL"
+            }
+            val origin = serviceOrigin()
+            val request = Request.Builder()
+                .url("$origin/v1/market/calibration-status?symbol=$clean")
+                .header("Accept", "application/json")
+                .apply { secrets.getOrCreateSessionId("analyzer_session").takeIf { it.isNotBlank() }?.let { header("X-DestinedFX-Session", it) } }
+                .apply {
+                    val accessId = secrets.getCloudflareAccessClientId()
+                    val accessSecret = secrets.getCloudflareAccessClientSecret()
+                    if (accessId.isNotBlank() && accessSecret.isNotBlank()) {
+                        header("CF-Access-Client-Id", accessId)
+                        header("CF-Access-Client-Secret", accessSecret)
+                    }
+                }
+                .get()
+                .build()
+            http.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                check(response.isSuccessful) { "CALIBRATION_HTTP_" + response.code }
+                parseCalibrationProgress(JSONObject(body))
+                    ?: throw IllegalStateException("CALIBRATION_RESPONSE_INVALID")
             }
         }
 

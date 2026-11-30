@@ -143,7 +143,9 @@ class MT5RemoteBridgeClient(
     accountMode: String,
     brokerBrand: String,
     private val modeArmingPolicy: ModeArmingPolicy? = null,
-    private val managementIdentityAssertionProvider: (suspend () -> String)? = null
+    private val managementIdentityAssertionProvider: (suspend () -> String)? = null,
+    private val sessionName: String = "bot_1_session",
+    storageProfileKey: String = profile
 ) : MT5ManagedAccountGateway {
     override suspend fun registerManagedAccount(login: MT5ManagedAccountLogin): Snapshot {
         require(login.brokerBrand == brokerBrand && login.accountMode == accountMode) {
@@ -204,6 +206,13 @@ class MT5RemoteBridgeClient(
         require(it in setOf("FBS", "EXNESS", "HFM", "DERIV")) { "Unsupported MT5 broker brand." }
     }
     init { require(this.profile == "${this.brokerBrand}_${this.accountMode}") { "MT5 profile must be the explicit broker/mode slot." } }
+    val storageProfileKey: String = storageProfileKey.trim().uppercase().also {
+        require(it.matches(Regex("[A-Z0-9_-]{1,80}"))) { "Invalid Bot storage namespace." }
+    }
+    private val botSessionId: String by lazy {
+        require(sessionName in setOf("bot_1_session", "bot_2_session")) { "Unknown Bot session slot." }
+        secrets.getOrCreateSessionId(sessionName)
+    }
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS)
@@ -286,7 +295,7 @@ class MT5RemoteBridgeClient(
     )
     fun baseUrl(): String = configuredServiceUrl().trimEnd('/')
     fun managedConfigured(): Boolean = validateBaseUrl(configuredServiceUrl()) != null
-    override fun hasPairing(): Boolean = secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()
+    override fun hasPairing(): Boolean = secrets.getMT5BridgeAccountAppToken(storageProfileKey).isNotBlank()
     /** Pre-login configuration check. Unlike /health/ready, this does not require a paired terminal heartbeat. */
     suspend fun checkServiceConfiguration(): ServiceReadiness = withContext(Dispatchers.IO) {
         val base = validateBaseUrl(baseUrl()) ?: return@withContext ServiceReadiness(false, null, "CONFIGURATION_REQUIRED", "unknown", "unknown")
@@ -389,13 +398,13 @@ class MT5RemoteBridgeClient(
             "ZERO_COMMISSION_SPREAD_ONLY" -> require(commissionPerLot == 0.0 && evidence.length >= 8) { "Zero-commission mode requires a broker pricing reference; the EA will calculate spread and slippage costs live." }
         else -> require(commissionPerLot > 0.0 && evidence.length >= 8) { "Configured commission requires a positive account-currency amount per standard lot and a broker pricing reference." }
         }
-        val previousLogin = secrets.getManagedMT5AccountLogin(profile)
-        val previousServer = secrets.getManagedMT5AccountServer(profile)
-        val previousGeneration = secrets.getManagedMT5CredentialGeneration(profile)
-        check(secrets.saveManagedMT5AccountProfile(profile, login.trim(), exactServer, accessType, password, savePasswordLocally)) {
+        val previousLogin = secrets.getManagedMT5AccountLogin(storageProfileKey)
+        val previousServer = secrets.getManagedMT5AccountServer(storageProfileKey)
+        val previousGeneration = secrets.getManagedMT5CredentialGeneration(storageProfileKey)
+        check(secrets.saveManagedMT5AccountProfile(storageProfileKey, login.trim(), exactServer, accessType, password, savePasswordLocally)) {
             "Managed MT5 profile could not be durably saved in encrypted storage; no credentials were submitted."
         }
-        val nextGeneration = secrets.getManagedMT5CredentialGeneration(profile)
+        val nextGeneration = secrets.getManagedMT5CredentialGeneration(storageProfileKey)
         val modePath = when (brokerBrand) {
             "FBS" -> ModePath.FBS_MT5
             "EXNESS" -> ModePath.EXNESS_MT5
@@ -414,13 +423,13 @@ class MT5RemoteBridgeClient(
         if (previousLogin.isNotBlank() && previousLogin != login.trim()) {
             modeArmingPolicy?.onAccountSwitch(modePath, brokerBrand, login.trim())
         }
-        if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()) {
+        if (secrets.getMT5BridgeAccountAppToken(storageProfileKey).isNotBlank()) {
             val existing = state()
             if (!existing.raw.optBoolean("management_identity_bound", false)) {
                 revoke()
             }
         }
-        if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) {
+        if (secrets.getMT5BridgeAccountAppToken(storageProfileKey).isBlank()) {
             pair(ownerBootstrapCode, managementIdentityAssertion)
         }
         val payload = JSONObject().put("login", login.trim()).put("server", exactServer).put("password", password)
@@ -466,7 +475,7 @@ class MT5RemoteBridgeClient(
         require(code.isNotBlank() && token.isNotBlank()) { "Bridge returned an incomplete pairing response." }
         val pairingId = body.optString("pairing_id")
         require(pairingId.isNotBlank()) { "Bridge returned an incomplete pairing identity." }
-        check(secrets.saveMT5BridgeAccountAppToken(profile, token)) { "Bridge app token could not be durably stored in encrypted preferences." }
+        check(secrets.saveMT5BridgeAccountAppToken(storageProfileKey, token)) { "Bridge app token could not be durably stored in encrypted preferences." }
         return Pairing(pairingId, code, body.optString("expires_at"))
     }
 
@@ -490,8 +499,8 @@ class MT5RemoteBridgeClient(
         val profitToday = account?.let { finite(it, "profit_today") }
         val financialSnapshotValid = balance != null && balance > 0.0 && equity != null && equity > 0.0 &&
             margin != null && freeMargin != null
-        val expectedLogin = secrets.getManagedMT5AccountLogin(profile)
-        val expectedServer = secrets.getManagedMT5AccountServer(profile)
+        val expectedLogin = secrets.getManagedMT5AccountLogin(storageProfileKey)
+        val expectedServer = secrets.getManagedMT5AccountServer(storageProfileKey)
         val managedBrand = managed?.optString("broker_brand").orEmpty().uppercase()
         val managedLogin = managed?.optString("requested_login").orEmpty()
         val managedServer = managed?.optString("requested_server").orEmpty()
@@ -679,8 +688,8 @@ class MT5RemoteBridgeClient(
                     ?: return CommandResult(requestId, false, "MODE_POLICY_NOT_CONFIGURED: trading start is blocked", rejected = true)
                 val identity = modeIdentity(fresh)
                 if (!identity.isValid() || identity.mode.name != accountMode || identity.broker != brokerBrand ||
-                    identity.accountId != secrets.getManagedMT5AccountLogin(profile) ||
-                    identity.server != secrets.getManagedMT5AccountServer(profile)) {
+                    identity.accountId != secrets.getManagedMT5AccountLogin(storageProfileKey) ||
+                    identity.server != secrets.getManagedMT5AccountServer(storageProfileKey)) {
                     return CommandResult(requestId, false, "MODE_ARMING_BLOCKED: selected MT5 mode/account identity does not match fresh terminal evidence", rejected = true)
                 }
                 val evidence = ModeReadOnlyVerification(
@@ -691,13 +700,13 @@ class MT5RemoteBridgeClient(
                     freshQuote = false,
                     freshHeartbeat = fresh.heartbeatFresh,
                     accountIdentityMatched = fresh.accountVerified && fresh.brokerIdentityVerified &&
-                        fresh.actualLogin == secrets.getManagedMT5AccountLogin(profile) &&
-                        fresh.actualServer == secrets.getManagedMT5AccountServer(profile) &&
+                        fresh.actualLogin == secrets.getManagedMT5AccountLogin(storageProfileKey) &&
+                        fresh.actualServer == secrets.getManagedMT5AccountServer(storageProfileKey) &&
                         fresh.actualAccountMode == accountMode
                 )
                 val decision = if (accountMode == "DEMO") {
                     policy.demoDecision(identity, evidence, secrets.getPathDemoAcceptance(identity),
-                        secrets.getManagedMT5CredentialGeneration(profile))
+                        secrets.getManagedMT5CredentialGeneration(storageProfileKey))
                 } else policy.liveDecision(identity, hostProfile = fresh.hostProfile)
                 if (!decision.allowed) {
                     return CommandResult(requestId, false, "MODE_ARMING_BLOCKED: " + decision.reason, rejected = true)
@@ -875,7 +884,7 @@ class MT5RemoteBridgeClient(
         return ModeAccountIdentity(
             path = path, broker = brokerBrand, accountId = snapshot.actualLogin, server = snapshot.actualServer,
             mode = if (accountMode == "DEMO") AccountMode.DEMO else AccountMode.LIVE,
-            credentialGeneration = secrets.getManagedMT5CredentialGeneration(profile)
+            credentialGeneration = secrets.getManagedMT5CredentialGeneration(storageProfileKey)
         )
     }
 
@@ -918,7 +927,7 @@ class MT5RemoteBridgeClient(
         require(accepted.acceptanceId == result.optString("acceptance_id") &&
             accepted.identity.accountId == fresh.actualLogin &&
             accepted.identity.server == fresh.actualServer &&
-            accepted.identity.credentialGeneration == secrets.getManagedMT5CredentialGeneration(profile) &&
+            accepted.identity.credentialGeneration == secrets.getManagedMT5CredentialGeneration(storageProfileKey) &&
             accepted.evidenceDigest.equals(evidenceDigest, ignoreCase = true)
         ) { "Bridge DEMO acceptance did not match the exact current account, credential generation and PASS digest." }
         return accepted
@@ -946,9 +955,9 @@ class MT5RemoteBridgeClient(
         if (pairingId.isBlank() || acceptanceId.isBlank() || mode != "DEMO" ||
             !identity.isValid() || acceptedAt <= 0L || expiresAt <= System.currentTimeMillis() ||
             !digest.matches(Regex("[0-9a-f]{64}")) ||
-            brand != brokerBrand || generation != secrets.getManagedMT5CredentialGeneration(profile) ||
-            login != secrets.getManagedMT5AccountLogin(profile) ||
-            server != secrets.getManagedMT5AccountServer(profile)
+            brand != brokerBrand || generation != secrets.getManagedMT5CredentialGeneration(storageProfileKey) ||
+            login != secrets.getManagedMT5AccountLogin(storageProfileKey) ||
+            server != secrets.getManagedMT5AccountServer(storageProfileKey)
         ) return null
         return DemoAcceptance(acceptanceId, pairingId, identity, acceptedAt, expiresAt, digest)
     }
@@ -1010,7 +1019,7 @@ class MT5RemoteBridgeClient(
             result.optString("demo_credential_generation") == acceptance.identity.credentialGeneration &&
             result.optString("live_login") == fresh.actualLogin &&
             result.optString("live_server") == fresh.actualServer &&
-            result.optString("live_credential_generation") == secrets.getManagedMT5CredentialGeneration(profile) &&
+            result.optString("live_credential_generation") == secrets.getManagedMT5CredentialGeneration(storageProfileKey) &&
             proof.matches(localAcceptance, modeIdentity(fresh), System.currentTimeMillis())
         ) { "Bridge rejected or returned an inconsistent DEMO-to-LIVE profile association." }
         return proof
@@ -1080,14 +1089,14 @@ class MT5RemoteBridgeClient(
 
     suspend fun revoke() {
         request("DELETE", "/v1/app/pairing")
-        secrets.clearMT5BridgeAccountAppToken(profile)
-        secrets.clearMT5BridgeAccountPendingCommand(profile)
-        secrets.clearMT5BridgeAccountSafetyStop(profile)
+        secrets.clearMT5BridgeAccountAppToken(storageProfileKey)
+        secrets.clearMT5BridgeAccountPendingCommand(storageProfileKey)
+        secrets.clearMT5BridgeAccountSafetyStop(storageProfileKey)
     }
 
     private fun gateFailure(snapshot: Snapshot, requireLiveAuthorization: Boolean): String? {
-        val expectedLogin = secrets.getManagedMT5AccountLogin(profile)
-        val expectedServer = secrets.getManagedMT5AccountServer(profile)
+        val expectedLogin = secrets.getManagedMT5AccountLogin(storageProfileKey)
+        val expectedServer = secrets.getManagedMT5AccountServer(storageProfileKey)
         return when {
             accountMode !in setOf("DEMO", "LIVE") -> "Selected account mode is not DEMO or LIVE."
             snapshot.profileMode != accountMode -> "Selected $brokerBrand $accountMode profile does not match the server-managed account mode."
@@ -1110,10 +1119,11 @@ class MT5RemoteBridgeClient(
     private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
         val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "CONFIGURATION_REQUIRED" else "Managed service URL is invalid; HTTPS is required.")
         val builder = Request.Builder().url(base.trimEnd('/') + path).header("Accept", "application/json")
+            .apply { botSessionId.takeIf { it.isNotBlank() }?.let { header("X-DestinedFX-Session", it) } }
         addOptionalAccessHeaders(builder)
         addOwnerBootstrapHeader(builder, method, path, ownerBootstrapCode)
         addManagementIdentityHeader(builder, method, path, managementIdentityAssertion)
-        if (includeAppAuthorization) secrets.getMT5BridgeAccountAppToken(profile).takeIf(String::isNotBlank)?.let { builder.header("Authorization", "Bearer $it") }
+        if (includeAppAuthorization) secrets.getMT5BridgeAccountAppToken(storageProfileKey).takeIf(String::isNotBlank)?.let { builder.header("Authorization", "Bearer $it") }
         when (method) { "GET" -> builder.get(); "DELETE" -> builder.delete(); else -> builder.method(method, (body ?: JSONObject()).toString().toRequestBody(jsonType)) }
         http.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty().take(256 * 1024)

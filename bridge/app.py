@@ -2747,6 +2747,16 @@ def market_snapshot(symbol:str=Query(min_length=1,max_length=32),
     return snapshot
 
 
+@app.get('/v1/market/calibration-status')
+def market_calibration_status(symbol: str = Query(min_length=1, max_length=32)):
+    """Public read-only aggregate M15 calibration counters; contains no account or Bot data."""
+    try:
+        clean_symbol = canonical_symbol(symbol)
+        return market_engine.calibration_status(clean_symbol)
+    except ValueError as error:
+        raise HTTPException(422, detail={'code':'INVALID_CALIBRATION_SYMBOL','message':str(error)})
+
+
 @app.get('/v1/app/calibration-status')
 def app_calibration_status(authorization:str|None=Header(default=None)):
     """Authenticated read-only M15 collector and empirical calibration counters."""

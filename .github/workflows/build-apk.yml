@@ -241,8 +241,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Accept Android licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Accept Android licenses and install native toolchain
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
       - name: Cache Gradle and Maven dependencies
         uses: actions/cache@v4
@@ -428,11 +430,11 @@ jobs:
               raise SystemExit("Management API does not publish the expected EdDSA Bridge verification key.")
           print("Management API HTTPS, database readiness and EdDSA public-key configuration verified (URL and key omitted).")
           PY
-      - name: Explain runtime bridge URL setup when no URL is embedded
+      - name: Explain automatic in-app host discovery when no Bridge URL is embedded
         if: env.MT5_MANAGED_SERVICE_URL == ''
         run: |
-          echo "::warning title=Runtime bridge URL required::Enter the deployed public HTTPS origin in Bot > Remote MT5 EA Bridge > Managed bridge HTTPS URL."
-          echo "The APK supports runtime bridge URL setup. This does not deploy or connect the Windows worker." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=In-app host discovery::No Bridge URL is embedded. The Android app starts the repository Codespace and discovers the verified forwarded Bridge after one-time GitHub App owner approval."
+          echo "No manual Bridge URL or Bot token is required. Codespaces owner authorization and a real host health check are still required." >> "$GITHUB_STEP_SUMMARY"
       - name: Validate configured managed-service URL (if supplied)
         if: env.MT5_MANAGED_SERVICE_URL != ''
         run: |
@@ -639,8 +641,10 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - name: Accept Android licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Accept Android licenses and install native toolchain
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
       - name: Prepare stable debug keystore
         env:
@@ -882,8 +886,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Accept Android licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Accept Android licenses and install native toolchain
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
       - name: Prepare test configuration
         run: |
@@ -1115,6 +1121,8 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+      - name: Install Android native toolchain
+        run: "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 'ndk;27.2.12479018' 'cmake;3.22.1'"
       - name: Check owner release key, emulator and live persistent host
         id: release-preflight
         shell: bash

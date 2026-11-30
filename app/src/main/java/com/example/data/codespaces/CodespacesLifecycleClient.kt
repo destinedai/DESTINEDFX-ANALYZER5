@@ -270,6 +270,43 @@ class CodespacesLifecycleClient(
     }
 
     /**
+     * Single-flow host startup using the owner's saved, refreshable GitHub authorization.
+     * When no GitHub grant exists, a preconfigured origin can only be health-probed; this
+     * method never attempts an unauthenticated Codespaces lifecycle operation.
+     */
+    suspend fun autoConnectSavedHost(timeoutMs: Long = 180_000L): String = withContext(Dispatchers.IO) {
+        require(timeoutMs in 5_000L..300_000L) { "Host auto-connect timeout is outside the allowed range." }
+        val access = secrets.getCodespacesGitHubAccessToken()
+        val refresh = secrets.getCodespacesGitHubRefreshToken()
+        if (access.isNotBlank() && refresh.isNotBlank()) {
+            startRepositoryCodespace()
+            val bridge = discoverAndSaveBridge(timeoutMs)
+            discoverAndSaveManagementApi(timeoutMs)
+            return@withContext bridge
+        }
+
+        val configured = secrets.getManagedMT5ServiceUrl().trim().trimEnd('/').ifBlank {
+            BuildConfig.MT5_MANAGED_SERVICE_URL.trim().takeUnless {
+                it.isBlank() || it == "__CONFIGURATION_REQUIRED__"
+            }.orEmpty().trimEnd('/')
+        }
+        if (configured.isBlank()) throw IllegalStateException("GITHUB_LOGIN_REQUIRED")
+        val uri = runCatching { URI(configured) }.getOrNull()
+        require(uri != null && uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
+            uri.userInfo == null && uri.query == null && uri.fragment == null &&
+            uri.path.orEmpty().isBlank()) { "A verified HTTPS host origin is required." }
+        val live = bridgeJson(configured, "/health/live")
+        check(live.first == 200 && live.second.optString("status") == "ok") {
+            "Saved Host is offline. Sign in to GitHub to start it automatically."
+        }
+        val health = bridgeJson(configured, "/health")
+        check(health.first == 200 && health.second.optString("status") == "ok") {
+            "Saved Host health did not pass."
+        }
+        configured
+    }
+
+    /**
      * Discover the repository Codespace's forwarded Bridge URL after the host is available.
      * The app never sends its GitHub OAuth token to the forwarded service. It accepts the
      * URL only when the public health endpoint reports the exact expected host, EPHEMERAL

@@ -51,7 +51,8 @@ val BIQUOTE_SYMBOLS = listOf(
     "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
 )
 private val BIQUOTE_TIMEFRAMES_MS = linkedMapOf(
-    "M5" to 300_000L, "M15" to 900_000L, "H1" to 3_600_000L,
+    "M1" to 60_000L, "M5" to 300_000L, "M15" to 900_000L,
+    "M30" to 1_800_000L, "H1" to 3_600_000L,
     "H4" to 14_400_000L, "D1" to 86_400_000L
 )
 
@@ -321,6 +322,7 @@ class MarketSocket {
     }
 
     private fun acceptTick(quote: MarketSocketQuote) {
+        NativeMarketCore.rememberQuote(quote)
         synchronized(candleLock) {
             BIQUOTE_TIMEFRAMES_MS.forEach { (timeframe, duration) ->
                 val key = quote.symbol to timeframe
@@ -350,20 +352,25 @@ class MarketSocket {
         val cleanTimeframe = timeframe.trim().uppercase(Locale.ROOT)
         if (cleanSymbol !in BIQUOTE_SYMBOLS || cleanTimeframe !in BIQUOTE_TIMEFRAMES_MS) return null
         val quote = _quotes.value[cleanSymbol] ?: return null
+        val cachedQuote = NativeMarketCore.cachedQuote(cleanSymbol)
+            ?.takeIf { it.timestampMs >= quote.timestampMs }
+            ?: quote
         val nowMs = System.currentTimeMillis()
-        val ageMs = nowMs - quote.timestampMs
+        val ageMs = nowMs - cachedQuote.timestampMs
         if (ageMs !in 0..BIQUOTE_MAX_TICK_AGE_MS) return null
         val series = synchronized(candleLock) { candles[cleanSymbol to cleanTimeframe]?.toList().orEmpty() }
         val recent = series.takeLast(20)
         val closes = series.map { it.close }
+        val nativeFeatures = NativeMarketCore.fastFeatures(series)
         return MarketEngineSnapshot(
             symbol = cleanSymbol, timeframe = cleanTimeframe,
-            bid = quote.bid, ask = quote.ask, mid = quote.mid, markPrice = quote.mid,
-            spread = quote.spread, timestampMs = quote.timestampMs, ageMs = ageMs,
+            bid = cachedQuote.bid, ask = cachedQuote.ask, mid = cachedQuote.mid, markPrice = cachedQuote.mid,
+            spread = cachedQuote.spread, timestampMs = cachedQuote.timestampMs, ageMs = ageMs,
             brokerSynced = false, candles = series,
             support = recent.minOfOrNull { it.low },
             resistance = recent.maxOfOrNull { it.high },
-            ema20 = calculateEma(closes, 20), rsi14 = calculateRsi(closes, 14),
+            ema20 = nativeFeatures?.ema20 ?: calculateEma(closes, 20),
+            rsi14 = nativeFeatures?.rsi14 ?: calculateRsi(closes, 14),
             tickSize = when {
                 cleanSymbol == "XAUUSD" || cleanSymbol == "XAGUSD" -> 0.01
                 cleanSymbol.endsWith("JPY") -> 0.001

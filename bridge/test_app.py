@@ -294,6 +294,24 @@ def test_calibration_status_is_authenticated_and_reports_three_symbols(monkeypat
     assert client.get('/v1/app/calibration-status').status_code==401
 
 
+def test_market_calibration_status_is_public_read_only_and_symbol_scoped(monkeypatch):
+    monkeypatch.setattr(app.market_engine,'calibration_status',lambda symbol:{
+        'symbol':symbol,'timeframe':'M15','completed_bars':37,
+        'minimum_bars_for_backtest':80,'minimum_directional_trades':20,
+        'minimum_calibrated_confidence':70,'by_direction':{},
+        'calibrated_directions':[],'backtest_status':'INSUFFICIENT_HISTORY',
+    })
+    response=client.get('/v1/market/calibration-status?symbol=EURUSD')
+    assert response.status_code==200, response.text
+    body=response.json()
+    assert body['symbol']=='EURUSD'
+    assert body['completed_bars']==37
+    assert body['minimum_bars_for_backtest']==80
+    assert body['minimum_directional_trades']==20
+    assert body['minimum_calibrated_confidence']==70
+    assert client.get('/v1/market/calibration-status?symbol=INVALID').status_code==422
+
+
 def test_app_health_and_emergency_stop_are_authenticated_and_visible():
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
     health=client.get('/v1/app/health',headers=headers)
