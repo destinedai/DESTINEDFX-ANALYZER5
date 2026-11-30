@@ -52,7 +52,7 @@ def test_ea_source_contract_and_balanced_delimiters():
     root = Path(__file__).resolve().parent
     source = (root / "DestinedFXTraderEA.mq5").read_text()
     readme = (root / "README.md").read_text()
-    heartbeat = source[source.index("void Heartbeat()") : source.index("int OnInit()")]
+    heartbeat = source[source.index("void Heartbeat(bool includeCandles=true)") : source.index("int OnInit()")]
     checks = {
         "heartbeat cadence 5s": "InpHeartbeatSeconds=5" in source,
         "poll cadence 5s": "InpPollSeconds=5" in source,
@@ -124,7 +124,7 @@ def test_analyzer_uses_active_terminal_chart_symbol_and_timeframe_from_mt5_heart
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     quotes = source[source.index("string ActiveChartSymbol()") : source.index("ENUM_TIMEFRAMES AnalyzerChartTimeframe")]
     candles = source[source.index("string BrokerCandlesJson()") : source.index("bool BotProfitToday")]
-    heartbeat = source[source.index("void Heartbeat()") : source.index("int OnInit()")]
+    heartbeat = source[source.index("void Heartbeat(bool includeCandles=true)") : source.index("int OnInit()")]
     assert "ChartSymbol(0)" in quotes and "ActiveChartSymbol()" in quotes
     assert "ActiveChartSymbol()" in candles and "for(int ti=0;ti<8;ti++)" in candles
     assert "active_chart_symbol" in heartbeat and "active_chart_timeframe" in heartbeat
@@ -338,7 +338,7 @@ def test_reconciliation_publishes_monotonic_ack_updates():
 def test_daily_risk_guard_is_account_equity_wide_persistent_and_closes_only_managed_exposure():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     snapshot = source[source.index("bool DailyRiskSnapshot") : source.index("bool RiskDayOK()")]
-    emergency = source[source.index("void DailyEmergencyExit()") : source.index("void Heartbeat()")]
+    emergency = source[source.index("void DailyEmergencyExit()") : source.index("void Heartbeat(bool includeCandles=true)")]
     assert "DailyRiskBaselineKey" in snapshot and "(nowServer-dayStart)>120" in snapshot
     assert "AccountInfoDouble(ACCOUNT_EQUITY)" in snapshot
     assert "netPnl=currentEquity-g_dayStartEquity" in snapshot
@@ -367,7 +367,10 @@ def test_daily_limit_blocks_start_resume_and_timer_keeps_exit_retrying():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     assert 'if(!RiskDayOK()){g_state="STOPPED";outcome="REJECTED";msg="DAILY RISK GUARD' in source
     assert 'if(RiskDayOK()&&AccountIdentityMatches()' in source
-    assert 'if(!RiskDayOK()){if(DailyRiskLocked())DailyEmergencyExit();' in source
+    timer = source[source.index("void OnTimer()") : source.index("void OnTick()")]
+    assert "if(!RiskDayOK())" in timer
+    assert "if(DailyRiskLocked())DailyEmergencyExit();" in timer
+    assert timer.index("if(!RiskDayOK())") < timer.index("if(DailyRiskLocked())DailyEmergencyExit();")
 
 
 def test_journal_failure_contracts_fail_closed_before_ack_or_submission():
@@ -412,7 +415,7 @@ def test_real_terminal_fixes_are_fail_closed_and_telemetry_is_authoritative():
 
 def test_new_broker_orders_require_positive_valid_sl_and_tp():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    place = source[source.index("bool Place(") : source.index("void Heartbeat()")]
+    place = source[source.index("bool Place(") : source.index("void Heartbeat(bool includeCandles=true)")]
     assert "sl<=0||tp<=0" in place
     assert "Finite(sl)||!Finite(tp)" in place
     assert "trade.Buy(vol,sym,0,sl,tp" in place

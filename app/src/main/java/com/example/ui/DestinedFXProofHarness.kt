@@ -71,7 +71,7 @@ object DestinedFXProofHarness {
             "Pair, timeframe, price, timestamp and SHA-256 tick ID are identical.")
 
         add(3, "Balance and Equity reflect", terminal.balance == 10_000.0 && terminal.equity == 10_025.0,
-            "Mock Balance 10000.00 · Equity 10025.00.")
+            "Simulated account funds 10000.00 · Equity 10025.00.")
         add(4, "Margin metrics reflect", terminal.margin == 100.0 &&
             terminal.marginLevel == 10_025.0 && terminal.freeMargin == 9_925.0,
             "Mock Margin 100.00 · Margin Level 10025% · Free Margin 9925.00.")

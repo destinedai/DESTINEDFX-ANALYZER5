@@ -90,7 +90,7 @@ class MarketEngineTests(unittest.TestCase):
         now_ms = int(time.time() * 1000)
         self.assertTrue(self.engine.ingest_source_quote(
             "EURUSD", "biquote", 1.0999, 1.1001,
-            timestamp_ms=now_ms - 5_000, received_ms=now_ms,
+            timestamp_ms=now_ms - 5_000, received_ms=now_ms, validation_now_ms=now_ms,
         ))
         self.assertIsNotNone(self.engine.snapshot("EURUSD", "M15", now_ms=now_ms))
 

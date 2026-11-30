@@ -578,7 +578,8 @@ class DestinedFXMarketEngine:
 
     def ingest_source_quote(self, symbol: str, source: str, bid: float, ask: float, *,
                             timestamp_ms: int, received_ms: int,
-                            mark_price: float | None = None) -> bool:
+                            mark_price: float | None = None,
+                            validation_now_ms: int | None = None) -> bool:
         symbol = canonical_symbol(symbol)
         if not symbol or source != "biquote":
             return False
@@ -595,7 +596,7 @@ class DestinedFXMarketEngine:
         quote = SourceQuote(symbol, source, bid, ask, timestamp_ms, received_ms, mark_price)
         with self._lock:
             self._quotes[symbol][source] = quote
-            now_ms = int(time.time() * 1000)
+            now_ms = int(time.time() * 1000) if validation_now_ms is None else int(validation_now_ms)
             fresh = [
                 item for item in self._quotes[symbol].values()
                 if item.source == "biquote"
