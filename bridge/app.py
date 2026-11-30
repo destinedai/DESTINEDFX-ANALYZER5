@@ -2963,7 +2963,7 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
         broker_snapshot={
             'symbol':clean_symbol,'timeframe':clean_timeframe,
             'bid':float(quote['bid']),'ask':float(quote['ask']),
-            'mid':(float(quote['bid'])+float(quote['ask']))/2.0,
+            'mid':float(quote['bid']),
             'timestamp_ms':int(quote['timestamp_ms']),'age_ms':age_ms,
             'tick_size':10.0**(-int(quote.get('digits',5))),
             'broker_synced':True,'status':'LIVE','source_hidden':True,
@@ -4036,6 +4036,25 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
         ack=json.dumps({'outcome':x.outcome,'state':x.state,'message':x.message},separators=(',',':'))
         c.execute('UPDATE commands SET ack=? WHERE id=?',(ack,command_id))
     return {'id':command_id,'acknowledged':True}
+def retain_prior_terminal_candles(payload:dict, previous_raw:str|None)->dict:
+    """Keep verified closed bars when a one-second quote heartbeat omits history."""
+    if payload.get('broker_candles') or not isinstance(previous_raw,str) or not previous_raw:
+        return payload
+    try:
+        previous=json.loads(previous_raw)
+    except (TypeError,ValueError):
+        return payload
+    current_account=payload.get('account') if isinstance(payload.get('account'),dict) else {}
+    previous_account=previous.get('account') if isinstance(previous,dict) and isinstance(previous.get('account'),dict) else {}
+    identity_keys=('login','server','company','currency','account_mode')
+    if not all(current_account.get(key)==previous_account.get(key) for key in identity_keys):
+        return payload
+    candles=previous.get('broker_candles')
+    if isinstance(candles,list) and len(candles)<=5000 and all(isinstance(row,dict) for row in candles):
+        payload['broker_candles']=candles
+    return payload
+
+
 @app.post('/v1/terminal/heartbeat')
 def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
     require_durable_execution()
@@ -4051,6 +4070,7 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
             c.execute("UPDATE worker_jobs SET status='FAILED',error_code='TERMINAL_IDENTITY_MISMATCH',error_message='Terminal identity or account mode changed' WHERE pairing_id=? AND kind='PROVISION' AND status='READY'",(p['id'],))
         raise HTTPException(409,'Terminal account identity or mode mismatch')
     payload=x.model_dump(); payload['account']=x.account.model_dump(); payload['open_positions']=[v.model_dump() for v in x.open_positions]; payload['closed_deals']=[v.model_dump() for v in x.closed_deals]; payload['timestamp']=iso(dt.astimezone(timezone.utc))
+    payload=retain_prior_terminal_candles(payload,p.get('heartbeat'))
     for cancelled_ticket in x.cancelled_order_tickets: canonical_ticket(cancelled_ticket)
     with tx(True) as c:
         c.execute('UPDATE pairings SET heartbeat=?,heartbeat_seq=heartbeat_seq+1 WHERE id=?',(json.dumps(payload,separators=(',',':'),allow_nan=False),p['id']))

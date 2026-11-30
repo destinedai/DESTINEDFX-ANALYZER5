@@ -23,7 +23,7 @@ input bool InpScalingEnabled=false;
 input int InpScalingMinClosedTrades=20;
 input int InpPollSeconds=5;
 input int InpScanSeconds=10;
-input int InpHeartbeatSeconds=5;
+input int InpHeartbeatSeconds=1;
 input int InpNewsFreshnessSeconds=120;
 // Broker quote age is separate from calendar freshness. The default is intentionally conservative.
 input int InpQuoteFreshnessSeconds=15;
@@ -52,7 +52,7 @@ bool QuoteFresh(string sym,MqlTick &q){return q.time>0&&TimeCurrent()>=q.time&&T
 string g_state="READY",g_terminalToken="",g_terminalId="",g_lastSignal="",g_lastReason="Not started",g_lastError="";
 string g_eaInstanceId="";
 long g_eaStartedAtMs=0;
-string g_symbols[],g_tfs[]; string g_strategy="ict-silver-bullet"; double g_riskPercent=0.25,g_dailyLossPercent=2.0,g_initialVolume=0.01,g_maxVolume=0.01; bool g_scalingEnabled=false; bool g_startupRecoveryReady=false,g_journalsLoaded=false; int g_scalingMinClosedTrades=20,g_maxConcurrent=2; string g_sigState="WAIT",g_sigExecutionState="NONE",g_sigSymbol="",g_sigTf="",g_sigDirection="",g_sigRationale="Not scanned",g_sigRetcode="",g_sigDeal="",g_sigOrder="",g_sigPosition="",g_sigCommandId=""; double g_sigEntry=0,g_sigSL=0,g_sigTP=0,g_sigRisk=0,g_sigRequestedVolume=0,g_sigExecutedVolume=0,g_sigActualEntry=0; datetime g_sigSubmittedAt=0,g_sigOpenedAt=0; string g_newsStatus="UNKNOWN",g_newsDetail="NEWS UNKNOWN: no authenticated verdict",g_newsSource="",g_newsEvent="",g_newsCurrency=""; long g_newsRetrievedMs=0,g_newsCoverageFromMs=0,g_newsCoverageToMs=0,g_newsEventMs=0,g_newsBlackoutStartMs=0,g_newsBlackoutEndMs=0; int g_cursor=0; datetime g_lastScan=0,g_lastHeartbeat=0,g_lastAuthenticatedBridgeUtc=0,g_lastHeartbeatAcceptedUtc=0; double g_dayStartEquity=0; int g_day=-1; datetime g_liveAuthorizedUntil=0,g_lastStopAckAttemptUtc=0; bool g_dailyLossLocked=false; string g_dailyRiskStatus="UNKNOWN"; double g_dailyRiskUsedPct=-1.0;
+string g_symbols[],g_tfs[]; string g_strategy="ict-silver-bullet"; double g_riskPercent=0.25,g_dailyLossPercent=2.0,g_initialVolume=0.01,g_maxVolume=0.01; bool g_scalingEnabled=false; bool g_startupRecoveryReady=false,g_journalsLoaded=false; int g_scalingMinClosedTrades=20,g_maxConcurrent=2; string g_sigState="WAIT",g_sigExecutionState="NONE",g_sigSymbol="",g_sigTf="",g_sigDirection="",g_sigRationale="Not scanned",g_sigRetcode="",g_sigDeal="",g_sigOrder="",g_sigPosition="",g_sigCommandId=""; double g_sigEntry=0,g_sigSL=0,g_sigTP=0,g_sigRisk=0,g_sigRequestedVolume=0,g_sigExecutedVolume=0,g_sigActualEntry=0; datetime g_sigSubmittedAt=0,g_sigOpenedAt=0; string g_newsStatus="UNKNOWN",g_newsDetail="NEWS UNKNOWN: no authenticated verdict",g_newsSource="",g_newsEvent="",g_newsCurrency=""; long g_newsRetrievedMs=0,g_newsCoverageFromMs=0,g_newsCoverageToMs=0,g_newsEventMs=0,g_newsBlackoutStartMs=0,g_newsBlackoutEndMs=0; int g_cursor=0; datetime g_lastScan=0,g_lastHeartbeat=0,g_lastCandleHeartbeat=0,g_lastOperationalPoll=0,g_lastAuthenticatedBridgeUtc=0,g_lastHeartbeatAcceptedUtc=0; double g_dayStartEquity=0; int g_day=-1; datetime g_liveAuthorizedUntil=0,g_lastStopAckAttemptUtc=0; bool g_dailyLossLocked=false; string g_dailyRiskStatus="UNKNOWN"; double g_dailyRiskUsedPct=-1.0;
 string g_processed[],g_ackOutcomes[],g_ackMessages[],g_ackResults[]; string g_seenSignals[]; string g_lastCommand="";
 string g_opRequest[],g_opAction[],g_opTicket[],g_opStatus[],g_opPhase[],g_opMessage[]; datetime g_opStarted[];
 // Forward declarations for shared parsers/serializers used by early config validation.
@@ -1126,21 +1126,22 @@ bool BotProfitToday(double &netProfit){
    return Finite(netProfit);
 }
 
-void Heartbeat(){
+void Heartbeat(bool includeCandles=true){
    if(g_terminalToken=="")return;
    double effectiveMaxVolume=ScalingEligible()?g_maxVolume:g_initialVolume;
    string cfg=StringFormat("{\"ea_instance_id\":\"%s\",\"ea_started_at_ms\":%I64d,\"strategy\":\"%s\",\"symbols\":%s,\"timeframes\":%s,\"risk_percent\":%.4f,\"max_daily_loss_percent\":%.4f,\"max_concurrent_positions\":%d,\"initial_volume\":%.4f,\"max_volume\":%.4f,\"effective_max_volume\":%.4f,\"scaling_enabled\":%s,\"scaling_min_closed_trades\":%d,\"daily_risk_status\":\"%s\",\"daily_loss_used_percent\":%.4f,\"cost_model\":\"%s\",\"commission_per_lot\":%.8f}",Esc(g_eaInstanceId),g_eaStartedAtMs,Esc(g_strategy),JsonArray(g_symbols),JsonArray(g_tfs),g_riskPercent,g_dailyLossPercent,g_maxConcurrent,g_initialVolume,g_maxVolume,effectiveMaxVolume,g_scalingEnabled?"true":"false",g_scalingMinClosedTrades,Esc(g_dailyRiskStatus),g_dailyRiskUsedPct,Esc(InpCostModel),InpCommissionPerLot);
    double bal=AccountInfoDouble(ACCOUNT_BALANCE),eq=AccountInfoDouble(ACCOUNT_EQUITY),mar=AccountInfoDouble(ACCOUNT_MARGIN),free=AccountInfoDouble(ACCOUNT_MARGIN_FREE),ml=AccountInfoDouble(ACCOUNT_MARGIN_LEVEL);
    double profitToday=0.0;
    string profitTodayJson=BotProfitToday(profitToday)?DoubleToString(profitToday,2):"null";
-   string b=StringFormat("{\"state\":\"%s\",\"timestamp\":\"%s\",\"active_chart_symbol\":\"%s\",\"active_chart_timeframe\":\"%s\",\"terminal_connected\":%s,\"trade_allowed\":%s,\"news_verdict\":%s,\"account\":{\"login\":\"%I64d\",\"server\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"account_mode\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"margin\":%.2f,\"free_margin\":%.2f,\"profit_today\":%s,\"margin_level\":%.2f,\"leverage\":%d},\"configuration\":%s,\"last_signal\":%s,\"last_error\":\"%s\",\"open_positions\":%s,\"active_orders\":%s,\"closed_deals\":%s,\"broker_quotes\":%s,\"broker_candles\":%s}",StateJson(),IsoUtc(TimeGMT()),Esc(ActiveChartSymbol()),ActiveChartTimeframeLabel(),TerminalInfoInteger(TERMINAL_CONNECTED)?"true":"false",(MQLInfoInteger(MQL_TRADE_ALLOWED)&&AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))?"true":"false",NewsJson(),AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),BrokerAccountMode(),bal,eq,mar,free,profitTodayJson,ml,AccountInfoInteger(ACCOUNT_LEVERAGE),cfg,LastSignalJson(),Esc(g_lastError),PositionsJson(),OrdersJson(),DealsJson(),BrokerQuotesJson(),BrokerCandlesJson());
+   string candles=includeCandles?BrokerCandlesJson():"[]";
+   string b=StringFormat("{\"state\":\"%s\",\"timestamp\":\"%s\",\"active_chart_symbol\":\"%s\",\"active_chart_timeframe\":\"%s\",\"terminal_connected\":%s,\"trade_allowed\":%s,\"news_verdict\":%s,\"account\":{\"login\":\"%I64d\",\"server\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"account_mode\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"margin\":%.2f,\"free_margin\":%.2f,\"profit_today\":%s,\"margin_level\":%.2f,\"leverage\":%d},\"configuration\":%s,\"last_signal\":%s,\"last_error\":\"%s\",\"open_positions\":%s,\"active_orders\":%s,\"closed_deals\":%s,\"broker_quotes\":%s,\"broker_candles\":%s}",StateJson(),IsoUtc(TimeGMT()),Esc(ActiveChartSymbol()),ActiveChartTimeframeLabel(),TerminalInfoInteger(TERMINAL_CONNECTED)?"true":"false",(MQLInfoInteger(MQL_TRADE_ALLOWED)&&AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))?"true":"false",NewsJson(),AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),BrokerAccountMode(),bal,eq,mar,free,profitTodayJson,ml,AccountInfoInteger(ACCOUNT_LEVERAGE),cfg,LastSignalJson(),Esc(g_lastError),PositionsJson(),OrdersJson(),DealsJson(),BrokerQuotesJson(),candles);
    string response=Api("POST","/v1/terminal/heartbeat",b);
    if(response!=""){
       g_liveAuthorizedUntil=(datetime)JNum(response,"live_authorized_until",0);
       g_lastHeartbeatAcceptedUtc=TimeGMT();
    }
 }
-int OnInit(){g_eaStartedAtMs=(long)TimeGMT()*1000;g_eaInstanceId=StringFormat("%I64d-%I64d-%d",(long)AccountInfoInteger(ACCOUNT_LOGIN),(long)GetMicrosecondCount(),(int)MathRand());if(StringFind(InpBridgeBaseURL,"https://")!=0||StringFind(InpBridgeBaseURL,".example")>=0||StringFind(InpBridgeBaseURL,"example.com")>=0||StringGetCharacter(InpBridgeBaseURL,StringLen(InpBridgeBaseURL)-1)=='/'){Print("Bridge URL must be a real HTTPS origin without a placeholder host or trailing slash");return INIT_PARAMETERS_INCORRECT;}if(InpStrategy!="smc-confluence-1.0.0"&&InpStrategy!="ict-silver-bullet"&&InpStrategy!="wyckoff-schematics"&&InpStrategy!="supply-and-demand"&&InpStrategy!="breakout-momentum"&&InpStrategy!="mean-reversion"&&InpStrategy!="trend-following"&&InpStrategy!="liquidity-stop-hunts"){Print("Unsupported strategy identifier");return INIT_PARAMETERS_INCORRECT;}g_strategy=InpStrategy;if(InpNewsFreshnessSeconds<1||InpNewsFreshnessSeconds>120||InpQuoteFreshnessSeconds<1||InpQuoteFreshnessSeconds>120||InpSlippageAllowancePoints<1||InpSlippageAllowancePoints>1000||!Finite(InpInitialVolume)||!Finite(InpMaxVolume)||InpInitialVolume<=0||InpMaxVolume<InpInitialVolume||InpScalingMinClosedTrades<20)return INIT_PARAMETERS_INCORRECT;g_initialVolume=InpInitialVolume;g_maxVolume=InpMaxVolume;g_scalingEnabled=InpScalingEnabled;g_scalingMinClosedTrades=InpScalingMinClosedTrades;if(!CostConfigurationValid()){Print("Cost model requires representative observed history or positive operator-verified cost plus evidence");return INIT_PARAMETERS_INCORRECT;}if(!Finite(InpRiskPercent)||InpRiskPercent<=0||InpRiskPercent>1||!Finite(InpMaxDailyLossPercent)||InpMaxDailyLossPercent<=0||InpMaxDailyLossPercent>2.0||InpMaxConcurrentPositions<1)return INIT_PARAMETERS_INCORRECT;SplitCsv(InpSymbols,g_symbols);SplitCsv(InpTimeframes,g_tfs);g_riskPercent=InpRiskPercent;g_dailyLossPercent=InpMaxDailyLossPercent;g_maxConcurrent=InpMaxConcurrentPositions;LoadState();if(g_terminalToken=="")Claim();EventSetTimer(MathMax(1,InpPollSeconds));g_lastReason="Initialized; broker synchronization and persisted-journal reconciliation required before START/RESUME or new orders";return INIT_SUCCEEDED;}
+int OnInit(){g_eaStartedAtMs=(long)TimeGMT()*1000;g_eaInstanceId=StringFormat("%I64d-%I64d-%d",(long)AccountInfoInteger(ACCOUNT_LOGIN),(long)GetMicrosecondCount(),(int)MathRand());if(StringFind(InpBridgeBaseURL,"https://")!=0||StringFind(InpBridgeBaseURL,".example")>=0||StringFind(InpBridgeBaseURL,"example.com")>=0||StringGetCharacter(InpBridgeBaseURL,StringLen(InpBridgeBaseURL)-1)=='/'){Print("Bridge URL must be a real HTTPS origin without a placeholder host or trailing slash");return INIT_PARAMETERS_INCORRECT;}if(InpStrategy!="smc-confluence-1.0.0"&&InpStrategy!="ict-silver-bullet"&&InpStrategy!="wyckoff-schematics"&&InpStrategy!="supply-and-demand"&&InpStrategy!="breakout-momentum"&&InpStrategy!="mean-reversion"&&InpStrategy!="trend-following"&&InpStrategy!="liquidity-stop-hunts"){Print("Unsupported strategy identifier");return INIT_PARAMETERS_INCORRECT;}g_strategy=InpStrategy;if(InpNewsFreshnessSeconds<1||InpNewsFreshnessSeconds>120||InpQuoteFreshnessSeconds<1||InpQuoteFreshnessSeconds>120||InpSlippageAllowancePoints<1||InpSlippageAllowancePoints>1000||!Finite(InpInitialVolume)||!Finite(InpMaxVolume)||InpInitialVolume<=0||InpMaxVolume<InpInitialVolume||InpScalingMinClosedTrades<20)return INIT_PARAMETERS_INCORRECT;g_initialVolume=InpInitialVolume;g_maxVolume=InpMaxVolume;g_scalingEnabled=InpScalingEnabled;g_scalingMinClosedTrades=InpScalingMinClosedTrades;if(!CostConfigurationValid()){Print("Cost model requires representative observed history or positive operator-verified cost plus evidence");return INIT_PARAMETERS_INCORRECT;}if(!Finite(InpRiskPercent)||InpRiskPercent<=0||InpRiskPercent>1||!Finite(InpMaxDailyLossPercent)||InpMaxDailyLossPercent<=0||InpMaxDailyLossPercent>2.0||InpMaxConcurrentPositions<1)return INIT_PARAMETERS_INCORRECT;SplitCsv(InpSymbols,g_symbols);SplitCsv(InpTimeframes,g_tfs);g_riskPercent=InpRiskPercent;g_dailyLossPercent=InpMaxDailyLossPercent;g_maxConcurrent=InpMaxConcurrentPositions;LoadState();if(g_terminalToken=="")Claim();EventSetTimer(1);g_lastReason="Initialized; broker synchronization and persisted-journal reconciliation required before START/RESUME or new orders";return INIT_SUCCEEDED;}
 void OnDeinit(const int reason){EventKillTimer();}
 bool StartupBrokerSnapshotReady(){
    if(!g_journalsLoaded||!TerminalInfoInteger(TERMINAL_CONNECTED)||!AccountIdentityMatches())return false;
@@ -1157,5 +1158,47 @@ bool StartupBrokerSnapshotReady(){
    if(g_sigExecutionState=="SUBMISSION_INTENT"||g_sigExecutionState=="SUBMISSION_UNKNOWN"||g_sigExecutionState=="UNKNOWN_REQUIRES_RECONCILIATION")return false;
    return true;
 }
-void OnTimer(){if(!g_startupRecoveryReady)g_startupRecoveryReady=StartupBrokerSnapshotReady();if(g_terminalToken==""){if(g_state!="STOPPED")Claim();return;}if(ArraySize(g_symbols)>0)NewsClear(g_symbols[0]);CancelNewsBlockedPendingOrders();ProcessCommands();ReconcilePhonePositionStopState();if(!RiskDayOK()){if(DailyRiskLocked())DailyEmergencyExit();else if(g_state=="RUNNING"){g_state="STOPPED";g_lastError="DAILY RISK DATA UNAVAILABLE — trading stopped; broker P&L could not be verified";g_lastReason=g_lastError;}}ReconcileOrder();if(!PersistOrderState()){g_state="STOPPED";g_lastError="Periodic order-state journal persistence failed; new entries and dependent actions stopped";g_lastReason=g_lastError;return;}datetime now=TimeCurrent();if(now-g_lastHeartbeat>=MathMax(5,InpHeartbeatSeconds)){Heartbeat();g_lastHeartbeat=now;}ReconcileOperations();if(g_state=="RUNNING"&&(g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)){g_state="STOPPED";g_lastError="No accepted heartbeat within HEARTBEAT_STALE_SECONDS=15; stopped without liquidation";g_lastReason=g_lastError;}if(g_state=="RUNNING"&&now-g_lastScan>=MathMax(1,InpScanSeconds)){Scan();g_lastScan=now;}}
+void OnTimer(){
+   datetime now=TimeCurrent();
+   datetime utcNow=TimeGMT();
+   if(g_terminalToken==""){if(g_state!="STOPPED")Claim();return;}
+   // Publish broker quotes/account metrics each second. Retain the completed-bar
+   // snapshot from the previous heartbeat and refresh it only every five seconds.
+   if(now-g_lastOperationalPoll>=MathMax(1,InpPollSeconds)){
+      g_lastOperationalPoll=now;
+      if(!g_startupRecoveryReady)g_startupRecoveryReady=StartupBrokerSnapshotReady();
+      if(ArraySize(g_symbols)>0)NewsClear(g_symbols[0]);
+      CancelNewsBlockedPendingOrders();
+      ProcessCommands();
+      ReconcilePhonePositionStopState();
+      if(!RiskDayOK()){
+         if(DailyRiskLocked())DailyEmergencyExit();
+         else if(g_state=="RUNNING"){
+            g_state="STOPPED";
+            g_lastError="DAILY RISK DATA UNAVAILABLE — trading stopped; broker P&L could not be verified";
+            g_lastReason=g_lastError;
+         }
+      }
+      ReconcileOrder();
+      if(!PersistOrderState()){
+         g_state="STOPPED";
+         g_lastError="Periodic order-state journal persistence failed; new entries and dependent actions stopped";
+         g_lastReason=g_lastError;
+         return;
+      }
+      ReconcileOperations();
+      if(g_state=="RUNNING"&&(g_lastHeartbeatAcceptedUtc==0||utcNow-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)){
+         g_state="STOPPED";
+         g_lastError="No accepted heartbeat within HEARTBEAT_STALE_SECONDS=15; stopped without liquidation";
+         g_lastReason=g_lastError;
+      }
+      if(g_state=="RUNNING"&&now-g_lastScan>=MathMax(1,InpScanSeconds)){Scan();g_lastScan=now;}
+   }
+   if(utcNow-g_lastHeartbeat>=MathMax(1,InpHeartbeatSeconds)){
+      bool includeCandles=(g_lastCandleHeartbeat==0||utcNow-g_lastCandleHeartbeat>=5);
+      Heartbeat(includeCandles);
+      g_lastHeartbeat=utcNow;
+      if(includeCandles)g_lastCandleHeartbeat=utcNow;
+   }
+}
 void OnTick(){/* Timed multi-symbol scanner; intentionally no chart-only trade logic. */}

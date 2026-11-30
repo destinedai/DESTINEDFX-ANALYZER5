@@ -106,8 +106,12 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
     val symbolCanonical = if (symbol == "GOLD") "XAUUSD" else symbol
     val aliasSet = if (symbol == "GOLD") setOf("GOLD", "XAUUSD") else setOf(symbolCanonical)
     val matchingQuotes = terminalSnapshot?.brokerQuotes.orEmpty()
-        .filter { it.symbol.uppercase(Locale.ROOT) in aliasSet }
-    val quote = matchingQuotes.firstOrNull { it.symbol.equals("XAUUSD", true) }
+        .filter { quoteRow ->
+            val brokerSymbol = quoteRow.symbol.uppercase(Locale.ROOT)
+            aliasSet.any { alias -> brokerSymbol == alias || brokerSymbol.startsWith(alias) }
+        }
+    val preferredQuoteSymbol = if (symbol == "GOLD") "XAUUSD" else symbolCanonical
+    val quote = matchingQuotes.firstOrNull { it.symbol.equals(preferredQuoteSymbol, true) }
         ?: matchingQuotes.singleOrNull()
     val quoteAgeMs = quote?.let { nowMs - it.timestampMs } ?: Long.MAX_VALUE
     val quoteFresh = identityVerified && quote?.source == "MT5_TERMINAL" && quoteAgeMs in 0..5_000L
@@ -152,7 +156,7 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
         else -> "Live - ${quoteAgeMs / 1_000L} sec ago"
     }
     val displayedPrice = quote?.takeIf { quoteFresh }?.let {
-        String.format(Locale.US, "%.${it.digits}f", (it.bid + it.ask) / 2.0)
+        String.format(Locale.US, "%.${it.digits}f", it.bid)
     } ?: "—"
 
     suspend fun analyzeSelectedMarket() {
@@ -172,13 +176,13 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
             val response = client.analyzeBrokerMarket(symbolCanonical, timeframe, displayedQuote)
             val result = parseMarketEngineVerdict(response)
                 ?: error("MT5 analysis response failed validation.")
-            val displayedMid = (displayedQuote.bid + displayedQuote.ask) / 2.0
+            val displayedBid = displayedQuote.bid
             val priceTolerance = Math.pow(10.0, -displayedQuote.digits.toDouble()) / 2.0
             check(result.symbol == symbolCanonical && result.timeframe == timeframe) {
                 "The analysis pair/timeframe differs from the displayed selection."
             }
             check(result.timestampMs == displayedQuote.timestampMs &&
-                abs(result.priceUsed - displayedMid) <= priceTolerance) {
+                abs(result.priceUsed - displayedBid) <= priceTolerance) {
                 "Broker price changed between display and analysis. Refresh before retrying."
             }
             verdict = result
@@ -229,7 +233,7 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
         ) {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("MT5 BROKER PRICE", color = Color(0xFF697487), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("MT5 BROKER BID", color = Color(0xFF697487), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text(quoteLabel, color = if (quoteFresh) Color(0xFF14865D) else Color(0xFFCC4141),
                         fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
