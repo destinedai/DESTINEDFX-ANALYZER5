@@ -62,10 +62,13 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
     LaunchedEffect(Unit) {
         feed.connect()
     }
-    LaunchedEffect(symbol, timeframe) {
-        engine.connect(symbol, timeframe)
+    LaunchedEffect(symbol, timeframe, hostStatus) {
+        engine.disconnect()
         verdict = null
         reason = "Tap ANALYZE to check the live market."
+        if (hostStatus == "CONNECTED") {
+            engine.connect(symbol, timeframe)
+        }
     }
     DisposableEffect(engine, feed) {
         onDispose {

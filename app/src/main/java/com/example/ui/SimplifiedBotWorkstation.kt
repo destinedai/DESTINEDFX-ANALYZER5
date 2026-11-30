@@ -212,6 +212,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     val botRiskPercent by viewModel.botRiskPercent.collectAsStateWithLifecycle()
     val botLot by viewModel.botLot.collectAsStateWithLifecycle()
     val botActive by viewModel.botActive.collectAsStateWithLifecycle()
+    val appHostStatus by viewModel.app.hostAutoConnectStatus.collectAsStateWithLifecycle()
     val derivAccount by viewModel.app.derivBrokerGateway.accountInfo.collectAsStateWithLifecycle()
     val derivState by viewModel.app.derivBrokerGateway.connectionState.collectAsStateWithLifecycle()
     val derivAccounts by viewModel.app.derivBrokerGateway.availableAccounts.collectAsStateWithLifecycle()
@@ -593,7 +594,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         else -> "NOT READY"
     }
 
-    LaunchedEffect(broker, mt5Profile, mt5Mode) {
+    LaunchedEffect(broker, mt5Profile, mt5Mode, appHostStatus, bridge?.baseUrl()) {
         if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
             login = secrets.getManagedMT5AccountLogin(mt5Profile)
             server = secrets.getManagedMT5AccountServer(mt5Profile)
