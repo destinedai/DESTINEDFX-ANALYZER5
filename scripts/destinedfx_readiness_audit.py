@@ -89,6 +89,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "SignalGenerationUseCaseImpl.kt": signal,
         "SimplifiedAnalyzerTab.kt": analyzer_adapter,
         "SuperiorAnalyzerDashboard.kt": analyzer_ui,
+        "NativeMarketCore.kt": native_kotlin,
+        "market_core.cpp": native_cpp,
+        "CMakeLists.txt": native_cmake,
         "BotWorkstation.kt": bot_ui,
         "MT5RemoteBridgeClient.kt": bridge_client,
         "ModeArmingPolicy.kt": arming,
@@ -136,6 +139,11 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     )
 
     market_client = read_text(root, "app/src/main/java/com/example/data/market/MarketEngineClient.kt")
+    native_kotlin = read_text(root, "app/src/main/java/com/example/data/market/NativeMarketCore.kt")
+    native_cpp = read_text(root, "app/src/main/cpp/market_core.cpp")
+    native_cmake = read_text(root, "app/src/main/cpp/CMakeLists.txt")
+    market_socket = read_text(root, "app/src/main/java/com/example/data/market/MarketSocket.kt")
+    build_workflow = read_text(root, ".github/workflows/build-apk.yml")
     market_engine = read_text(root, "bridge/market_engine.py")
     diagnostics_ok = (
         "MarketEngineClient" in analyzer_ui
@@ -162,6 +170,29 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "@app.post('/v1/market/analyze')" in bridge
         and "if (connected && symbol.isNotBlank())" not in analyzer_ui
     )
+    native_core_ok = (
+        'System.loadLibrary("destinedfx_native_core")' in native_kotlin
+        and "cacheQuoteNative" in native_kotlin
+        and "fastFeaturesNative" in native_kotlin
+        and "MAX_CACHED_QUOTES = 128" in native_cpp
+        and "quote_cache" in native_cpp
+        and "Java_com_example_data_market_NativeMarketCore_fastFeaturesNative" in native_cpp
+        and "ema20" in native_cpp.lower()
+        and "rsi14" in native_cpp.lower()
+        and "atr14" in native_cpp.lower()
+        and "target_compile_features(destinedfx_native_core PRIVATE cxx_std_17)" in native_cmake
+        and "externalNativeBuild" in android_gradle
+        and "ndk;27.2.12479018" in build_workflow
+        and "NativeMarketCore.rememberQuote(quote)" in market_socket
+        and "NativeMarketCore.fastFeatures(series)" in market_socket
+    )
+    add_check(
+        checks,
+        "Native C++ quote cache and indicator hot path",
+        native_core_ok,
+        "The Android app builds a bounded native C++ quote cache and computes EMA/RSI/ATR through JNI, with Kotlin fallback if native loading fails.",
+    )
+
     add_check(
         checks,
         "Analyzer provider diagnostics",
@@ -254,6 +285,20 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "CountOurPositionsForSymbol(sym)>=2" in ea
         and "risk>1" in ea
     )
+    paper_mode_ok = (
+        'var selectedAccountMode by remember { mutableStateOf("DEMO") }' in bot_ui
+        and 'listOf("PAPER", "LIVE")' in bot_ui
+        and 'if (mode == "PAPER") "DEMO" else "LIVE"' in bot_ui
+        and "PAPER MODE is the default" in bot_ui
+        and "Codespaces is PAPER-only" in bot_ui
+    )
+    add_check(
+        checks,
+        "Paper is the default Bot execution mode",
+        paper_mode_ok,
+        "Fresh Bot sessions select PAPER, which maps only to an MT5 DEMO account; LIVE remains a separate host, identity and typed-authorization gate.",
+    )
+
     add_check(
         checks,
         "Bot risk and per-symbol position caps",

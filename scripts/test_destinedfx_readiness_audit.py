@@ -59,6 +59,8 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertNotIn("fail-closed persistent-host Live policy", names)
         self.assertIn("Analyzer provider diagnostics", names)
         self.assertIn("Independent Analyzer and Bot feature sessions", names)
+        self.assertIn("Native C++ quote cache and indicator hot path", names)
+        self.assertIn("Paper is the default Bot execution mode", names)
         self.assertIn("Bot risk and per-symbol position caps", names)
         self.assertIn("automatic Codespaces Bridge discovery", names)
         self.assertIn("automatic Codespaces Management API discovery and owner bootstrap", names)
@@ -99,6 +101,17 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("@app.post('/v1/market/analyze')", bridge)
         self.assertIn("source_hidden", client)
         self.assertNotIn("wss://stream", client)
+
+    def test_native_core_and_paper_default_are_present(self):
+        core = (audit.ROOT / "app/src/main/java/com/example/data/market/NativeMarketCore.kt").read_text()
+        cpp = (audit.ROOT / "app/src/main/cpp/market_core.cpp").read_text()
+        bot = (audit.ROOT / "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt").read_text()
+        self.assertIn('System.loadLibrary("destinedfx_native_core")', core)
+        self.assertIn("fastFeaturesNative", core)
+        self.assertIn("MAX_CACHED_QUOTES = 128", cpp)
+        self.assertIn("Java_com_example_data_market_NativeMarketCore_fastFeaturesNative", cpp)
+        self.assertIn('listOf("PAPER", "LIVE")', bot)
+        self.assertIn('if (mode == "PAPER") "DEMO" else "LIVE"', bot)
 
     def test_bridge_probe_distinguishes_ephemeral_liveness_from_readiness(self):
         requests = []

@@ -472,14 +472,22 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             }
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("DEMO", "LIVE").forEach { mode ->
-                            OutlinedButton(onClick = { selectBridgeProfile(mode) }, modifier = Modifier.weight(1f), enabled = !bridgeBusy) {
-                                Text(if (mode == selectedAccountMode) "$mode PROFILE · SELECTED" else "$mode PROFILE", fontSize = 9.sp, color = if (mode == selectedAccountMode) ElectricCyan else TextSecondary)
+                    Row(modifier = Modifier.fillMaxWidth().testTag("bot_execution_mode_selector"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("PAPER", "LIVE").forEach { mode ->
+                            val selected = if (mode == "PAPER") selectedAccountMode == "DEMO" else selectedAccountMode == "LIVE"
+                            OutlinedButton(
+                                onClick = { selectBridgeProfile(if (mode == "PAPER") "DEMO" else "LIVE") },
+                                modifier = Modifier.weight(1f),
+                                enabled = !bridgeBusy
+                            ) {
+                                Text(if (selected) "$mode MODE · SELECTED" else "$mode MODE",
+                                    fontSize = 9.sp, color = if (selected) ElectricCyan else TextSecondary)
                             }
                         }
                     }
-                    Text("DEMO is the default. LIVE requires a persistent host and verified backups; Codespaces is DEMO-only.", color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("live_host_rule"))
+                    Text("PAPER MODE is the default and uses only an MT5 DEMO profile. LIVE requires the separate typed LIVE risk authorization, a persistent host and verified backups; Codespaces is PAPER-only.",
+                        color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("live_host_rule"))
                     val cardSnapshot = bridgeSnapshot
                     Text("Bridge: $bridgeReachabilityLabel · Host runtime: $bridgeHostRuntimeLabel",
                         color = TextPrimary, fontSize = 11.sp, modifier = Modifier.testTag("mt5_bridge_health_state"))
