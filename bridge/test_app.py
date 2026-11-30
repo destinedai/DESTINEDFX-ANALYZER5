@@ -294,6 +294,31 @@ def test_app_health_and_emergency_stop_are_authenticated_and_visible():
     assert client.get('/v1/app/health').status_code==401
 
 
+
+
+def test_kill_switch_withholds_queued_entry_commands_from_terminal():
+    p=pair(); terminal=claimed(p)
+    with app.tx(True) as c:
+        c.execute(
+            'INSERT INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',
+            (p['pairing_id'],str(uuid.uuid4()),'PLACE_MARKET_ORDER','{}',app.HOST_GENERATION)
+        )
+    headers={'Authorization':'Bearer '+p['app_token']}
+    stop=client.post('/v1/app/stop',headers=headers)
+    assert stop.status_code==202, stop.text
+    terminal_headers={'Authorization':'Bearer '+terminal['terminal_token']}
+    delivered=client.get('/v1/terminal/commands?cursor=0',headers=terminal_headers)
+    assert delivered.status_code==200, delivered.text
+    assert [row['action'] for row in delivered.json()['commands']]==['EMERGENCY_STOP']
+    with app.tx() as c:
+        withheld=c.execute(
+            "SELECT ack FROM commands WHERE pairing_id=? AND action='PLACE_MARKET_ORDER' ORDER BY id DESC LIMIT 1",
+            (p['pairing_id'],)
+        ).fetchone()
+    assert withheld and app.json.loads(withheld['ack'])['code']=='BOT_KILL_SWITCH_ENGAGED'
+
+
+
 def test_analysis_has_no_external_market_provider_fetch_path():
     source=app.Path(app.__file__).read_text(encoding='utf-8')
     assert 'ANALYSIS_PROVIDER_URL' not in source
