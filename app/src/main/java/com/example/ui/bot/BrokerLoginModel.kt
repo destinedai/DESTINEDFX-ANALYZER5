@@ -202,6 +202,8 @@ object ConnectFailures {
         "OWNER_BOOTSTRAP_REQUIRED" to "Enter the one-time owner bootstrap code for this first public bridge pairing. It expires after 10 minutes.",
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
         "MANAGEMENT_SERVICE_UNAVAILABLE" to "The DestinedFX management service is not reachable. Broker credentials were not submitted.",
+        "MANAGEMENT_SERVICE_OFFLINE" to "The DestinedFX management service is offline. Check the connection and retry; broker credentials were not submitted.",
+        "MANAGEMENT_ACCESS_DENIED" to "Your DestinedFX management account is not permitted to pair this broker. Sign in with the account that owns this pairing.",
         "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL Codespaces host can disconnect during LIVE use. Reconnect the host and verify the MT5 account again.",
         "HOST_WAKE_FAILED" to "The execution host could not be awakened and verified. Broker credentials were not submitted.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
