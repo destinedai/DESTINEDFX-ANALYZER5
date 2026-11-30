@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.broker.HostProfile
+import com.example.data.broker.LoginMode
 import com.example.security.SecretsManager
 import com.example.ui.theme.DestinedFXTheme
 import org.junit.Assert.assertEquals
