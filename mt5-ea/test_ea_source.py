@@ -54,7 +54,7 @@ def test_ea_source_contract_and_balanced_delimiters():
     readme = (root / "README.md").read_text()
     heartbeat = source[source.index("void Heartbeat(bool includeCandles=true)") : source.index("int OnInit()")]
     checks = {
-        "heartbeat cadence 5s": "InpHeartbeatSeconds=5" in source,
+        "heartbeat cadence 1s": "InpHeartbeatSeconds=1" in source,
         "poll cadence 5s": "InpPollSeconds=5" in source,
         "revoked token fails closed": "code==401||code==403" in source and "RevokeSession" in source and 'g_state="STOPPED"' in source and 'FileDelete("DestinedFX_terminal_token.txt")' in source and 'g_terminalToken=""' in source,
         "stale heartbeat fails closed": "HEARTBEAT_STALE_SECONDS 15" in source and "TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS" in source and "No accepted heartbeat within HEARTBEAT_STALE_SECONDS=15" in source,
@@ -126,7 +126,7 @@ def test_analyzer_uses_active_terminal_chart_symbol_and_timeframe_from_mt5_heart
     candles = source[source.index("string BrokerCandlesJson()") : source.index("bool BotProfitToday")]
     heartbeat = source[source.index("void Heartbeat(bool includeCandles=true)") : source.index("int OnInit()")]
     assert "ChartSymbol(0)" in quotes and "ActiveChartSymbol()" in quotes
-    assert "ActiveChartSymbol()" in candles and "for(int ti=0;ti<8;ti++)" in candles
+    assert "ActiveChartSymbol()" in candles and "for(int ti=0;ti<6;ti++)" in candles
     assert "active_chart_symbol" in heartbeat and "active_chart_timeframe" in heartbeat
     assert "BrokerQuotesJson()" in heartbeat and "BrokerCandlesJson()" in heartbeat
 
