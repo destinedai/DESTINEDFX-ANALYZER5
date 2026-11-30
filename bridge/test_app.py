@@ -137,14 +137,14 @@ def heartbeat_data(**kwargs):
     x={'state':'READY','timestamp':app.iso(),'terminal_connected':True,'trade_allowed':True,'account':{**ACCOUNT,'balance':10000,'equity':9990,'margin':100,'free_margin':9890,'margin_level':9990,'leverage':100},'configuration':{'strategy':'demo','risk_percent':0.25,'max_daily_loss_percent':2.0,'max_concurrent_positions':2,'daily_risk_status':'NORMAL','daily_loss_used_percent':10.0},'news_verdict':{'status':'CLEAR','detail':'NEWS CLEAR','source':'fixture-provider','retrieved_at_ms':now_ms,'coverage_from_ms':now_ms-86400000,'coverage_to_ms':now_ms+7*86400000,'affected_currencies':['EUR','USD']},'last_signal':None,'last_error':'','open_positions':[],'active_orders':[],'closed_deals':[],'broker_quotes':[],'broker_candles':[],'active_chart_symbol':'EURUSD','active_chart_timeframe':'M15'}; x.update(kwargs); return x
 
 def analysis_payload(request_id='analysis-1'):
-    return {'request_id':request_id,'symbol':'EUR/USD','timeframe':'M1','strategy_id':'smc-confluence-1.0.0'}
+    return {'request_id':request_id,'symbol':'EUR/USD','timeframe':'M15','strategy_id':'smc-confluence-1.0.0'}
 
-def provider_payload(symbol='EUR/USD',timeframe='M1',quote_age_ms=0):
+def provider_payload(symbol='EUR/USD',timeframe='M15',quote_age_ms=0):
     now_ms=int(time.time()*1000)-quote_age_ms
     candles=[]
     for index in range(80):
         close=100.0+index*0.2
-        candles.append({'timestamp_ms':now_ms-(80-index)*60_000,'open':close-0.05,'high':close+0.30,'low':close-0.30,'close':close,'volume':100.0,'complete':True})
+        candles.append({'timestamp_ms':now_ms-(80-index)*900_000,'open':close-0.05,'high':close+0.30,'low':close-0.30,'close':close,'volume':100.0,'complete':True})
     previous=candles[-2]
     candles[-1]={'timestamp_ms':candles[-1]['timestamp_ms'],'open':previous['high']+0.2,'high':previous['high']+0.6,'low':previous['high']+0.1,'close':previous['high']+0.5,'volume':100.0,'complete':True}
     return {'provider_id':'MT5_TERMINAL','symbol':symbol,'timeframe':timeframe,'quote':{'symbol':symbol,'bid':float(candles[-1]['close']-0.0001),'ask':float(candles[-1]['close']+0.0001),'timestamp_ms':now_ms},'candles':candles}
