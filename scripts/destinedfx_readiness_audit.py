@@ -131,40 +131,38 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "MT5 Analyzer uses the app-lifetime Bridge snapshot; existing provider and multi-timeframe operations retain bounded timeouts.",
     )
 
-    analyzer_math = read_text(root, "app/src/main/java/com/example/ui/MT5AnalyzerMath.kt")
+    market_client = read_text(root, "app/src/main/java/com/example/data/market/MarketEngineClient.kt")
+    market_engine = read_text(root, "bridge/market_engine.py")
     diagnostics_ok = (
-        "managedMt5BridgeSnapshot" in analyzer_ui
-        and "startSelectedMt5AnalyzerBridgeMonitor" in analyzer_ui
-        and "MT5_TERMINAL" in analyzer_ui
-        and "activeChartSymbol" in analyzer_ui
-        and "AnalyzerTradingViewChart" in analyzer_ui
-        and "val chartTicker = analyzerTradingViewTicker(symbol)" in analyzer_ui
-        and '?: "EURUSD"' in analyzer_ui
-        and "val brokerDataReady = connected && quote != null" in analyzer_ui
-        and "val quote = if (connected && symbol.isNotBlank())" in analyzer_ui
-        and "val candles = if (connected && symbol.isNotBlank())" in analyzer_ui
-        and 'it.source == "MT5_TERMINAL"' in analyzer_ui
-        and "AnalyzerTradingViewChart(chartTicker, timeframe" in analyzer_ui
-        and "if (brokerDataReady)" in analyzer_ui
-        and 'Text("Waiting for MT5..."' in analyzer_ui
-        and "TradingView chart is unavailable for this symbol" in analyzer_ui
-        and "settings.javaScriptEnabled = true" in analyzer_ui
-        and "settings.domStorageEnabled = true" in analyzer_ui
-        and "Loading chart..." in analyzer_ui
-        and "Retry" in analyzer_ui
-        and "Deriv public WebSocket" not in analyzer_ui
-        and "refreshMarketData(" not in analyzer_ui
-        and "runSignalScan(" not in analyzer_ui
-        and "ChartSymbol(0)" in ea
-        and "active_chart_symbol" in ea
-        and "active_chart_timeframe" in ea
-        and "MT5_TERMINAL" in analyzer_math
+        "MarketEngineClient" in analyzer_ui
+        and "client.connect(symbol, timeframe)" in analyzer_ui
+        and "client.analyze(symbol, timeframe)" in analyzer_ui
+        and "MarketCandlestickChart(snapshot" in analyzer_ui
+        and '"BROKER SYNCED"' in analyzer_ui
+        and '"PUBLIC FEED"' in analyzer_ui
+        and "RULE SCORE NOT CALIBRATED" in analyzer_ui
+        and "Waiting for MT5" not in analyzer_ui
+        and "TradingView" not in analyzer_ui
+        and "OANDA" not in analyzer_ui
+        and "Twelve Data" not in analyzer_ui
+        and "source_hidden" in market_client
+        and "wss://stream" not in market_client
+        and "MARKET_FEED_KEY" in bridge
+        and "MARKET_FEED_KEY" in read_text(root, "bridge/.env.example")
+        and "MAX_TICK_AGE_MS = 2_000" in market_engine
+        and "MAX_SOURCE_DIVERGENCE = 0.0005" in market_engine
+        and "def calibrate(" in market_engine
+        and "MARKET_ENGINE" in market_engine
+        and "@app.websocket('/v1/market/stream')" in bridge
+        and "@app.post('/v1/market/analyze')" in bridge
+        and all(symbol in market_engine for symbol in ("EURUSDUSDT", "GBPUSDUSDT", "JPYUSDUSDT", "XAUUSDT", "XAGUSDT"))
+        and "if (connected && symbol.isNotBlank())" not in analyzer_ui
     )
     add_check(
         checks,
         "Analyzer provider diagnostics",
         diagnostics_ok,
-        "TradingView renders independently using a public chart symbol before MT5 login; broker quote, signal, and levels remain gated on a verified MT5 quote, with WebView loading and retry handling.",
+        "The Analyzer consumes the Bridge's source-hidden WebSocket, draws server candles, calibrates only from verified MT5 heartbeat quotes, rejects stale/divergent ticks and keeps broker status non-blocking.",
     )
 
     ephemeral_live_risk_acceptance = "I UNDERSTAND, I ACCEPT RISK, CONTINUE WITH LIVE TRADE"

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse, quote, urlencode
-from fastapi import FastAPI, Request, HTTPException, Header, Query
+from fastapi import FastAPI, Request, HTTPException, Header, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ConfigDict, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 from cryptography.fernet import Fernet, InvalidToken
@@ -19,6 +19,7 @@ from jwt import PyJWKClient
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
+from market_engine import DestinedFXMarketEngine, MarketEngineUnavailable, MarketEngineConflict
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
@@ -207,6 +208,26 @@ ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0')
 _HOST_LIFECYCLE_TASK=None
+
+# Analyzer market data runs on the server. Credentials for the optional institutional
+# stream are read only from this process environment and are never sent to clients.
+MARKET_ENGINE_DB_PATH=os.getenv(
+    'MARKET_ENGINE_DB_PATH', str(Path(DB_PATH).with_name('market-engine.sqlite3'))
+)
+Path(MARKET_ENGINE_DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+market_engine=DestinedFXMarketEngine(
+    MARKET_ENGINE_DB_PATH,
+    institutional_ws_url=os.getenv('MARKET_FEED_WS_URL','').strip(),
+    institutional_key=secret_value('MARKET_FEED_KEY'),
+)
+
+@app.on_event('startup')
+async def _start_market_engine():
+    await market_engine.start()
+
+@app.on_event('shutdown')
+async def _stop_market_engine():
+    await market_engine.stop()
 
 async def _host_lifecycle_guard():
     """Queue an idempotent safety stop before an EPHEMERAL host reaches its hard limit."""
@@ -877,6 +898,12 @@ class AnalysisRequest(BaseModel):
     symbol:StrictStr=Field(min_length=1,max_length=64)
     timeframe:StrictStr=Field(min_length=1,max_length=16)
     strategy_id:StrictStr=Field(min_length=1,max_length=64)
+
+class MarketAnalysisRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    request_id:StrictStr=Field(min_length=1,max_length=64)
+    symbol:StrictStr=Field(min_length=1,max_length=32)
+    timeframe:StrictStr=Field(min_length=2,max_length=3)
 class ProviderCandle(BaseModel):
     model_config=ConfigDict(extra='forbid')
     timestamp_ms:StrictInt=Field(gt=0)
@@ -2714,6 +2741,45 @@ def cancel_host_stop(authorization:str|None=Header(default=None),
     return {'status':'CANCELLED','host_generation':HOST_GENERATION}
 
 
+@app.get('/v1/market/snapshot')
+def market_snapshot(symbol:str=Query(min_length=1,max_length=32),
+                    timeframe:str=Query(default='M15',min_length=2,max_length=3)):
+    """Public, read-only Analyzer snapshot; upstream identities and keys are never returned."""
+    snapshot=market_engine.snapshot(symbol,timeframe)
+    if snapshot is None:
+        raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':'No fresh market tick is available'})
+    return snapshot
+
+
+@app.post('/v1/market/analyze')
+def market_analyze(x:MarketAnalysisRequest):
+    """Run one deterministic analysis on a fresh, immutable server snapshot."""
+    try:
+        return market_engine.analyze(x.symbol,x.timeframe,x.request_id)
+    except MarketEngineUnavailable as error:
+        raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
+    except MarketEngineConflict as error:
+        raise HTTPException(409,detail={'code':'ANALYSIS_REQUEST_CONFLICT','message':str(error)})
+    except ValueError as error:
+        raise HTTPException(422,detail={'code':'INVALID_MARKET_ANALYSIS_REQUEST','message':str(error)})
+
+
+@app.websocket('/v1/market/stream')
+async def market_stream(websocket:WebSocket):
+    """Public, read-only market push; payloads deliberately omit all upstream identifiers."""
+    symbol=websocket.query_params.get('symbol','')
+    timeframe=websocket.query_params.get('timeframe','M15')
+    await websocket.accept()
+    try:
+        async for message in market_engine.stream(symbol,timeframe):
+            await websocket.send_json(message)
+    except ValueError:
+        if websocket.client_state.name == 'CONNECTED':
+            await websocket.close(code=1008,reason='Unsupported symbol or timeframe')
+    except WebSocketDisconnect:
+        return
+
+
 @app.post('/v1/app/analysis',response_model=AnalysisResponse)
 def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
     """Run deterministic analysis on an authenticated server-fetched snapshot.
@@ -3708,6 +3774,15 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
                 worker['expires_at']>received and x.state in ('READY','RUNNING') and x.trade_allowed and
                 managed['credential_generation']):
                 record_demo_soak_heartbeat(c,p,managed,job,worker,payload,received,dt.astimezone(timezone.utc).date().isoformat())
+        # Only account-identity-verified terminal quotes can calibrate public display prices.
+        if (managed and not managed['revoked'] and
+            managed['account_mode']==x.account.account_mode and
+            broker_company_matches(managed['broker_brand'],x.account.company) and
+            x.terminal_connected and terminal_identity_matches(p,managed['account_mode'],payload)):
+            for quote_row in fresh_terminal_broker_quotes(payload):
+                market_engine.calibrate(
+                    quote_row['symbol'],quote_row['bid'],quote_row['ask'],quote_row['timestamp_ms']
+                )
         # Heartbeats establish terminal telemetry only.  A heartbeat must never
         # promote a provisioning job: after lease expiry, an old terminal could
         # otherwise mark a job reclaimed by another worker as READY.  Only the

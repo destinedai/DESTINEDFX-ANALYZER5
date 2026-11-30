@@ -55,3 +55,21 @@ Heartbeat timestamps must be timezone-aware UTC within the freshness window; ver
 The repository-root `render.yaml` is deliberately Free and non-durable: it uses ephemeral storage, reports liveness only at `/health`, returns `503 NON_DURABLE_STORAGE` from `/health/ready`, and blocks execution-sensitive routes. It is suitable for diagnostics only, never for pairing, credential storage, worker provisioning, or trading. A separate operator-owned durable HTTPS bridge with backups is required for DEMO acceptance; no paid Render resource is implied or created by this repository.
 
 ShowMyTrades documentation: https://showmytrades.com/docs/api/economic-calendar
+
+
+## Analyzer market engine
+
+The Analyzer market engine is a server-side WebSocket service. It validates live two-sided
+quotes, applies a recent MT5 calibration offset when one is available, and builds M5,
+M15, H1, H4 and D1 candles from accepted ticks. The Android client connects only to the
+Bridge market stream; it does not connect to upstream market venues.
+
+The public fast lanes require no credentials. An optional institutional feed can be
+configured with `MARKET_FEED_WS_URL` and `MARKET_FEED_KEY` in the server environment.
+The optional feed must accept a JSON subscription object containing `op=subscribe`,
+`symbols`, and `timeframes`; it must publish JSON quotes containing `symbol`,
+`bid`, `ask`, and `timestamp_ms`. The key is sent as a server-side Bearer header.
+Leaving either setting empty does not prevent the public fast lanes from starting.
+
+The market read endpoints are `GET /v1/market/snapshot`, `POST /v1/market/analyze`,
+and `WS /v1/market/stream`. They are read-only and never submit broker orders.

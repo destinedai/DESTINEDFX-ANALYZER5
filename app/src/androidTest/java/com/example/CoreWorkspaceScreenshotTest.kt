@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -60,6 +61,14 @@ class CoreWorkspaceScreenshotTest {
                         }.isSuccess
                     }
                     composeRule.onNodeWithTag("workspace_header_title").assertIsDisplayed()
+                    if (screen.title == "Analyzer") {
+                        composeRule.onNodeWithText("DESTINEDFX  /  ANALYZER").assertIsDisplayed()
+                        composeRule.onNodeWithText("Waiting for MT5").assertDoesNotExist()
+                        composeRule.onNodeWithText("OANDA").assertDoesNotExist()
+                        composeRule.onNodeWithText("Twelve Data").assertDoesNotExist()
+                        composeRule.onNodeWithText("Bybit").assertDoesNotExist()
+                        composeRule.onNodeWithText("Binance").assertDoesNotExist()
+                    }
                     if (screen.title == "Bot") {
                         val accountsTitle = composeRule.onNodeWithTag("broker_flow_header_title")
                         accountsTitle.assertIsDisplayed()

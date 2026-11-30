@@ -66,38 +66,32 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("persistent Azure host is not falsely marked ready", names)
         self.assertIn("Windows owner host background startup", names)
 
-    def test_analyzer_chart_is_available_before_mt5_login(self):
+    def test_analyzer_uses_source_hidden_live_engine_without_mt5_gate(self):
         source = (audit.ROOT / "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt").read_text()
-        self.assertIn('?: "EURUSD"', source)
-        self.assertIn("val chartTicker = analyzerTradingViewTicker(symbol)", source)
-        self.assertIn("val brokerDataReady = connected && quote != null", source)
-        chart_call = source.index("AnalyzerTradingViewChart(chartTicker, timeframe")
-        broker_signal_gate = source.index("if (brokerDataReady)", chart_call)
-        self.assertLess(chart_call, broker_signal_gate)
-        self.assertIn('Text("Waiting for MT5..."', source)
-        self.assertIn("TradingView chart is unavailable for this symbol", source)
-        self.assertNotIn('val chartTicker = if (connected && symbol.isNotBlank())', source)
-        self.assertNotIn("if (!connected || quote == null)", source)
+        self.assertIn("client.connect(symbol, timeframe)", source)
+        self.assertIn("client.analyze(symbol, timeframe)", source)
+        self.assertIn("MarketCandlestickChart(snapshot", source)
+        self.assertIn('"BROKER SYNCED"', source)
+        self.assertIn('"PUBLIC FEED"', source)
+        self.assertNotIn("Waiting for MT5", source)
+        self.assertNotIn("TradingView", source)
+        self.assertNotIn("OANDA", source)
+        self.assertNotIn("Twelve Data", source)
+        self.assertNotIn("refreshMarketData(", source)
+        self.assertNotIn("runSignalScan(", source)
 
-    def test_analyzer_broker_data_remains_gated_on_verified_mt5_quote(self):
-        source = (audit.ROOT / "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt").read_text()
-
-        quote_start = source.index("val quote =")
-        candles_start = source.index("val candles =", quote_start)
-        readiness_start = source.index("val brokerDataReady =", candles_start)
-        broker_data = source[quote_start:readiness_start]
-        self.assertIn("if (connected && symbol.isNotBlank())", broker_data)
-        self.assertIn('it.source == "MT5_TERMINAL"', broker_data)
-        self.assertIn("else null", broker_data)
-        self.assertIn("else emptyList()", broker_data)
-
-        chart_call = source.index("AnalyzerTradingViewChart(chartTicker, timeframe")
-        broker_panels = source.index("if (brokerDataReady)", chart_call)
-        protected_panels = source[broker_panels:]
-        self.assertIn('Text("SIGNAL"', protected_panels)
-        self.assertIn('Text("LEVELS"', protected_panels)
-        self.assertNotIn("Text(\"PRICE\"", protected_panels[:protected_panels.index('Text("SIGNAL"')])
-        self.assertIn("Waiting for MT5...", source)
+    def test_server_market_engine_checks_freshness_divergence_and_calibration(self):
+        engine = (audit.ROOT / "bridge/market_engine.py").read_text()
+        bridge = (audit.ROOT / "bridge/app.py").read_text()
+        client = (audit.ROOT / "app/src/main/java/com/example/data/market/MarketEngineClient.kt").read_text()
+        self.assertIn("MAX_TICK_AGE_MS = 2_000", engine)
+        self.assertIn("MAX_SOURCE_DIVERGENCE = 0.0005", engine)
+        self.assertIn("def calibrate(", engine)
+        self.assertIn("MARKET_FEED_KEY", bridge)
+        self.assertIn("@app.websocket('/v1/market/stream')", bridge)
+        self.assertIn("@app.post('/v1/market/analyze')", bridge)
+        self.assertIn("source_hidden", client)
+        self.assertNotIn("wss://stream", client)
 
     def test_bridge_probe_distinguishes_ephemeral_liveness_from_readiness(self):
         requests = []

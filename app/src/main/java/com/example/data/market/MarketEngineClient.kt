@@ -1,0 +1,317 @@
+package com.example.data.market
+
+import com.example.BuildConfig
+import com.example.security.SecretsManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.Response
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class MarketEngineCandle(
+    val timestampMs: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+    val complete: Boolean
+)
+
+data class MarketEngineSnapshot(
+    val symbol: String,
+    val timeframe: String,
+    val bid: Double,
+    val ask: Double,
+    val mid: Double,
+    val markPrice: Double,
+    val spread: Double,
+    val timestampMs: Long,
+    val ageMs: Long,
+    val brokerSynced: Boolean,
+    val candles: List<MarketEngineCandle>,
+    val support: Double?,
+    val resistance: Double?,
+    val ema20: Double?,
+    val rsi14: Double?,
+    val tickSize: Double,
+    val observedAtMs: Long = System.currentTimeMillis()
+) {
+    val isLive: Boolean get() = ageMs in 0..2_000L &&
+        System.currentTimeMillis() - observedAtMs <= 2_000L
+}
+
+data class MarketEngineVerdict(
+    val symbol: String,
+    val timeframe: String,
+    val direction: String,
+    val state: String,
+    val confidenceScore: Int,
+    val entry: Double?,
+    val stopLoss: Double?,
+    val takeProfit: Double?,
+    val takeProfit2: Double?,
+    val rewardToRisk: Double?,
+    val reason: String,
+    val evidence: List<String>,
+    val priceUsed: Double,
+    val chartPrice: Double,
+    val timestampMs: Long,
+    val analyzedAtMs: Long,
+    val tickAgeMs: Long,
+    val executable: Boolean
+)
+
+internal fun parseMarketEngineSnapshot(
+    json: JSONObject,
+    observedAtMs: Long = System.currentTimeMillis()
+): MarketEngineSnapshot? {
+    if (json.optString("type") != "market" || json.optString("status") != "LIVE" ||
+        !json.optBoolean("source_hidden", false)) return null
+    val symbol = json.optString("symbol").uppercase(Locale.ROOT)
+    val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
+    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD") ||
+        timeframe !in setOf("M5", "M15", "H1", "H4", "D1")) return null
+    val bid = json.optDouble("bid", Double.NaN)
+    val ask = json.optDouble("ask", Double.NaN)
+    val mid = json.optDouble("mid", Double.NaN)
+    val mark = json.optDouble("mark_price", Double.NaN)
+    val timestamp = json.optLong("timestamp_ms", 0L)
+    val age = json.optLong("age_ms", Long.MAX_VALUE)
+    val tickSize = json.optDouble("tick_size", Double.NaN)
+    if (!bid.isFinite() || !ask.isFinite() || !mid.isFinite() || !mark.isFinite() ||
+        bid <= 0.0 || ask < bid || mid <= 0.0 || timestamp <= 0L ||
+        age !in 0..2_000L || !tickSize.isFinite() || tickSize <= 0.0) return null
+    val rows = json.optJSONArray("candles") ?: JSONArray()
+    val candles = buildList {
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val candle = MarketEngineCandle(
+                timestampMs = row.optLong("timestamp_ms", 0L),
+                open = row.optDouble("open", Double.NaN),
+                high = row.optDouble("high", Double.NaN),
+                low = row.optDouble("low", Double.NaN),
+                close = row.optDouble("close", Double.NaN),
+                volume = row.optDouble("volume", 0.0),
+                complete = row.optBoolean("complete", false)
+            )
+            if (candle.timestampMs > 0L &&
+                listOf(candle.open, candle.high, candle.low, candle.close, candle.volume).all { it.isFinite() } &&
+                minOf(candle.open, candle.high, candle.low, candle.close) > 0.0 &&
+                candle.high >= maxOf(candle.open, candle.close, candle.low) &&
+                candle.low <= minOf(candle.open, candle.close, candle.high) && candle.volume >= 0.0) {
+                add(candle)
+            }
+        }
+    }
+    return MarketEngineSnapshot(
+        symbol = symbol, timeframe = timeframe, bid = bid, ask = ask, mid = mid,
+        markPrice = mark, spread = json.optDouble("spread", ask - bid),
+        timestampMs = timestamp, ageMs = age,
+        brokerSynced = json.optBoolean("broker_synced", false),
+        candles = candles, support = json.optDouble("support", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        resistance = json.optDouble("resistance", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        ema20 = json.optDouble("ema20", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        rsi14 = json.optDouble("rsi14", Double.NaN).takeIf { it.isFinite() && it in 0.0..100.0 },
+        tickSize = tickSize, observedAtMs = observedAtMs
+    )
+}
+
+internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
+    val symbol = json.optString("symbol").uppercase(Locale.ROOT)
+    val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
+    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD") ||
+        timeframe !in setOf("M5", "M15", "H1", "H4", "D1")) return null
+    val direction = json.optString("direction", "WAIT").uppercase(Locale.ROOT)
+    if (direction !in setOf("LONG", "SHORT", "WAIT")) return null
+    val priceUsed = json.optDouble("price_used", Double.NaN)
+    val chartPrice = json.optDouble("chart_price", Double.NaN)
+    val tickAge = json.optLong("tick_age_ms", Long.MAX_VALUE)
+    if (!priceUsed.isFinite() || priceUsed <= 0.0 || !chartPrice.isFinite() ||
+        chartPrice <= 0.0 || tickAge !in 0..2_000L) return null
+    val evidenceJson = json.optJSONArray("evidence") ?: JSONArray()
+    val evidence = buildList {
+        for (index in 0 until evidenceJson.length()) {
+            evidenceJson.optString(index).takeIf { it.isNotBlank() }?.let(::add)
+        }
+    }
+    return MarketEngineVerdict(
+        symbol = symbol, timeframe = timeframe, direction = direction,
+        state = json.optString("state", "WAIT"),
+        confidenceScore = json.optInt("confidence_score", 0).coerceIn(0, 100),
+        entry = json.optDouble("entry", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        stopLoss = json.optDouble("stop_loss", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        takeProfit = json.optDouble("take_profit", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        takeProfit2 = json.optDouble("take_profit_2", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        rewardToRisk = json.optDouble("reward_to_risk", Double.NaN).takeIf { it.isFinite() && it > 0 },
+        reason = json.optString("reason", "No confirmed setup").take(180),
+        evidence = evidence, priceUsed = priceUsed, chartPrice = chartPrice,
+        timestampMs = json.optLong("timestamp_ms", 0L),
+        analyzedAtMs = json.optLong("analyzed_at_ms", 0L), tickAgeMs = tickAge,
+        executable = json.optBoolean("executable", true)
+    )
+}
+
+/** App-side transport to the user's Bridge. No upstream venue URLs or credentials live here. */
+class MarketEngineClient(private val secrets: SecretsManager) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+    private val wsHttp = http.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val _snapshot = MutableStateFlow<MarketEngineSnapshot?>(null)
+    val snapshot: StateFlow<MarketEngineSnapshot?> = _snapshot.asStateFlow()
+    private val _status = MutableStateFlow("DISCONNECTED")
+    val status: StateFlow<String> = _status.asStateFlow()
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var activeKey: String = ""
+
+    private fun serviceOrigin(): String {
+        val saved = secrets.getManagedMT5ServiceUrl().trim().trimEnd('/')
+        val configured = BuildConfig.MT5_MANAGED_SERVICE_URL.trim().takeUnless {
+            it.isBlank() || it == "__CONFIGURATION_REQUIRED__"
+        }.orEmpty()
+        val raw = saved.ifBlank { configured }.trim().trimEnd('/')
+        val uri = runCatching { URI(raw) }.getOrNull()
+        require(uri != null && uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
+            uri.userInfo == null && uri.query == null && uri.fragment == null &&
+            uri.path.orEmpty().isBlank()) { "MARKET_ENGINE_NOT_CONFIGURED" }
+        return raw
+    }
+
+    @Synchronized
+    fun connect(symbol: String, timeframe: String) {
+        val cleanSymbol = symbol.trim().uppercase(Locale.ROOT)
+        val cleanTimeframe = timeframe.trim().uppercase(Locale.ROOT)
+        val key = "$cleanSymbol|$cleanTimeframe"
+        if (activeKey == key && socket != null) return
+        disconnect()
+        activeKey = key
+        _snapshot.value = null
+        _status.value = "CONNECTING"
+        val origin = runCatching { serviceOrigin() }.getOrElse {
+            _status.value = "SERVICE NOT CONFIGURED"
+            return
+        }
+        val encodedSymbol = java.net.URLEncoder.encode(cleanSymbol, "UTF-8")
+        val encodedTimeframe = java.net.URLEncoder.encode(cleanTimeframe, "UTF-8")
+        val wsOrigin = origin.replaceFirst("https://", "wss://")
+        val request = Request.Builder()
+            .url("$wsOrigin/v1/market/stream?symbol=$encodedSymbol&timeframe=$encodedTimeframe")
+            .header("Accept", "application/json")
+            .header("X-Tunnel-Skip-AntiPhishing-Page", "true")
+            .apply {
+                val accessId = secrets.getCloudflareAccessClientId()
+                val accessSecret = secrets.getCloudflareAccessClientSecret()
+                if (accessId.isNotBlank() && accessSecret.isNotBlank()) {
+                    header("CF-Access-Client-Id", accessId)
+                    header("CF-Access-Client-Secret", accessSecret)
+                }
+            }
+            .build()
+        socket = wsHttp.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (activeKey == key) _status.value = "CONNECTED"
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (activeKey != key) return
+                runCatching {
+                    val json = JSONObject(text)
+                    val parsed = parseMarketEngineSnapshot(json)
+                    if (parsed != null) {
+                        _snapshot.value = parsed
+                        _status.value = "LIVE"
+                    } else if (json.optString("type") == "heartbeat") {
+                        if (json.optLong("age_ms", Long.MAX_VALUE) > 2_000L) {
+                            _status.value = "STALE"
+                        }
+                    }
+                }.onFailure { _status.value = "DATA INVALID" }
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                // Market JSON is UTF-8 text; binary frames are ignored.
+            }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (activeKey == key) {
+                    socket = null
+                    _status.value = "DISCONNECTED"
+                }
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (activeKey == key) {
+                    socket = null
+                    _status.value = "CONNECTION ERROR"
+                }
+            }
+        })
+    }
+
+    suspend fun analyze(symbol: String, timeframe: String): MarketEngineVerdict =
+        withContext(Dispatchers.IO) {
+            val origin = serviceOrigin()
+            val payload = JSONObject()
+                .put("request_id", UUID.randomUUID().toString())
+                .put("symbol", symbol.trim().uppercase(Locale.ROOT))
+                .put("timeframe", timeframe.trim().uppercase(Locale.ROOT))
+            val request = Request.Builder()
+                .url("$origin/v1/market/analyze")
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .apply {
+                    val accessId = secrets.getCloudflareAccessClientId()
+                    val accessSecret = secrets.getCloudflareAccessClientSecret()
+                    if (accessId.isNotBlank() && accessSecret.isNotBlank()) {
+                        header("CF-Access-Client-Id", accessId)
+                        header("CF-Access-Client-Secret", accessSecret)
+                    }
+                }
+                .post(payload.toString().toRequestBody(jsonType))
+                .build()
+            http.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                check(response.isSuccessful) { "ANALYSIS_HTTP_" + response.code }
+                parseMarketEngineVerdict(JSONObject(body))
+                    ?: throw IllegalStateException("ANALYSIS_RESPONSE_INVALID")
+            }
+        }
+
+    @Synchronized
+    fun disconnect() {
+        activeKey = ""
+        socket?.close(1000, "screen closed")
+        socket = null
+        _snapshot.value = null
+        _status.value = "DISCONNECTED"
+    }
+
+    fun close() {
+        disconnect()
+        http.dispatcher.executorService.shutdown()
+        wsHttp.dispatcher.executorService.shutdown()
+        http.connectionPool.evictAll()
+        wsHttp.connectionPool.evictAll()
+    }
+}

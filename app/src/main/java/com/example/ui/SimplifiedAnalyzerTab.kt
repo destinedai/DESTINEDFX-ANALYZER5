@@ -1,500 +1,375 @@
 package com.example.ui
 
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.theme.DarkBackground
-import com.example.ui.theme.DarkSurface
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.LossRed
-import com.example.ui.theme.ProfitGreen
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarningAmber
-import kotlinx.coroutines.Dispatchers
+import com.example.MyApplication
+import com.example.data.market.MarketEngineClient
+import com.example.data.market.MarketEngineSnapshot
+import com.example.data.market.MarketEngineVerdict
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
 
+private val TerminalBackground = Color(0xFF0A0E14)
+private val TerminalPanel = Color(0xFF101720)
+private val TerminalLine = Color(0xFF283340)
+private val TerminalMuted = Color(0xFF82909E)
+private val TerminalText = Color(0xFFE8EDF2)
+private val TerminalGreen = Color(0xFF20C77A)
+private val TerminalRed = Color(0xFFFF5D68)
+private val TerminalAmber = Color(0xFFE6B75A)
+
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> Unit = {}) {
-    val snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
-    val mode by viewModel.selectedMt5Mode.collectAsStateWithLifecycle()
-    val brand by viewModel.selectedMt5BrokerBrand.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val app = context.applicationContext as MyApplication
+    val client = remember(app) { MarketEngineClient(app.secretsManager) }
+    val snapshot by client.snapshot.collectAsStateWithLifecycle()
+    val connectionStatus by client.status.collectAsStateWithLifecycle()
+    var symbol by remember { mutableStateOf("EURUSD") }
+    var timeframe by remember { mutableStateOf("M15") }
+    var verdict by remember { mutableStateOf<MarketEngineVerdict?>(null) }
+    var analyzing by remember { mutableStateOf(false) }
+    var analysisError by remember { mutableStateOf<String?>(null) }
+    var previousPrice by remember { mutableStateOf<Double?>(null) }
+    var priceDirection by remember { mutableStateOf(0) }
+    var clockText by remember { mutableStateOf("--:--:-- UTC") }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(brand, mode) { viewModel.startSelectedMt5AnalyzerBridgeMonitor() }
+    LaunchedEffect(symbol, timeframe) {
+        verdict = null
+        analysisError = null
+        previousPrice = null
+        priceDirection = 0
+        client.connect(symbol, timeframe)
+    }
+    LaunchedEffect(Unit) {
+        val formatter = SimpleDateFormat("HH:mm:ss 'UTC'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        while (true) {
+            clockText = formatter.format(Date())
+            delay(1_000L)
+        }
+    }
+    LaunchedEffect(snapshot?.timestampMs) {
+        val current = snapshot?.mid ?: return@LaunchedEffect
+        val previous = previousPrice
+        priceDirection = when {
+            previous == null || current == previous -> 0
+            current > previous -> 1
+            else -> -1
+        }
+        previousPrice = current
+    }
+    DisposableEffect(client) {
+        onDispose { client.close() }
+    }
 
-    val connected = snapshot?.let {
-        it.connected && it.terminalConnected && it.terminalOnline && it.heartbeatFresh &&
-            it.accountVerified && it.brokerIdentityVerified && it.actualAccountMode == mode
-    } == true
-    // The TradingView chart is public market content and must not depend on an MT5 session.
-    // EURUSD is only the initial chart selection; it is never treated as a broker quote.
-    val symbol = snapshot?.activeChartSymbol?.takeIf { it.isNotBlank() }
-        ?: snapshot?.brokerQuotes?.firstOrNull()?.symbol?.takeIf { it.isNotBlank() }
-        ?: "EURUSD"
-    val timeframe = snapshot?.activeChartTimeframe?.takeIf { it.isNotBlank() } ?: "M15"
-
-    // Only an identity-verified, live MT5 snapshot may supply broker quotes/candles or analysis.
-    val quote = if (connected && symbol.isNotBlank()) snapshot?.brokerQuotes?.firstOrNull {
-        it.symbol.equals(symbol, true) && it.source == "MT5_TERMINAL"
-    } else null
-    val candles = if (connected && symbol.isNotBlank()) snapshot?.brokerCandles.orEmpty().filter {
-        it.symbol.equals(symbol, true) && it.timeframe.equals(timeframe, true) &&
-            it.source == "MT5_TERMINAL" && it.complete
-    } else emptyList()
-    val brokerDataReady = connected && quote != null
-    val insight = remember(quote, candles) { MT5AnalyzerMath.analyze(quote, candles) }
-    val price = quote?.let { (it.bid + it.ask) / 2.0 }
-    val spread = quote?.let { it.ask - it.bid }
-
-    // Public chart symbol resolution is deliberately independent of connected / brokerDataReady.
-    val chartTicker = analyzerTradingViewTicker(symbol)
+    val live = snapshot?.isLive == true && connectionStatus == "LIVE"
+    val priceColor by animateColorAsState(
+        when (priceDirection) { 1 -> TerminalGreen; -1 -> TerminalRed; else -> TerminalText },
+        label = "terminal-price"
+    )
 
     Column(
-        Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        Modifier.fillMaxSize().background(TerminalBackground)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(symbol, color = TextPrimary, fontSize = 21.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                    Box(Modifier.size(10.dp).background(if (brokerDataReady) ProfitGreen else Color.Gray, CircleShape))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("DESTINEDFX  /  ANALYZER", color = TerminalMuted, fontSize = 10.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(
+                    if (snapshot?.brokerSynced == true && live) TerminalGreen else TerminalMuted
+                ))
+                Text(
+                    if (snapshot?.brokerSynced == true && live) "BROKER SYNCED" else "PUBLIC FEED",
+                    color = if (snapshot?.brokerSynced == true && live) TerminalGreen else TerminalMuted,
+                    fontSize = 9.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TerminalPanel)
+                .border(1.dp, TerminalLine, RoundedCornerShape(8.dp)).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                listOf("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD").forEach { item ->
+                    TextButton(
+                        onClick = { symbol = item },
+                        modifier = Modifier.weight(1f).height(33.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(item, color = if (symbol == item) TerminalText else TerminalMuted,
+                            fontSize = 9.sp, fontWeight = if (symbol == item) FontWeight.Black else FontWeight.Medium)
+                    }
                 }
-                if (brokerDataReady) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("MT5 PRICE", color = TextSecondary, fontSize = 9.sp)
-                            Text(price?.let { formatPrice(it, symbol) } ?: "—", color = TextPrimary, fontSize = 29.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("MT5 SPREAD", color = TextSecondary, fontSize = 9.sp)
-                            Text(spread?.let { formatPrice(it, symbol) } ?: "—", color = TextPrimary, fontSize = 15.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("M5", "M15", "H1", "H4", "D1").forEach { item ->
+                    val selected = timeframe == item
+                    Box(Modifier.clip(RoundedCornerShape(5.dp))
+                        .background(if (selected) Color(0xFF25303B) else Color.Transparent)
+                        .border(1.dp, if (selected) TerminalMuted else TerminalLine, RoundedCornerShape(5.dp))) {
+                        TextButton(
+                            onClick = { timeframe = item }, modifier = Modifier.height(29.dp),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp)
+                        ) {
+                            Text(item, color = if (selected) TerminalText else TerminalMuted,
+                                fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Text("$brand MT5 $mode · account identity and terminal heartbeat verified",
-                        color = ProfitGreen, fontSize = 10.sp)
-                } else {
-                    Text("Waiting for MT5...", color = WarningAmber, fontSize = 14.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                Text(clockText, color = TerminalMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(if (live) "LIVE" else connectionLabel(connectionStatus),
+                        color = if (live) TerminalGreen else TerminalAmber, fontSize = 9.sp,
+                        fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
                     Text(
-                        "Broker price and signal analysis are not verified. Connect the selected MT5 account to enable them.",
-                        color = TextSecondary, fontSize = 10.sp
+                        if (live) formatTerminalPrice(snapshot!!.mid, symbol) else "—",
+                        color = priceColor, fontSize = 32.sp, fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace, letterSpacing = (-1).sp
                     )
                 }
-            }
-        }
-
-        // This public TradingView chart is composed for both logged-out and connected states.
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("TRADINGVIEW · $symbol · PUBLIC CHART", color = ElectricCyan, fontSize = 10.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                AnalyzerTradingViewChart(chartTicker, timeframe, Modifier.fillMaxWidth().height(270.dp))
-            }
-        }
-
-        // Signal and levels remain broker-dependent and are withheld until a verified MT5 quote exists.
-        if (brokerDataReady) {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("SIGNAL", color = ElectricCyan, fontSize = 11.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(insight.trend,
-                            color = when (insight.trend) { "BUY" -> ProfitGreen; "SELL" -> LossRed; else -> WarningAmber },
-                            fontSize = 27.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                        Spacer(Modifier.weight(1f))
-                        Text("${insight.confidence}%", color = TextPrimary, fontSize = 21.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    }
-                    Text(insight.reason, color = TextSecondary, fontSize = 12.sp)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("SPREAD", color = TerminalMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (live) formatTerminalPrice(snapshot!!.spread, symbol) else "—",
+                        color = TerminalText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(if (live) "AGE " + snapshot!!.ageMs + "ms" else "NO FRESH TICK",
+                        color = if (live) TerminalGreen else TerminalMuted,
+                        fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 }
             }
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("LEVELS", color = ElectricCyan, fontSize = 11.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                    AnalyzerLevelValue("Support", insight.support, symbol)
-                    AnalyzerLevelValue("Resistance", insight.resistance, symbol)
-                    AnalyzerLevelValue("SL suggestion", insight.stopLoss, symbol)
-                    AnalyzerLevelValue("TP suggestion", insight.takeProfit, symbol)
-                }
-            }
-        }
-
-        EconomicCalendarCard(symbol)
-    }
-}
-@Composable
-private fun AnalyzerLevelValue(label: String, value: Double?, symbol: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = TextSecondary, fontSize = 12.sp)
-        Text(value?.let { formatPrice(it, symbol) } ?: "—", color = TextPrimary, fontSize = 13.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-    }
-}
-
-private val analyzerCalendarCurrencies = setOf(
-    "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "SEK", "NOK",
-    "DKK", "SGD", "HKD", "CNH", "CNY", "MXN", "ZAR", "TRY", "PLN", "HUF", "CZK"
-)
-
-internal fun analyzerTradingViewTicker(mt5Symbol: String): String? {
-    val raw = mt5Symbol.trim().uppercase(Locale.ROOT).substringAfterLast(':').substringBefore('.')
-    val compact = raw.filter { it in 'A'..'Z' }
-    if (compact.length < 6) return null
-    val pair = compact.take(6)
-    if (pair.startsWith("XAU") && pair.endsWith("USD")) return "TVC:GOLD"
-    if (pair.startsWith("XAG") && pair.endsWith("USD")) return "TVC:SILVER"
-    val base = pair.substring(0, 3)
-    val quote = pair.substring(3, 6)
-    return if (base in analyzerCalendarCurrencies && quote in analyzerCalendarCurrencies) "FX:$pair" else null
-}
-
-internal fun analyzerTradingViewInterval(timeframe: String): String = when (timeframe.trim().uppercase(Locale.ROOT)) {
-    "M1" -> "1"
-    "M5" -> "5"
-    "M15" -> "15"
-    "M30" -> "30"
-    "H1" -> "60"
-    "H4" -> "240"
-    "D1" -> "1D"
-    "W1" -> "1W"
-    else -> "15"
-}
-
-@Composable
-private fun AnalyzerTradingViewChart(ticker: String?, timeframe: String, modifier: Modifier = Modifier) {
-    val url = remember(ticker, timeframe) {
-        ticker?.let {
-            "https://www.tradingview.com/widgetembed/?frameElementId=destinedfx_analyzer" +
-                "&symbol=${URLEncoder.encode(it, "UTF-8")}" +
-                "&interval=${analyzerTradingViewInterval(timeframe)}" +
-                "&hidesidetoolbar=1&hide_top_toolbar=1&symboledit=0&saveimage=0" +
-                "&theme=dark&style=1&timezone=Etc%2FUTC&withdateranges=0&hideideas=1&locale=en"
-        }
-    }
-    var retry by remember(url) { mutableStateOf(0) }
-    var loadState by remember(url, retry) { mutableStateOf(AnalyzerChartState.LOADING) }
-    val stateSetter = rememberUpdatedState<(AnalyzerChartState) -> Unit> { loadState = it }
-    val loadKey = "$url#$retry"
-
-    LaunchedEffect(loadKey) {
-        if (url != null) {
-            loadState = AnalyzerChartState.LOADING
-            delay(25_000L)
-            if (loadState == AnalyzerChartState.LOADING) loadState = AnalyzerChartState.FAILED
-        }
-    }
-
-    Box(modifier.background(Color(0xFF171B27))) {
-        if (url == null) {
-            Text("TradingView chart is unavailable for this symbol", color = WarningAmber, fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.Center))
-        } else {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.loadsImagesAutomatically = true
-                        settings.blockNetworkLoads = false
-                        settings.allowFileAccess = false
-                        settings.allowContentAccess = false
-                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
-                        setBackgroundColor(android.graphics.Color.rgb(23, 27, 39))
-                        webChromeClient = WebChromeClient()
-                        webViewClient = object : WebViewClient() {
-                            private var mainFrameFailed = false
-
-                            override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: android.graphics.Bitmap?) {
-                                super.onPageStarted(view, pageUrl, favicon)
-                                mainFrameFailed = false
-                                stateSetter.value(AnalyzerChartState.LOADING)
-                            }
-
-                            override fun onPageFinished(view: WebView?, pageUrl: String?) {
-                                super.onPageFinished(view, pageUrl)
-                                if (!mainFrameFailed) stateSetter.value(AnalyzerChartState.LOADED)
-                            }
-
-                            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                                super.onReceivedError(view, request, error)
-                                if (request?.isForMainFrame == true) {
-                                    mainFrameFailed = true
-                                    stateSetter.value(AnalyzerChartState.FAILED)
-                                }
-                            }
-
-                            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceResponse?) {
-                                super.onReceivedHttpError(view, request, error)
-                                if (request?.isForMainFrame == true && (error?.statusCode ?: 200) >= 400) {
-                                    mainFrameFailed = true
-                                    stateSetter.value(AnalyzerChartState.FAILED)
-                                }
+            Button(
+                onClick = {
+                    if (!analyzing && live) {
+                        analyzing = true
+                        analysisError = null
+                        scope.launch {
+                            try {
+                                verdict = client.analyze(symbol, timeframe)
+                            } catch (failure: Exception) {
+                                analysisError = failure.message?.take(100) ?: "Analysis unavailable"
+                            } finally {
+                                analyzing = false
                             }
                         }
                     }
                 },
-                update = { webView ->
-                    if (webView.tag != loadKey) {
-                        webView.tag = loadKey
-                        loadState = AnalyzerChartState.LOADING
-                        webView.stopLoading()
-                        webView.loadUrl(url)
-                    }
-                }
-            )
-            if (loadState == AnalyzerChartState.LOADING) {
-                Text("Loading chart...", color = TextSecondary, fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.Center))
-            } else if (loadState == AnalyzerChartState.FAILED) {
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Loading chart...", color = TextSecondary, fontSize = 12.sp)
-                    TextButton(onClick = { retry++ }) { Text("Retry", color = ElectricCyan) }
-                }
+                enabled = live && !analyzing,
+                modifier = Modifier.fillMaxWidth().height(47.dp),
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFF1F4F7), contentColor = Color(0xFF0A0E14),
+                    disabledContainerColor = Color(0xFF27313B), disabledContentColor = TerminalMuted
+                )
+            ) {
+                Text(
+                    if (analyzing) "ANALYZING…" else if (verdict != null) "RE-ANALYZE" else "ANALYZE",
+                    fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp
+                )
             }
         }
-    }
-}
 
-private enum class AnalyzerChartState { LOADING, LOADED, FAILED }
-
-private data class AnalyzerEconomicEvent(
-    val title: String,
-    val currency: String,
-    val impact: String,
-    val timeMillis: Long
-)
-
-private const val ANALYZER_CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
-private const val ANALYZER_CALENDAR_PREFS = "destinedfx_economic_calendar"
-private const val ANALYZER_CALENDAR_PAYLOAD = "weekly_payload"
-private const val ANALYZER_CALENDAR_UPDATED = "last_updated"
-private const val ANALYZER_CALENDAR_REFRESH_MS = 15 * 60 * 1000L
-
-private fun downloadAnalyzerCalendar(): String {
-    val connection = (URL(ANALYZER_CALENDAR_URL).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 12_000
-        readTimeout = 12_000
-        setRequestProperty("Accept", "application/json")
-        setRequestProperty("User-Agent", "DestinedFX-Android")
-    }
-    return try {
-        val status = connection.responseCode
-        if (status !in 200..299) throw IllegalStateException("Calendar HTTP $status")
-        connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-    } finally {
-        connection.disconnect()
-    }
-}
-
-private fun parseAnalyzerCalendar(raw: String): List<AnalyzerEconomicEvent> {
-    val json = JSONArray(raw)
-    val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).apply { isLenient = false }
-    return buildList {
-        for (index in 0 until json.length()) {
-            val item = json.optJSONObject(index) ?: continue
-            val title = item.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: continue
-            val currency = item.optString("country").uppercase(Locale.ROOT)
-            val impact = item.optString("impact").ifBlank { "Low" }
-            val dateText = item.optString("date")
-            val time = runCatching { parser.parse(dateText)?.time }.getOrNull() ?: continue
-            add(AnalyzerEconomicEvent(title, currency, impact, time))
+        Column(
+            Modifier.fillMaxWidth().height(330.dp)
+                .clip(RoundedCornerShape(8.dp)).background(TerminalPanel)
+                .border(1.dp, TerminalLine, RoundedCornerShape(8.dp)).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(symbol + "  ·  " + timeframe, color = TerminalText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("OHLC  /  EMA20  /  RSI14", color = TerminalMuted, fontSize = 9.sp)
+            }
+            MarketCandlestickChart(snapshot, Modifier.fillMaxWidth().weight(1f))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("S " + (snapshot?.support?.let { formatTerminalPrice(it, symbol) } ?: "—"),
+                    color = TerminalGreen, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("EMA " + (snapshot?.ema20?.let { formatTerminalPrice(it, symbol) } ?: "—"),
+                    color = TerminalAmber, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("R " + (snapshot?.resistance?.let { formatTerminalPrice(it, symbol) } ?: "—"),
+                    color = TerminalRed, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("RSI " + (snapshot?.rsi14?.let { "%.1f".format(Locale.US, it) } ?: "—"),
+                    color = TerminalMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            }
         }
-    }.sortedBy { it.timeMillis }
+
+        verdict?.let { VerdictPanel(it, symbol) }
+        analysisError?.let { Text(it, color = TerminalAmber, fontSize = 10.sp, maxLines = 2) }
+        if (!live && verdict == null) {
+            Text(connectionHint(connectionStatus), color = TerminalMuted, fontSize = 10.sp)
+        }
+    }
 }
 
-private fun analyzerCurrenciesForSymbol(symbol: String): Set<String> {
-    val compact = symbol.trim().uppercase(Locale.ROOT).substringAfterLast(':').substringBefore('.')
-        .filter { it in 'A'..'Z' }
-    if (compact.length < 6) return emptySet()
-    val base = compact.take(3)
-    val quote = compact.drop(3).take(3)
-    if (base == "XAU" || base == "XAG") return setOf(quote).filter { it in analyzerCalendarCurrencies }.toSet()
-    return setOf(base, quote).filter { it in analyzerCalendarCurrencies }.toSet()
+private fun connectionLabel(status: String): String = when (status) {
+    "STALE" -> "RECONNECTING"
+    "SERVICE NOT CONFIGURED" -> "ENGINE NOT CONFIGURED"
+    "CONNECTION ERROR" -> "CONNECTION ERROR"
+    else -> "CONNECTING"
 }
 
-private fun analyzerLocalDateKey(timeMillis: Long): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getDefault() }.format(Date(timeMillis))
+private fun connectionHint(status: String): String = when (status) {
+    "SERVICE NOT CONFIGURED" -> "Connect the Analyzer engine URL in app settings to receive live prices."
+    "STALE" -> "No fresh tick in the last 2 seconds. Waiting for the feed to recover."
+    "CONNECTION ERROR" -> "The market connection could not be established. Check the Bridge host."
+    else -> "Connecting to the live market engine…"
+}
 
-private fun analyzerLocalTime(timeMillis: Long, pattern: String = "HH:mm"): String =
-    SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = TimeZone.getDefault() }.format(Date(timeMillis))
-
-private fun analyzerCountdown(targetMillis: Long, nowMillis: Long): String {
-    val remaining = (targetMillis - nowMillis).coerceAtLeast(0L)
-    val hours = TimeUnit.MILLISECONDS.toHours(remaining)
-    val minutes = TimeUnit.MILLISECONDS.toMinutes(remaining) % 60
-    return when {
-        hours > 0 -> "in ${hours}h ${minutes}m"
-        minutes > 0 -> "in ${minutes}m"
-        else -> "in less than 1m"
+@Composable
+private fun MarketCandlestickChart(snapshot: MarketEngineSnapshot?, modifier: Modifier = Modifier) {
+    val candles = snapshot?.candles.orEmpty().takeLast(75)
+    Canvas(modifier.background(TerminalBackground)) {
+        drawRect(TerminalBackground)
+        val left = 8.dp.toPx()
+        val right = size.width - 8.dp.toPx()
+        val top = 8.dp.toPx()
+        val bottom = size.height - 8.dp.toPx()
+        val plotWidth = (right - left).coerceAtLeast(1f)
+        val plotHeight = (bottom - top).coerceAtLeast(1f)
+        repeat(5) { index ->
+            val y = top + plotHeight * index / 4f
+            drawLine(TerminalLine, Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
+        }
+        if (candles.isEmpty()) return@Canvas
+        val minValue = candles.minOf { it.low }
+        val maxValue = candles.maxOf { it.high }
+        val range = (maxValue - minValue).coerceAtLeast((snapshot?.tickSize ?: 0.00001) * 10.0)
+        fun y(price: Double) = bottom - (((price - minValue) / range).toFloat() * plotHeight)
+        val slot = plotWidth / candles.size
+        val bodyWidth = (slot * 0.56f).coerceIn(1.5.dp.toPx(), 8.dp.toPx())
+        snapshot?.support?.takeIf { it in minValue..maxValue }?.let { level ->
+            drawLine(TerminalGreen, Offset(left, y(level)), Offset(right, y(level)),
+                strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f)))
+        }
+        snapshot?.resistance?.takeIf { it in minValue..maxValue }?.let { level ->
+            drawLine(TerminalRed, Offset(left, y(level)), Offset(right, y(level)),
+                strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f)))
+        }
+        snapshot?.ema20?.takeIf { it in minValue..maxValue }?.let { level ->
+            drawLine(TerminalAmber, Offset(left, y(level)), Offset(right, y(level)),
+                strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 4f)))
+        }
+        candles.forEachIndexed { index, candle ->
+            val centerX = left + slot * (index + 0.5f)
+            val color = if (candle.close >= candle.open) TerminalGreen else TerminalRed
+            drawLine(color, Offset(centerX, y(candle.high)), Offset(centerX, y(candle.low)),
+                strokeWidth = 1.dp.toPx(), cap = StrokeCap.Square)
+            val bodyTop = min(y(candle.open), y(candle.close))
+            val bodyBottom = max(y(candle.open), y(candle.close))
+            drawRect(color, Offset(centerX - bodyWidth / 2f, bodyTop),
+                Size(bodyWidth, max(bodyBottom - bodyTop, 1.5.dp.toPx())))
+        }
+        snapshot?.mid?.takeIf { it in minValue..maxValue }?.let { current ->
+            drawLine(TerminalText, Offset(left, y(current)), Offset(right, y(current)),
+                strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f)))
+        }
     }
 }
 
 @Composable
-private fun EconomicCalendarCard(symbol: String) {
-    val context = LocalContext.current
-    val preferences = remember(context) {
-        context.getSharedPreferences(ANALYZER_CALENDAR_PREFS, android.content.Context.MODE_PRIVATE)
+private fun VerdictPanel(verdict: MarketEngineVerdict, symbol: String) {
+    val directionColor = when (verdict.direction) {
+        "LONG" -> TerminalGreen
+        "SHORT" -> TerminalRed
+        else -> TerminalAmber
     }
-    var events by remember { mutableStateOf(emptyList<AnalyzerEconomicEvent>()) }
-    var lastUpdated by remember { mutableStateOf(0L) }
-    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TerminalPanel)
+            .border(1.dp, TerminalLine, RoundedCornerShape(8.dp)).padding(9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("VERDICT", color = TerminalMuted, fontSize = 9.sp, fontWeight = FontWeight.Black)
+            Text(verdict.direction, color = directionColor, fontSize = 20.sp, fontWeight = FontWeight.Black)
+            Text("RULE SCORE NOT CALIBRATED", color = TerminalMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(5.dp)).background(TerminalLine)) {
+            Box(Modifier.fillMaxWidth(verdict.confidenceScore.coerceIn(0, 100) / 100f)
+                .height(5.dp).background(directionColor))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            LevelCell("ENTRY", verdict.entry?.let { formatTerminalPrice(it, symbol) } ?: "—", Modifier.weight(1f))
+            LevelCell("SL", verdict.stopLoss?.let { formatTerminalPrice(it, symbol) } ?: "—", Modifier.weight(1f))
+            LevelCell("TP1", verdict.takeProfit?.let { formatTerminalPrice(it, symbol) } ?: "—", Modifier.weight(1f))
+            LevelCell("TP2", verdict.takeProfit2?.let { formatTerminalPrice(it, symbol) } ?: "—", Modifier.weight(1f))
+        }
+        Text(verdict.evidence.take(2).joinToString(" · ").ifBlank { verdict.reason.take(120) },
+            color = TerminalText, fontSize = 10.sp, maxLines = 1)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("R:R " + (verdict.rewardToRisk?.let { "%.1f".format(Locale.US, it) } ?: "—"),
+                color = TerminalMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            Text("USED " + formatTerminalPrice(verdict.priceUsed, symbol),
+                color = TerminalMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            Text("AGE " + verdict.tickAgeMs + "ms", color = TerminalMuted, fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace)
+        }
+    }
+}
 
-    LaunchedEffect(preferences) {
-        preferences.getString(ANALYZER_CALENDAR_PAYLOAD, null)?.let { cached ->
-            events = runCatching { parseAnalyzerCalendar(cached) }.getOrDefault(emptyList())
-            lastUpdated = preferences.getLong(ANALYZER_CALENDAR_UPDATED, 0L)
-        }
-        while (true) {
-            try {
-                val downloaded = withContext(Dispatchers.IO) {
-                    val raw = downloadAnalyzerCalendar()
-                    raw to parseAnalyzerCalendar(raw)
-                }
-                events = downloaded.second
-                lastUpdated = System.currentTimeMillis()
-                preferences.edit()
-                    .putString(ANALYZER_CALENDAR_PAYLOAD, downloaded.first)
-                    .putLong(ANALYZER_CALENDAR_UPDATED, lastUpdated)
-                    .apply()
-            } catch (_: Exception) {
-                // Keep the last successful calendar in memory and in the local cache.
-            }
-            delay(ANALYZER_CALENDAR_REFRESH_MS)
-        }
+@Composable
+private fun LevelCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(5.dp)).background(TerminalBackground)
+            .border(1.dp, TerminalLine, RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(label, color = TerminalMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = TerminalText, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, maxLines = 1)
     }
+}
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(30_000L)
-        }
+private fun formatTerminalPrice(value: Double, symbol: String): String {
+    val decimals = when (symbol.uppercase(Locale.ROOT)) {
+        "USDJPY" -> 3
+        "XAUUSD", "XAGUSD" -> 2
+        else -> 5
     }
-
-    val currencies = remember(symbol) { analyzerCurrenciesForSymbol(symbol) }
-    val todayKey = remember(nowMillis) { analyzerLocalDateKey(nowMillis) }
-    val tomorrowKey = remember(nowMillis) {
-        val tomorrow = Calendar.getInstance().apply {
-            timeInMillis = nowMillis
-            add(Calendar.DAY_OF_YEAR, 1)
-        }
-        analyzerLocalDateKey(tomorrow.timeInMillis)
-    }
-    val visibleEvents = remember(events, currencies, todayKey, tomorrowKey) {
-        events.filter { event ->
-            event.currency in currencies &&
-                (analyzerLocalDateKey(event.timeMillis) == todayKey ||
-                    analyzerLocalDateKey(event.timeMillis) == tomorrowKey)
-        }.sortedBy { it.timeMillis }
-    }
-    val nextEvent = visibleEvents.firstOrNull { it.timeMillis > nowMillis }
-
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("ECONOMIC CALENDAR", color = ElectricCyan, fontSize = 11.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-            if (nextEvent != null) {
-                Text("NEXT: ${nextEvent.title} · ${analyzerCountdown(nextEvent.timeMillis, nowMillis)}",
-                    color = TextPrimary, fontSize = 12.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            }
-            if (visibleEvents.isEmpty()) {
-                Text(
-                    if (lastUpdated > 0L) "No events scheduled for these currencies today or tomorrow."
-                    else "Calendar data unavailable.",
-                    color = TextSecondary, fontSize = 12.sp
-                )
-            } else {
-                var lastDisplayedDate: String? = null
-                visibleEvents.forEach { event ->
-                    val eventDateKey = analyzerLocalDateKey(event.timeMillis)
-                    if (eventDateKey != lastDisplayedDate) {
-                        Text(if (eventDateKey == todayKey) "TODAY" else "TOMORROW",
-                            color = ElectricCyan, fontSize = 9.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        lastDisplayedDate = eventDateKey
-                    }
-                    val impactColor = when (event.impact.uppercase(Locale.ROOT)) {
-                        "HIGH" -> LossRed
-                        "MEDIUM" -> WarningAmber
-                        else -> TextSecondary
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text(analyzerLocalTime(event.timeMillis), color = TextSecondary, fontSize = 10.sp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(event.title, color = TextPrimary, fontSize = 11.sp)
-                            Text(event.currency, color = TextSecondary, fontSize = 9.sp)
-                        }
-                        Text(event.impact.uppercase(Locale.ROOT), color = impactColor, fontSize = 9.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    }
-                }
-            }
-            if (lastUpdated > 0L) {
-                Text("Last updated: ${analyzerLocalTime(lastUpdated, "dd MMM, HH:mm")}",
-                    color = TextSecondary, fontSize = 9.sp)
-            }
-        }
-    }
+    return ("%." + decimals + "f").format(Locale.US, value)
 }
