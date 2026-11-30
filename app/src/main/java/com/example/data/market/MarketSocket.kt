@@ -31,11 +31,24 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-const val BIQUOTE_MAX_TICK_AGE_MS = 1_500L
+const val BIQUOTE_MAX_TICK_AGE_MS = 5_000L
 val BIQUOTE_SYMBOLS = listOf(
-    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD",
-    "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD",
-    "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD"
+    // Forex majors
+    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
+    // Forex crosses
+    "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURCAD", "GBPEUR", "GBPJPY",
+    "GBPCHF", "GBPAUD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDCAD", "CADJPY",
+    "CHFJPY", "NZDJPY", "NZDCHF", "NZDCAD", "EURNZD", "GBPNZD", "AUDNZD",
+    // Exotics
+    "USDNGN", "USDZAR", "USDMXN", "USDTRY", "USDBRL", "USDINR", "USDKES", "USDGHS",
+    // Metals
+    "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD",
+    // Indices
+    "US30", "US100", "US500", "UK100", "DE40", "JP225", "AU200",
+    // Energy
+    "USOIL", "UKOIL", "NGAS",
+    // Crypto
+    "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
 )
 private val BIQUOTE_TIMEFRAMES_MS = linkedMapOf(
     "M5" to 300_000L, "M15" to 900_000L, "H1" to 3_600_000L,
@@ -73,8 +86,9 @@ internal fun parseBiquoteTick(row: JSONObject, nowMs: Long): MarketSocketQuote? 
     val symbol = row.optString("symbol").ifBlank { row.optString("name") }.trim().uppercase(Locale.ROOT)
     if (symbol !in BIQUOTE_SYMBOLS || row.optBoolean("stale", false) ||
         row.optString("marketState").equals("closed", ignoreCase = true)) return null
-    val bid = row.optDouble("bid", Double.NaN)
-    val ask = row.optDouble("ask", Double.NaN)
+    val mid = row.optDouble("mid", Double.NaN)
+    val bid = row.optDouble("bid", mid)
+    val ask = row.optDouble("ask", mid)
     val timestamp = parseBiquoteTimestamp(
         row.opt("timestamp_ms") ?: row.opt("timestamp") ?: row.opt("lastQuoteAt") ?: row.opt("time")
     )
@@ -84,7 +98,7 @@ internal fun parseBiquoteTick(row: JSONObject, nowMs: Long): MarketSocketQuote? 
     return MarketSocketQuote(symbol, bid, ask, timestamp)
 }
 
-/** Direct SignalR client. One connection carries all 18 instruments. */
+/** Direct SignalR client. One connection carries all 56 instruments. */
 class MarketSocket {
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -142,11 +156,21 @@ class MarketSocket {
                 Log.i("DestinedFXMarket", "feed health=healthy redis=$redis signalr=$signalr")
 
                 val rest = withContext(Dispatchers.IO) {
-                    requestJson("https://biquote.io/api/latest?symbols=EURUSD&symbols=GBPUSD&symbols=XAUUSD")
+                    requestJson(
+                        "https://biquote.io/api/latest?" +
+                            BIQUOTE_SYMBOLS.joinToString("&") { "symbols=$it" }
+                    )
                 }
-                rows(rest).forEach { row ->
-                    parseBiquoteTick(row, System.currentTimeMillis())?.let(::acceptTick)
+                val restRows = rows(rest)
+                var acceptedRest = 0
+                restRows.forEach { row ->
+                    val tick = parseBiquoteTick(row, System.currentTimeMillis())
+                    if (tick != null) {
+                        acceptedRest += 1
+                        acceptTick(tick)
+                    }
                 }
+                Log.i("DestinedFXMarket", "market source succeeded: BIQUOTE REST fresh=" + acceptedRest + "/" + BIQUOTE_SYMBOLS.size)
 
                 val negotiate = withContext(Dispatchers.IO) {
                     requestJson("https://biquote.io/hubs/tick/negotiate?negotiateVersion=1", method = "POST")
