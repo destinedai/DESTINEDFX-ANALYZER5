@@ -297,10 +297,44 @@ def test_analysis_response_model_rejects_directionally_invalid_candidate_geometr
         app.AnalysisResponse.model_validate(invalid)
 
 
+def verified_mt5_analysis_request(monkeypatch, request_id, symbol='EURUSD', timeframe='M15',
+                                 bid=1.28000, ask=1.28010, digits=5, verified=True):
+    """Build an authenticated-analysis fixture from a fresh mock MT5 terminal snapshot."""
+    now_ms=int(time.time()*1000)
+    quote={'symbol':symbol,'bid':bid,'ask':ask,'digits':digits,'timestamp_ms':now_ms}
+    candles=[{
+        'symbol':symbol,'timeframe':timeframe,'timestamp_ms':now_ms-(80-index)*900000,
+        'open':bid+index*0.00001,'high':bid+index*0.00001+0.0005,
+        'low':bid+index*0.00001-0.0005,'close':bid+index*0.00001+0.0001,
+        'volume':100.0,'complete':True,
+    } for index in range(80)]
+    terminal_state={
+        'terminal_online':True,'terminal_connected':True,
+        'account_identity_verified':verified,'broker_identity_verified':verified,
+        'broker_quotes':[quote] if verified else [],'broker_candles':candles if verified else [],
+    }
+    monkeypatch.setattr(app,'state',lambda authorization=None: terminal_state)
+    def fake_analyze(requested_symbol,requested_timeframe,request_id,broker_snapshot=None):
+        assert broker_snapshot is not None
+        return {
+            'symbol':requested_symbol,'timeframe':requested_timeframe,'state':'WAIT','direction':'WAIT',
+            'price_used':broker_snapshot['mid'],'chart_price':broker_snapshot['candles'][-1]['close'],
+            'tick_age_ms':broker_snapshot['age_ms'],'timestamp_ms':broker_snapshot['timestamp_ms'],
+            'analyzed_at_ms':int(time.time()*1000),'confidence_score':0,
+            'confidence_calibrated':False,'reason':'Mock terminal route proof',
+        }
+    monkeypatch.setattr(app.market_engine,'analyze',fake_analyze)
+    quote_id=app.broker_quote_tick_id(symbol,bid,ask,digits,now_ms)
+    return {
+        **analysis_payload(request_id),'symbol':symbol,'timeframe':timeframe,
+        'quote_symbol':symbol,'quote_bid':bid,'quote_ask':ask,
+        'quote_timestamp_ms':now_ms,'quote_id':quote_id,
+    }
+
+
 def test_concurrent_identical_analysis_retries_replay_one_stored_response(monkeypatch):
-    configure_mt5_snapshot(monkeypatch)
+    payload=verified_mt5_analysis_request(monkeypatch,'concurrent-analysis')
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    payload=analysis_payload('concurrent-analysis')
     with ThreadPoolExecutor(max_workers=8) as pool:
         responses=list(pool.map(lambda _: client.post('/v1/app/analysis',headers=headers,json=payload), range(8)))
     assert all(response.status_code==200 for response in responses)
@@ -308,13 +342,12 @@ def test_concurrent_identical_analysis_retries_replay_one_stored_response(monkey
     assert all(body==bodies[0] for body in bodies)
 
 
-def test_analysis_does_not_require_bot_terminal_login(monkeypatch):
-    configure_mt5_snapshot(monkeypatch,verified=False)
-    monkeypatch.setattr(app,'state',lambda authorization=None: (_ for _ in ()).throw(RuntimeError('MT5 offline')))
+def test_analysis_requires_verified_mt5_terminal_and_rejects_offline_account(monkeypatch):
+    payload=verified_mt5_analysis_request(monkeypatch,'offline-mt5',verified=False)
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    response=client.post('/v1/app/analysis',headers=headers,json=analysis_payload('no-bot-login'))
-    assert response.status_code==200, response.text
-    assert response.json()['executable'] is False
+    response=client.post('/v1/app/analysis',headers=headers,json=payload)
+    assert response.status_code==409,response.text
+    assert response.json()['detail']['code']=='MT5_ACCOUNT_NOT_VERIFIED'
 
 
 def test_analysis_requires_app_token_and_supported_timeframe(monkeypatch):
@@ -334,9 +367,8 @@ def test_client_cannot_claim_terminal_identity_or_submit_fabricated_candles(monk
 
 
 def test_identical_replay_survives_market_snapshot_expiry_but_conflict_is_409(monkeypatch):
-    configure_mt5_snapshot(monkeypatch)
+    payload=verified_mt5_analysis_request(monkeypatch,'replay-after-expiry')
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    payload=analysis_payload('replay-after-expiry')
     first=client.post('/v1/app/analysis',headers=headers,json=payload)
     assert first.status_code==200
     monkeypatch.setattr(app.market_engine,'analyze',
@@ -348,9 +380,8 @@ def test_identical_replay_survives_market_snapshot_expiry_but_conflict_is_409(mo
 
 
 def test_concurrent_conflicting_payloads_have_one_winner(monkeypatch):
-    configure_mt5_snapshot(monkeypatch)
+    left=verified_mt5_analysis_request(monkeypatch,'concurrent-conflict')
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    left=analysis_payload('concurrent-conflict')
     right={**left,'symbol':'GBP/USD'}
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses=list(pool.map(lambda body: client.post('/v1/app/analysis',headers=headers,json=body), (left,right)))

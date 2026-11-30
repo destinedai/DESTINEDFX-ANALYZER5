@@ -2956,6 +2956,8 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
             raise HTTPException(422,detail={'code':'UNSUPPORTED_SYMBOL_OR_TIMEFRAME','message':'The selected Analyzer pair or timeframe is unsupported'})
         now_ms=int(time.time()*1000)
         quote_symbol=x.quote_symbol.strip()
+        if canonical_symbol(quote_symbol) != clean_symbol:
+            raise HTTPException(409,detail={'code':'BROKER_QUOTE_SYMBOL_MISMATCH','message':'The displayed MT5 quote symbol does not match the selected Analyzer pair'})
         quotes=[q for q in market_state.get('broker_quotes',[])
                 if isinstance(q,dict) and q.get('symbol','').strip().upper()==quote_symbol.upper()]
         if len(quotes)!=1:
