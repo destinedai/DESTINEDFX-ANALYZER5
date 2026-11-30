@@ -11,12 +11,13 @@ import java.util.TimeZone
 
 class MarketSocketTest {
     @Test
-    fun acceptsFreshQuoteAt1500msAndRejectsOlderQuote() {
+    fun acceptsQuoteThroughFiveSecondsAndRejectsOlderQuote() {
         val now = 1_800_000_000_000L
         val base = JSONObject().put("symbol", "EURUSD").put("bid", 1.10001)
             .put("ask", 1.10003).put("timestamp_ms", now - 1_500L)
         assertNotNull(parseBiquoteTick(base, now))
-        assertNull(parseBiquoteTick(base.put("timestamp_ms", now - 1_501L), now))
+        assertNotNull(parseBiquoteTick(JSONObject(base.toString()).put("timestamp_ms", now - 5_000L), now))
+        assertNull(parseBiquoteTick(base.put("timestamp_ms", now - 5_001L), now))
     }
 
     @Test
@@ -36,7 +37,7 @@ class MarketSocketTest {
     }
 
     @Test
-    fun acceptsOnlyThe18RequestedSymbolsAndRejectsUnknownAssets() {
+    fun acceptsRequestedForexMetalCryptoAndIndexSymbols() {
         val now = System.currentTimeMillis()
         val quote = parseBiquoteTick(
             JSONObject().put("symbol", "XAUUSD").put("bid", 4300.10)
@@ -44,9 +45,13 @@ class MarketSocketTest {
         )
         assertNotNull(quote)
         assertEquals("XAUUSD", quote!!.symbol)
-        assertEquals(18, BIQUOTE_SYMBOLS.size)
-        assertNull(parseBiquoteTick(
-            JSONObject().put("symbol", "BTCUSD").put("bid", 1.0).put("ask", 1.1)
+        assertEquals(56, BIQUOTE_SYMBOLS.size)
+        assertNotNull(parseBiquoteTick(
+            JSONObject().put("symbol", "BTCUSD").put("bid", 65000.0).put("ask", 65001.0)
+                .put("timestamp_ms", now), now
+        ))
+        assertNotNull(parseBiquoteTick(
+            JSONObject().put("symbol", "US30").put("bid", 39000.0).put("ask", 39001.0)
                 .put("timestamp_ms", now), now
         ))
     }

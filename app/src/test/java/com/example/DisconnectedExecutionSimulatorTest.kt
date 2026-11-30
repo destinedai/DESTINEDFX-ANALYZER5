@@ -10,9 +10,10 @@ import org.junit.Test
 
 class DisconnectedExecutionSimulatorTest {
     @Test
-    fun simulatorIsOnlyInMoreAndCannotProvideTradingState() {
+    fun simulatorIsNotInTheCleanThreeScreenNavigationAndCannotProvideTradingState() {
         assertTrue(DestinedFXScreen.Simulator !in DestinedFXScreen.primaryScreens)
-        assertTrue(DestinedFXScreen.Simulator in DestinedFXScreen.moreScreens)
+        assertTrue(DestinedFXScreen.Simulator !in DestinedFXScreen.moreScreens)
+        assertTrue(DestinedFXScreen.moreScreens.isEmpty())
         val snapshot = DisconnectedExecutionSimulator.initialSnapshot()
         assertTrue(snapshot.identity.startsWith("SIM-"))
         assertTrue(snapshot.server == "simulator-local")

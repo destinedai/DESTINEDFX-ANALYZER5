@@ -196,15 +196,15 @@ class ExampleRobolectricTest {
     context.secretsManager.saveBotSymbol("R_100")
     context.secretsManager.saveBotStrategy("ict-silver-bullet")
     context.secretsManager.saveBotTimeframe("M15")
-    if (context.secretsManager.isSecureStorageAvailable) {
+    val expectedRisk = if (context.secretsManager.isSecureStorageAvailable) {
       assertTrue(context.secretsManager.saveBotRiskPercent(0.25))
-      assertEquals(0.25, context.secretsManager.getBotRiskPercent(), 0.0)
+      0.25
     } else {
-      // Robolectric may not provide an Android Keystore. The app must fail closed
-      // rather than write the risk setting into plaintext preferences.
+      // Without an Android Keystore, secure preferences fail closed to the safe default.
       assertFalse(context.secretsManager.saveBotRiskPercent(0.25))
-      assertEquals(0.25, context.secretsManager.getBotRiskPercent(), 0.0)
+      1.0
     }
+    assertEquals(expectedRisk, context.secretsManager.getBotRiskPercent(), 0.0)
     val vm = DestinedFXViewModel(context)
 
     assertEquals("EUR/USD", vm.selectedTicker.value)
@@ -228,7 +228,7 @@ class ExampleRobolectricTest {
     assertEquals("R_75", vm.botSelectedTicker.value)
     assertEquals("trend-following", vm.botSelectedStrategyId.value)
     assertEquals("H4", vm.botSelectedTimeframe.value)
-    assertEquals(0.25, vm.botRiskPercent.value, 0.0)
+    assertEquals(expectedRisk, vm.botRiskPercent.value, 0.0)
     assertFalse(vm.botActive.value)
     assertFalse(vm.botStatusSummary.value.isRunning)
   }
