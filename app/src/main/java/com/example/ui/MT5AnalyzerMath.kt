@@ -9,6 +9,37 @@ import kotlin.math.roundToInt
 data class MT5AnalyzerInsight(val trend:String="NEUTRAL",val confidence:Int=0,val reason:String="Waiting for MT5 candle data.",
     val support:Double?=null,val resistance:Double?=null,val stopLoss:Double?=null,val takeProfit:Double?=null)
 
+/**
+ * Canonical TradingView symbol mapping used for public chart embeds.
+ * Strip broker suffixes before mapping; metals use TradingView's cash tickers.
+ */
+fun analyzerTradingViewTicker(rawSymbol: String): String {
+    val compact = rawSymbol.uppercase(Locale.US).filter(Char::isLetterOrDigit)
+    val base = compact.take(6)
+    return when (base) {
+        "XAUUSD" -> "TVC:GOLD"
+        "XAGUSD" -> "TVC:SILVER"
+        else -> "FX:$base"
+    }
+}
+
+/** Convert app timeframe labels to TradingView's interval identifiers. */
+fun analyzerTradingViewInterval(rawInterval: String): String {
+    val normalized = rawInterval.trim().uppercase(Locale.US)
+    return when (normalized) {
+        "M1", "1M" -> "1"
+        "M5", "5M" -> "5"
+        "M15", "15M" -> "15"
+        "M30", "30M" -> "30"
+        "H1", "1H" -> "60"
+        "H4", "4H" -> "240"
+        "D1", "1D" -> "1D"
+        "W1", "1W" -> "1W"
+        "MN1", "1MO" -> "1M"
+        else -> normalized
+    }
+}
+
 object MT5AnalyzerMath {
     fun analyze(quote:VerifiedBrokerQuote?, candles:List<VerifiedBrokerCandle>):MT5AnalyzerInsight {
         if(quote==null||quote.source!="MT5_TERMINAL")return MT5AnalyzerInsight(reason="Waiting for MT5 quote.")
