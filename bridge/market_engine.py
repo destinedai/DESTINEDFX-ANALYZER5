@@ -46,6 +46,292 @@ ASSET_CLASS.update({symbol: "INDEX" for symbol in INDICES})
 ASSET_CLASS.update({symbol: "ENERGY" for symbol in ENERGY})
 ASSET_CLASS.update({symbol: "CRYPTO" for symbol in CRYPTO})
 
+
+# A real calibration set is built only from completed M15 BIQUOTE bid/ask bars.
+# Mid-only candles cannot estimate historical execution costs and are never used
+# to authorize a calibrated direction.
+BACKTEST_HISTORY_BARS = 10_000
+BACKTEST_HORIZON_BARS = 24
+MIN_DIRECTIONAL_BACKTEST_TRADES = 20
+MIN_CALIBRATED_CONFIDENCE = 70
+M15_DURATION_MS = 900_000
+
+
+def _wilson_lower_bound_pct(wins: int, trades: int) -> int:
+    """Conservative 95% Wilson lower bound for a directional historical hit rate."""
+    if trades <= 0 or wins < 0 or wins > trades:
+        return 0
+    z = 1.96
+    p = wins / trades
+    z2 = z * z
+    denominator = 1.0 + z2 / trades
+    center = p + z2 / (2.0 * trades)
+    margin = z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * trades)) / trades)
+    return max(0, min(100, int(math.floor(100.0 * (center - margin) / denominator))))
+
+
+def _midpoint_execution_bars(rows: list[dict[str, Any]]) -> list[dict[str, float]]:
+    """Derive indicator OHLC from paired, same-bar BIQUOTE bid/ask observations."""
+    result = []
+    for row in rows:
+        try:
+            result.append({
+                "open": (float(row["bid_open"]) + float(row["ask_open"])) / 2.0,
+                "high": (float(row["bid_high"]) + float(row["ask_high"])) / 2.0,
+                "low": (float(row["bid_low"]) + float(row["ask_low"])) / 2.0,
+                "close": (float(row["bid_close"]) + float(row["ask_close"])) / 2.0,
+            })
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return []
+    return result
+
+
+def _series_ema(values: list[float], period: int) -> float | None:
+    if len(values) < period:
+        return None
+    alpha = 2.0 / (period + 1.0)
+    value = sum(values[:period]) / period
+    for item in values[period:]:
+        value = alpha * item + (1.0 - alpha) * value
+    return value
+
+
+def _series_rsi(values: list[float], period: int = 14) -> float | None:
+    if len(values) <= period:
+        return None
+    changes = [right - left for left, right in zip(values, values[1:])]
+    gains = sum(max(change, 0.0) for change in changes[-period:]) / period
+    losses = sum(max(-change, 0.0) for change in changes[-period:]) / period
+    if losses == 0:
+        return 100.0 if gains > 0 else 50.0
+    return 100.0 - 100.0 / (1.0 + gains / losses)
+
+
+def _series_atr(bars: list[dict[str, float]], period: int = 14) -> float | None:
+    if len(bars) < period + 1:
+        return None
+    ranges = [
+        max(
+            bars[index]["high"] - bars[index]["low"],
+            abs(bars[index]["high"] - bars[index - 1]["close"]),
+            abs(bars[index]["low"] - bars[index - 1]["close"]),
+        )
+        for index in range(1, len(bars))
+    ]
+    value = sum(ranges[-period:]) / period
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _directional_setup(mid_bars: list[dict[str, float]], index: int) -> str:
+    """Require structure break, aligned EMA trend, EMA slope and RSI/ROC momentum."""
+    if index < 55 or index >= len(mid_bars):
+        return "WAIT"
+    history = mid_bars[:index + 1]
+    closes = [bar["close"] for bar in history]
+    ema20 = _series_ema(closes, 20)
+    ema50 = _series_ema(closes, 50)
+    ema20_before = _series_ema(closes[:-5], 20)
+    rsi = _series_rsi(closes, 14)
+    if ema20 is None or ema50 is None or ema20_before is None or rsi is None:
+        return "WAIT"
+    current = history[-1]
+    previous = history[-21:-1]
+    if len(previous) != 20:
+        return "WAIT"
+    prior_high = max(bar["high"] for bar in previous)
+    prior_low = min(bar["low"] for bar in previous)
+    roc5 = closes[-1] - closes[-6]
+    long_ok = (
+        current["close"] > prior_high
+        and current["close"] > ema20 > ema50
+        and ema20 > ema20_before
+        and 55.0 <= rsi <= 75.0
+        and roc5 > 0
+    )
+    short_ok = (
+        current["close"] < prior_low
+        and current["close"] < ema20 < ema50
+        and ema20 < ema20_before
+        and 25.0 <= rsi <= 45.0
+        and roc5 < 0
+    )
+    if long_ok:
+        return "LONG"
+    if short_ok:
+        return "SHORT"
+    return "WAIT"
+
+
+def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) -> dict[str, Any]:
+    """Chronological, spread-aware M15 simulation; unresolved horizons are excluded.
+
+    Entries use the next bar's executable side (ask for long, bid for short).
+    Long exits use bid OHLC; short exits use ask OHLC. If SL and TP are touched
+    in one bar, SL wins. A trade still open after 24 bars is conservatively a loss.
+    No synthetic candles, mid-only backfill, overlapping positions, or more than
+    two entries per UTC day are included.
+    """
+    def direction_stats(wins: int, losses: int) -> dict[str, Any]:
+        count = wins + losses
+        win_rate = round(100.0 * wins / count, 2) if count else None
+        lower_bound = (
+            _wilson_lower_bound_pct(wins, count)
+            if count >= MIN_DIRECTIONAL_BACKTEST_TRADES else 0
+        )
+        return {
+            "trades": count, "wins": wins, "losses": losses,
+            "win_rate_pct": win_rate, "confidence_score": lower_bound,
+        }
+
+    empty = {
+        "method": "CHRONOLOGICAL_WALK_FORWARD_M15",
+        "data_source": "BIQUOTE_TICK_AGGREGATED_BID_ASK",
+        "cost_model": "HISTORICAL_BID_ASK_OHLC_INCLUDES_SPREAD",
+        "commission_and_swap_included": False,
+        "horizon_bars": BACKTEST_HORIZON_BARS,
+        "minimum_directional_trades": MIN_DIRECTIONAL_BACKTEST_TRADES,
+        "total_trades": 0, "wins": 0, "losses": 0, "win_rate_pct": None,
+        "confidence_score": 0,
+        "by_direction": {
+            "LONG": direction_stats(0, 0),
+            "SHORT": direction_stats(0, 0),
+        },
+        "same_bar_priority": "STOP_FIRST",
+        "time_expiry": "LOSS",
+        "max_entries_per_utc_day": 2,
+    }
+    bars = list(execution_bars or [])
+    if len(bars) < 80:
+        return {**empty, "status": "INSUFFICIENT_HISTORY", "bars": len(bars)}
+
+    required = (
+        "timestamp_ms", "bid_open", "bid_high", "bid_low", "bid_close",
+        "ask_open", "ask_high", "ask_low", "ask_close",
+    )
+    previous_timestamp = None
+    for bar in bars:
+        try:
+            timestamp = int(bar["timestamp_ms"])
+            bid = [float(bar[key]) for key in required[1:5]]
+            ask = [float(bar[key]) for key in required[5:9]]
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+        if timestamp <= 0 or (previous_timestamp is not None and timestamp <= previous_timestamp):
+            return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+        if (not all(math.isfinite(value) and value > 0 for value in bid + ask)
+                or bid[1] < max(bid[0], bid[2], bid[3])
+                or bid[2] > min(bid[0], bid[1], bid[3])
+                or ask[1] < max(ask[0], ask[2], ask[3])
+                or ask[2] > min(ask[0], ask[1], ask[3])):
+            return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+        if any(ask_value <= bid_value for bid_value, ask_value in zip(bid, ask)):
+            return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+        if previous_timestamp is not None:
+            delta = timestamp - previous_timestamp
+            weekend_gap = (
+                ASSET_CLASS.get(symbol) in {"FOREX", "METAL"}
+                and 2 * 86_400_000 <= delta <= 3 * 86_400_000
+            )
+            if delta != M15_DURATION_MS and not weekend_gap:
+                return {**empty, "status": "INVALID_CANDLE_CADENCE", "bars": len(bars)}
+        previous_timestamp = timestamp
+
+    mids = _midpoint_execution_bars(bars)
+    if len(mids) != len(bars):
+        return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+
+    wins = {"LONG": 0, "SHORT": 0}
+    losses = {"LONG": 0, "SHORT": 0}
+    entries_per_day: dict[int, int] = {}
+    index = 55
+    while index + BACKTEST_HORIZON_BARS < len(bars):
+        direction = _directional_setup(mids, index)
+        if direction == "WAIT":
+            index += 1
+            continue
+        day_key = int(bars[index]["timestamp_ms"]) // 86_400_000
+        if entries_per_day.get(day_key, 0) >= 2:
+            index += 1
+            continue
+
+        sample = mids[max(0, index - 14):index + 1]
+        atr = _series_atr(sample)
+        if atr is None:
+            index += 1
+            continue
+        swing = bars[max(0, index - 4):index + 1]
+        entry_bar = bars[index + 1]
+        if direction == "LONG":
+            entry = float(entry_bar["ask_open"])
+            stop = min(float(row["bid_low"]) for row in swing) - 0.25 * atr
+            risk = entry - stop
+            target = entry + 2.0 * risk
+        else:
+            entry = float(entry_bar["bid_open"])
+            stop = max(float(row["ask_high"]) for row in swing) + 0.25 * atr
+            risk = stop - entry
+            target = entry - 2.0 * risk
+        if not all(math.isfinite(value) for value in (entry, stop, risk, target)) or risk <= 0:
+            index += 1
+            continue
+
+        entries_per_day[day_key] = entries_per_day.get(day_key, 0) + 1
+        outcome = "LOSS"
+        exit_index = index + BACKTEST_HORIZON_BARS
+        for future_index in range(index + 1, index + BACKTEST_HORIZON_BARS + 1):
+            future = bars[future_index]
+            if direction == "LONG":
+                stop_hit = float(future["bid_low"]) <= stop
+                target_hit = float(future["bid_high"]) >= target
+            else:
+                stop_hit = float(future["ask_high"]) >= stop
+                target_hit = float(future["ask_low"]) <= target
+            if stop_hit:
+                outcome = "LOSS"  # conservative when both stop and target touch in one M15 bar
+                exit_index = future_index
+                break
+            if target_hit:
+                outcome = "WIN"
+                exit_index = future_index
+                break
+        if outcome == "WIN":
+            wins[direction] += 1
+        else:
+            losses[direction] += 1
+        index = exit_index + 1
+
+    directional = {
+        direction: direction_stats(wins[direction], losses[direction])
+        for direction in ("LONG", "SHORT")
+    }
+    total_wins = sum(wins.values())
+    total_losses = sum(losses.values())
+    total = total_wins + total_losses
+    total_stats = direction_stats(total_wins, total_losses)
+    ready = any(
+        stats["trades"] >= MIN_DIRECTIONAL_BACKTEST_TRADES
+        and stats["confidence_score"] >= MIN_CALIBRATED_CONFIDENCE
+        for stats in directional.values()
+    )
+    return {
+        **empty,
+        "status": "CALIBRATED" if ready else (
+            "INSUFFICIENT_DIRECTIONAL_SAMPLE"
+            if any(stats["trades"] < MIN_DIRECTIONAL_BACKTEST_TRADES for stats in directional.values())
+            else "CONFIDENCE_BELOW_70"
+        ),
+        "bars": len(bars),
+        "total_trades": total,
+        "wins": total_wins,
+        "losses": total_losses,
+        "win_rate_pct": total_stats["win_rate_pct"],
+        "confidence_score": total_stats["confidence_score"],
+        "by_direction": directional,
+        "sample_start_ms": int(bars[0]["timestamp_ms"]),
+        "sample_end_ms": int(bars[-1]["timestamp_ms"]),
+    }
+
+
 def offset_is_fresh(updated_ms: int, now_ms: int) -> bool:
     return updated_ms > 0 and 0 <= now_ms - updated_ms < OFFSET_MAX_AGE_MS
 
@@ -104,6 +390,8 @@ class DestinedFXMarketEngine:
         self._latest: dict[str, dict[str, Any]] = {}
         self._offsets: dict[str, tuple[float, int]] = {}
         self._closed: dict[tuple[str, str], deque[dict[str, Any]]] = {}
+        self._m15_exec_closed: dict[str, deque[dict[str, Any]]] = {}
+        self._m15_exec_forming: dict[str, dict[str, Any]] = {}
         self._forming: dict[tuple[str, str], dict[str, Any]] = {}
         self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self._analysis_cache: dict[str, tuple[str, int, dict[str, Any]]] = {}
@@ -129,6 +417,15 @@ class DestinedFXMarketEngine:
             );
             CREATE INDEX IF NOT EXISTS idx_market_engine_candles_recent
                 ON market_engine_candles(symbol,timeframe,timestamp_ms DESC);
+            CREATE TABLE IF NOT EXISTS market_engine_m15_execution_candles(
+                symbol TEXT NOT NULL, timestamp_ms INTEGER NOT NULL,
+                bid_open REAL NOT NULL, bid_high REAL NOT NULL, bid_low REAL NOT NULL, bid_close REAL NOT NULL,
+                ask_open REAL NOT NULL, ask_high REAL NOT NULL, ask_low REAL NOT NULL, ask_close REAL NOT NULL,
+                tick_count INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
+                PRIMARY KEY(symbol,timestamp_ms)
+            );
+            CREATE INDEX IF NOT EXISTS idx_market_engine_m15_execution_recent
+                ON market_engine_m15_execution_candles(symbol,timestamp_ms DESC);
         """)
         self._load_state()
 
@@ -142,14 +439,33 @@ class DestinedFXMarketEngine:
         for symbol, timeframe in self._db.execute(
             "SELECT DISTINCT symbol,timeframe FROM market_engine_candles"
         ):
+            limit = BACKTEST_HISTORY_BARS - 1 if timeframe == "M15" else 499
             rows = self._db.execute(
                 """SELECT timestamp_ms,open,high,low,close,volume,complete
                    FROM market_engine_candles WHERE symbol=? AND timeframe=?
-                   ORDER BY timestamp_ms DESC LIMIT 499""", (symbol, timeframe)
+                   ORDER BY timestamp_ms DESC LIMIT ?""", (symbol, timeframe, limit)
             ).fetchall()
             self._closed[(symbol, timeframe)] = deque(
-                [self._candle_dict(row) for row in reversed(rows)], maxlen=499
+                [self._candle_dict(row) for row in reversed(rows)], maxlen=limit
             )
+        for symbol, in self._db.execute(
+            "SELECT DISTINCT symbol FROM market_engine_m15_execution_candles"
+        ):
+            rows = self._db.execute(
+                """SELECT timestamp_ms,bid_open,bid_high,bid_low,bid_close,
+                          ask_open,ask_high,ask_low,ask_close,tick_count
+                   FROM market_engine_m15_execution_candles WHERE symbol=?
+                   ORDER BY timestamp_ms DESC LIMIT ?""",
+                (symbol, BACKTEST_HISTORY_BARS - 1),
+            ).fetchall()
+            self._m15_exec_closed[symbol] = deque([
+                {
+                    "timestamp_ms": int(row[0]), "bid_open": float(row[1]),
+                    "bid_high": float(row[2]), "bid_low": float(row[3]), "bid_close": float(row[4]),
+                    "ask_open": float(row[5]), "ask_high": float(row[6]), "ask_low": float(row[7]),
+                    "ask_close": float(row[8]), "tick_count": int(row[9]),
+                } for row in reversed(rows)
+            ], maxlen=BACKTEST_HISTORY_BARS - 1)
 
     @staticmethod
     def _candle_dict(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -237,7 +553,8 @@ class DestinedFXMarketEngine:
                 "broker_synced": bool(offset_valid),
                 "age_ms": max(0, now_ms - selected.timestamp_ms),
             }
-            self._update_candles_locked(symbol, display_mid, selected.received_ms)
+            self._update_candles_locked(symbol, display_mid, selected.timestamp_ms)
+            self._update_m15_execution_locked(symbol, display_bid, display_ask, selected.timestamp_ms)
             if now_ms - self._last_latency_log_ms >= 1_000:
                 self._last_latency_log_ms = now_ms
                 LOG.info("Market tick accepted age_ms=%d feed_age_ms=%d", self._latest[symbol]["age_ms"], max(0, now_ms - selected.timestamp_ms))
@@ -254,10 +571,13 @@ class DestinedFXMarketEngine:
             key = (symbol, timeframe)
             bucket = timestamp_ms - (timestamp_ms % duration)
             current = self._forming.get(key)
-            if current and current["timestamp_ms"] != bucket:
+            if current and bucket < current["timestamp_ms"]:
+                continue
+            if current and bucket > current["timestamp_ms"]:
                 completed = dict(current)
                 completed["complete"] = True
-                self._closed.setdefault(key, deque(maxlen=499)).append(completed)
+                history_limit = BACKTEST_HISTORY_BARS - 1 if timeframe == "M15" else 499
+                self._closed.setdefault(key, deque(maxlen=history_limit)).append(completed)
                 self._db.execute(
                     """INSERT OR REPLACE INTO market_engine_candles
                        (symbol,timeframe,timestamp_ms,open,high,low,close,volume,complete,updated_ms)
@@ -266,11 +586,12 @@ class DestinedFXMarketEngine:
                      completed["high"], completed["low"], completed["close"],
                      completed["volume"], timestamp_ms),
                 )
+                retention = BACKTEST_HISTORY_BARS if timeframe == "M15" else 500
                 self._db.execute(
                     """DELETE FROM market_engine_candles WHERE symbol=? AND timeframe=?
                        AND timestamp_ms NOT IN (SELECT timestamp_ms FROM market_engine_candles
-                       WHERE symbol=? AND timeframe=? ORDER BY timestamp_ms DESC LIMIT 500)""",
-                    (symbol, timeframe, symbol, timeframe),
+                       WHERE symbol=? AND timeframe=? ORDER BY timestamp_ms DESC LIMIT ?)""",
+                    (symbol, timeframe, symbol, timeframe, retention),
                 )
                 self._db.commit()
                 current = None
@@ -284,6 +605,58 @@ class DestinedFXMarketEngine:
                 current["high"] = max(current["high"], price)
                 current["low"] = min(current["low"], price)
                 current["close"] = price
+
+    def _update_m15_execution_locked(self, symbol: str, bid: float, ask: float, timestamp_ms: int) -> None:
+        """Aggregate accepted live BIQUOTE bid/ask ticks into persistent M15 execution bars."""
+        bucket = timestamp_ms - (timestamp_ms % M15_DURATION_MS)
+        current = self._m15_exec_forming.get(symbol)
+        if current is not None and bucket < current["timestamp_ms"]:
+            return
+        if current is not None and bucket > current["timestamp_ms"]:
+            completed = dict(current)
+            if completed.get("valid") and int(completed.get("tick_count", 0)) >= 2:
+                self._m15_exec_closed.setdefault(
+                    symbol, deque(maxlen=BACKTEST_HISTORY_BARS - 1)
+                ).append(completed)
+                self._db.execute(
+                    """INSERT OR REPLACE INTO market_engine_m15_execution_candles
+                       (symbol,timestamp_ms,bid_open,bid_high,bid_low,bid_close,
+                        ask_open,ask_high,ask_low,ask_close,tick_count,updated_ms)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        symbol, completed["timestamp_ms"], completed["bid_open"],
+                        completed["bid_high"], completed["bid_low"], completed["bid_close"],
+                        completed["ask_open"], completed["ask_high"], completed["ask_low"],
+                        completed["ask_close"], completed["tick_count"], timestamp_ms,
+                    ),
+                )
+                self._db.execute(
+                    """DELETE FROM market_engine_m15_execution_candles WHERE symbol=?
+                       AND timestamp_ms NOT IN (
+                           SELECT timestamp_ms FROM market_engine_m15_execution_candles
+                           WHERE symbol=? ORDER BY timestamp_ms DESC LIMIT ?
+                       )""",
+                    (symbol, symbol, BACKTEST_HISTORY_BARS),
+                )
+                self._db.commit()
+            current = None
+        if current is None:
+            current = {
+                "timestamp_ms": bucket,
+                "bid_open": bid, "bid_high": bid, "bid_low": bid, "bid_close": bid,
+                "ask_open": ask, "ask_high": ask, "ask_low": ask, "ask_close": ask,
+                "tick_count": 1,
+                "valid": timestamp_ms - bucket <= 30_000,
+            }
+            self._m15_exec_forming[symbol] = current
+            return
+        current["bid_high"] = max(current["bid_high"], bid)
+        current["bid_low"] = min(current["bid_low"], bid)
+        current["bid_close"] = bid
+        current["ask_high"] = max(current["ask_high"], ask)
+        current["ask_low"] = min(current["ask_low"], ask)
+        current["ask_close"] = ask
+        current["tick_count"] += 1
 
     def _snapshot_locked(self, symbol: str, timeframe: str, now_ms: int) -> dict[str, Any] | None:
         latest = self._latest.get(symbol)
@@ -414,20 +787,63 @@ class DestinedFXMarketEngine:
                     "candles": rows,
                 }
                 result = json.loads(analyze_json(json.dumps(payload, separators=(",", ":"))))
-            direction = str(result.get("direction", "WAIT")).upper()
+            base_direction = str(result.get("direction", "WAIT")).upper()
             entry = result.get("entry")
             stop = result.get("stop_loss")
-            risk = (float(entry) - float(stop)) if direction == "LONG" and entry is not None and stop is not None else (
-                (float(stop) - float(entry)) if direction == "SHORT" and entry is not None and stop is not None else None
+            risk = (float(entry) - float(stop)) if base_direction == "LONG" and entry is not None and stop is not None else (
+                (float(stop) - float(entry)) if base_direction == "SHORT" and entry is not None and stop is not None else None
             )
             take_profit_2 = (
-                float(entry) + 3.0 * risk if direction == "LONG" and risk is not None and risk > 0 else
-                float(entry) - 3.0 * risk if direction == "SHORT" and risk is not None and risk > 0 else None
+                float(entry) + 3.0 * risk if base_direction == "LONG" and risk is not None and risk > 0 else
+                float(entry) - 3.0 * risk if base_direction == "SHORT" and risk is not None and risk > 0 else None
             )
+            execution_bars = list(self._m15_exec_closed.get(symbol, ()))
+            backtest = _walk_forward_backtest(symbol, execution_bars)
+            midpoint_bars = _midpoint_execution_bars(execution_bars)
+            live_setup = (
+                _directional_setup(midpoint_bars, len(midpoint_bars) - 1)
+                if midpoint_bars else "WAIT"
+            )
+            directional_stats = backtest["by_direction"].get(base_direction, {})
+            directional_trades = int(directional_stats.get("trades") or 0)
+            calibrated_score = int(directional_stats.get("confidence_score") or 0)
+            calibrated = bool(
+                base_direction in ("LONG", "SHORT")
+                and live_setup == base_direction
+                and directional_trades >= MIN_DIRECTIONAL_BACKTEST_TRADES
+                and calibrated_score >= MIN_CALIBRATED_CONFIDENCE
+            )
+            if base_direction not in ("LONG", "SHORT"):
+                rejection_reason = str(result.get("reason") or "NO_CONFIRMED_STRUCTURE")
+            elif live_setup == "WAIT":
+                rejection_reason = "TREND_MOMENTUM_STRUCTURE_DISAGREE"
+            elif live_setup != base_direction:
+                rejection_reason = "STRATEGY_STRUCTURE_MISMATCH"
+            elif directional_trades < MIN_DIRECTIONAL_BACKTEST_TRADES:
+                rejection_reason = "BACKTEST_INSUFFICIENT_DIRECTIONAL_SAMPLE"
+            elif calibrated_score < MIN_CALIBRATED_CONFIDENCE:
+                rejection_reason = "BACKTEST_CONFIDENCE_BELOW_70"
+            else:
+                rejection_reason = str(result.get("reason") or "CALIBRATED_SETUP")
+
+            if not calibrated:
+                result.update({
+                    "state": "WAITING",
+                    "direction": "WAIT",
+                    "entry": None, "stop_loss": None, "take_profit": None,
+                    "take_profit_2": None, "reward_to_risk": None,
+                    "confidence_score": 0,
+                    "reason": rejection_reason,
+                })
+            else:
+                result.update({
+                    "direction": base_direction,
+                    "confidence_score": calibrated_score,
+                    "reason": "TREND_MOMENTUM_STRUCTURE_CONFIRMED_AND_BACKTEST_CALIBRATED",
+                })
             result.update({
                 "symbol": symbol, "timeframe": timeframe,
-                "take_profit_2": take_profit_2,
-                "direction": {"LONG": "LONG", "SHORT": "SHORT"}.get(result.get("direction"), "WAIT"),
+                "take_profit_2": take_profit_2 if calibrated else None,
                 "price_used": snap["mid"],
                 "chart_price": snap["candles"][-1]["close"] if snap["candles"] else snap["mid"],
                 "timestamp_ms": snap["timestamp_ms"],
@@ -435,11 +851,17 @@ class DestinedFXMarketEngine:
                 "tick_age_ms": snap["age_ms"],
                 "tick_size": snap["tick_size"],
                 "broker_synced": snap["broker_synced"],
-                "confidence_score": int(result.get("confidence_score") or 0),
+                "backtest": backtest,
+                "backtest_win_rate_pct": directional_stats.get("win_rate_pct"),
+                "backtest_trade_count": directional_trades,
+                "backtest_confidence_score": calibrated_score,
+                "live_setup_direction": live_setup,
+                "confidence_method": "95_PERCENT_WILSON_LOWER_BOUND",
+                "calibration_status": "CALIBRATED" if calibrated else backtest["status"],
                 "executable": False,
                 "source_hidden": True,
             })
-            # Confidence is intentionally zero until an empirical calibration dataset exists.
+            # Confidence is assigned only from the spread-aware M15 walk-forward sample above.
             self._analysis_cache[cache_key] = (identity, now_ms, dict(result))
             self._snapshot_analysis_cache[snapshot_cache_key] = (now_ms, dict(result))
             for key, value in list(self._snapshot_analysis_cache.items()):

@@ -13,6 +13,7 @@ from market_engine import (
     canonical_symbol,
     SUPPORTED_SYMBOLS,
     ASSET_CLASS,
+    BACKTEST_HISTORY_BARS,
 )
 
 
@@ -146,6 +147,69 @@ class MarketEngineTests(unittest.TestCase):
         with self.assertRaises(MarketEngineConflict):
             self.engine.analyze("GBPUSD", "M15", "same-click")
 
+
+
+
+    def test_backtest_confidence_is_a_wilson_lower_bound_not_a_raw_percent(self):
+        from market_engine import _wilson_lower_bound_pct
+
+        self.assertGreaterEqual(_wilson_lower_bound_pct(19, 20), 70)
+        self.assertLess(_wilson_lower_bound_pct(18, 20), 70)
+        self.assertEqual(_wilson_lower_bound_pct(0, 0), 0)
+
+    def test_backtest_waits_without_real_spread_aware_m15_history(self):
+        from market_engine import _walk_forward_backtest
+
+        result = _walk_forward_backtest("EURUSD", [])
+        self.assertEqual(result["status"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(result["total_trades"], 0)
+        self.assertIsNone(result["win_rate_pct"])
+        self.assertEqual(result["confidence_score"], 0)
+        self.assertEqual(result["cost_model"], "HISTORICAL_BID_ASK_OHLC_INCLUDES_SPREAD")
+
+    def test_backtest_rejects_intraday_cadence_gaps_instead_of_filling_them(self):
+        from market_engine import _walk_forward_backtest
+
+        rows = []
+        start = 1_800_000_000_000
+        for index in range(90):
+            bid = 1.10 + index * 0.00001
+            ask = bid + 0.00010
+            rows.append({
+                "timestamp_ms": start + index * 900_000 + (900_000 if index >= 45 else 0),
+                "bid_open": bid, "bid_high": bid + 0.00005,
+                "bid_low": bid - 0.00005, "bid_close": bid,
+                "ask_open": ask, "ask_high": ask + 0.00005,
+                "ask_low": ask - 0.00005, "ask_close": ask,
+            })
+        result = _walk_forward_backtest("EURUSD", rows)
+        self.assertEqual(result["status"], "INVALID_CANDLE_CADENCE")
+        self.assertEqual(result["total_trades"], 0)
+
+    def test_live_analysis_stays_waiting_until_directional_backtest_is_calibrated(self):
+        now_ms = int(time.time() * 1000)
+        self.assertTrue(self.engine.ingest_source_quote(
+            "EURUSD", "biquote", 1.10000, 1.10010,
+            timestamp_ms=now_ms, received_ms=now_ms,
+        ))
+        key = ("EURUSD", "M15")
+        self.engine._closed[key] = deque([
+            {
+                "timestamp_ms": now_ms - (23 - index) * 900_000,
+                "open": 1.0950 + index * 0.0001,
+                "high": 1.0952 + index * 0.0001,
+                "low": 1.0948 + index * 0.0001,
+                "close": 1.0951 + index * 0.0001,
+                "volume": 0.0, "complete": True,
+            }
+            for index in range(23)
+        ], maxlen=BACKTEST_HISTORY_BARS - 1)
+        result = self.engine.analyze("EURUSD", "M15", "no-history-calibration")
+        self.assertEqual(result["direction"], "WAIT")
+        self.assertEqual(result["confidence_score"], 0)
+        self.assertEqual(result["calibration_status"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(result["backtest_trade_count"], 0)
+        self.assertFalse(result["executable"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
