@@ -438,50 +438,61 @@ fun MetaTraderBrokerFlow(
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
                 )
                 if (spec.connector == LoginConnector.MT5_TERMINAL) {
-                    Text(
-                        "Choose the account type. The terminal verifies DEMO or REAL after login.",
-                        color = WarningAmber,
-                        fontSize = 12.sp,
-                        modifier = Modifier.testTag("mt5_mode_hint_notice"),
-                    )
-                    Text(
-                        "Enter your MT5 account number, password and exact broker server.",
-                        color = TextSecondary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.testTag("mt5_login_fields_help"),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        LoginMode.values().forEach { mode ->
-                            val isReal = mode == LoginMode.LIVE
-                            val label = if (isReal) "REAL" else "DEMO"
-                            val selectedMode = modeHintChosen && form.mode == mode
-                            Text(
-                                label,
-                                color = if (selectedMode) Color.White else TextSecondary,
-                                fontSize = 15.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
-                                modifier = Modifier.weight(1f).height(54.dp)
-                                    .background(
-                                        if (selectedMode) (if (isReal) LossRed else LoginBlue) else BrokerSurfaceVariant,
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable {
-                                        val brand = spec.id.removeSuffix("_MT5")
-                                        val savedServer = secrets.getManagedMT5AccountServer("${brand}_${mode.name}")
-                                        // Never erase owner-entered text when this mode has no saved server.
-                                        // The active-mode saved check below still requires an explicit save.
-                                        val serverForMode = savedServer.takeIf { it.isNotBlank() } ?: form.server
-                                        form = LoginRules.withMode(form, mode).copy(server = serverForMode)
-                                        serverSaveStatus = ""
-                                        modeHintChosen = true
-                                    }
-                                    .testTag("login_mode_${if (isReal) "real" else "demo"}"),
-                            )
+                    if (!startOnLogin) {
+                        Text(
+                            "Choose the account type. The terminal verifies DEMO or REAL after login.",
+                            color = WarningAmber,
+                            fontSize = 12.sp,
+                            modifier = Modifier.testTag("mt5_mode_hint_notice"),
+                        )
+                        Text(
+                            "Enter your MT5 account number, password and exact broker server.",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.testTag("mt5_login_fields_help"),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            LoginMode.values().forEach { mode ->
+                                val isReal = mode == LoginMode.LIVE
+                                val label = if (isReal) "REAL" else "DEMO"
+                                val selectedMode = modeHintChosen && form.mode == mode
+                                Text(
+                                    label,
+                                    color = if (selectedMode) Color.White else TextSecondary,
+                                    fontSize = 15.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
+                                    modifier = Modifier.weight(1f).height(54.dp)
+                                        .background(
+                                            if (selectedMode) (if (isReal) LossRed else LoginBlue) else BrokerSurfaceVariant,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            val brand = spec.id.removeSuffix("_MT5")
+                                            val savedServer = secrets.getManagedMT5AccountServer("${brand}_${mode.name}")
+                                            // Never erase owner-entered text when this mode has no saved server.
+                                            // The active-mode saved check below still requires an explicit save.
+                                            val serverForMode = savedServer.takeIf { it.isNotBlank() } ?: form.server
+                                            form = LoginRules.withMode(form, mode).copy(server = serverForMode)
+                                            serverSaveStatus = ""
+                                            modeHintChosen = true
+                                        }
+                                        .testTag("login_mode_${if (isReal) "real" else "demo"}"),
+                                )
+                            }
+                        }
+                        var typeMenu by remember { mutableStateOf(false) }
+                        Text("Type: ${form.type.label}", color = TextPrimary, modifier = Modifier.fillMaxWidth().height(48.dp).clickable { typeMenu = true }.padding(12.dp).testTag("type_dropdown"))
+                        DropdownMenu(typeMenu, { typeMenu = false }) { LoginRules.availableTypes(spec, form.mode, hostProfile).forEach { type -> DropdownMenuItem(text = { Text(type.label) }, onClick = { form = form.copy(type = type); typeMenu = false }) } }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(30.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("PAPER · DEMO", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("TRADE ACCOUNT", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    var typeMenu by remember { mutableStateOf(false) }
-                    Text("Type: ${form.type.label}", color = TextPrimary, modifier = Modifier.fillMaxWidth().height(48.dp).clickable { typeMenu = true }.padding(12.dp).testTag("type_dropdown"))
-                    DropdownMenu(typeMenu, { typeMenu = false }) { LoginRules.availableTypes(spec, form.mode, hostProfile).forEach { type -> DropdownMenuItem(text = { Text(type.label) }, onClick = { form = form.copy(type = type); typeMenu = false }) } }
                     if (form.mode == LoginMode.LIVE && form.type == AccessType.INVESTOR) {
                         Text("Investor access is read-only and cannot place trades.", color = WarningAmber, fontSize = 14.sp)
                     }
@@ -555,9 +566,11 @@ fun MetaTraderBrokerFlow(
                                 color = WarningAmber, fontSize = 9.sp)
                         }
                     }
-                    val serverHint = ServerOptions.fieldHint(spec)
-                    Text(serverHint, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp,
-                        modifier = Modifier.testTag("mt5_server_field_help"))
+                    if (!startOnLogin) {
+                        val serverHint = ServerOptions.fieldHint(spec)
+                        Text(serverHint, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+                            modifier = Modifier.testTag("mt5_server_field_help"))
+                    }
                     if (!startOnLogin) {
                         Button(
                             onClick = {
@@ -675,14 +688,16 @@ fun MetaTraderBrokerFlow(
                         colors = ButtonDefaults.buttonColors(containerColor = LoginBlue),
                     ) { Text("GRANT ACCESS") }
                 }
-                if (spec.connector != LoginConnector.CTRADER) {
+                if (spec.connector != LoginConnector.CTRADER && !startOnLogin) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         androidx.compose.material3.Checkbox(checked = form.savePassword, enabled = securePolicy.enabled && mt5CredentialFieldsEnabled, onCheckedChange = { form = form.copy(savePassword = it) })
                         Text(if (spec.connector == LoginConnector.DERIV_OPTIONS) "Save token" else "Save password", color = TextPrimary)
                     }
                     if (!securePolicy.enabled) Text(securePolicy.reason.orEmpty(), color = WarningAmber, fontSize = 11.sp)
                 }
-                Text("Forgot password? Use your broker app", color = ElectricCyan, modifier = Modifier.fillMaxWidth().height(40.dp).clickable { openUrl(spec.passwordRecoveryUrl) }.testTag("forgot_password"))
+                if (!startOnLogin) {
+                    Text("Forgot password? Use your broker app", color = ElectricCyan, modifier = Modifier.fillMaxWidth().height(40.dp).clickable { openUrl(spec.passwordRecoveryUrl) }.testTag("forgot_password"))
+                }
                 stage?.let { Text("${it.label}...", color = ElectricCyan, modifier = Modifier.testTag("connect_progress")) }
                 failure?.let { Text(it, color = LossRed, modifier = Modifier.testTag("connect_error")) }
                 Button(
