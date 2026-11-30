@@ -198,6 +198,29 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "The native Analyzer fetches a live server-side result for the selected symbol/timeframe; the UI never sends a Bot bearer token and the server retains strict tick freshness and M15 calibration gates.",
     )
 
+    native_core_ok = (
+        'System.loadLibrary("destinedfx_native_core")' in native_kotlin
+        and "cacheQuoteNative" in native_kotlin
+        and "fastFeaturesNative" in native_kotlin
+        and "MAX_CACHED_QUOTES = 128" in native_cpp
+        and "quote_cache" in native_cpp
+        and "Java_com_example_data_market_NativeMarketCore_fastFeaturesNative" in native_cpp
+        and "ema20" in native_cpp.lower()
+        and "rsi14" in native_cpp.lower()
+        and "atr14" in native_cpp.lower()
+        and "target_compile_features(destinedfx_native_core PRIVATE cxx_std_17)" in native_cmake
+        and "externalNativeBuild" in android_gradle
+        and "ndk;27.2.12479018" in build_workflow
+        and "NativeMarketCore.rememberQuote(quote)" in market_socket
+        and "NativeMarketCore.fastFeatures(series)" in market_socket
+    )
+    add_check(
+        checks,
+        "Native C++ quote cache and indicator hot path",
+        native_core_ok,
+        "The Android app builds a bounded native C++ quote cache and computes EMA/RSI/ATR through JNI, with Kotlin fallback if native loading fails.",
+    )
+
     ephemeral_live_risk_acceptance = "I UNDERSTAND, I ACCEPT RISK, CONTINUE WITH LIVE TRADE"
     ephemeral_live_policy_ok = (
         ephemeral_live_risk_acceptance in live_flow
