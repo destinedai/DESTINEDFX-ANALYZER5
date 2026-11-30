@@ -19,7 +19,7 @@ from jwt import PyJWKClient
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
-from market_engine import DestinedFXMarketEngine, MarketEngineUnavailable, MarketEngineConflict, canonical_symbol
+from market_engine import DestinedFXMarketEngine, MarketEngineUnavailable, MarketEngineConflict, canonical_symbol, MAX_TICK_AGE_MS
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
@@ -2758,9 +2758,14 @@ def market_analysis_view(symbol, timeframe, request_id):
     clean_timeframe=str(timeframe or '').strip().upper()
     if not clean_symbol:
         raise ValueError('UNSUPPORTED_SYMBOL')
+    if clean_timeframe not in ANALYSIS_TIMEFRAME_POLICY:
+        raise ValueError('UNSUPPORTED_TIMEFRAME')
     raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id)
     snapshot=market_engine.snapshot(clean_symbol,clean_timeframe)
     if not snapshot:
+        raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')
+    age_ms=snapshot.get('age_ms')
+    if isinstance(age_ms,bool) or not isinstance(age_ms,(int,float)) or not math.isfinite(float(age_ms)) or not 0<=float(age_ms)<=MAX_TICK_AGE_MS:
         raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')
 
     candles=[row for row in snapshot.get('candles',[]) if isinstance(row,dict) and row.get('complete') is True]
