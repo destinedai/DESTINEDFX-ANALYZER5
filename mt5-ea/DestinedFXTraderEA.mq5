@@ -384,13 +384,16 @@ bool AnalyzerConfidencePass(string sym,string timeframe,bool bull,string &why){
    double confidence=JNum(response,"confidence_score",0.0);
    string direction=JStr(response,"direction","WAIT");
    string expected=bull?"BUY":"SELL";
+   if(StringFind(response,"\"confidence_calibrated\":true")<0){
+      why="Analyzer confidence is not calibrated; trade blocked";
+      return false;
+   }
    if(!Finite(confidence)||confidence<70.0){
       why="Analyzer confidence below 70%; trade blocked";
       return false;
    }
    if(direction!=expected||JStr(response,"trend","WAIT")!=expected||
-      JStr(response,"momentum","WAIT")!=expected||
-      JStr(response,"trend_momentum_agree","false")=="false"){
+      JStr(response,"momentum","WAIT")!=expected){
       why="Analyzer direction, trend and momentum are not aligned";
       return false;
    }
