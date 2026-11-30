@@ -2,11 +2,8 @@ package com.example.ui
 
 import androidx.compose.runtime.Composable
 
-/** Single native Analyzer dashboard; all Bot execution controls remain in the separate Bot workspace. */
+/** Clean Analyzer entry point; Bot and Trade Review are separate app destinations. */
 @Composable
-fun SimplifiedAnalyzerTab(
-    viewModel: DestinedFXViewModel,
-    onExportAnalysis: () -> Unit = {}
-) {
-    SuperiorAnalyzerDashboard(viewModel = viewModel, onExportAnalysis = onExportAnalysis)
+fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel) {
+    SuperiorAnalyzerDashboard(viewModel = viewModel)
 }

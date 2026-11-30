@@ -54,343 +54,84 @@ import com.example.R
 import com.example.BuildConfig
 import com.example.MyApplication
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DestinedFXApp(viewModel: DestinedFXViewModel) {
-
     val initStatus by viewModel.initStatus.collectAsStateWithLifecycle()
-
     if (initStatus !is MyApplication.InitState.Ready) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
         return
     }
 
     val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
-
-    val selectedScreen by viewModel.selectedScreen.collectAsStateWithLifecycle()
-    val activeSymbol by viewModel.selectedTicker.collectAsStateWithLifecycle()
-    val selectedTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
-
-
-
-    // 2. Only show BiometricLockScreen if the user explicitly engaged the lock manually
     if (isAppLocked) {
-        BiometricLockScreen(
-            viewModel = viewModel,
-            onUnlocked = { viewModel.unlockApp() }
-        )
+        BiometricLockScreen(viewModel = viewModel, onUnlocked = { viewModel.unlockApp() })
         return
     }
 
-    var showExportDialog by remember { mutableStateOf(false) }
-    val dynamicAnalysis by viewModel.currentDynamicAnalysis.collectAsStateWithLifecycle()
-    val tickers by viewModel.tickers.collectAsStateWithLifecycle()
-    val marketDataStatus by viewModel.marketDataStatus.collectAsStateWithLifecycle()
-    val currentTicker = tickers[activeSymbol]
-    val hasFreshQuote = currentTicker?.let { it.isLive && it.price.isFinite() && it.price > 0.0 } == true &&
-        viewModel.isDataFresh(activeSymbol)
-    val headerPrice = currentTicker?.price?.takeIf { it.isFinite() && it > 0.0 && hasFreshQuote }
-    val priceChange = currentTicker?.takeIf { it.hasVerifiedChange }?.changePercent
-    val candlesAvailable = marketDataStatus.startsWith("READY", ignoreCase = true)
-    val feedStatusColor = when {
-        hasFreshQuote -> ProfitGreen
-        (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
-            marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> LossRed
-        else -> WarningAmber
-    }
-    val feedStatusLabel = when {
-        hasFreshQuote && candlesAvailable -> "Fresh live quote • OHLC history available"
-        hasFreshQuote && (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
-            marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> "Fresh live quote • OHLC unavailable"
-        hasFreshQuote -> "Fresh live quote • OHLC history pending"
-        candlesAvailable -> viewModel.quoteDiagnosticForUi(activeSymbol)?.let { "Candle history available • $it" }
-            ?: "Candle history available • no fresh quote"
-        viewModel.quoteDiagnosticForUi(activeSymbol) != null ->
-            viewModel.quoteDiagnosticForUi(activeSymbol).orEmpty()
-        (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
-            marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> "No fresh quote • candle history unavailable"
-        else -> "Checking quote • candle history pending"
+    val selectedScreen by viewModel.selectedScreen.collectAsStateWithLifecycle()
+    LaunchedEffect(selectedScreen) {
+        if (selectedScreen !in DestinedFXScreen.primaryScreens) {
+            viewModel.selectScreen(DestinedFXScreen.Analyzer)
+        }
     }
 
     Scaffold(
-        containerColor = DarkBackground,
+        containerColor = Color(0xFFF7F8FA),
         topBar = {
-            Surface(
-                color = DarkSurface,
-                border = BorderStroke(1.dp, CardBorder.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF17243A), DarkSurface, DarkBackground)
-                            )
-                        )
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            Surface(color = Color.White, shadowElevation = 1.dp) {
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Row 1: Logo & App Name (left) | PulsingDot + Status + Actions (right)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, ElectricCyan.copy(alpha = 0.8f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.destinedfx_icon_1791382332866),
-                                    contentDescription = "DestinedFX Emblem",
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "DESTINEDFX",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = TextPrimary,
-                                    letterSpacing = 1.sp
-                                )
-                                Text(
-                                    text = "INSTITUTIONAL TERMINAL • v${BuildConfig.VERSION_NAME}",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = ElectricCyan,
-                                    letterSpacing = 0.5.sp
-                                )
-                            }
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            TerminalStatusPill(
-                                label = feedStatusLabel,
-                                tint = feedStatusColor,
-                                modifier = Modifier.testTag("market_feed_status")
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "DATA FEED",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = ElectricCyan,
-                                    letterSpacing = 0.4.sp
-                                )
-                                IconButton(
-                                    onClick = { viewModel.selectScreen(DestinedFXScreen.More) },
-                                    modifier = Modifier.size(30.dp).testTag("more_workspaces_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.MoreHoriz,
-                                        contentDescription = "More workspaces",
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showExportDialog = true },
-                                    modifier = Modifier.size(30.dp).testTag("export_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Share,
-                                        contentDescription = "Export Analysis",
-                                        tint = ElectricCyan,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Workspace context keeps the primary tabs understandable without opening More.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = selectedScreen.title,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                modifier = Modifier.testTag("workspace_header_title")
-                            )
-                            Text(
-                                text = selectedScreen.purpose,
-                                fontSize = 10.sp,
-                                color = TextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                        if (headerPrice != null) {
-                            PriceText(
-                                value = headerPrice,
-                                change = priceChange,
-                                symbol = activeSymbol
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = activeSymbol,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = ElectricCyan
-                            )
-                            Text(
-                                text = "• $selectedTimeframe",
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = TextSecondary
-                            )
-                        }
-                        if (headerPrice == null) {
-                            Text(
-                                text = "PRICE —",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = TextSecondary
-                            )
-                        }
-                    }
+                    Text("DestinedFX", color = Color(0xFF172033), fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold)
+                    Text(selectedScreen.title, color = Color(0xFF788396), fontSize = 12.sp)
                 }
             }
         },
         bottomBar = {
-            Surface(
-                color = DarkSurface,
-                tonalElevation = 0.dp,
-                shadowElevation = 12.dp,
-                modifier = Modifier.fillMaxWidth()
-                    .navigationBarsPadding()
-                    .border(BorderStroke(1.dp, CardBorder.copy(alpha = 0.8f)))
-            ) {
-                // Keep the five owner-priority workspaces visible without opening another menu.
-                val bottomSelectedScreen = selectedScreen.takeIf { it in DestinedFXScreen.primaryScreens }
+            Surface(color = Color.White, shadowElevation = 8.dp) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     DestinedFXScreen.primaryScreens.forEach { screen ->
-                        val isSelected = bottomSelectedScreen == screen
+                        val selected = selectedScreen == screen
                         Column(
-                            modifier = Modifier.weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) GoldPrimary.copy(alpha = 0.10f) else Color.Transparent)
-                                .border(
-                                    BorderStroke(1.dp, if (isSelected) GoldPrimary.copy(alpha = 0.72f) else Color.Transparent),
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.Tab,
-                                    onClick = { viewModel.selectScreen(screen) }
-                                )
+                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .clickable { viewModel.selectScreen(screen) }
                                 .testTag(screen.tag)
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 2.dp, vertical = 6.dp),
+                                .padding(vertical = 7.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(
-                                screen.icon,
+                                imageVector = screen.icon,
                                 contentDescription = screen.title,
-                                tint = if (isSelected) GoldPrimary else TextSecondary,
+                                tint = if (selected) Color(0xFF172033) else Color(0xFF8993A1),
                                 modifier = Modifier.size(19.dp)
                             )
-                            Text(
-                                text = screen.title,
-                                maxLines = 1,
-                                fontSize = 10.sp,
-                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium,
-                                color = if (isSelected) GoldPrimary else TextSecondary
-                            )
+                            Text(screen.title, color = if (selected) Color(0xFF172033) else Color(0xFF8993A1),
+                                fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                         }
                     }
                 }
             }
         }
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (selectedScreen) {
-                    DestinedFXScreen.Home -> HomeDashboardTab(viewModel)
-                    DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true })
-                    DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
-                    DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
-                    DestinedFXScreen.Calendar -> CalendarTab(viewModel)
-                    DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
-                    DestinedFXScreen.Watchlist -> WatchlistTab(viewModel)
-                    DestinedFXScreen.More -> MoreTab(viewModel)
-                    DestinedFXScreen.Simulator -> DisconnectedSimulatorTab()
-                    DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
-                    DestinedFXScreen.Risk -> RiskManagementTab(viewModel)
-                    DestinedFXScreen.Settings -> SettingsTab(viewModel)
-                    DestinedFXScreen.About -> AboutDisclosureTab(viewModel)
-                    DestinedFXScreen.Contact -> ContactWorkstationTab()
-                }
+        Box(Modifier.fillMaxSize().padding(innerPadding)) {
+            when (selectedScreen) {
+                DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel)
+                DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
+                DestinedFXScreen.TradeReview -> TradeReviewScreen(viewModel)
+                else -> SimplifiedAnalyzerTab(viewModel)
             }
-        }
-
-        val currentAnalysis = dynamicAnalysis
-        if (showExportDialog) {
-            val exportAnalysis = currentAnalysis ?: DynamicAnalysisInfo(
-                symbol = activeSymbol, direction = "WAIT", signalState = "DATA_UNAVAILABLE",
-                blockReasons = listOf("No completed analysis is available yet. No prices are invented for this report.")
-            )
-            AnalysisExportSelectionDialog(
-                analysis = exportAnalysis,
-                onDismiss = { showExportDialog = false },
-                onExportPdf = {
-                    viewModel.exportPdfDossier(exportAnalysis)
-                    showExportDialog = false
-                },
-                onExportImage = {
-                    viewModel.exportImageSnapshot(exportAnalysis)
-                    showExportDialog = false
-                },
-                isExporting = false
-            )
         }
     }
 }

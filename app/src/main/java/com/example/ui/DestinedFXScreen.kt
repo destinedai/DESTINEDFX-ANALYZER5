@@ -4,17 +4,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.vector.ImageVector
 
-/**
- * The five owner-priority workspaces stay directly accessible in bottom navigation.
- * Remaining workspaces are reachable from More.
- */
+/** Only Analyzer, Bot and Trade Review are exposed in the owner app navigation. */
 sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: ImageVector, val tag: String) {
     object Home : DestinedFXScreen("Home", "Terminal overview and latest activity", Icons.Default.Home, "nav_tab_home")
     object Analyzer : DestinedFXScreen("Analyzer", "Build and validate an independent market plan", Icons.Default.ShowChart, "nav_tab_chart")
     object ImageAnalyzer : DestinedFXScreen("Image Analyzer", "Inspect chart screenshots with on-device evidence", Icons.Default.Image, "nav_tab_image_analyzer")
     object Strategies : DestinedFXScreen("Strategies", "Review deterministic strategy rules and coverage", Icons.Default.Architecture, "nav_tab_strategies")
     object Calendar : DestinedFXScreen("Calendar", "Verify sessions and economic event risk", Icons.Default.CalendarMonth, "nav_tab_calendar")
-    object Bot : DestinedFXScreen("Bot", "Manage broker connectivity and execution gates", Icons.Default.SmartToy, "nav_tab_bot")
+    object Bot : DestinedFXScreen("Bot", "Automated trading", Icons.Default.SmartToy, "nav_tab_bot")
+    object TradeReview : DestinedFXScreen("Trade Review", "Signals, trades and calibration", Icons.Default.History, "nav_tab_trade_review")
     object Watchlist : DestinedFXScreen("Watchlist", "Track instruments that matter to you", Icons.Default.BookmarkBorder, "nav_tab_watchlist")
     object Chat : DestinedFXScreen("Chat", "Review assistant conversations and context", Icons.Default.Chat, "nav_tab_chat")
     object More : DestinedFXScreen("More", "Additional workspaces and disclosures", Icons.Default.MoreHoriz, "nav_tab_more")
@@ -26,12 +24,12 @@ sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: 
 
     companion object {
         val primaryScreens: List<DestinedFXScreen>
-            get() = listOf(Home, Analyzer, Bot, Watchlist, More)
+            get() = listOf(Analyzer, Bot, TradeReview)
 
         val moreScreens: List<DestinedFXScreen>
-            get() = listOf(ImageAnalyzer, Strategies, Calendar, Risk, Simulator, Settings, Chat, About, Contact)
+            get() = emptyList()
 
         val allScreens: List<DestinedFXScreen>
-            get() = listOf(Home, Analyzer, Strategies, Calendar, More, Chat, ImageAnalyzer, Bot, Watchlist, Risk, Simulator, Settings, About, Contact)
+            get() = listOf(Analyzer, Bot, TradeReview)
     }
 }

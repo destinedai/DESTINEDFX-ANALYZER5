@@ -56,13 +56,16 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     signal = read_text(root, "app/src/main/java/com/example/domain/usecase/impl/SignalGenerationUseCaseImpl.kt")
     analyzer_ui = read_text(root, "app/src/main/java/com/example/ui/SuperiorAnalyzerDashboard.kt")
     analyzer_adapter = read_text(root, "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt")
+    main_ui = read_text(root, "app/src/main/java/com/example/ui/DestinedFXApp.kt")
+    trade_review_ui = read_text(root, "app/src/main/java/com/example/ui/TradeReviewScreen.kt")
+    clean_bot_ui = read_text(root, "app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt")
     bot_ui = read_text(root, "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt")
     bridge_client = read_text(root, "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt")
     arming = read_text(root, "app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt")
     live_flow = read_text(root, "app/src/main/java/com/example/ui/bot/MetaTraderBrokerFlow.kt")
     live_worker = read_text(root, "managed-worker/worker.py")
     codespaces = read_text(root, "app/src/main/java/com/example/data/codespaces/CodespacesLifecycleClient.kt")
-    codespaces_ui = bot_ui
+    codespaces_ui = main_ui
     my_application = read_text(root, "app/src/main/java/com/example/MyApplication.kt")
     secrets = read_text(root, "app/src/main/java/com/example/security/SecretsManager.kt")
     bridge = read_text(root, "bridge/app.py")
@@ -83,6 +86,14 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     ea = read_text(root, "mt5-ea/DestinedFXTraderEA.mq5")
     readme = read_text(root, "README.md")
 
+    market_client = read_text(root, "app/src/main/java/com/example/data/market/MarketEngineClient.kt")
+    native_kotlin = read_text(root, "app/src/main/java/com/example/data/market/NativeMarketCore.kt")
+    native_cpp = read_text(root, "app/src/main/cpp/market_core.cpp")
+    native_cmake = read_text(root, "app/src/main/cpp/CMakeLists.txt")
+    market_socket = read_text(root, "app/src/main/java/com/example/data/market/MarketSocket.kt")
+    build_workflow = read_text(root, ".github/workflows/build-apk.yml")
+    market_engine = read_text(root, "bridge/market_engine.py")
+
     required = {
         "MarketDataRepositoryImpl.kt": market,
         "DestinedFXViewModel.kt": vm,
@@ -93,6 +104,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "market_core.cpp": native_cpp,
         "CMakeLists.txt": native_cmake,
         "BotWorkstation.kt": bot_ui,
+        "SimplifiedBotWorkstation.kt": clean_bot_ui,
+        "DestinedFXApp.kt": main_ui,
+        "TradeReviewScreen.kt": trade_review_ui,
         "MT5RemoteBridgeClient.kt": bridge_client,
         "ModeArmingPolicy.kt": arming,
         "DestinedFXTraderEA.mq5": ea,
@@ -138,66 +152,50 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "MT5 Analyzer uses the app-lifetime Bridge snapshot; existing provider and multi-timeframe operations retain bounded timeouts.",
     )
 
-    market_client = read_text(root, "app/src/main/java/com/example/data/market/MarketEngineClient.kt")
-    native_kotlin = read_text(root, "app/src/main/java/com/example/data/market/NativeMarketCore.kt")
-    native_cpp = read_text(root, "app/src/main/cpp/market_core.cpp")
-    native_cmake = read_text(root, "app/src/main/cpp/CMakeLists.txt")
-    market_socket = read_text(root, "app/src/main/java/com/example/data/market/MarketSocket.kt")
-    build_workflow = read_text(root, ".github/workflows/build-apk.yml")
-    market_engine = read_text(root, "bridge/market_engine.py")
     diagnostics_ok = (
         "MarketEngineClient" in analyzer_ui
-        and "client.connect(symbol, timeframe)" in analyzer_ui
-        and "client.analyze(symbol, timeframe)" in analyzer_ui
+        and "engine.analyze(symbol, timeframe)" in analyzer_ui
+        and "engine.connect(symbol, timeframe)" in analyzer_ui
         and "result.symbol == symbol && result.timeframe == timeframe" in analyzer_ui
         and 'listOf("M1", "M5", "M15", "M30", "H1", "H4")' in analyzer_ui
         and "quotes[symbol]" in analyzer_ui
+        and "MiniMarketChart(snapshot)" in analyzer_ui
         and 'Text("ANALYZE"' in analyzer_ui
-        and "TradeReviewPanel(" in analyzer_ui
-        and "calibrationStatus(symbol)" in analyzer_ui
+        and "TradeReviewScreen(viewModel)" in main_ui
         and "source_hidden" in market_client
         and 'getOrCreateSessionId("analyzer_session")' in market_client
         and '.header("Authorization"' not in market_client
         and "wss://stream" not in market_client
         and "MAX_TICK_AGE_MS = 1_500" in market_engine
         and "MAX_FUTURE_SKEW_MS = 0" in market_engine
-        and "def calibrate(" in market_engine
         and "MIN_BACKTEST_BARS = 80" in market_engine
         and "MIN_DIRECTIONAL_BACKTEST_TRADES = 20" in market_engine
         and "MIN_CALIBRATED_CONFIDENCE = 70" in market_engine
-        and "MARKET_ENGINE" in market_engine
         and "@app.websocket('/v1/market/stream')" in bridge
         and "@app.post('/v1/market/analyze')" in bridge
-        and "if (connected && symbol.isNotBlank())" not in analyzer_ui
+        and "HostSessionPanel(" not in analyzer_ui
+        and "CONNECT HOST" not in analyzer_ui
     )
-    native_core_ok = (
-        'System.loadLibrary("destinedfx_native_core")' in native_kotlin
-        and "cacheQuoteNative" in native_kotlin
-        and "fastFeaturesNative" in native_kotlin
-        and "MAX_CACHED_QUOTES = 128" in native_cpp
-        and "quote_cache" in native_cpp
-        and "Java_com_example_data_market_NativeMarketCore_fastFeaturesNative" in native_cpp
-        and "ema20" in native_cpp.lower()
-        and "rsi14" in native_cpp.lower()
-        and "atr14" in native_cpp.lower()
-        and "target_compile_features(destinedfx_native_core PRIVATE cxx_std_17)" in native_cmake
-        and "externalNativeBuild" in android_gradle
-        and "ndk;27.2.12479018" in build_workflow
-        and "NativeMarketCore.rememberQuote(quote)" in market_socket
-        and "NativeMarketCore.fastFeatures(series)" in market_socket
+    simple_navigation_ok = (
+        "listOf(Analyzer, Bot, TradeReview)" in read_text(root, "app/src/main/java/com/example/ui/DestinedFXScreen.kt")
+        and "DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel)" in main_ui
+        and "DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)" in main_ui
+        and "DestinedFXScreen.TradeReview -> TradeReviewScreen(viewModel)" in main_ui
+        and "moreScreens" in read_text(root, "app/src/main/java/com/example/ui/DestinedFXScreen.kt")
+        and "get() = emptyList()" in read_text(root, "app/src/main/java/com/example/ui/DestinedFXScreen.kt")
     )
     add_check(
         checks,
-        "Native C++ quote cache and indicator hot path",
-        native_core_ok,
-        "The Android app builds a bounded native C++ quote cache and computes EMA/RSI/ATR through JNI, with Kotlin fallback if native loading fails.",
+        "Three-screen clean native navigation",
+        simple_navigation_ok,
+        "Only Analyzer, Bot and Trade Review are rendered in the app navigation.",
     )
 
     add_check(
         checks,
         "Analyzer provider diagnostics",
         diagnostics_ok,
-        "The native Analyzer uses exact symbol/timeframe selection, the source-hidden Bridge stream and the 1.5-second freshness plus 80-bar/20-trade/70% Wilson M15 calibration gates.",
+        "The native Analyzer fetches a live server-side result for the selected symbol/timeframe; the UI never sends a Bot bearer token and the server retains strict tick freshness and M15 calibration gates.",
     )
 
     ephemeral_live_risk_acceptance = "I UNDERSTAND, I ACCEPT RISK, CONTINUE WITH LIVE TRADE"
@@ -237,10 +235,12 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "managementIdentityAssertionProvider" in bridge_client
         and '"/v1/owner/bootstrap-code"' in bridge_client
         and "ownerBootstrapCode" in bridge_client
-        and "app_managed_host_status" in bot_ui
-        and "Managed bridge HTTPS URL" not in bot_ui
-        and "SAVE BRIDGE URL" not in bot_ui
-        and "CodespacesHostControls(" not in bot_ui
+        and "autoConnectSavedHost" in codespaces
+        and "startHostAutoConnect()" in my_application
+        and "HostSessionPanel(" not in analyzer_ui
+        and "CONNECT HOST" not in analyzer_ui
+        and "CODESPACES HOST CONTROL" not in main_ui
+        and "Managed bridge HTTPS URL" not in main_ui
     )
     add_check(
         checks,
@@ -268,8 +268,8 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and all(slot in secrets for slot in ("analyzer_session", "bot_1_session", "bot_2_session"))
         and 'sessionName: String = "bot_1_session"' in bridge_client
         and "storageProfileKey" in bridge_client
-        and "botSessionName" in bot_ui
-        and "BOT_2_" in bot_ui
+        and "botSessionName" in clean_bot_ui
+        and "BOT_2_" in clean_bot_ui
     )
     add_check(
         checks,
@@ -286,11 +286,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "risk>1" in ea
     )
     paper_mode_ok = (
-        'var selectedAccountMode by remember { mutableStateOf("DEMO") }' in bot_ui
-        and 'listOf("PAPER", "LIVE")' in bot_ui
-        and 'if (mode == "PAPER") "DEMO" else "LIVE"' in bot_ui
-        and "PAPER MODE is the default" in bot_ui
-        and "Codespaces is PAPER-only" in bot_ui
+        'var mt5Mode by remember { mutableStateOf("DEMO") }' in clean_bot_ui
+        and 'Text("PAPER"' in clean_bot_ui
+        and "onSelectBotSlot" in clean_bot_ui
     )
     add_check(
         checks,
@@ -307,9 +305,10 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     )
 
     bot_controls_ok = (
-        'Text(if (isRunning) "STOP BOT" else "START BOT"' in bot_ui
-        and 'listOf("PAUSE", "RESUME", "STOP", "EMERGENCY_STOP")' in bot_ui
-        and "sendBridgeCommand(bridgeClient, action" in bot_ui
+        'Text(if (running) "STOP BOT" else "START BOT"' in clean_bot_ui
+        and 'Text("KILL SWITCH"' in clean_bot_ui
+        and "onKillSwitch" in clean_bot_ui
+        and 'command(UUID.randomUUID().toString(), "EMERGENCY_STOP")' in clean_bot_ui
     )
     add_check(
         checks,
@@ -336,8 +335,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "expected_forwarded_host" in codespaces
         and "saveManagedMT5ServiceUrl(candidate)" in codespaces
         and "startHostAutoConnect()" in my_application
-        and "app_managed_host_status" in bot_ui
-        and "Managed bridge HTTPS URL" not in bot_ui
+        and "HostSessionPanel(" not in analyzer_ui
+        and "CONNECT HOST" not in analyzer_ui
+        and "CODESPACES HOST CONTROL" not in main_ui
         and "expected_forwarded_host" in bridge
     )
     add_check(

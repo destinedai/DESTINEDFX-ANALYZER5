@@ -352,9 +352,11 @@ class MarketSocket {
         val cleanTimeframe = timeframe.trim().uppercase(Locale.ROOT)
         if (cleanSymbol !in BIQUOTE_SYMBOLS || cleanTimeframe !in BIQUOTE_TIMEFRAMES_MS) return null
         val quote = _quotes.value[cleanSymbol] ?: return null
-        val cachedQuote = NativeMarketCore.cachedQuote(cleanSymbol)
+        val nativeQuote = NativeMarketCore.cachedQuote(cleanSymbol)
             ?.takeIf { it.timestampMs >= quote.timestampMs }
-            ?: quote
+        val cachedQuote = nativeQuote?.let {
+            MarketSocketQuote(cleanSymbol, it.bid, it.ask, it.timestampMs)
+        } ?: quote
         val nowMs = System.currentTimeMillis()
         val ageMs = nowMs - cachedQuote.timestampMs
         if (ageMs !in 0..BIQUOTE_MAX_TICK_AGE_MS) return null
