@@ -174,33 +174,68 @@ def configure_mt5_snapshot(monkeypatch,payload=None,verified=True):
     monkeypatch.setattr(app.market_engine,'analyze',fake_analyze)
 
 
-def test_authenticated_analysis_returns_safe_contract_for_eurusd_xauusd_btcusd(monkeypatch):
-    configure_mt5_snapshot(monkeypatch)
-    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    for symbol in ('EURUSD','XAUUSD','BTCUSD'):
-        payload={**analysis_payload('analysis-'+symbol), 'symbol':symbol}
+def test_authenticated_analysis_rejects_missing_mt5_tick_for_all_analyzer_symbols():
+    p=pair()
+    headers={'Authorization':'Bearer '+p['app_token']}
+    for symbol in ('EURUSD','XAUUSD','BTCUSD','US30'):
+        payload={**analysis_payload('missing-tick-'+symbol), 'symbol':symbol}
         response=client.post('/v1/app/analysis',headers=headers,json=payload)
-        assert response.status_code==200, response.text
+        assert response.status_code==422,response.text
+        assert response.json()['detail']['code']=='BROKER_QUOTE_FIELDS_REQUIRED'
+
+
+def test_broker_analysis_uses_exact_identity_verified_mt5_tick_for_all_analyzer_symbols(monkeypatch):
+    p=pair()
+    headers={'Authorization':'Bearer '+p['app_token']}
+    assets=(
+        ('EURUSD',1.28000,1.28010,5),
+        ('XAUUSD',2650.12,2650.22,2),
+        ('BTCUSD',96500.12,96501.22,2),
+        ('US30',42650.0,42650.5,1),
+    )
+    for symbol,bid,ask,digits in assets:
+        now_ms=int(time.time()*1000)
+        quote={'symbol':symbol,'bid':bid,'ask':ask,'digits':digits,'timestamp_ms':now_ms}
+        candles=[{
+            'symbol':symbol,'timeframe':'M15','timestamp_ms':now_ms-(80-i)*900000,
+            'open':bid+i*0.001,'high':bid+i*0.001+0.5,'low':bid+i*0.001-0.5,
+            'close':bid+i*0.001+0.1,'volume':100.0,'complete':True,
+        } for i in range(80)]
+        terminal_state={
+            'terminal_online':True,'terminal_connected':True,
+            'account_identity_verified':True,'broker_identity_verified':True,
+            'broker_quotes':[quote],'broker_candles':candles,
+        }
+        monkeypatch.setattr(app,'state',lambda authorization=None,state=terminal_state: state)
+        def fake_analyze(requested_symbol,timeframe,request_id,broker_snapshot=None):
+            assert broker_snapshot is not None
+            return {
+                'symbol':requested_symbol,'timeframe':timeframe,'state':'WAIT','direction':'WAIT',
+                'price_used':broker_snapshot['mid'],'chart_price':broker_snapshot['candles'][-1]['close'],
+                'tick_age_ms':broker_snapshot['age_ms'],'timestamp_ms':broker_snapshot['timestamp_ms'],
+                'analyzed_at_ms':int(time.time()*1000),'confidence_score':0,
+                'confidence_calibrated':False,'reason':'Mock terminal route proof',
+            }
+        monkeypatch.setattr(app.market_engine,'analyze',fake_analyze)
+        quote_id=app.broker_quote_tick_id(symbol,bid,ask,digits,now_ms)
+        payload={**analysis_payload('mt5-exact-'+symbol),'symbol':symbol,'timeframe':'M15',
+                 'quote_symbol':symbol,'quote_bid':bid,'quote_ask':ask,
+                 'quote_timestamp_ms':now_ms,'quote_id':quote_id}
+        response=client.post('/v1/app/analysis',headers=headers,json=payload)
+        assert response.status_code==200,response.text
         body=response.json()
-        assert body['symbol']==symbol
-        assert body['direction']=='WAIT'
-        assert body['confidence_score']==0
-        assert body['confidence_calibrated'] is False
-        assert body['entry'] is None and body['stop_loss'] is None
-        assert body['take_profit_1'] is None and body['take_profit_2'] is None
-        assert body['executable'] is False
-        assert 'CONFIDENCE_NOT_CALIBRATED' in body['reason']
-        replay=client.post('/v1/app/analysis',headers=headers,json=payload)
-        assert replay.status_code==200 and replay.json()==body
-    changed={**analysis_payload('analysis-EURUSD'),'symbol':'GBPUSD'}
-    assert client.post('/v1/app/analysis',headers=headers,json=changed).status_code==409
+        assert body['quote_source']=='MT5_TERMINAL'
+        assert body['broker_synced'] is True
+        assert body['timestamp_ms']==now_ms
+        assert body['quote_id']==quote_id
+        assert body['price_used']==bid
 
 
-def test_broker_analysis_uses_exact_identity_verified_mt5_tick(monkeypatch):
+def test_broker_analysis_rejects_stale_mt5_tick_over_5_seconds(monkeypatch):
     p=pair()
     headers={'Authorization':'Bearer '+p['app_token']}
     now_ms=int(time.time()*1000)
-    quote={'symbol':'EURUSD','bid':1.28000,'ask':1.28010,'digits':5,'timestamp_ms':now_ms}
+    quote={'symbol':'EURUSD','bid':1.28000,'ask':1.28010,'digits':5,'timestamp_ms':now_ms-5_001}
     candles=[{
         'symbol':'EURUSD','timeframe':'M15','timestamp_ms':now_ms-(80-i)*900000,
         'open':1.28+i*0.00001,'high':1.2805+i*0.00001,'low':1.2795+i*0.00001,
@@ -212,28 +247,15 @@ def test_broker_analysis_uses_exact_identity_verified_mt5_tick(monkeypatch):
         'broker_quotes':[quote],'broker_candles':candles,
     }
     monkeypatch.setattr(app,'state',lambda authorization=None: terminal_state)
-    def fake_analyze(symbol,timeframe,request_id,broker_snapshot=None):
-        assert broker_snapshot is not None
-        return {
-            'symbol':symbol,'timeframe':timeframe,'state':'WAIT','direction':'WAIT',
-            'price_used':broker_snapshot['mid'],'chart_price':broker_snapshot['candles'][-1]['close'],
-            'tick_age_ms':broker_snapshot['age_ms'],'timestamp_ms':broker_snapshot['timestamp_ms'],
-            'analyzed_at_ms':int(time.time()*1000),'confidence_score':0,
-            'confidence_calibrated':False,'reason':'Mock terminal route proof',
-        }
-    monkeypatch.setattr(app.market_engine,'analyze',fake_analyze)
+    monkeypatch.setattr(app.market_engine,'analyze',
+                        lambda *args,**kwargs: (_ for _ in ()).throw(AssertionError('stale tick reached Analyzer')))
     quote_id=app.broker_quote_tick_id('EURUSD',quote['bid'],quote['ask'],quote['digits'],quote['timestamp_ms'])
-    payload={**analysis_payload('mt5-exact-tick'),'quote_symbol':'EURUSD',
+    payload={**analysis_payload('mt5-stale-tick'),'quote_symbol':'EURUSD',
              'quote_bid':quote['bid'],'quote_ask':quote['ask'],
              'quote_timestamp_ms':quote['timestamp_ms'],'quote_id':quote_id}
     response=client.post('/v1/app/analysis',headers=headers,json=payload)
-    assert response.status_code==200,response.text
-    body=response.json()
-    assert body['quote_source']=='MT5_TERMINAL'
-    assert body['broker_synced'] is True
-    assert body['timestamp_ms']==quote['timestamp_ms']
-    assert body['quote_id']==quote_id
-    assert body['price_used']==quote['bid']
+    assert response.status_code==409,response.text
+    assert response.json()['detail']['code']=='BROKER_QUOTE_CHANGED'
 
 
 def test_broker_analysis_rejects_a_changed_displayed_mt5_tick(monkeypatch):

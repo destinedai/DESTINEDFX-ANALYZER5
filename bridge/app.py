@@ -2923,7 +2923,7 @@ def broker_quote_tick_id(symbol, bid, ask, digits, timestamp_ms):
 
 @app.post('/v1/app/analysis')
 def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
-    """Authenticated, non-executable analysis independent of the Bot terminal login."""
+    """Authenticated, non-executable analysis bound to the exact verified MT5 tick."""
     p=auth(authorization,'app')
     identity_payload=x.model_dump(mode='json')
     identity_raw=json.dumps(identity_payload,sort_keys=True,separators=(',',':'),allow_nan=False)
@@ -2941,9 +2941,9 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
         raise HTTPException(422,'Unsupported strategy_id; expected smc-confluence-1.0.0')
     broker_snapshot=None
     quote_fields=(x.quote_symbol,x.quote_bid,x.quote_ask,x.quote_timestamp_ms,x.quote_id)
+    if not all(value is not None for value in quote_fields):
+        raise HTTPException(422,detail={'code':'BROKER_QUOTE_FIELDS_REQUIRED','message':'Analyzer requires the exact displayed MT5 symbol, bid, ask, timestamp and tick ID'})
     if any(value is not None for value in quote_fields):
-        if not all(value is not None for value in quote_fields):
-            raise HTTPException(422,detail={'code':'BROKER_QUOTE_FIELDS_INCOMPLETE','message':'Symbol, bid, ask and timestamp must be supplied together'})
         market_state=state(authorization)
         if not (market_state.get('terminal_online') is True and
                 market_state.get('terminal_connected') is True and
