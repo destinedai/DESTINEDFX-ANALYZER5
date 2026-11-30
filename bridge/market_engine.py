@@ -26,12 +26,25 @@ TIMEFRAMES_MS = {
     "H4": 14_400_000, "D1": 86_400_000,
 }
 SUPPORTED_SYMBOLS = set(BIQUOTE_SYMBOLS)
+SYMBOL_ALIASES = {"NAS100": "US100", "SPX500": "US500"}
+METALS = {"XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD"}
+INDICES = {"US30", "US100", "US500", "UK100", "DE40", "JP225", "AU200"}
+ENERGY = {"USOIL", "UKOIL", "NGAS"}
+CRYPTO = {"BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "LTCUSD", "BNBUSD"}
 PIP_SIZE = {
-    symbol: (0.01 if symbol.endswith("JPY") else 0.1 if symbol in {"XAUUSD", "XAGUSD"} else 0.0001)
+    symbol: (
+        0.01 if symbol.endswith("JPY") or symbol in {"XAUUSD", "XAGUSD"} else
+        0.1 if symbol in METALS | INDICES | ENERGY else
+        0.01 if symbol in CRYPTO else
+        0.0001
+    )
     for symbol in SUPPORTED_SYMBOLS
 }
 ASSET_CLASS = {symbol: "FOREX" for symbol in SUPPORTED_SYMBOLS}
-ASSET_CLASS.update({"XAUUSD": "METAL", "XAGUSD": "METAL"})
+ASSET_CLASS.update({symbol: "METAL" for symbol in METALS})
+ASSET_CLASS.update({symbol: "INDEX" for symbol in INDICES})
+ASSET_CLASS.update({symbol: "ENERGY" for symbol in ENERGY})
+ASSET_CLASS.update({symbol: "CRYPTO" for symbol in CRYPTO})
 
 def offset_is_fresh(updated_ms: int, now_ms: int) -> bool:
     return updated_ms > 0 and 0 <= now_ms - updated_ms < OFFSET_MAX_AGE_MS
@@ -39,6 +52,7 @@ def offset_is_fresh(updated_ms: int, now_ms: int) -> bool:
 
 def canonical_symbol(raw: str) -> str:
     compact = "".join(ch for ch in str(raw).upper() if ch.isalnum())
+    compact = SYMBOL_ALIASES.get(compact, compact)
     for symbol in SUPPORTED_SYMBOLS:
         if compact == symbol or compact.startswith(symbol):
             return symbol
@@ -93,6 +107,9 @@ class DestinedFXMarketEngine:
         self._forming: dict[tuple[str, str], dict[str, Any]] = {}
         self._subscribers: dict[str, set[asyncio.Queue]] = defaultdict(set)
         self._analysis_cache: dict[str, tuple[str, int, dict[str, Any]]] = {}
+        # Same-tick analysis reuse avoids rerunning indicators for 5 seconds;
+        # a new accepted tick automatically creates a different cache key.
+        self._snapshot_analysis_cache: dict[tuple[str, str, int], tuple[int, dict[str, Any]]] = {}
         self._tasks: list[asyncio.Task] = []
         self._stopping = False
         self._last_latency_log_ms = 0
@@ -360,6 +377,12 @@ class DestinedFXMarketEngine:
             snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
             if not snap or snap["age_ms"] > MAX_TICK_AGE_MS:
                 raise MarketEngineUnavailable("NO_FRESH_MARKET_TICK")
+            snapshot_cache_key = (symbol, timeframe, int(snap["timestamp_ms"]))
+            snapshot_cached = self._snapshot_analysis_cache.get(snapshot_cache_key)
+            if snapshot_cached and 0 <= now_ms - snapshot_cached[0] <= 5_000:
+                cached_result = dict(snapshot_cached[1])
+                self._analysis_cache[cache_key] = (identity, now_ms, cached_result)
+                return cached_result
             candles = [c for c in snap["candles"] if c["complete"]]
             if len(candles) < 22:
                 result = {
@@ -418,6 +441,10 @@ class DestinedFXMarketEngine:
             })
             # Confidence is intentionally zero until an empirical calibration dataset exists.
             self._analysis_cache[cache_key] = (identity, now_ms, dict(result))
+            self._snapshot_analysis_cache[snapshot_cache_key] = (now_ms, dict(result))
+            for key, value in list(self._snapshot_analysis_cache.items()):
+                if now_ms - value[1] > 5_000:
+                    self._snapshot_analysis_cache.pop(key, None)
             for key, value in list(self._analysis_cache.items()):
                 if now_ms - value[1] > 10 * 60 * 1000:
                     self._analysis_cache.pop(key, None)
