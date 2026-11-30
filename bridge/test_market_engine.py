@@ -10,6 +10,9 @@ from market_engine import (
     MarketEngineConflict,
     MAX_TICK_AGE_MS,
     normalize_quote,
+    canonical_symbol,
+    SUPPORTED_SYMBOLS,
+    ASSET_CLASS,
 )
 
 
@@ -28,6 +31,33 @@ class MarketEngineTests(unittest.TestCase):
             symbol, source, mid - 0.00005, mid + 0.00005,
             timestamp_ms=stamp or now_ms, received_ms=now_ms,
         )
+
+    def test_all_requested_instruments_and_display_aliases_are_supported(self):
+        requested = {
+            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
+            "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "EURAUD", "GBPAUD", "CADJPY", "CHFJPY",
+            "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "BNBUSD",
+            "XAUUSD", "XAGUSD", "XPTUSD", "US30", "US100", "US500", "USOIL", "UKOIL",
+        }
+        self.assertTrue(requested.issubset(SUPPORTED_SYMBOLS))
+        self.assertEqual("US100", canonical_symbol("NAS100"))
+        self.assertEqual("US500", canonical_symbol("SPX500"))
+        self.assertEqual("INDEX", ASSET_CLASS["US100"])
+        self.assertEqual("ENERGY", ASSET_CLASS["USOIL"])
+        self.assertEqual("CRYPTO", ASSET_CLASS["BNBUSD"])
+        self.assertEqual("METAL", ASSET_CLASS["XPTUSD"])
+
+    def test_five_second_analysis_cache_reuses_the_same_market_tick(self):
+        now_ms = int(time.time() * 1000)
+        self.assertTrue(self.engine.ingest_source_quote(
+            "EURUSD", "biquote", 1.10000, 1.10010,
+            timestamp_ms=now_ms, received_ms=now_ms,
+        ))
+        first = self.engine.analyze("EURUSD", "M15", "cache-one")
+        second = self.engine.analyze("EURUSD", "M15", "cache-two")
+        self.assertEqual(first["timestamp_ms"], second["timestamp_ms"])
+        self.assertEqual(first["analyzed_at_ms"], second["analyzed_at_ms"])
+        self.assertEqual(first, second)
 
     def test_quote_normalization_and_jpy_inverse(self):
         bid, ask = normalize_quote("USDJPY", 0.00670, 0.00671, inverse=True)
