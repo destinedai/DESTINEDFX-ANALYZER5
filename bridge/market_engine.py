@@ -880,7 +880,7 @@ class DestinedFXMarketEngine:
             self._analysis_cache[cache_key] = (identity, now_ms, dict(result))
             self._snapshot_analysis_cache[snapshot_cache_key] = (now_ms, dict(result))
             for key, value in list(self._snapshot_analysis_cache.items()):
-                if now_ms - value[1] > 5_000:
+                if now_ms - value[0] > 5_000:
                     self._snapshot_analysis_cache.pop(key, None)
             for key, value in list(self._analysis_cache.items()):
                 if now_ms - value[1] > 10 * 60 * 1000:
