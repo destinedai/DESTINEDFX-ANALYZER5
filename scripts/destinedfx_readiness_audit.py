@@ -54,14 +54,17 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     market = read_text(root, "app/src/main/java/com/example/data/market/MarketDataRepositoryImpl.kt")
     vm = read_text(root, "app/src/main/java/com/example/ui/DestinedFXViewModel.kt")
     signal = read_text(root, "app/src/main/java/com/example/domain/usecase/impl/SignalGenerationUseCaseImpl.kt")
-    analyzer_ui = read_text(root, "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt")
+    analyzer_ui = read_text(root, "app/src/main/java/com/example/ui/SuperiorAnalyzerDashboard.kt")
+    analyzer_adapter = read_text(root, "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt")
     bot_ui = read_text(root, "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt")
     bridge_client = read_text(root, "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt")
     arming = read_text(root, "app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt")
     live_flow = read_text(root, "app/src/main/java/com/example/ui/bot/MetaTraderBrokerFlow.kt")
     live_worker = read_text(root, "managed-worker/worker.py")
     codespaces = read_text(root, "app/src/main/java/com/example/data/codespaces/CodespacesLifecycleClient.kt")
-    codespaces_ui = read_text(root, "app/src/main/java/com/example/ui/workstations/CodespacesHostControls.kt")
+    codespaces_ui = bot_ui
+    my_application = read_text(root, "app/src/main/java/com/example/MyApplication.kt")
+    secrets = read_text(root, "app/src/main/java/com/example/security/SecretsManager.kt")
     bridge = read_text(root, "bridge/app.py")
     broker_directory = read_text(root, "app/src/main/java/com/example/data/broker/BrokerDirectory.kt")
     broker_specs = read_text(root, "app/src/main/java/com/example/data/broker/BrokerLoginSpec.kt")
@@ -84,7 +87,8 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "MarketDataRepositoryImpl.kt": market,
         "DestinedFXViewModel.kt": vm,
         "SignalGenerationUseCaseImpl.kt": signal,
-        "SimplifiedAnalyzerTab.kt": analyzer_ui,
+        "SimplifiedAnalyzerTab.kt": analyzer_adapter,
+        "SuperiorAnalyzerDashboard.kt": analyzer_ui,
         "BotWorkstation.kt": bot_ui,
         "MT5RemoteBridgeClient.kt": bridge_client,
         "ModeArmingPolicy.kt": arming,
@@ -137,32 +141,32 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "MarketEngineClient" in analyzer_ui
         and "client.connect(symbol, timeframe)" in analyzer_ui
         and "client.analyze(symbol, timeframe)" in analyzer_ui
-        and "MarketCandlestickChart(snapshot" in analyzer_ui
-        and '"BROKER SYNCED"' in analyzer_ui
-        and '"PUBLIC FEED"' in analyzer_ui
-        and "RULE SCORE NOT CALIBRATED" in analyzer_ui
-        and "Waiting for MT5" not in analyzer_ui
-        and "TradingView" not in analyzer_ui
-        and "OANDA" not in analyzer_ui
-        and "Twelve Data" not in analyzer_ui
+        and "result.symbol == symbol && result.timeframe == timeframe" in analyzer_ui
+        and 'listOf("M1", "M5", "M15", "M30", "H1", "H4")' in analyzer_ui
+        and "quotes[symbol]" in analyzer_ui
+        and 'Text("ANALYZE"' in analyzer_ui
+        and "TradeReviewPanel(" in analyzer_ui
+        and "calibrationStatus(symbol)" in analyzer_ui
         and "source_hidden" in market_client
+        and 'getOrCreateSessionId("analyzer_session")' in market_client
+        and '.header("Authorization"' not in market_client
         and "wss://stream" not in market_client
-        and "MARKET_FEED_KEY" in bridge
-        and "MARKET_FEED_KEY" in read_text(root, "bridge/.env.example")
-        and "MAX_TICK_AGE_MS = 2_000" in market_engine
-        and "MAX_SOURCE_DIVERGENCE = 0.0005" in market_engine
+        and "MAX_TICK_AGE_MS = 1_500" in market_engine
+        and "MAX_FUTURE_SKEW_MS = 0" in market_engine
         and "def calibrate(" in market_engine
+        and "MIN_BACKTEST_BARS = 80" in market_engine
+        and "MIN_DIRECTIONAL_BACKTEST_TRADES = 20" in market_engine
+        and "MIN_CALIBRATED_CONFIDENCE = 70" in market_engine
         and "MARKET_ENGINE" in market_engine
         and "@app.websocket('/v1/market/stream')" in bridge
         and "@app.post('/v1/market/analyze')" in bridge
-        and all(symbol in market_engine for symbol in ("EURUSDUSDT", "GBPUSDUSDT", "JPYUSDUSDT", "XAUUSDT", "XAGUSDT"))
         and "if (connected && symbol.isNotBlank())" not in analyzer_ui
     )
     add_check(
         checks,
         "Analyzer provider diagnostics",
         diagnostics_ok,
-        "The Analyzer consumes the Bridge's source-hidden WebSocket, draws server candles, calibrates only from verified MT5 heartbeat quotes, rejects stale/divergent ticks and keeps broker status non-blocking.",
+        "The native Analyzer uses exact symbol/timeframe selection, the source-hidden Bridge stream and the 1.5-second freshness plus 80-bar/20-trade/70% Wilson M15 calibration gates.",
     )
 
     ephemeral_live_risk_acceptance = "I UNDERSTAND, I ACCEPT RISK, CONTINUE WITH LIVE TRADE"
@@ -202,14 +206,16 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "managementIdentityAssertionProvider" in bridge_client
         and '"/v1/owner/bootstrap-code"' in bridge_client
         and "ownerBootstrapCode" in bridge_client
-        and "Optional owner bootstrap code (manual recovery)" in bot_ui
+        and "app_managed_host_status" in bot_ui
+        and "Managed bridge HTTPS URL" not in bot_ui
+        and "SAVE BRIDGE URL" not in bot_ui
+        and "CodespacesHostControls(" not in bot_ui
     )
     add_check(
         checks,
         "signed-management pairing bootstrap",
         pairing_ok,
-        "Public Bridge pairing can request a one-use bootstrap using the signed management identity; "
-        "the text field is only a manual recovery fallback.",
+        "Public Bridge pairing uses the signed management identity; Bridge origin discovery and connection status are app-managed, with no user-entered URL or Bot token.",
     )
 
     actions_ok = (
@@ -225,6 +231,36 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "RiskDayOK()" in ea
         and "PersistOrderState()" in ea
     )
+    session_isolation_ok = (
+        'getOrCreateSessionId("analyzer_session")' in market_client
+        and 'fun getOrCreateSessionId(sessionName: String)' in secrets
+        and all(slot in secrets for slot in ("analyzer_session", "bot_1_session", "bot_2_session"))
+        and 'sessionName: String = "bot_1_session"' in bridge_client
+        and "storageProfileKey" in bridge_client
+        and "botSessionName" in bot_ui
+        and "BOT_2_" in bot_ui
+    )
+    add_check(
+        checks,
+        "Independent Analyzer and Bot feature sessions",
+        session_isolation_ok,
+        "Analyzer, Bot 1 and Bot 2 use separate encrypted feature-session identifiers; Bot account tokens and saved credentials use separate profile namespaces.",
+    )
+
+    bot_safety_ok = (
+        "getBotRiskPercent" in secrets
+        and 'prefs.getString(BOT_RISK_PERCENT, "1.0")' in secrets
+        and "InpRiskPercent=1.0" in ea
+        and "CountOurPositionsForSymbol(sym)>=2" in ea
+        and "risk>1" in ea
+    )
+    add_check(
+        checks,
+        "Bot risk and per-symbol position caps",
+        bot_safety_ok,
+        "Fresh installs default to 1% risk, the EA rejects risk above 1%, and the order boundary prevents more than two Bot-owned open positions per symbol.",
+    )
+
     add_check(
         checks,
         "MT5 EA order and management path",
@@ -234,21 +270,24 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     )
 
     bridge_discovery_ok = (
-        "discoverAndSaveBridge" in codespaces
+        "autoConnectSavedHost" in codespaces
+        and "discoverAndSaveBridge" in codespaces
         and "codespacesBridgeOriginCandidates" in codespaces
         and "isCodespacesForwardedBridgeOrigin(candidate)" in codespaces
         and '"/health/live"' in codespaces
         and '"/health/config"' in codespaces
         and "expected_forwarded_host" in codespaces
         and "saveManagedMT5ServiceUrl(candidate)" in codespaces
-        and "DISCOVER BRIDGE URL" in codespaces_ui
+        and "startHostAutoConnect()" in my_application
+        and "app_managed_host_status" in bot_ui
+        and "Managed bridge HTTPS URL" not in bot_ui
         and "expected_forwarded_host" in bridge
     )
     add_check(
         checks,
         "automatic Codespaces Bridge discovery",
         bridge_discovery_ok,
-        "The phone tries the allow-listed GitHub forwarding domains, verifies Bridge liveness/configuration and exact public host, then saves only the validated HTTPS Codespaces origin.",
+        "App startup uses saved GitHub authorization to wake the repository Codespace, discover the allow-listed Bridge origin, verify liveness/configuration and save the validated origin; the Bot screen has no manual URL field.",
     )
     add_check(
         checks,

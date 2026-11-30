@@ -2750,8 +2750,10 @@ def market_snapshot(symbol:str=Query(min_length=1,max_length=32),
 @app.get('/v1/market/calibration-status')
 def market_calibration_status(symbol: str = Query(min_length=1, max_length=32)):
     """Public read-only aggregate M15 calibration counters; contains no account or Bot data."""
+    clean_symbol = ''.join(ch for ch in str(symbol or '').upper() if ch.isalnum())
+    if clean_symbol not in {'EURUSD', 'XAUUSD', 'BTCUSD'}:
+        raise HTTPException(422, detail={'code':'INVALID_CALIBRATION_SYMBOL','message':'Calibration progress is published only for EURUSD, XAUUSD and BTCUSD'})
     try:
-        clean_symbol = canonical_symbol(symbol)
         return market_engine.calibration_status(clean_symbol)
     except ValueError as error:
         raise HTTPException(422, detail={'code':'INVALID_CALIBRATION_SYMBOL','message':str(error)})
