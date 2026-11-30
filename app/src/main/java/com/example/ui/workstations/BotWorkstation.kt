@@ -1338,13 +1338,13 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             )
                         }
 
-                        Switch(
-                            checked = isRunning,
+                        Button(
                             enabled = if (bridgeMode) (!bridgeBusy && !bridgeCommandPending && (if (isRunning) bridgeFresh else bridgeCanStart && supportedStrategy && validBridgeRisk)) else if (derivExecutionMode) {
                                 if (isRunning) DerivBotServiceStatePolicy.canStop(derivServiceState)
                                 else DerivBotServiceStatePolicy.canStart(derivServiceState)
                             } else true,
-                            onCheckedChange = { active ->
+                            onClick = {
+                                val active = !isRunning
                                 if (active && !AppSecurityGuard.authorizeSensitiveAction()) {
                                     statusMessage = "REAUTHENTICATION REQUIRED — authenticate before starting or resuming trading."
                                     (reportContext as? com.example.MainActivity)?.showBiometricPrompt()
@@ -1386,14 +1386,21 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     statusMessage = if (success) { if (active) "24/7 Surveillance Engine activated" else "Surveillance stopped" } else err ?: "Failed to change engine state"
                                 }
                             },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = DarkBackground,
-                                checkedTrackColor = ProfitGreen,
-                                uncheckedThumbColor = TextSecondary,
-                                uncheckedTrackColor = DarkSurfaceVariant
-                            ),
-                            modifier = Modifier.testTag("bot_toggle_switch")
-                        )
+                            modifier = Modifier.fillMaxWidth().height(58.dp).testTag("bot_toggle_switch"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isRunning) LossRed else ProfitGreen,
+                                contentColor = DarkBackground,
+                                disabledContainerColor = DarkSurfaceVariant,
+                                disabledContentColor = TextSecondary
+                            )
+                        ) {
+                            Text(
+                                if (isRunning) "STOP BOT" else "START BOT",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 18.sp,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = TabBorder)

@@ -306,6 +306,18 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "Fresh installs default to 1% risk, the EA rejects risk above 1%, and the order boundary prevents more than two Bot-owned open positions per symbol.",
     )
 
+    bot_controls_ok = (
+        'Text(if (isRunning) "STOP BOT" else "START BOT"' in bot_ui
+        and 'listOf("PAUSE", "RESUME", "STOP", "EMERGENCY_STOP")' in bot_ui
+        and "sendBridgeCommand(bridgeClient, action" in bot_ui
+    )
+    add_check(
+        checks,
+        "One-touch Bot start stop and emergency kill switch",
+        bot_controls_ok,
+        "The Bot has a large START BOT/STOP BOT control and exposes the acknowledged EMERGENCY_STOP command.",
+    )
+
     add_check(
         checks,
         "MT5 EA order and management path",

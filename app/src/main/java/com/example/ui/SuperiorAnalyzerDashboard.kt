@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -214,7 +215,7 @@ fun SuperiorAnalyzerDashboard(
     }
 
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF0B1019)).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().background(Color(0xFF0B1019)).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -537,7 +538,7 @@ private fun TradeReviewPanel(
             if (history.isEmpty()) {
                 Text("No saved signals in the local journal yet.", color = Color(0xFF8392A6), fontSize = 9.sp)
             } else {
-                history.take(3).forEach { signal ->
+                history.take(20).forEach { signal ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${signal.symbol} · ${signal.timeframe}", color = Color.White, fontSize = 9.sp)
                         Text(signal.signal, color = when (signal.signal.uppercase()) {

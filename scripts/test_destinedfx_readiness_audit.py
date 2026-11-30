@@ -61,6 +61,7 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("Independent Analyzer and Bot feature sessions", names)
         self.assertIn("Native C++ quote cache and indicator hot path", names)
         self.assertIn("Paper is the default Bot execution mode", names)
+        self.assertIn("One-touch Bot start stop and emergency kill switch", names)
         self.assertIn("Bot risk and per-symbol position caps", names)
         self.assertIn("automatic Codespaces Bridge discovery", names)
         self.assertIn("automatic Codespaces Management API discovery and owner bootstrap", names)
@@ -111,6 +112,8 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("MAX_CACHED_QUOTES = 128", cpp)
         self.assertIn("Java_com_example_data_market_NativeMarketCore_fastFeaturesNative", cpp)
         self.assertIn('listOf("PAPER", "LIVE")', bot)
+        self.assertIn('Text(if (isRunning) "STOP BOT" else "START BOT"', bot)
+        self.assertIn('"EMERGENCY_STOP"', bot)
         self.assertIn('if (mode == "PAPER") "DEMO" else "LIVE"', bot)
 
     def test_bridge_probe_distinguishes_ephemeral_liveness_from_readiness(self):
