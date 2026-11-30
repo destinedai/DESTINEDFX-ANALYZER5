@@ -1,59 +1,71 @@
 from __future__ import annotations
 import unittest
+from urllib.parse import parse_qs, urlparse
+
 from market import MAX_TICK_AGE_MS, REST_TEST_SYMBOLS, SYMBOLS, latest_url, normalize_latest, normalize_tick
 
 
 class BiquoteMarketTests(unittest.TestCase):
-    def test_rest_smoke_url_matches_requested_batch(self):
-        self.assertEqual(
-            "https://biquote.io/api/latest?symbols=EURUSD&symbols=GBPUSD&symbols=XAUUSD",
-            latest_url(),
-        )
-        self.assertEqual(("EURUSD", "GBPUSD", "XAUUSD"), REST_TEST_SYMBOLS)
+    def test_rest_request_contains_every_symbol_once_in_one_batch(self):
+        parsed = urlparse(latest_url())
+        requested = parse_qs(parsed.query).get("symbols", [])
+        self.assertEqual("https://biquote.io", parsed.scheme + "://" + parsed.netloc)
+        self.assertEqual("/api/latest", parsed.path)
+        self.assertEqual(SYMBOLS, REST_TEST_SYMBOLS)
+        self.assertEqual(len(SYMBOLS), len(requested))
+        self.assertEqual(set(SYMBOLS), set(requested))
+        self.assertEqual(len(requested), len(set(requested)))
 
-    def test_symbol_universe_contains_all_18_requested_pairs_and_metals(self):
-        self.assertEqual(18, len(SYMBOLS))
-        self.assertEqual(
-            ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD",
-             "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD",
-             "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD"),
-            SYMBOLS,
-        )
+    def test_all_requested_asset_groups_are_present(self):
+        required = {
+            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
+            "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "EURAUD", "GBPAUD", "CADJPY", "CHFJPY",
+            "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "BNBUSD",
+            "XAUUSD", "XAGUSD", "XPTUSD", "US30", "US100", "US500", "USOIL", "UKOIL",
+        }
+        self.assertTrue(required.issubset(set(SYMBOLS)))
+        self.assertEqual(57, len(SYMBOLS))
 
-    def test_normalizes_to_exact_four_field_contract(self):
+    def test_normalizes_bid_ask_mid_timestamp_and_source(self):
         now = 1_800_000_000_000
         tick = normalize_tick({
-            "symbol": "EURUSD", "bid": 1.10001, "ask": 1.10003, "timestamp_ms": now,
+            "symbol": "EURUSD", "bid": 1.10001, "ask": 1.10003,
+            "mid": 1.10002, "timestamp": now, "stale": False,
         }, now_ms=now)
-        self.assertEqual(
-            {"symbol": "EURUSD", "bid": 1.10001, "ask": 1.10003, "timestamp_ms": now},
-            tick,
-        )
+        self.assertIsNotNone(tick)
+        self.assertEqual("EURUSD", tick["symbol"])
+        self.assertEqual(1.10001, tick["bid"])
+        self.assertEqual(1.10003, tick["ask"])
+        self.assertEqual(1.10002, tick["mid"])
+        self.assertEqual(now, tick["timestamp_ms"])
+        self.assertFalse(tick["stale"])
+        self.assertEqual("BIQUOTE", tick["source"])
 
-    def test_accepts_age_at_1500_and_rejects_age_over_1500(self):
+    def test_accepts_age_at_five_seconds_and_rejects_older_ticks(self):
         now = 1_800_000_000_000
-        row = {"symbol": "EURUSD", "bid": 1.1, "ask": 1.1001, "timestamp_ms": now - 1500}
+        row = {"symbol": "EURUSD", "bid": 1.1, "ask": 1.1001, "timestamp_ms": now - 5000}
         self.assertIsNotNone(normalize_tick(row, now_ms=now))
         row["timestamp_ms"] -= 1
         self.assertIsNone(normalize_tick(row, now_ms=now))
-        self.assertEqual(1500, MAX_TICK_AGE_MS)
+        self.assertEqual(5000, MAX_TICK_AGE_MS)
 
-    def test_rejects_unknown_future_closed_stale_and_invalid_quotes(self):
-        now = 1_800_000_000_000
-        base = {"bid": 1.1, "ask": 1.1001, "timestamp_ms": now}
-        self.assertIsNone(normalize_tick({**base, "symbol": "BTCUSD"}, now_ms=now))
-        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "timestamp_ms": now + 1}, now_ms=now))
-        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "marketState": "closed"}, now_ms=now))
-        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "stale": True}, now_ms=now))
-        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "ask": 1.0}, now_ms=now))
-
-    def test_latest_parser_filters_stale_timestamps(self):
+    def test_stale_flag_is_skipped_without_aborting_the_batch(self):
         now = 1_800_000_000_000
         rows = [
-            {"symbol": "GBPUSD", "bid": 1.25, "ask": 1.2501, "timestamp_ms": now},
-            {"symbol": "EURUSD", "bid": 1.1, "ask": 1.1001, "timestamp_ms": now - 1501},
+            {"symbol": "EURUSD", "bid": 1.1, "ask": 1.1001, "mid": 1.10005, "timestamp_ms": now, "stale": True},
+            {"symbol": "XAUUSD", "bid": 2300.0, "ask": 2300.2, "timestamp_ms": now, "stale": False},
+            {"symbol": "BTCUSD", "bid": 60000.0, "ask": 60001.0, "timestamp_ms": now, "stale": False},
         ]
-        self.assertEqual(["GBPUSD"], [q["symbol"] for q in normalize_latest(rows, now_ms=now)])
+        result = normalize_latest(rows, now_ms=now)
+        self.assertEqual(["XAUUSD", "BTCUSD"], [row["symbol"] for row in result])
+
+    def test_rejects_unknown_future_closed_and_invalid_quotes(self):
+        now = 1_800_000_000_000
+        base = {"bid": 1.1, "ask": 1.1001, "timestamp_ms": now}
+        self.assertIsNone(normalize_tick({**base, "symbol": "NOTREAL"}, now_ms=now))
+        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "timestamp_ms": now + 1}, now_ms=now))
+        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "marketState": "closed"}, now_ms=now))
+        self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "ask": 1.0}, now_ms=now))
 
 
 if __name__ == "__main__":
