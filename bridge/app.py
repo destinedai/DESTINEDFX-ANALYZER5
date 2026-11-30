@@ -2747,6 +2747,22 @@ def market_snapshot(symbol:str=Query(min_length=1,max_length=32),
     return snapshot
 
 
+@app.get('/v1/app/calibration-status')
+def app_calibration_status(authorization:str|None=Header(default=None)):
+    """Authenticated read-only M15 collector and empirical calibration counters."""
+    auth(authorization,'app')
+    try:
+        return {
+            'timeframe':'M15',
+            'symbols':[
+                market_engine.calibration_status(symbol)
+                for symbol in ('EURUSD','XAUUSD','BTCUSD')
+            ],
+        }
+    except ValueError as error:
+        raise HTTPException(422,detail={'code':'INVALID_CALIBRATION_SYMBOL','message':str(error)})
+
+
 def market_analysis_view(symbol, timeframe, request_id):
     """Shared read-only signal projection for app and terminal clients.
 

@@ -280,6 +280,20 @@ def test_public_market_analysis_aliases_indices(monkeypatch):
         assert response.json()['direction']=='WAIT'
 
 
+def test_calibration_status_is_authenticated_and_reports_three_symbols(monkeypatch):
+    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
+    monkeypatch.setattr(app.market_engine,'calibration_status',lambda symbol:{
+        'symbol':symbol,'timeframe':'M15','completed_bars':0,
+        'backtest_status':'INSUFFICIENT_HISTORY','win_rate_pct':None,
+    })
+    response=client.get('/v1/app/calibration-status',headers=headers)
+    assert response.status_code==200, response.text
+    body=response.json()
+    assert body['timeframe']=='M15'
+    assert [item['symbol'] for item in body['symbols']]==['EURUSD','XAUUSD','BTCUSD']
+    assert client.get('/v1/app/calibration-status').status_code==401
+
+
 def test_app_health_and_emergency_stop_are_authenticated_and_visible():
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
     health=client.get('/v1/app/health',headers=headers)

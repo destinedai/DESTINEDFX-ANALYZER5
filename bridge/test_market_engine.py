@@ -157,6 +157,30 @@ class MarketEngineTests(unittest.TestCase):
         self.assertLess(_wilson_lower_bound_pct(18, 20), 70)
         self.assertEqual(_wilson_lower_bound_pct(0, 0), 0)
 
+    def test_linear_backtest_setups_match_single_bar_reference(self):
+        from market_engine import _directional_setup, _directional_setups
+
+        bars = []
+        for index in range(140):
+            close = 100.0 + index * 0.02 + (0.15 if index % 7 == 0 else 0.0)
+            bars.append({
+                "open": close - 0.01, "high": close + 0.08,
+                "low": close - 0.08, "close": close,
+            })
+        optimized = _directional_setups(bars)
+        self.assertEqual(len(optimized), len(bars))
+        for index in range(55, len(bars)):
+            self.assertEqual(optimized[index], _directional_setup(bars, index))
+
+    def test_calibration_status_reports_real_collector_count_and_wait_state(self):
+        status = self.engine.calibration_status("EURUSD")
+        self.assertEqual(status["symbol"], "EURUSD")
+        self.assertEqual(status["timeframe"], "M15")
+        self.assertEqual(status["completed_bars"], 0)
+        self.assertEqual(status["backtest_status"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(status["win_rate_pct"], None)
+        self.assertEqual(status["calibrated_directions"], [])
+
     def test_backtest_waits_without_real_spread_aware_m15_history(self):
         from market_engine import _walk_forward_backtest
 

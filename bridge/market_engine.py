@@ -51,6 +51,7 @@ ASSET_CLASS.update({symbol: "CRYPTO" for symbol in CRYPTO})
 # Mid-only candles cannot estimate historical execution costs and are never used
 # to authorize a calibrated direction.
 BACKTEST_HISTORY_BARS = 10_000
+MIN_BACKTEST_BARS = 80
 BACKTEST_HORIZON_BARS = 24
 MIN_DIRECTIONAL_BACKTEST_TRADES = 20
 MIN_CALIBRATED_CONFIDENCE = 70
@@ -162,6 +163,62 @@ def _directional_setup(mid_bars: list[dict[str, float]], index: int) -> str:
     return "WAIT"
 
 
+def _ema_series(values: list[float], period: int) -> list[float | None]:
+    result: list[float | None] = [None] * len(values)
+    if len(values) < period:
+        return result
+    value = sum(values[:period]) / period
+    result[period - 1] = value
+    alpha = 2.0 / (period + 1.0)
+    for index in range(period, len(values)):
+        value = alpha * values[index] + (1.0 - alpha) * value
+        result[index] = value
+    return result
+
+
+def _directional_setups(mid_bars: list[dict[str, float]]) -> list[str]:
+    """Calculate the same trend/momentum/structure setup in linear time."""
+    closes = [bar["close"] for bar in mid_bars]
+    ema20 = _ema_series(closes, 20)
+    ema50 = _ema_series(closes, 50)
+    changes = [0.0] + [right - left for left, right in zip(closes, closes[1:])]
+    gains = [max(value, 0.0) for value in changes]
+    losses = [max(-value, 0.0) for value in changes]
+    setups = ["WAIT"] * len(mid_bars)
+    for index in range(55, len(mid_bars)):
+        fast, slow = ema20[index], ema50[index]
+        fast_before = ema20[index - 5]
+        if fast is None or slow is None or fast_before is None:
+            continue
+        gain = sum(gains[index - 13:index + 1]) / 14.0
+        loss = sum(losses[index - 13:index + 1]) / 14.0
+        rsi = 100.0 if loss == 0 and gain > 0 else (
+            50.0 if loss == 0 else 100.0 - 100.0 / (1.0 + gain / loss)
+        )
+        current = mid_bars[index]
+        previous = mid_bars[index - 20:index]
+        prior_high = max(bar["high"] for bar in previous)
+        prior_low = min(bar["low"] for bar in previous)
+        roc5 = closes[index] - closes[index - 5]
+        if (
+            current["close"] > prior_high
+            and current["close"] > fast > slow
+            and fast > fast_before
+            and 55.0 <= rsi <= 75.0
+            and roc5 > 0
+        ):
+            setups[index] = "LONG"
+        elif (
+            current["close"] < prior_low
+            and current["close"] < fast < slow
+            and fast < fast_before
+            and 25.0 <= rsi <= 45.0
+            and roc5 < 0
+        ):
+            setups[index] = "SHORT"
+    return setups
+
+
 def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) -> dict[str, Any]:
     """Chronological, spread-aware M15 simulation; unresolved horizons are excluded.
 
@@ -201,7 +258,7 @@ def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) ->
         "max_entries_per_utc_day": 2,
     }
     bars = list(execution_bars or [])
-    if len(bars) < 80:
+    if len(bars) < MIN_BACKTEST_BARS:
         return {**empty, "status": "INSUFFICIENT_HISTORY", "bars": len(bars)}
 
     required = (
@@ -256,9 +313,10 @@ def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) ->
         if len(mids) != len(segment):
             return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
         evaluated_bars += len(segment)
+        setups = _directional_setups(mids)
         index = 55
         while index + BACKTEST_HORIZON_BARS < len(segment):
-            direction = _directional_setup(mids, index)
+            direction = setups[index]
             if direction == "WAIT":
                 index += 1
                 continue
@@ -867,6 +925,7 @@ class DestinedFXMarketEngine:
                 "tick_size": snap["tick_size"],
                 "broker_synced": snap["broker_synced"],
                 "backtest": backtest,
+                "confidence_calibrated": calibrated,
                 "backtest_win_rate_pct": directional_stats.get("win_rate_pct"),
                 "backtest_trade_count": directional_trades,
                 "backtest_confidence_score": calibrated_score,
@@ -886,6 +945,44 @@ class DestinedFXMarketEngine:
                 if now_ms - value[1] > 10 * 60 * 1000:
                     self._analysis_cache.pop(key, None)
             return result
+
+
+    def calibration_status(self, symbol: str) -> dict[str, Any]:
+        symbol = canonical_symbol(symbol)
+        if symbol not in SUPPORTED_SYMBOLS:
+            raise ValueError("UNSUPPORTED_SYMBOL")
+        with self._lock:
+            rows = list(self._m15_exec_closed.get(symbol, ()))
+            forming = self._m15_exec_forming.get(symbol)
+            latest = self._latest.get(symbol)
+            now_ms = int(time.time() * 1000)
+            backtest = _walk_forward_backtest(symbol, rows)
+            directions = backtest.get("by_direction", {})
+            calibrated_directions = [
+                direction for direction in ("LONG", "SHORT")
+                if int(directions.get(direction, {}).get("trades") or 0) >= MIN_DIRECTIONAL_BACKTEST_TRADES
+                and int(directions.get(direction, {}).get("confidence_score") or 0) >= MIN_CALIBRATED_CONFIDENCE
+            ]
+            return {
+                "symbol": symbol,
+                "timeframe": "M15",
+                "completed_bars": len(rows),
+                "forming_bar": bool(forming),
+                "minimum_bars_for_backtest": MIN_BACKTEST_BARS,
+                "minimum_directional_trades": MIN_DIRECTIONAL_BACKTEST_TRADES,
+                "minimum_calibrated_confidence": MIN_CALIBRATED_CONFIDENCE,
+                "backtest_status": backtest.get("status"),
+                "valid_segments": backtest.get("valid_segments", 0),
+                "evaluated_bars": backtest.get("evaluated_bars", 0),
+                "total_trades": backtest.get("total_trades", 0),
+                "win_rate_pct": backtest.get("win_rate_pct"),
+                "by_direction": directions,
+                "calibrated_directions": calibrated_directions,
+                "collector_task_active": any(not task.done() for task in self._tasks),
+                "last_tick_age_ms": (
+                    max(0, now_ms - int(latest["timestamp_ms"])) if latest else None
+                ),
+            }
 
     def subscribe(self, symbol: str, timeframe: str = "M15") -> asyncio.Queue:
         symbol = canonical_symbol(symbol)
