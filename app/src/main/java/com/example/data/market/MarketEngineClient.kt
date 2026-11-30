@@ -51,8 +51,8 @@ data class MarketEngineSnapshot(
     val tickSize: Double,
     val observedAtMs: Long = System.currentTimeMillis()
 ) {
-    val isLive: Boolean get() = ageMs in 0..1_500L &&
-        System.currentTimeMillis() - observedAtMs <= 1_500L
+    val isLive: Boolean get() = ageMs in 0..5_000L &&
+        System.currentTimeMillis() - observedAtMs <= 5_000L
 }
 
 data class MarketEngineVerdict(
@@ -135,7 +135,7 @@ internal fun parseMarketEngineSnapshot(
         !json.optBoolean("source_hidden", false)) return null
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
-    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD") ||
+    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD", "BTCUSD", "US30") ||
         timeframe !in setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")) return null
     val bid = json.optDouble("bid", Double.NaN)
     val ask = json.optDouble("ask", Double.NaN)
@@ -193,7 +193,7 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
     val chartPrice = json.optDouble("chart_price", Double.NaN)
     val tickAge = json.optLong("tick_age_ms", Long.MAX_VALUE)
     if (!priceUsed.isFinite() || priceUsed <= 0.0 || !chartPrice.isFinite() ||
-        chartPrice <= 0.0 || tickAge !in 0..1_500L) return null
+        chartPrice <= 0.0 || tickAge !in 0..5_000L) return null
     val evidenceJson = json.optJSONArray("evidence") ?: JSONArray()
     val evidence = buildList {
         for (index in 0 until evidenceJson.length()) {

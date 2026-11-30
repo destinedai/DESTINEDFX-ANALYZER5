@@ -94,7 +94,7 @@ internal fun parseVerifiedBrokerCandles(
     val supported = setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1")
     val accepted = mutableListOf<VerifiedBrokerCandle>()
     val seen = mutableSetOf<String>()
-    for (index in 0 until minOf(rows.length(), 1_000)) {
+    for (index in 0 until minOf(rows.length(), 5_000)) {
         val row = rows.optJSONObject(index) ?: continue
         val symbol = row.optString("symbol").trim()
         val timeframe = row.optString("timeframe").trim().uppercase(Locale.ROOT)
@@ -210,7 +210,7 @@ class MT5RemoteBridgeClient(
         require(it.matches(Regex("[A-Z0-9_-]{1,80}"))) { "Invalid Bot storage namespace." }
     }
     private val botSessionId: String by lazy {
-        require(sessionName in setOf("bot_1_session", "bot_2_session")) { "Unknown Bot session slot." }
+        require(sessionName in setOf("bot_1_session", "bot_2_session", "analyzer_session")) { "Unknown Bot session slot." }
         secrets.getOrCreateSessionId(sessionName)
     }
     private val http = OkHttpClient.Builder()
@@ -477,6 +477,28 @@ class MT5RemoteBridgeClient(
         require(pairingId.isNotBlank()) { "Bridge returned an incomplete pairing identity." }
         check(secrets.saveMT5BridgeAccountAppToken(storageProfileKey, token)) { "Bridge app token could not be durably stored in encrypted preferences." }
         return Pairing(pairingId, code, body.optString("expires_at"))
+    }
+
+    /** Authenticated analysis bound to the exact MT5 quote currently rendered by Analyzer. */
+    suspend fun analyzeBrokerMarket(
+        symbol: String,
+        timeframe: String,
+        quote: VerifiedBrokerQuote
+    ): JSONObject = withContext(Dispatchers.IO) {
+        require(quote.source == "MT5_TERMINAL" && quote.bid.isFinite() && quote.ask.isFinite() &&
+            quote.bid > 0.0 && quote.ask >= quote.bid && quote.timestampMs > 0L &&
+            System.currentTimeMillis() - quote.timestampMs in 0..5_000L) {
+            "BROKER_QUOTE_STALE_OR_INVALID"
+        }
+        val payload = JSONObject()
+            .put("request_id", UUID.randomUUID().toString())
+            .put("symbol", symbol.trim().uppercase(Locale.ROOT))
+            .put("timeframe", timeframe.trim().uppercase(Locale.ROOT))
+            .put("quote_symbol", quote.symbol)
+            .put("quote_bid", quote.bid)
+            .put("quote_ask", quote.ask)
+            .put("quote_timestamp_ms", quote.timestampMs)
+        request("POST", "/v1/app/analysis", payload)
     }
 
     override suspend fun state(): Snapshot {

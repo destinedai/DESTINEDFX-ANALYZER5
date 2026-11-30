@@ -978,7 +978,7 @@ string ActiveChartTimeframeLabel(){
 string BrokerQuotesJson(){
    string output="[";
    int emitted=0;
-   string quoteSymbols[33];
+   string quoteSymbols[40];
    int quoteSymbolCount=0;
    int configuredCount=MathMin(ArraySize(g_symbols),32);
    for(int i=0;i<configuredCount;i++){
@@ -994,12 +994,20 @@ string BrokerQuotesJson(){
       for(int j=0;j<quoteSymbolCount;j++)if(StringCompare(quoteSymbols[j],chartSymbol,false)==0){duplicate=true;break;}
       if(!duplicate&&quoteSymbolCount<ArraySize(quoteSymbols)){quoteSymbols[quoteSymbolCount]=chartSymbol;quoteSymbolCount++;}
    }
+   string analyzerSymbols[4]={"EURUSD","XAUUSD","BTCUSD","US30"};
+   for(int a=0;a<ArraySize(analyzerSymbols);a++){
+      string candidate=analyzerSymbols[a];
+      bool duplicate=false;
+      for(int j=0;j<quoteSymbolCount;j++)if(StringCompare(quoteSymbols[j],candidate,false)==0){duplicate=true;break;}
+      if(!duplicate&&quoteSymbolCount<ArraySize(quoteSymbols)){quoteSymbols[quoteSymbolCount]=candidate;quoteSymbolCount++;}
+   }
    datetime utcNow=TimeGMT();
    datetime serverNow=TimeTradeServer();
    long serverUtcOffsetMs=(long)(serverNow-utcNow)*1000;
    long nowMs=(long)utcNow*1000;
    for(int i=0;i<quoteSymbolCount;i++){
       string sym=quoteSymbols[i];
+      if(!SymbolSelect(sym,true))continue;
       MqlTick q;
       if(!SymbolInfoTick(sym,q))continue;
       long stamp=(long)q.time_msc-serverUtcOffsetMs;
@@ -1048,7 +1056,7 @@ string BrokerCandlesJson(){
    datetime serverNow=TimeTradeServer();
    long serverUtcOffsetSeconds=(long)(serverNow-utcNow);
    long nowMs=(long)utcNow*1000;
-   string chartSymbols[3];
+   string chartSymbols[8];
    int symbolCount=0;
    int configuredCount=MathMin(ArraySize(g_symbols),2);
    for(int si=0;si<configuredCount;si++){
@@ -1064,9 +1072,17 @@ string BrokerCandlesJson(){
       for(int j=0;j<symbolCount;j++)if(StringCompare(chartSymbols[j],activeSymbol,false)==0){duplicate=true;break;}
       if(!duplicate&&symbolCount<ArraySize(chartSymbols)){chartSymbols[symbolCount]=activeSymbol;symbolCount++;}
    }
+   string analyzerSymbols[4]={"EURUSD","XAUUSD","BTCUSD","US30"};
+   for(int a=0;a<ArraySize(analyzerSymbols);a++){
+      string candidate=analyzerSymbols[a];
+      bool duplicate=false;
+      for(int j=0;j<symbolCount;j++)if(StringCompare(chartSymbols[j],candidate,false)==0){duplicate=true;break;}
+      if(!duplicate&&symbolCount<ArraySize(chartSymbols)){chartSymbols[symbolCount]=candidate;symbolCount++;}
+   }
    for(int si=0;si<symbolCount;si++){
       string sym=chartSymbols[si];
-      for(int ti=0;ti<8;ti++){
+      if(!SymbolSelect(sym,true))continue;
+      for(int ti=0;ti<6;ti++){
          ENUM_TIMEFRAMES tf=AnalyzerChartTimeframe(ti);
          string label=AnalyzerChartTimeframeLabel(ti);
          if(tf==PERIOD_CURRENT||label=="")continue;

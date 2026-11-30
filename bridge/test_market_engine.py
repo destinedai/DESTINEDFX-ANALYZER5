@@ -236,5 +236,53 @@ class MarketEngineTests(unittest.TestCase):
         self.assertEqual(result["backtest_trade_count"], 0)
         self.assertFalse(result["executable"])
 
+    def test_mt5_broker_snapshot_analysis_uses_the_exact_displayed_price(self):
+        now_ms = int(time.time() * 1000)
+        bars = []
+        price = 1.2800
+        for index in range(80):
+            close = price + 0.00002
+            bars.append({
+                "timestamp_ms": now_ms - (79 - index) * 900_000,
+                "open": price, "high": close + 0.00005,
+                "low": price - 0.00005, "close": close,
+                "volume": 100.0, "complete": True,
+            })
+            price = close
+        snapshot = {
+            "symbol": "EURUSD", "timeframe": "M15",
+            "bid": 1.28000, "ask": 1.28010, "mid": 1.28005,
+            "timestamp_ms": now_ms, "age_ms": 0,
+            "tick_size": 0.00001, "broker_synced": True, "candles": bars,
+        }
+        result = self.engine.analyze("EURUSD", "M15", "mt5-price-proof", broker_snapshot=snapshot)
+        self.assertEqual(result["timestamp_ms"], now_ms)
+        self.assertEqual(result["price_used"], 1.28005)
+        self.assertEqual(result["timeframe"], "M15")
+        self.assertLessEqual(result["tick_age_ms"], 5_000)
+        self.assertFalse(result["executable"])
+
+    def test_mt5_broker_snapshot_rejects_stale_quotes_and_preserves_m30(self):
+        now_ms = int(time.time() * 1000)
+        bars = [{
+            "timestamp_ms": now_ms - (79 - index) * 1_800_000,
+            "open": 1.1000, "high": 1.1002, "low": 1.0998,
+            "close": 1.1001, "volume": 20.0, "complete": True,
+        } for index in range(80)]
+        stale = {
+            "symbol": "EURUSD", "timeframe": "M30",
+            "bid": 1.1000, "ask": 1.1001, "mid": 1.10005,
+            "timestamp_ms": now_ms - 5_001, "age_ms": 5_001,
+            "tick_size": 0.00001, "broker_synced": True, "candles": bars,
+        }
+        with self.assertRaises(Exception):
+            self.engine.analyze("EURUSD", "M30", "mt5-stale-proof", broker_snapshot=stale)
+        fresh = dict(stale, timestamp_ms=now_ms, age_ms=0)
+        result = self.engine.analyze("EURUSD", "M30", "mt5-m30-proof", broker_snapshot=fresh)
+        self.assertEqual(result["timeframe"], "M30")
+        self.assertEqual(result["timestamp_ms"], now_ms)
+        self.assertEqual(result["price_used"], 1.10005)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

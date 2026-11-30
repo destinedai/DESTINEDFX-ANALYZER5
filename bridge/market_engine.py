@@ -18,7 +18,7 @@ from market import SYMBOLS as BIQUOTE_SYMBOLS, iter_live_ticks
 from quantitative import analyze_json
 
 LOG = logging.getLogger("destinedfx.market")
-MAX_TICK_AGE_MS = 1_500
+MAX_TICK_AGE_MS = 5_000
 MAX_FUTURE_SKEW_MS = 0
 OFFSET_MAX_AGE_MS = 30_000
 TIMEFRAMES_MS = {
@@ -26,7 +26,7 @@ TIMEFRAMES_MS = {
     "H1": 3_600_000, "H4": 14_400_000, "D1": 86_400_000, "W1": 604_800_000,
 }
 SUPPORTED_SYMBOLS = set(BIQUOTE_SYMBOLS)
-SYMBOL_ALIASES = {"NAS100": "US100", "SPX500": "US500"}
+SYMBOL_ALIASES = {"NAS100": "US100", "SPX500": "US500", "GOLD": "XAUUSD"}
 METALS = {"XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD"}
 INDICES = {"US30", "US100", "US500", "UK100", "DE40", "JP225", "AU200"}
 ENERGY = {"USOIL", "UKOIL", "NGAS"}
@@ -804,7 +804,7 @@ class DestinedFXMarketEngine:
             result = self._snapshot_locked(symbol, timeframe, int(now_ms or time.time() * 1000))
             return dict(result) if result else None
 
-    def analyze(self, symbol: str, timeframe: str, request_id: str) -> dict[str, Any]:
+    def analyze(self, symbol: str, timeframe: str, request_id: str,\n                broker_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
         symbol = canonical_symbol(symbol)
         timeframe = str(timeframe).upper()
         if symbol not in SUPPORTED_SYMBOLS or timeframe not in TIMEFRAMES_MS:
@@ -813,24 +813,49 @@ class DestinedFXMarketEngine:
             raise ValueError("INVALID_REQUEST_ID")
         now_ms = int(time.time() * 1000)
         cache_key = request_id.strip()
-        identity = hashlib.sha256(f"{symbol}|{timeframe}".encode()).hexdigest()
+        quote_identity = ""
+        if broker_snapshot is not None:
+            if not isinstance(broker_snapshot, dict):
+                raise MarketEngineUnavailable("BROKER_SNAPSHOT_INVALID")
+            try:
+                quote_identity = "|".join(str(broker_snapshot[key]) for key in ("timestamp_ms", "bid", "ask"))
+            except KeyError:
+                raise MarketEngineUnavailable("BROKER_SNAPSHOT_INVALID")
+        identity = hashlib.sha256(f"{symbol}|{timeframe}|{quote_identity}".encode()).hexdigest()
         with self._lock:
             cached = self._analysis_cache.get(cache_key)
             if cached:
                 if cached[0] != identity:
                     raise MarketEngineConflict("REQUEST_ID_REUSED")
                 return dict(cached[2])
-            snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
-            if not snap or snap["age_ms"] > MAX_TICK_AGE_MS:
-                raise MarketEngineUnavailable("NO_FRESH_MARKET_TICK")
-            snapshot_cache_key = (symbol, timeframe, int(snap["timestamp_ms"]))
-            snapshot_cached = self._snapshot_analysis_cache.get(snapshot_cache_key)
-            if snapshot_cached and 0 <= now_ms - snapshot_cached[0] <= 5_000:
-                cached_result = dict(snapshot_cached[1])
-                self._analysis_cache[cache_key] = (identity, now_ms, cached_result)
-                return cached_result
-            candles = [c for c in snap["candles"] if c["complete"]]
-            if len(candles) < 22:
+            if broker_snapshot is not None:
+                snap = dict(broker_snapshot)
+                numeric = ("bid", "ask", "mid", "timestamp_ms", "age_ms", "tick_size")
+                if (snap.get("symbol") != symbol or snap.get("timeframe") != timeframe or
+                    not all(isinstance(snap.get(key), (int, float)) and
+                            math.isfinite(float(snap[key])) for key in numeric) or
+                    snap["bid"] <= 0 or snap["ask"] < snap["bid"] or
+                    snap["mid"] <= 0 or snap["age_ms"] < 0 or
+                    snap["age_ms"] > MAX_TICK_AGE_MS or snap["tick_size"] <= 0 or
+                    not isinstance(snap.get("candles"), list)):
+                    raise MarketEngineUnavailable("BROKER_SNAPSHOT_INVALID_OR_STALE")
+                candles = [c for c in snap["candles"] if isinstance(c, dict) and c.get("complete") is True]
+                if len(candles) < 80:
+                    raise MarketEngineUnavailable("BROKER_CANDLE_HISTORY_INSUFFICIENT")
+                snap["candles"] = candles
+                snapshot_cache_key = None
+            else:
+                snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
+                if not snap or snap["age_ms"] > MAX_TICK_AGE_MS:
+                    raise MarketEngineUnavailable("NO_FRESH_MARKET_TICK")
+                snapshot_cache_key = (symbol, timeframe, int(snap["timestamp_ms"]))
+                snapshot_cached = self._snapshot_analysis_cache.get(snapshot_cache_key)
+                if snapshot_cached and 0 <= now_ms - snapshot_cached[0] <= 5_000:
+                    cached_result = dict(snapshot_cached[1])
+                    self._analysis_cache[cache_key] = (identity, now_ms, cached_result)
+                    return cached_result
+                candles = [c for c in snap["candles"] if c["complete"]]
+            if len(candles) < 80:
                 result = {
                     "symbol": symbol, "timeframe": timeframe, "direction": "WAIT",
                     "state": "DATA_UNAVAILABLE", "confidence_score": 0,
@@ -845,7 +870,7 @@ class DestinedFXMarketEngine:
                     "timestamp_ms": int(c["timestamp_ms"]), "open": float(c["open"]),
                     "high": float(c["high"]), "low": float(c["low"]),
                     "close": float(c["close"]), "volume": float(c["volume"]),
-                    "complete": True, "source": "MARKET_ENGINE",
+                    "complete": True, "source": "MT5_TERMINAL" if broker_snapshot is not None else "MARKET_ENGINE",
                     "retrieved_at_ms": now_ms,
                 } for c in candles[-500:]]
                 payload = {
@@ -937,7 +962,8 @@ class DestinedFXMarketEngine:
             })
             # Confidence is assigned only from the spread-aware M15 walk-forward sample above.
             self._analysis_cache[cache_key] = (identity, now_ms, dict(result))
-            self._snapshot_analysis_cache[snapshot_cache_key] = (now_ms, dict(result))
+            if broker_snapshot is None and snapshot_cache_key is not None:
+                self._snapshot_analysis_cache[snapshot_cache_key] = (now_ms, dict(result))
             for key, value in list(self._snapshot_analysis_cache.items()):
                 if now_ms - value[0] > 5_000:
                     self._snapshot_analysis_cache.pop(key, None)

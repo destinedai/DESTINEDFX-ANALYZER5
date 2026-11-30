@@ -894,6 +894,10 @@ class AnalysisRequest(BaseModel):
     symbol:StrictStr=Field(min_length=1,max_length=64)
     timeframe:StrictStr=Field(min_length=1,max_length=16)
     strategy_id:StrictStr=Field(default='smc-confluence-1.0.0',min_length=1,max_length=64)
+    quote_symbol:StrictStr|None=Field(default=None,min_length=1,max_length=32)
+    quote_bid:StrictFloat|None=Field(default=None,gt=0,allow_inf_nan=False)
+    quote_ask:StrictFloat|None=Field(default=None,gt=0,allow_inf_nan=False)
+    quote_timestamp_ms:StrictInt|None=Field(default=None,gt=0)
 
 class MarketAnalysisRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -1025,7 +1029,7 @@ class TerminalCandle(BaseModel):
 
 class Heartbeat(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    state:str; timestamp:str; terminal_connected:bool; trade_allowed:bool; account:Account; configuration:dict[str,Any]=Field(default_factory=dict); last_signal:Any=None; last_error:str=Field(default='',max_length=1000); open_positions:list[Position]; active_orders:list[ActiveOrder]=Field(default_factory=list); closed_deals:list[ClosedDeal]; news_verdict:dict[str,Any]=Field(default_factory=dict); cancelled_order_tickets:list[str]=Field(default_factory=list); broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=32); broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=1000); active_chart_symbol:str=Field(default='',max_length=32); active_chart_timeframe:str=Field(default='M15',min_length=2,max_length=3)
+    state:str; timestamp:str; terminal_connected:bool; trade_allowed:bool; account:Account; configuration:dict[str,Any]=Field(default_factory=dict); last_signal:Any=None; last_error:str=Field(default='',max_length=1000); open_positions:list[Position]; active_orders:list[ActiveOrder]=Field(default_factory=list); closed_deals:list[ClosedDeal]; news_verdict:dict[str,Any]=Field(default_factory=dict); cancelled_order_tickets:list[str]=Field(default_factory=list); broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=40); broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=5000); active_chart_symbol:str=Field(default='',max_length=32); active_chart_timeframe:str=Field(default='M15',min_length=2,max_length=3)
 
 def relevant_news_currencies(symbol):
     s=''.join(ch for ch in (symbol or '').upper() if ch.isalnum())
@@ -2427,7 +2431,7 @@ def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
                       (pairing_id,identity,account_mode,position,str(signal.get('order','')) or None,str(signal.get('deal','')) or None,str(signal.get('symbol','')),str(signal.get('direction','')) or None,'OPEN',json.dumps(document,separators=(',',':')),received,received))
             _append_trade_ledger_event(c,pairing_id,identity)
 
-BROKER_QUOTE_MAX_AGE_MS = 15_000
+BROKER_QUOTE_MAX_AGE_MS = 5_000
 BROKER_QUOTE_FUTURE_SKEW_MS = 3_000
 
 def fresh_terminal_broker_quotes(beat, now_ms=None):
@@ -2476,7 +2480,7 @@ def fresh_terminal_broker_candles(beat, now_ms=None):
     accepted = []
     seen = set()
     supported = {'M1','M5','M15','M30','H1','H4','D1','W1'}
-    for row in rows[:1000]:
+    for row in rows[:5000]:
         if not isinstance(row,dict):
             continue
         symbol = row.get('symbol')
@@ -2775,7 +2779,7 @@ def app_calibration_status(authorization:str|None=Header(default=None)):
         raise HTTPException(422,detail={'code':'INVALID_CALIBRATION_SYMBOL','message':str(error)})
 
 
-def market_analysis_view(symbol, timeframe, request_id):
+def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
     """Shared read-only signal projection for app and terminal clients.
 
     The raw analyzer score remains zero until a real calibration dataset exists.
@@ -2788,8 +2792,8 @@ def market_analysis_view(symbol, timeframe, request_id):
         raise ValueError('UNSUPPORTED_SYMBOL')
     if clean_timeframe not in ANALYSIS_TIMEFRAME_POLICY:
         raise ValueError('UNSUPPORTED_TIMEFRAME')
-    raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id)
-    snapshot=market_engine.snapshot(clean_symbol,clean_timeframe)
+    raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id,broker_snapshot=broker_snapshot)
+    snapshot=broker_snapshot if broker_snapshot is not None else market_engine.snapshot(clean_symbol,clean_timeframe)
     if not snapshot:
         raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')
     age_ms=snapshot.get('age_ms')
@@ -2858,6 +2862,14 @@ def market_analysis_view(symbol, timeframe, request_id):
         'state':raw.get('state','WAIT'),
         'timestamp_ms':snapshot.get('timestamp_ms'),
         'market_age_ms':snapshot.get('age_ms'),
+        'price_used':raw.get('price_used'),
+        'chart_price':raw.get('chart_price'),
+        'tick_age_ms':raw.get('tick_age_ms'),
+        'analyzed_at_ms':raw.get('analyzed_at_ms'),
+        'quote_bid':snapshot.get('bid'),
+        'quote_ask':snapshot.get('ask'),
+        'quote_source':'MT5_TERMINAL' if broker_snapshot is not None else 'BIQUOTE',
+        'broker_synced':snapshot.get('broker_synced') is True,
         'executable':False,
         'source_hidden':True,
     }
@@ -2910,8 +2922,51 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
         return json.loads(prior['response'])
     if x.strategy_id!='smc-confluence-1.0.0':
         raise HTTPException(422,'Unsupported strategy_id; expected smc-confluence-1.0.0')
+    broker_snapshot=None
+    quote_fields=(x.quote_symbol,x.quote_bid,x.quote_ask,x.quote_timestamp_ms)
+    if any(value is not None for value in quote_fields):
+        if not all(value is not None for value in quote_fields):
+            raise HTTPException(422,detail={'code':'BROKER_QUOTE_FIELDS_INCOMPLETE','message':'Symbol, bid, ask and timestamp must be supplied together'})
+        market_state=state(authorization)
+        if not (market_state.get('terminal_online') is True and
+                market_state.get('terminal_connected') is True and
+                market_state.get('account_identity_verified') is True and
+                market_state.get('broker_identity_verified') is True):
+            raise HTTPException(409,detail={'code':'MT5_ACCOUNT_NOT_VERIFIED','message':'A fresh identity-verified MT5 terminal is required for broker-price analysis'})
+        clean_symbol=canonical_symbol(x.symbol)
+        clean_timeframe=str(x.timeframe).strip().upper()
+        if not clean_symbol or clean_timeframe not in ANALYSIS_TIMEFRAME_POLICY:
+            raise HTTPException(422,detail={'code':'UNSUPPORTED_SYMBOL_OR_TIMEFRAME','message':'The selected Analyzer pair or timeframe is unsupported'})
+        now_ms=int(time.time()*1000)
+        quote_symbol=x.quote_symbol.strip()
+        quotes=[q for q in market_state.get('broker_quotes',[])
+                if isinstance(q,dict) and q.get('symbol','').strip().upper()==quote_symbol.upper()]
+        if len(quotes)!=1:
+            raise HTTPException(409,detail={'code':'BROKER_QUOTE_NOT_FOUND','message':'The exact broker symbol is missing or ambiguous in the MT5 snapshot'})
+        quote=quotes[0]
+        age_ms=now_ms-int(quote.get('timestamp_ms',0))
+        tolerance=0.5*(10.0**(-int(quote.get('digits',5))))
+        if (quote.get('timestamp_ms')!=x.quote_timestamp_ms or age_ms<0 or age_ms>5_000 or
+            abs(float(quote.get('bid',0))-float(x.quote_bid))>tolerance or
+            abs(float(quote.get('ask',0))-float(x.quote_ask))>tolerance):
+            raise HTTPException(409,detail={'code':'BROKER_QUOTE_CHANGED','message':'The broker tick changed or became stale; refresh the displayed price before analysis'})
+        terminal_candles=[row for row in market_state.get('broker_candles',[])
+            if isinstance(row,dict) and row.get('symbol','').strip().upper()==quote_symbol.upper()
+            and row.get('timeframe')==clean_timeframe and row.get('complete') is True]
+        terminal_candles.sort(key=lambda row:int(row.get('timestamp_ms',0)))
+        if len(terminal_candles)<80:
+            raise HTTPException(409,detail={'code':'BROKER_CANDLE_HISTORY_INSUFFICIENT','message':'At least 80 completed MT5 bars are required for this exact symbol and timeframe'})
+        broker_snapshot={
+            'symbol':clean_symbol,'timeframe':clean_timeframe,
+            'bid':float(quote['bid']),'ask':float(quote['ask']),
+            'mid':(float(quote['bid'])+float(quote['ask']))/2.0,
+            'timestamp_ms':int(quote['timestamp_ms']),'age_ms':age_ms,
+            'tick_size':10.0**(-int(quote.get('digits',5))),
+            'broker_synced':True,'status':'LIVE','source_hidden':True,
+            'candles':terminal_candles[-500:],
+        }
     try:
-        response=market_analysis_view(x.symbol,x.timeframe,x.request_id)
+        response=market_analysis_view(x.symbol,x.timeframe,x.request_id,broker_snapshot=broker_snapshot)
     except MarketEngineUnavailable as error:
         raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
     except MarketEngineConflict as error:
