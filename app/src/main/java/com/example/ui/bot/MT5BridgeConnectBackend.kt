@@ -37,6 +37,15 @@ class MT5BridgeConnectBackend(
             managementHealthCheck()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
+        } catch (failure: ManagementException) {
+            return when (failure.failure) {
+                ManagementFailure.UNCONFIGURED,
+                ManagementFailure.AUTH_EXPIRED,
+                ManagementFailure.INVALID_CREDENTIALS -> "MANAGEMENT_SIGN_IN_REQUIRED"
+                ManagementFailure.OFFLINE -> "MANAGEMENT_SERVICE_OFFLINE"
+                ManagementFailure.FORBIDDEN -> "MANAGEMENT_ACCESS_DENIED"
+                else -> "MANAGEMENT_SERVICE_UNAVAILABLE"
+            }
         } catch (_: Exception) {
             return "MANAGEMENT_SERVICE_UNAVAILABLE"
         }
