@@ -23,7 +23,6 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.math.BigInteger
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -40,22 +39,6 @@ data class VerifiedBrokerQuote(
     val ageMs: Long,
     val source: String = "MT5_TERMINAL"
 )
-
-/**
- * Stable content identity for one exact broker tick. Prices are scaled to the
- * broker's published digits before hashing, so Android and Bridge derive the
- * same identifier from the same terminal quote.
- */
-fun brokerQuoteTickId(quote: VerifiedBrokerQuote): String {
-    require(quote.digits in 0..12 && quote.timestampMs > 0L)
-    val scale = Math.pow(10.0, quote.digits.toDouble())
-    val bidUnits = kotlin.math.round(quote.bid * scale).toLong()
-    val askUnits = kotlin.math.round(quote.ask * scale).toLong()
-    val identity = "${quote.symbol.trim().uppercase(Locale.ROOT)}|${quote.timestampMs}|${quote.digits}|$bidUnits|$askUnits"
-    return MessageDigest.getInstance("SHA-256")
-        .digest(identity.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-}
 
 /** Parses only finite, two-sided, fresh quotes returned by the account-bound terminal heartbeat. */
 internal fun parseVerifiedBrokerQuotes(
@@ -507,7 +490,6 @@ class MT5RemoteBridgeClient(
             System.currentTimeMillis() - quote.timestampMs in 0..5_000L) {
             "BROKER_QUOTE_STALE_OR_INVALID"
         }
-        val quoteId = brokerQuoteTickId(quote)
         val payload = JSONObject()
             .put("request_id", UUID.randomUUID().toString())
             .put("symbol", symbol.trim().uppercase(Locale.ROOT))
@@ -516,20 +498,7 @@ class MT5RemoteBridgeClient(
             .put("quote_bid", quote.bid)
             .put("quote_ask", quote.ask)
             .put("quote_timestamp_ms", quote.timestampMs)
-            .put("quote_id", quoteId)
-        val response = request("POST", "/v1/app/analysis", payload)
-        check(response.optString("quote_id") == quoteId) {
-            "ANALYSIS_TICK_ID_MISMATCH"
-        }
-        check(response.optLong("timestamp_ms", 0L) == quote.timestampMs) {
-            "ANALYSIS_TICK_TIMESTAMP_MISMATCH"
-        }
-        val returnedPrice = response.optDouble("price_used", Double.NaN)
-        val tolerance = Math.pow(10.0, -quote.digits.toDouble()) / 2.0
-        check(returnedPrice.isFinite() && kotlin.math.abs(returnedPrice - quote.bid) <= tolerance) {
-            "ANALYSIS_TICK_PRICE_MISMATCH"
-        }
-        response
+        request("POST", "/v1/app/analysis", payload)
     }
 
     override suspend fun state(): Snapshot {

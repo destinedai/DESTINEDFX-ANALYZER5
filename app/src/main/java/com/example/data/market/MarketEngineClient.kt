@@ -73,8 +73,7 @@ data class MarketEngineVerdict(
     val timestampMs: Long,
     val analyzedAtMs: Long,
     val tickAgeMs: Long,
-    val executable: Boolean,
-    val quoteId: String = ""
+    val executable: Boolean
 )
 
 data class CalibrationProgress(
@@ -214,8 +213,7 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
         evidence = evidence, priceUsed = priceUsed, chartPrice = chartPrice,
         timestampMs = json.optLong("timestamp_ms", 0L),
         analyzedAtMs = json.optLong("analyzed_at_ms", 0L), tickAgeMs = tickAge,
-        executable = json.optBoolean("executable", true),
-        quoteId = json.optString("quote_id")
+        executable = json.optBoolean("executable", true)
     )
 }
 

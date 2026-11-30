@@ -67,6 +67,35 @@ class MetaTraderBrokerFlowTest {
     }
 
     @Test
+    fun directBotLoginStartsOnMt5FieldsWithoutBrokerPicker() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val preferences = context.getSharedPreferences("broker_flow_direct_fixture", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val secrets = SecretsManager(context) { preferences }
+        composeRule.setContent {
+            DestinedFXTheme {
+                MetaTraderBrokerFlow(
+                    secrets = secrets, context = context, hostProfile = HostProfile.EPHEMERAL,
+                    initialMode = LoginMode.DEMO, initialBrokerId = "FBS_MT5", startOnLogin = true,
+                    initialAccessType = AccessType.TRADE,
+                    onGrantAccess = { _, _ -> null },
+                    onConnect = { _, _, _ -> ConnectOutcome.Failed("FIXTURE", "Fixture only") },
+                    onRefreshAccount = { _, _ -> null }, onAccountCommand = { _, _, _, _ -> "Fixture" },
+                    onEmergencyStop = { _, _ -> "Fixture" }, onAcceptDemo = { _, _ -> "Fixture" },
+                    onArmLive = { _, _, _, _ -> "Fixture" }, onOpenAdvanced = {}, onClose = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("MT5 account sign-in").assertIsDisplayed()
+        composeRule.onNodeWithTag("field_login").assertIsDisplayed()
+        composeRule.onNodeWithTag("field_password").assertIsDisplayed()
+        composeRule.onNodeWithTag("server_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_button").assertIsDisplayed().assertIsNotEnabled()
+        assertTrue(composeRule.onAllNodesWithText("Accounts").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("ADD ACCOUNT").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun accountsBrokersLoginAndSettingsScreensAreReachable() {
         openFlow()
         composeRule.onNodeWithText("Accounts").assertIsDisplayed()

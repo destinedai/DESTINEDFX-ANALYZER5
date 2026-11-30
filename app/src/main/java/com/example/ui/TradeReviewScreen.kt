@@ -32,7 +32,11 @@ fun TradeReviewScreen(viewModel: DestinedFXViewModel) {
     val trades by viewModel.tradeHistory.collectAsStateWithLifecycle()
     val hostStatus by app.hostAutoConnectStatus.collectAsStateWithLifecycle()
     val mt5Snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
+    val mockProof = remember { DestinedFXProofHarness.runMock() }
+    val mockPassed = mockProof.count { it.passed }
     var calibration by remember { mutableStateOf<Map<String, CalibrationProgress>>(emptyMap()) }
+
+    LaunchedEffect(Unit) { viewModel.startSelectedMt5AnalyzerBridgeMonitor() }
 
     LaunchedEffect(hostStatus) {
         if (hostStatus != "CONNECTED") {
@@ -78,12 +82,53 @@ fun TradeReviewScreen(viewModel: DestinedFXViewModel) {
     val mt5Open = if (mt5Fresh) mt5Snapshot?.positions.orEmpty().filter {
         it.optBoolean("managed_by_ea", false)
     } else emptyList()
+    val realMt5Verified = mt5Snapshot?.let {
+        it.connected && it.accountVerified && it.brokerIdentityVerified && it.terminalConnected &&
+            it.heartbeatFresh && it.snapshotsValid && it.balance != null && it.equity != null &&
+            it.margin != null && it.marginLevel != null && it.freeMargin != null
+    } == true
+    val realHeartbeatAt = mt5Snapshot?.raw?.optString("last_heartbeat_at")?.takeIf { it.isNotBlank() }
 
     Column(
         Modifier.fillMaxSize().background(Color(0xFFF7F8FA))
             .verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PROOF REPORT", color = Color(0xFF172033), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("MOCK PROOF PASS · $mockPassed/10",
+                    color = if (mockPassed == 10) Color(0xFF16875D) else Color(0xFFCC4141),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                mockProof.forEach { proof ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${proof.number}. ${proof.name}", color = Color(0xFF455064), fontSize = 10.sp,
+                            modifier = Modifier.weight(1f))
+                        Text(if (proof.passed) "PASS" else "FAIL",
+                            color = if (proof.passed) Color(0xFF16875D) else Color(0xFFCC4141),
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(if (realMt5Verified) "REAL MT5 VERIFIED" else "REAL NOT CONNECTED YET - MOCK PASS",
+                    color = if (realMt5Verified) Color(0xFF16875D) else Color(0xFF8A93A1),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (realMt5Verified) {
+                    Text("Balance ${mt5Snapshot?.currency} ${mt5Snapshot?.balance} · Equity ${mt5Snapshot?.equity}",
+                        color = Color(0xFF455064), fontSize = 10.sp)
+                    Text("Margin ${mt5Snapshot?.margin} · Margin Level ${mt5Snapshot?.marginLevel}% · Free Margin ${mt5Snapshot?.freeMargin}",
+                        color = Color(0xFF455064), fontSize = 10.sp)
+                    Text("Heartbeat: ${realHeartbeatAt ?: "timestamp unavailable"}",
+                        color = Color(0xFF667286), fontSize = 9.sp)
+                }
+                Text("MOCK is simulated only. REAL values appear only from a fresh identity-verified MT5 heartbeat.",
+                    color = Color(0xFF8A93A1), fontSize = 9.sp)
+            }
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),

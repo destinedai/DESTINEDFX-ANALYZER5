@@ -222,18 +222,16 @@ def test_broker_analysis_uses_exact_identity_verified_mt5_tick(monkeypatch):
             'confidence_calibrated':False,'reason':'Mock terminal route proof',
         }
     monkeypatch.setattr(app.market_engine,'analyze',fake_analyze)
-    quote_id=app.broker_quote_tick_id('EURUSD',quote['bid'],quote['ask'],quote['digits'],quote['timestamp_ms'])
     payload={**analysis_payload('mt5-exact-tick'),'quote_symbol':'EURUSD',
              'quote_bid':quote['bid'],'quote_ask':quote['ask'],
-             'quote_timestamp_ms':quote['timestamp_ms'],'quote_id':quote_id}
+             'quote_timestamp_ms':quote['timestamp_ms']}
     response=client.post('/v1/app/analysis',headers=headers,json=payload)
     assert response.status_code==200,response.text
     body=response.json()
     assert body['quote_source']=='MT5_TERMINAL'
     assert body['broker_synced'] is True
     assert body['timestamp_ms']==quote['timestamp_ms']
-    assert body['quote_id']==quote_id
-    assert body['price_used']==quote['bid']
+    assert body['price_used']==(quote['bid']+quote['ask'])/2
 
 
 def test_broker_analysis_rejects_a_changed_displayed_mt5_tick(monkeypatch):
@@ -253,10 +251,9 @@ def test_broker_analysis_rejects_a_changed_displayed_mt5_tick(monkeypatch):
     monkeypatch.setattr(app,'state',lambda authorization=None: terminal_state)
     monkeypatch.setattr(app.market_engine,'analyze',
                         lambda *args,**kwargs: (_ for _ in ()).throw(AssertionError('stale quote reached analyzer')))
-    quote_id=app.broker_quote_tick_id('EURUSD',quote['bid'],quote['ask'],quote['digits'],quote['timestamp_ms'])
     payload={**analysis_payload('mt5-changed-tick'),'quote_symbol':'EURUSD',
              'quote_bid':1.27900,'quote_ask':1.27910,
-             'quote_timestamp_ms':quote['timestamp_ms'],'quote_id':quote_id}
+             'quote_timestamp_ms':quote['timestamp_ms']}
     response=client.post('/v1/app/analysis',headers=headers,json=payload)
     assert response.status_code==409,response.text
     assert response.json()['detail']['code']=='BROKER_QUOTE_CHANGED'

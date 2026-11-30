@@ -90,6 +90,9 @@ fun MetaTraderBrokerFlow(
     context: Context,
     hostProfile: HostProfile,
     initialMode: LoginMode = LoginMode.DEMO,
+    initialBrokerId: String? = null,
+    startOnLogin: Boolean = false,
+    initialAccessType: AccessType = AccessType.INVESTOR,
     onGrantAccess: (BrokerLoginSpec, LoginForm) -> String?,
     onConnect: suspend (BrokerLoginSpec, LoginForm, (ConnectStage) -> Unit) -> ConnectOutcome,
     onRefreshAccount: suspend (BrokerLoginSpec, LoginForm) -> VerifiedAccountDetails?,
@@ -101,15 +104,25 @@ fun MetaTraderBrokerFlow(
     onClose: () -> Unit,
     onTelegramEvent: (String) -> Unit = {},
 ) {
-    var page by remember { mutableStateOf(FlowPage.ACCOUNTS) }
-    var selected by remember { mutableStateOf<BrokerLoginSpec?>(null) }
+    val initialSpec = remember(initialBrokerId) { initialBrokerId?.let { BrokerLoginSpecs.byId(it) } }
+    var page by remember(initialSpec, startOnLogin) {
+        mutableStateOf(if (startOnLogin && initialSpec != null) FlowPage.LOGIN else FlowPage.ACCOUNTS)
+    }
+    var selected by remember(initialSpec) { mutableStateOf<BrokerLoginSpec?>(initialSpec) }
     var query by remember { mutableStateOf("") }
     var serverSearch by remember { mutableStateOf("") }
     var manualDialog by remember { mutableStateOf(false) }
     var manualName by remember { mutableStateOf("") }
-    var form by remember(initialMode) { mutableStateOf(LoginForm(mode = initialMode)) }
+    var form by remember(initialMode, initialAccessType, initialSpec) {
+        mutableStateOf(LoginForm(
+            type = initialAccessType,
+            mode = initialMode,
+            login = initialSpec?.let { secrets.getManagedMT5AccountLogin("${it.id.removeSuffix("_MT5")}_${initialMode.name}") }.orEmpty(),
+            server = initialSpec?.let { secrets.getManagedMT5AccountServer("${it.id.removeSuffix("_MT5")}_${initialMode.name}") }.orEmpty()
+        ))
+    }
     var serverSaveStatus by remember(selected?.id, form.mode) { mutableStateOf("") }
-    var modeHintChosen by remember { mutableStateOf(false) }
+    var modeHintChosen by remember { mutableStateOf(startOnLogin) }
     var stage by remember { mutableStateOf<ConnectStage?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     var verifiedMode by remember { mutableStateOf<String?>(null) }
@@ -545,31 +558,33 @@ fun MetaTraderBrokerFlow(
                     val serverHint = ServerOptions.fieldHint(spec)
                     Text(serverHint, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp,
                         modifier = Modifier.testTag("mt5_server_field_help"))
-                    Button(
-                        onClick = {
-                            val candidate = form.server
-                            serverSaveStatus = when {
-                                candidate.isBlank() -> "Enter the exact MT5 server first."
-                                candidate != candidate.trim() || !Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(candidate) -> "Server must contain letters/numbers plus . _ - only; spaces and ports are not allowed."
-                                secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate) -> "Server saved"
-                                else -> "Server could not be saved to encrypted storage."
+                    if (!startOnLogin) {
+                        Button(
+                            onClick = {
+                                val candidate = form.server
+                                serverSaveStatus = when {
+                                    candidate.isBlank() -> "Enter the exact MT5 server first."
+                                    candidate != candidate.trim() || !Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(candidate) -> "Server must contain letters/numbers plus . _ - only; spaces and ports are not allowed."
+                                    secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate) -> "Server saved"
+                                    else -> "Server could not be saved to encrypted storage."
+                                }
+                            },
+                            enabled = !busy && activeMt5ServerValid && mt5CredentialFieldsEnabled,
+                            modifier = Modifier.fillMaxWidth().testTag("save_mt5_server")
+                        ) { Text("SAVE SERVER") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().testTag("mt5_server_save_status"),
+                        ) {
+                            if (serverSaveStatus.isNotBlank()) {
+                                Text(
+                                    serverSaveStatus,
+                                    color = if (serverSaveStatus == "Server saved") ElectricCyan else LossRed,
+                                    fontSize = 10.sp,
+                                )
+                            } else {
+                                // Keep a stable status region when mode changes clear the last message.
+                                Spacer(Modifier.size(1.dp))
                             }
-                        },
-                        enabled = !busy && activeMt5ServerValid && mt5CredentialFieldsEnabled,
-                        modifier = Modifier.fillMaxWidth().testTag("save_mt5_server")
-                    ) { Text("SAVE SERVER") }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().testTag("mt5_server_save_status"),
-                    ) {
-                        if (serverSaveStatus.isNotBlank()) {
-                            Text(
-                                serverSaveStatus,
-                                color = if (serverSaveStatus == "Server saved") ElectricCyan else LossRed,
-                                fontSize = 10.sp,
-                            )
-                        } else {
-                            // Keep a stable status region when mode changes clear the last message.
-                            Spacer(Modifier.size(1.dp))
                         }
                     }
                     Text(
@@ -672,9 +687,20 @@ fun MetaTraderBrokerFlow(
                 failure?.let { Text(it, color = LossRed, modifier = Modifier.testTag("connect_error")) }
                 Button(
                     enabled = !busy && LoginRules.canSubmitLogin(spec, form, modeHintChosen) &&
-                        (spec.connector != LoginConnector.MT5_TERMINAL || activeMt5ServerSaved) &&
+                        (spec.connector != LoginConnector.MT5_TERMINAL ||
+                            activeMt5ServerSaved || (startOnLogin && activeMt5ServerValid)) &&
                         (spec.connector != LoginConnector.MT5_TERMINAL || mt5CredentialFieldsEnabled),
-                    onClick = { connect(spec, form) },
+                    onClick = {
+                        if (spec.connector == LoginConnector.MT5_TERMINAL && startOnLogin && !activeMt5ServerSaved) {
+                            if (!secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, form.server)) {
+                                failure = "Server could not be saved to encrypted storage. Login was not submitted."
+                            } else {
+                                connect(spec, form)
+                            }
+                        } else {
+                            connect(spec, form)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_button"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) {
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
                     else Text("LOGIN")

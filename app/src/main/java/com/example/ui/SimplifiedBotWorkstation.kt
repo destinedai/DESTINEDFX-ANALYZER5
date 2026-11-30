@@ -254,7 +254,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var serviceReadiness by remember { mutableStateOf<MT5RemoteBridgeClient.ServiceReadiness?>(null) }
     var hostReadinessBusy by remember { mutableStateOf(false) }
     var showAdvancedConnection by remember { mutableStateOf(false) }
-    var showModernBrokerFlow by remember { mutableStateOf(false) }
+    var showModernBrokerFlow by remember { mutableStateOf(true) }
     var mt5Snapshot by remember { mutableStateOf<MT5RemoteBridgeClient.Snapshot?>(null) }
     LaunchedEffect(viewModel.managedMt5BridgeSnapshot) {
         viewModel.managedMt5BridgeSnapshot.collect { snapshot -> mt5Snapshot = snapshot }
@@ -662,6 +662,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             context = context,
             hostProfile = liveLoginHostProfile,
             initialMode = LoginMode.valueOf(mt5Mode),
+            initialBrokerId = "${selectedMt5Broker}_MT5",
+            startOnLogin = true,
+            initialAccessType = com.example.ui.bot.AccessType.TRADE,
             onGrantAccess = { _, form ->
                 if (!secrets.isSecureStorageAvailable) {
                     "Secure storage is unavailable; cTrader authorization is blocked."
@@ -689,14 +692,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 }
             },
             onConnect = { spec, form, onStage ->
-                when (spec.connector) {
+                val outcome = when (spec.connector) {
                     LoginConnector.DERIV_OPTIONS -> {
-                        val outcome = ConnectUseCase(
-                        ProviderConnectBackend(DerivOptionsLoginVerifier(secrets, viewModel.app.derivBrokerGateway))
+                        val result = ConnectUseCase(
+                            ProviderConnectBackend(DerivOptionsLoginVerifier(secrets, viewModel.app.derivBrokerGateway))
                         ).connect(spec, form, onStage)
-                        if (outcome is com.example.ui.bot.ConnectOutcome.Verified) {
-                            outcome.copy(account = outcome.account?.copy(engineState = derivBotServiceState))
-                        } else outcome
+                        if (result is com.example.ui.bot.ConnectOutcome.Verified) {
+                            result.copy(account = result.account?.copy(engineState = derivBotServiceState))
+                        } else result
                     }
                     LoginConnector.CTRADER -> ConnectUseCase(
                         ProviderConnectBackend(CTraderLoginVerifier(
@@ -710,6 +713,16 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         ConnectUseCase(MT5BridgeConnectBackend(client) { viewModel.requireManagementApiHealth() }).connect(spec, form, onStage)
                     }
                 }
+                if (spec.connector == LoginConnector.MT5_TERMINAL &&
+                    outcome is com.example.ui.bot.ConnectOutcome.Verified) {
+                    val brand = spec.id.removeSuffix("_MT5")
+                    mt5Mode = form.mode.name
+                    selectedMt5Broker = brand
+                    viewModel.selectMt5AccountProfile(brand, form.mode.name)
+                    viewModel.startSelectedMt5AnalyzerBridgeMonitor()
+                    showModernBrokerFlow = false
+                }
+                outcome
             },
             onRefreshAccount = { spec, loginForm ->
                 when (spec.connector) {
@@ -1195,7 +1208,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 }
             },
             onOpenAdvanced = { showModernBrokerFlow = false },
-            onClose = { showModernBrokerFlow = true },
+            onClose = { showModernBrokerFlow = false },
         )
         return
     }
@@ -2980,7 +2993,7 @@ private fun ConnectedBotDashboard(
         ) {
             Text("KILL SWITCH", fontWeight = FontWeight.Bold)
         }
-        Text("Kill switch blocks new entries and revokes LIVE authorization. Open positions remain at the broker.",
+        Text("KILL SWITCH stops the strategy and closes DestinedFX-owned trades/orders after terminal confirmation. Manual and other-EA trades are untouched.",
             color = Color(0xFF788396), fontSize = 10.sp)
         statusMessage?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = Color(0xFF455064), fontSize = 11.sp, maxLines = 3)
