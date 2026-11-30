@@ -898,6 +898,7 @@ class AnalysisRequest(BaseModel):
     quote_bid:StrictFloat|None=Field(default=None,gt=0,allow_inf_nan=False)
     quote_ask:StrictFloat|None=Field(default=None,gt=0,allow_inf_nan=False)
     quote_timestamp_ms:StrictInt|None=Field(default=None,gt=0)
+    quote_id:StrictStr|None=Field(default=None,min_length=64,max_length=64,pattern=r'^[0-9a-f]{64}$')
 
 class MarketAnalysisRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -2908,6 +2909,18 @@ async def market_stream(websocket:WebSocket):
         return
 
 
+def broker_quote_tick_id(symbol, bid, ask, digits, timestamp_ms):
+    """Return a cross-language SHA-256 identity for one exact broker quote."""
+    digits=int(digits)
+    if digits < 0 or digits > 12:
+        raise ValueError('INVALID_QUOTE_DIGITS')
+    scale=10 ** digits
+    bid_units=round(float(bid) * scale)
+    ask_units=round(float(ask) * scale)
+    identity=f"{str(symbol).strip().upper()}|{int(timestamp_ms)}|{digits}|{bid_units}|{ask_units}"
+    return hashlib.sha256(identity.encode('utf-8')).hexdigest()
+
+
 @app.post('/v1/app/analysis')
 def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
     """Authenticated, non-executable analysis independent of the Bot terminal login."""
@@ -2927,7 +2940,7 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
     if x.strategy_id!='smc-confluence-1.0.0':
         raise HTTPException(422,'Unsupported strategy_id; expected smc-confluence-1.0.0')
     broker_snapshot=None
-    quote_fields=(x.quote_symbol,x.quote_bid,x.quote_ask,x.quote_timestamp_ms)
+    quote_fields=(x.quote_symbol,x.quote_bid,x.quote_ask,x.quote_timestamp_ms,x.quote_id)
     if any(value is not None for value in quote_fields):
         if not all(value is not None for value in quote_fields):
             raise HTTPException(422,detail={'code':'BROKER_QUOTE_FIELDS_INCOMPLETE','message':'Symbol, bid, ask and timestamp must be supplied together'})
@@ -2960,6 +2973,9 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
         terminal_candles.sort(key=lambda row:int(row.get('timestamp_ms',0)))
         if len(terminal_candles)<80:
             raise HTTPException(409,detail={'code':'BROKER_CANDLE_HISTORY_INSUFFICIENT','message':'At least 80 completed MT5 bars are required for this exact symbol and timeframe'})
+        expected_quote_id=broker_quote_tick_id(quote_symbol,quote['bid'],quote['ask'],quote.get('digits',5),quote['timestamp_ms'])
+        if x.quote_id != expected_quote_id:
+            raise HTTPException(409,detail={'code':'BROKER_QUOTE_ID_CHANGED','message':'The displayed tick ID does not match the exact current MT5 quote'})
         broker_snapshot={
             'symbol':clean_symbol,'timeframe':clean_timeframe,
             'bid':float(quote['bid']),'ask':float(quote['ask']),
@@ -2978,6 +2994,8 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
     except ValueError as error:
         raise HTTPException(422,detail={'code':'INVALID_MARKET_ANALYSIS_REQUEST','message':str(error)})
     response['strategy_id']=x.strategy_id
+    if x.quote_id is not None:
+        response['quote_id']=x.quote_id
     serialized=json.dumps(response,sort_keys=True,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
         try:
