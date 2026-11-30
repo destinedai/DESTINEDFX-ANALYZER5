@@ -209,7 +209,9 @@ def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) ->
         "ask_open", "ask_high", "ask_low", "ask_close",
     )
     previous_timestamp = None
-    for bar in bars:
+    segments: list[list[dict[str, Any]]] = []
+    segment_start = 0
+    for bar_index, bar in enumerate(bars):
         try:
             timestamp = int(bar["timestamp_ms"])
             bid = [float(bar[key]) for key in required[1:5]]
@@ -233,72 +235,83 @@ def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) ->
                 and 2 * 86_400_000 <= delta <= 3 * 86_400_000
             )
             if delta != M15_DURATION_MS and not weekend_gap:
-                return {**empty, "status": "INVALID_CANDLE_CADENCE", "bars": len(bars)}
+                # Never synthesize the missing interval: restart the sample after the gap.
+                segment = bars[segment_start:bar_index]
+                if len(segment) >= 80:
+                    segments.append(segment)
+                segment_start = bar_index
         previous_timestamp = timestamp
-
-    mids = _midpoint_execution_bars(bars)
-    if len(mids) != len(bars):
-        return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+    final_segment = bars[segment_start:]
+    if len(final_segment) >= 80:
+        segments.append(final_segment)
+    if not segments:
+        return {**empty, "status": "INSUFFICIENT_HISTORY", "bars": len(bars), "valid_segments": 0}
 
     wins = {"LONG": 0, "SHORT": 0}
     losses = {"LONG": 0, "SHORT": 0}
     entries_per_day: dict[int, int] = {}
-    index = 55
-    while index + BACKTEST_HORIZON_BARS < len(bars):
-        direction = _directional_setup(mids, index)
-        if direction == "WAIT":
-            index += 1
-            continue
-        day_key = int(bars[index]["timestamp_ms"]) // 86_400_000
-        if entries_per_day.get(day_key, 0) >= 2:
-            index += 1
-            continue
+    evaluated_bars = 0
+    for segment in segments:
+        mids = _midpoint_execution_bars(segment)
+        if len(mids) != len(segment):
+            return {**empty, "status": "INVALID_HISTORY", "bars": len(bars)}
+        evaluated_bars += len(segment)
+        index = 55
+        while index + BACKTEST_HORIZON_BARS < len(segment):
+            direction = _directional_setup(mids, index)
+            if direction == "WAIT":
+                index += 1
+                continue
+            day_key = int(segment[index]["timestamp_ms"]) // 86_400_000
+            if entries_per_day.get(day_key, 0) >= 2:
+                index += 1
+                continue
 
-        sample = mids[max(0, index - 14):index + 1]
-        atr = _series_atr(sample)
-        if atr is None:
-            index += 1
-            continue
-        swing = bars[max(0, index - 4):index + 1]
-        entry_bar = bars[index + 1]
-        if direction == "LONG":
-            entry = float(entry_bar["ask_open"])
-            stop = min(float(row["bid_low"]) for row in swing) - 0.25 * atr
-            risk = entry - stop
-            target = entry + 2.0 * risk
-        else:
-            entry = float(entry_bar["bid_open"])
-            stop = max(float(row["ask_high"]) for row in swing) + 0.25 * atr
-            risk = stop - entry
-            target = entry - 2.0 * risk
-        if not all(math.isfinite(value) for value in (entry, stop, risk, target)) or risk <= 0:
-            index += 1
-            continue
-
-        entries_per_day[day_key] = entries_per_day.get(day_key, 0) + 1
-        outcome = "LOSS"
-        exit_index = index + BACKTEST_HORIZON_BARS
-        for future_index in range(index + 1, index + BACKTEST_HORIZON_BARS + 1):
-            future = bars[future_index]
+            sample = mids[max(0, index - 14):index + 1]
+            atr = _series_atr(sample)
+            if atr is None:
+                index += 1
+                continue
+            swing = segment[max(0, index - 4):index + 1]
+            entry_bar = segment[index + 1]
             if direction == "LONG":
-                stop_hit = float(future["bid_low"]) <= stop
-                target_hit = float(future["bid_high"]) >= target
+                entry = float(entry_bar["ask_open"])
+                stop = min(float(row["bid_low"]) for row in swing) - 0.25 * atr
+                risk = entry - stop
+                target = entry + 2.0 * risk
             else:
-                stop_hit = float(future["ask_high"]) >= stop
-                target_hit = float(future["ask_low"]) <= target
-            if stop_hit:
-                outcome = "LOSS"  # conservative when both stop and target touch in one M15 bar
-                exit_index = future_index
-                break
-            if target_hit:
-                outcome = "WIN"
-                exit_index = future_index
-                break
-        if outcome == "WIN":
-            wins[direction] += 1
-        else:
-            losses[direction] += 1
-        index = exit_index + 1
+                entry = float(entry_bar["bid_open"])
+                stop = max(float(row["ask_high"]) for row in swing) + 0.25 * atr
+                risk = stop - entry
+                target = entry - 2.0 * risk
+            if not all(math.isfinite(value) for value in (entry, stop, risk, target)) or risk <= 0:
+                index += 1
+                continue
+
+            entries_per_day[day_key] = entries_per_day.get(day_key, 0) + 1
+            outcome = "LOSS"
+            exit_index = index + BACKTEST_HORIZON_BARS
+            for future_index in range(index + 1, index + BACKTEST_HORIZON_BARS + 1):
+                future = segment[future_index]
+                if direction == "LONG":
+                    stop_hit = float(future["bid_low"]) <= stop
+                    target_hit = float(future["bid_high"]) >= target
+                else:
+                    stop_hit = float(future["ask_high"]) >= stop
+                    target_hit = float(future["ask_low"]) <= target
+                if stop_hit:
+                    outcome = "LOSS"  # conservative when both stop and target touch in one M15 bar
+                    exit_index = future_index
+                    break
+                if target_hit:
+                    outcome = "WIN"
+                    exit_index = future_index
+                    break
+            if outcome == "WIN":
+                wins[direction] += 1
+            else:
+                losses[direction] += 1
+            index = exit_index + 1
 
     directional = {
         direction: direction_stats(wins[direction], losses[direction])
@@ -321,6 +334,8 @@ def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) ->
             else "CONFIDENCE_BELOW_70"
         ),
         "bars": len(bars),
+        "valid_segments": len(segments),
+        "evaluated_bars": evaluated_bars,
         "total_trades": total,
         "wins": total_wins,
         "losses": total_losses,

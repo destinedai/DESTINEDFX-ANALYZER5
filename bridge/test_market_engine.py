@@ -183,7 +183,8 @@ class MarketEngineTests(unittest.TestCase):
                 "ask_low": ask - 0.00005, "ask_close": ask,
             })
         result = _walk_forward_backtest("EURUSD", rows)
-        self.assertEqual(result["status"], "INVALID_CANDLE_CADENCE")
+        self.assertEqual(result["status"], "INSUFFICIENT_HISTORY")
+        self.assertEqual(result["valid_segments"], 0)
         self.assertEqual(result["total_trades"], 0)
 
     def test_live_analysis_stays_waiting_until_directional_backtest_is_calibrated(self):
