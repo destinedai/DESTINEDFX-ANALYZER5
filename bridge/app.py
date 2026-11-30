@@ -2963,6 +2963,8 @@ def app_health(authorization:str|None=Header(default=None)):
         'worker_status':managed.get('worker_status','NOT_CONFIGURED'),
         'worker_error_code':error_code,
         'worker_error_message':managed.get('error_message'),
+        'last_command':current.get('last_command'),
+        'ea_state':current.get('ea_state'),
         'kill_switch':kill,
     }
 
@@ -3767,6 +3769,8 @@ def arm_bot_kill_switch(pairing_id,request_id,reason='MOBILE_EMERGENCY_STOP'):
 @app.post('/v1/app/commands',status_code=202)
 def command(x:Command,authorization:str|None=Header(default=None)):
     p=auth(authorization,'app')
+    try: uuid.UUID(x.request_id)
+    except ValueError: raise HTTPException(422,'request_id must be a UUID')
     if x.action in ('STOP','EMERGENCY_STOP'):
         arm_bot_kill_switch(p['id'],x.request_id,'COMMAND_'+x.action)
     kill=bot_kill_switch_state(p['id'])
@@ -3783,8 +3787,6 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     safety_actions = {'STOP','PAUSE','EMERGENCY_STOP'}
     if not durable_execution_enabled() and x.action not in safety_actions:
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only STOP, PAUSE and EMERGENCY_STOP are available on non-durable storage'})
-    try: uuid.UUID(x.request_id)
-    except ValueError: raise HTTPException(422,'request_id must be a UUID')
     if x.action in DESTRUCTIVE_ACTIONS: return issue_destructive_command(x,p)
     if x.action in OPENING_ACTIONS: return issue_market_order_command(x,p)
     if x.action in POSITION_MANAGEMENT_ACTIONS: return issue_position_stop_command(x,p)
@@ -3860,7 +3862,21 @@ def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=
             # Never deliver a previously queued START/RESUME from an ephemeral
             # database. Keep emergency stop controls available as a safe fallback.
             rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','PAUSE','EMERGENCY_STOP') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
-        if HOST_PROFILE=='EPHEMERAL':
+    kill=bot_kill_switch_state(p['id'])
+    if kill['enabled']:
+        blocked=[row for row in rows if row['action'] in OPENING_ACTIONS or row['action'] in ('START','RESUME')]
+        if blocked:
+            with tx(True) as c:
+                for row in blocked:
+                    c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',
+                              (json.dumps({
+                                  'outcome':'REJECTED','state':'STOPPED',
+                                  'code':'BOT_KILL_SWITCH_ENGAGED',
+                                  'message':'Command withheld by the active emergency kill switch',
+                              },separators=(',',':')),row['id']))
+            blocked_ids={row['id'] for row in blocked}
+            rows=[row for row in rows if row['id'] not in blocked_ids]
+    if HOST_PROFILE=='EPHEMERAL':
             rows=[r for r in rows if r['action'] not in ('START','RESUME') or
                   (r['host_generation']==HOST_GENERATION and mode in ('DEMO','LIVE'))]
     commands=[{'id':r['id'],'request_id':r['request_id'],'action':r['action'],'config':json.loads(r['config']),**({'expires_at':r['config'] and json.loads(r['config']).get('expires_at')} if r['expires_at'] is not None else {})} for r in rows]
