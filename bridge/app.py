@@ -19,7 +19,7 @@ from jwt import PyJWKClient
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
-from market_engine import DestinedFXMarketEngine, MarketEngineUnavailable, MarketEngineConflict
+from market_engine import DestinedFXMarketEngine, MarketEngineUnavailable, MarketEngineConflict, canonical_symbol
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
@@ -893,7 +893,7 @@ class AnalysisRequest(BaseModel):
     request_id:StrictStr=Field(min_length=1,max_length=64)
     symbol:StrictStr=Field(min_length=1,max_length=64)
     timeframe:StrictStr=Field(min_length=1,max_length=16)
-    strategy_id:StrictStr=Field(min_length=1,max_length=64)
+    strategy_id:StrictStr=Field(default='smc-confluence-1.0.0',min_length=1,max_length=64)
 
 class MarketAnalysisRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -2747,11 +2747,91 @@ def market_snapshot(symbol:str=Query(min_length=1,max_length=32),
     return snapshot
 
 
+def market_analysis_view(symbol, timeframe, request_id):
+    """Shared read-only signal projection for app and terminal clients.
+
+    The raw analyzer score remains zero until a real calibration dataset exists.
+    BUY/SELL is therefore withheld rather than presenting rule matches as
+    statistically calibrated confidence.
+    """
+    clean_symbol=canonical_symbol(symbol)
+    clean_timeframe=str(timeframe or '').strip().upper()
+    if not clean_symbol:
+        raise ValueError('UNSUPPORTED_SYMBOL')
+    raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id)
+    snapshot=market_engine.snapshot(clean_symbol,clean_timeframe)
+    if not snapshot:
+        raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')
+
+    candles=[row for row in snapshot.get('candles',[]) if isinstance(row,dict) and row.get('complete') is True]
+    closes=[float(row['close']) for row in candles if isinstance(row.get('close'),(int,float))]
+    trend='WAIT'
+    momentum='WAIT'
+    if len(closes)>=50:
+        ema20=market_engine._ema(closes,20)
+        ema50=market_engine._ema(closes,50)
+        last_close=closes[-1]
+        if ema20 is not None and ema50 is not None:
+            if ema20>ema50 and last_close>ema20:
+                trend='BUY'
+            elif ema20<ema50 and last_close<ema20:
+                trend='SELL'
+        prior_close=closes[-4]
+        if last_close>prior_close:
+            momentum='BUY'
+        elif last_close<prior_close:
+            momentum='SELL'
+
+    candidate=str(raw.get('direction','WAIT')).upper()
+    candidate_side='BUY' if candidate=='LONG' else 'SELL' if candidate=='SHORT' else 'WAIT'
+    confidence=max(0,min(100,int(raw.get('confidence_score') or 0)))
+    trend_momentum_agree=trend in ('BUY','SELL') and trend==momentum
+    allowed=(candidate_side in ('BUY','SELL') and confidence>=70 and
+             trend_momentum_agree and candidate_side==trend)
+    direction=candidate_side if allowed else 'WAIT'
+    reasons=[]
+    base_reason=str(raw.get('reason') or 'No verified directional setup').replace('\n',' ').strip()
+    if base_reason:
+        reasons.append(base_reason[:140])
+    if confidence<70:
+        reasons.append('CONFIDENCE_BELOW_70')
+    if not trend_momentum_agree or candidate_side!=trend:
+        reasons.append('TREND_MOMENTUM_DISAGREE')
+    if candidate_side=='WAIT':
+        reasons.append('NO_DIRECTIONAL_CANDIDATE')
+    entry=raw.get('entry') if allowed else None
+    stop=raw.get('stop_loss') if allowed else None
+    tp1=raw.get('take_profit') if allowed else None
+    tp2=raw.get('take_profit_2') if allowed else None
+    return {
+        'symbol':clean_symbol,
+        'timeframe':clean_timeframe,
+        'direction':direction,
+        'candidate_direction':candidate_side,
+        'confidence_score':confidence,
+        'confidence_pct':confidence,
+        'confidence_calibrated':False,
+        'trend':trend,
+        'momentum':momentum,
+        'trend_momentum_agree':trend_momentum_agree,
+        'entry':entry,
+        'stop_loss':stop,
+        'take_profit_1':tp1,
+        'take_profit_2':tp2,
+        'reason':'; '.join(reasons)[:220] or 'No verified directional setup',
+        'state':raw.get('state','WAIT'),
+        'timestamp_ms':snapshot.get('timestamp_ms'),
+        'market_age_ms':snapshot.get('age_ms'),
+        'executable':False,
+        'source_hidden':True,
+    }
+
+
 @app.post('/v1/market/analyze')
 def market_analyze(x:MarketAnalysisRequest):
-    """Run one deterministic analysis on a fresh, immutable server snapshot."""
+    """Fast read-only analysis from the cached server market snapshot."""
     try:
-        return market_engine.analyze(x.symbol,x.timeframe,x.request_id)
+        return market_analysis_view(x.symbol,x.timeframe,x.request_id)
     except MarketEngineUnavailable as error:
         raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
     except MarketEngineConflict as error:
@@ -2776,65 +2856,64 @@ async def market_stream(websocket:WebSocket):
         return
 
 
-@app.post('/v1/app/analysis',response_model=AnalysisResponse)
+@app.post('/v1/app/analysis')
 def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
-    """Run deterministic analysis on an authenticated server-fetched snapshot.
-
-    This endpoint is deliberately analysis-only: the response is always marked
-    non-executable by the quantitative module and is never translated into a
-    broker command. Reusing a request ID returns the original response; changing
-    its payload is rejected to prevent accidental duplicate work.
-    """
+    """Authenticated, non-executable analysis independent of the Bot terminal login."""
     p=auth(authorization,'app')
     identity_payload=x.model_dump(mode='json')
     identity_raw=json.dumps(identity_payload,sort_keys=True,separators=(',',':'),allow_nan=False)
     payload_hash=digest(identity_raw)
     with tx() as c:
-        prior=c.execute('SELECT payload_hash,response FROM analysis_requests WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+        prior=c.execute(
+            'SELECT payload_hash,response FROM analysis_requests WHERE pairing_id=? AND request_id=?',
+            (p['id'],x.request_id)
+        ).fetchone()
     if prior:
         if not hmac.compare_digest(prior['payload_hash'],payload_hash):
             raise HTTPException(409,'request_id was already used for a different analysis payload')
         return json.loads(prior['response'])
-    symbol=x.symbol.strip().upper(); timeframe=x.timeframe.strip().upper()
-    if symbol not in ANALYSIS_SYMBOL_POLICY:
-        raise HTTPException(422,'Unsupported symbol')
-    if timeframe not in ANALYSIS_TIMEFRAME_POLICY:
-        raise HTTPException(422,'Unsupported timeframe; expected one of M1, M5, M15, M30, H1, H4, D1, W1')
-    provider=fetch_mt5_terminal_snapshot(symbol,timeframe,authorization)
-    server_now_ms,timeframe,interval_ms,max_age_ms,allow_session_gaps=validate_analysis_snapshot(x,provider)
-    quote=provider['quote']
-    payload={
-        'symbol':symbol,'timeframe':timeframe,'strategy_id':x.strategy_id,
-        'source':provider['provider_id'],'now_ms':server_now_ms,
-        'provider_retrieved_at_ms':provider['observed_ms'],
-        'expected_interval_ms':interval_ms,'max_candle_age_ms':max_age_ms,
-        'asset_class':provider['asset_class'],'allow_session_gaps':allow_session_gaps,
-        'quote_bid':quote.bid,'quote_ask':quote.ask,
-        'candles':[c.model_dump(mode='json') for c in provider['candles']],
-    }
-    raw=json.dumps(payload,sort_keys=True,separators=(',',':'),allow_nan=False)
-    response=json.loads(analyze_json(raw))
-    # The quantitative contract is the final safety boundary for this route.
-    response.update({
-        'provider_retrieved_at_ms':provider['observed_ms'],
-        'quote_bid':quote.bid,
-        'quote_ask':quote.ask,
-        'quote_retrieved_at_ms':quote.timestamp_ms,
-        'quote_source':provider['provider_id'],
-        'server_now_ms':server_now_ms,
-        'executable':False,
-    })
-    validated=AnalysisResponse.model_validate(response)
-    serialized=json.dumps(validated.model_dump(mode='json'),sort_keys=True,separators=(',',':'),allow_nan=False)
+    if x.strategy_id!='smc-confluence-1.0.0':
+        raise HTTPException(422,'Unsupported strategy_id; expected smc-confluence-1.0.0')
+    try:
+        response=market_analysis_view(x.symbol,x.timeframe,x.request_id)
+    except MarketEngineUnavailable as error:
+        raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
+    except MarketEngineConflict as error:
+        raise HTTPException(409,detail={'code':'ANALYSIS_REQUEST_CONFLICT','message':str(error)})
+    except ValueError as error:
+        raise HTTPException(422,detail={'code':'INVALID_MARKET_ANALYSIS_REQUEST','message':str(error)})
+    response['strategy_id']=x.strategy_id
+    serialized=json.dumps(response,sort_keys=True,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
         try:
-            c.execute('INSERT INTO analysis_requests(pairing_id,request_id,payload_hash,response,created) VALUES(?,?,?,?,?)',(p['id'],x.request_id,payload_hash,serialized,time.time()))
+            c.execute(
+                'INSERT INTO analysis_requests(pairing_id,request_id,payload_hash,response,created) VALUES(?,?,?,?,?)',
+                (p['id'],x.request_id,payload_hash,serialized,time.time())
+            )
         except sqlite3.IntegrityError:
-            prior=c.execute('SELECT payload_hash,response FROM analysis_requests WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+            prior=c.execute(
+                'SELECT payload_hash,response FROM analysis_requests WHERE pairing_id=? AND request_id=?',
+                (p['id'],x.request_id)
+            ).fetchone()
             if not prior or not hmac.compare_digest(prior['payload_hash'],payload_hash):
                 raise HTTPException(409,'request_id was already used for a different analysis payload')
             serialized=prior['response']
     return json.loads(serialized)
+
+
+@app.post('/v1/terminal/analysis')
+def terminal_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
+    """Terminal-authenticated analysis used by EA signal qualification."""
+    auth(authorization,'terminal')
+    try:
+        return market_analysis_view(x.symbol,x.timeframe,x.request_id)
+    except MarketEngineUnavailable as error:
+        raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
+    except MarketEngineConflict as error:
+        raise HTTPException(409,detail={'code':'ANALYSIS_REQUEST_CONFLICT','message':str(error)})
+    except ValueError as error:
+        raise HTTPException(422,detail={'code':'INVALID_MARKET_ANALYSIS_REQUEST','message':str(error)})
+
 
 @app.get('/v1/terminal/news-verdict')
 def terminal_news_verdict(symbol:str=Query(min_length=1,max_length=64),authorization:str|None=Header(default=None)):
@@ -2844,6 +2923,41 @@ def terminal_news_verdict(symbol:str=Query(min_length=1,max_length=64),authoriza
     if not ok and verdict.get('status')=='CLEAR': verdict['status']='UNKNOWN'
     verdict['detail']=detail; verdict['blackout_before_seconds']=NEWS_BEFORE; verdict['blackout_after_seconds']=NEWS_AFTER
     return verdict
+
+@app.get('/v1/app/health')
+def app_health(authorization:str|None=Header(default=None)):
+    p=auth(authorization,'app')
+    current=state(authorization)
+    managed=current.get('managed_execution') if isinstance(current.get('managed_execution'),dict) else {}
+    login_verified=bool(
+        current.get('pairing_status')=='PAIRED' and
+        current.get('terminal_online') is True and
+        current.get('account_identity_verified') is True and
+        current.get('broker_identity_verified') is True and
+        managed.get('status')=='READY' and
+        managed.get('worker_status')=='READY'
+    )
+    kill=bot_kill_switch_state(p['id'])
+    error_code=managed.get('error_code') or (
+        'TERMINAL_HEARTBEAT_STALE' if current.get('pairing_status')=='PAIRED' and not current.get('terminal_online') else None
+    )
+    return {
+        'status':'ok',
+        'app_token':'VALID',
+        'app_token_policy':'PAIRING_TOKEN_REMAINS_VALID_UNTIL_REVOKED',
+        'management_identity_bound':bool(p.get('owner_subject') and p.get('owner_tenant')),
+        'pairing_status':current.get('pairing_status'),
+        'broker_login':'VERIFIED' if login_verified else ('PENDING' if current.get('pairing_status')=='PAIRING' else 'NOT_VERIFIED'),
+        'broker_identity_verified':bool(current.get('broker_identity_verified')),
+        'account_identity_verified':bool(current.get('account_identity_verified')),
+        'terminal_online':bool(current.get('terminal_online')),
+        'heartbeat_age_seconds':current.get('heartbeat_age_seconds'),
+        'worker_status':managed.get('worker_status','NOT_CONFIGURED'),
+        'worker_error_code':error_code,
+        'worker_error_message':managed.get('error_message'),
+        'kill_switch':kill,
+    }
+
 
 @app.get('/v1/app/trades')
 def app_trades(limit:int=Query(default=50,ge=1,le=200),cursor:int=Query(default=0,ge=0),updated_after:float=Query(default=0,ge=0),authorization:str|None=Header(default=None)):
@@ -3606,9 +3720,50 @@ def issue_position_stop_command(x,p):
     return {'id':command_id,'request_id':x.request_id,'action':x.action,'config':queued_config,'status':'queued'}
 
 
+def _bot_kill_switch_key(pairing_id):
+    return 'bot-kill-switch:' + str(pairing_id)
+
+
+def bot_kill_switch_state(pairing_id):
+    key=_bot_kill_switch_key(pairing_id)
+    with tx() as c:
+        row=c.execute('SELECT value,updated FROM host_control WHERE key=?',(key,)).fetchone()
+    if not row:
+        return {'enabled':False,'request_id':None,'reason':None,'updated_at':None}
+    try:
+        value=json.loads(row['value'])
+        if not isinstance(value,dict):
+            raise ValueError('invalid kill-switch record')
+    except Exception:
+        # Corrupt state is deliberately treated as ON.
+        return {'enabled':True,'request_id':None,'reason':'KILL_SWITCH_STATE_CORRUPT','updated_at':row['updated']}
+    return {
+        'enabled':value.get('enabled') is True,
+        'request_id':value.get('request_id'),
+        'reason':value.get('reason'),
+        'updated_at':row['updated'],
+    }
+
+
+def arm_bot_kill_switch(pairing_id,request_id,reason='MOBILE_EMERGENCY_STOP'):
+    key=_bot_kill_switch_key(pairing_id)
+    value=json.dumps({
+        'enabled':True,'request_id':request_id,'reason':reason,
+        'armed_at':iso(),
+    },sort_keys=True,separators=(',',':'))
+    with tx(True) as c:
+        c.execute('INSERT OR REPLACE INTO host_control(key,value,updated) VALUES(?,?,?)',
+                  (key,value,time.time()))
+
+
 @app.post('/v1/app/commands',status_code=202)
 def command(x:Command,authorization:str|None=Header(default=None)):
     p=auth(authorization,'app')
+    if x.action in ('STOP','EMERGENCY_STOP'):
+        arm_bot_kill_switch(p['id'],x.request_id,'COMMAND_'+x.action)
+    kill=bot_kill_switch_state(p['id'])
+    if kill['enabled'] and x.action in OPENING_ACTIONS:
+        raise HTTPException(409,detail={'code':'BOT_KILL_SWITCH_ENGAGED','message':'The Bot kill switch is engaged; new market orders are blocked until a confirmed safe restart'})
     with tx() as c: _require_host_accepting_commands(c)
     check_json(x.config)
     linux_host_report()
@@ -3628,10 +3783,32 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     if x.action not in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP'): raise HTTPException(422,'Invalid action')
     with tx() as c:
         m=c.execute('SELECT access_type,revoked,account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+    clear_kill_switch=False
     if x.action in ('START','RESUME'):
         if not m: raise HTTPException(409,'Managed account provisioning is required before trading can be enabled')
         beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()
+        if kill['enabled']:
+            stop_request_id=kill.get('request_id')
+            with tx() as c:
+                stop_row=c.execute('SELECT ack,action FROM commands WHERE pairing_id=? AND request_id=?',
+                                   (p['id'],stop_request_id)).fetchone() if stop_request_id else None
+            stop_ack=json.loads(stop_row['ack']) if stop_row and stop_row['ack'] else {}
+            positions=beat.get('open_positions') if isinstance(beat,dict) else None
+            orders=beat.get('active_orders') if isinstance(beat,dict) else None
+            safe_stopped=bool(
+                stop_row and stop_row['action'] in ('STOP','EMERGENCY_STOP') and
+                stop_ack.get('outcome')=='APPLIED' and
+                str(beat.get('state','')).upper()=='STOPPED' and
+                isinstance(positions,list) and not positions and
+                isinstance(orders,list) and not orders
+            )
+            if not safe_stopped:
+                raise HTTPException(409,detail={
+                    'code':'BOT_KILL_SWITCH_ENGAGED',
+                    'message':'The last emergency stop is not yet confirmed by MT5 with zero open positions and pending orders'
+                })
+            clear_kill_switch=True
         account=beat.get('account',{}) if beat else {}
         live_ok=(m['account_mode']!='LIVE' or live_authorization_valid(p,m,beat))
         symbols=x.config.get('symbols',[]) if isinstance(x.config,dict) else []
@@ -3639,10 +3816,25 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
         _require_host_accepting_commands(c)
+        if clear_kill_switch:
+            c.execute('DELETE FROM host_control WHERE key=?',(_bot_kill_switch_key(p['id']),))
         c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,serialized,HOST_GENERATION))
         r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
         if r['action']!=x.action or r['config']!=serialized: raise HTTPException(409,'request_id was already used for a different command payload')
     return {'id':r['id'],'request_id':r['request_id'],'action':r['action'],'config':json.loads(r['config']),'status':'acknowledged' if r['ack'] else 'queued'}
+@app.post('/v1/app/stop',status_code=202)
+def app_stop(authorization:str|None=Header(default=None)):
+    p=auth(authorization,'app')
+    request_id=str(uuid.uuid4())
+    queued=command(Command(request_id=request_id,action='EMERGENCY_STOP',config={}),authorization)
+    return {
+        'status':'KILL_SWITCH_ARMED',
+        'delivery':'PENDING_TERMINAL_ACK' if queued.get('status')=='queued' else 'TERMINAL_ACKNOWLEDGED',
+        'command':queued,
+        'kill_switch':bot_kill_switch_state(p['id']),
+    }
+
+
 @app.get('/v1/terminal/commands')
 def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=None)):
     p=auth(authorization,'terminal')
