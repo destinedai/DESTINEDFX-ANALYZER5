@@ -153,26 +153,24 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     )
 
     diagnostics_ok = (
-        "MarketEngineClient" in analyzer_ui
-        and "engine.analyze(symbol, timeframe)" in analyzer_ui
-        and "engine.connect(symbol, timeframe)" in analyzer_ui
-        and "result.symbol == symbol && result.timeframe == timeframe" in analyzer_ui
+        "MT5RemoteBridgeClient" in analyzer_ui
+        and "client.analyzeBrokerMarket(symbolCanonical, timeframe, displayedQuote)" in analyzer_ui
+        and "client.state()" in analyzer_ui
+        and "result.symbol == symbolCanonical && result.timeframe == timeframe" in analyzer_ui
         and 'listOf("M1", "M5", "M15", "M30", "H1", "H4")' in analyzer_ui
-        and "quotes[symbol]" in analyzer_ui
-        and "MiniMarketChart(snapshot)" in analyzer_ui
+        and "quoteAgeMs in 0..5_000L" in analyzer_ui
+        and "MiniMarketChart(chartSnapshot)" in analyzer_ui
         and 'Text("ANALYZE"' in analyzer_ui
-        and "TradeReviewScreen(viewModel)" in main_ui
-        and "source_hidden" in market_client
-        and 'getOrCreateSessionId("analyzer_session")' in market_client
-        and '.header("Authorization"' not in market_client
-        and "wss://stream" not in market_client
-        and "MAX_TICK_AGE_MS = 1_500" in market_engine
-        and "MAX_FUTURE_SKEW_MS = 0" in market_engine
+        and 'sessionName = "analyzer_session"' in analyzer_ui
+        and "quote_timestamp_ms" in market_client
+        and "broker_snapshot=broker_snapshot" in bridge
+        and "'quote_source':'MT5_TERMINAL' if broker_snapshot is not None else 'BIQUOTE'" in bridge
+        and "MAX_TICK_AGE_MS = 5_000" in market_engine
+        and "BROKER_QUOTE_MAX_AGE_MS = 5_000" in bridge
         and "MIN_BACKTEST_BARS = 80" in market_engine
         and "MIN_DIRECTIONAL_BACKTEST_TRADES = 20" in market_engine
         and "MIN_CALIBRATED_CONFIDENCE = 70" in market_engine
-        and "@app.websocket('/v1/market/stream')" in bridge
-        and "@app.post('/v1/market/analyze')" in bridge
+        and "TradeReviewScreen(viewModel)" in main_ui
         and "HostSessionPanel(" not in analyzer_ui
         and "CONNECT HOST" not in analyzer_ui
     )

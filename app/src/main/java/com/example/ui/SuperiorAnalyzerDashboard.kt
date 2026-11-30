@@ -32,8 +32,8 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
-private val analyzerPairs = listOf("EURUSD", "GOLD", "BTCUSD", "US30")
-private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4")
+internal val analyzerPairs = listOf("EURUSD", "GOLD", "BTCUSD", "US30")
+internal val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

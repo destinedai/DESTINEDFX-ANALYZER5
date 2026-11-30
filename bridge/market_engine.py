@@ -804,7 +804,8 @@ class DestinedFXMarketEngine:
             result = self._snapshot_locked(symbol, timeframe, int(now_ms or time.time() * 1000))
             return dict(result) if result else None
 
-    def analyze(self, symbol: str, timeframe: str, request_id: str,\n                broker_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    def analyze(self, symbol: str, timeframe: str, request_id: str,
+                broker_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
         symbol = canonical_symbol(symbol)
         timeframe = str(timeframe).upper()
         if symbol not in SUPPORTED_SYMBOLS or timeframe not in TIMEFRAMES_MS:

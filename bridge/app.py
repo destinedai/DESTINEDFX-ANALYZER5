@@ -2856,6 +2856,7 @@ def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
         'trend_momentum_agree':trend_momentum_agree,
         'entry':entry,
         'stop_loss':stop,
+        'take_profit':tp1,
         'take_profit_1':tp1,
         'take_profit_2':tp2,
         'reason':'; '.join(reasons)[:220] or 'No verified directional setup',

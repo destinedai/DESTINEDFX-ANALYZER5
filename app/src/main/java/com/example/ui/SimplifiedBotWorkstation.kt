@@ -2325,11 +2325,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 "Deriv stop requested"
                             }.getOrElse { "Deriv stop not confirmed: ${it.message?.take(100) ?: "unknown"}" }
                             val mt5Stops = (1..2).map { slot ->
-                                val strictProfile = "${selectedMt5Broker}_DEMO"
+                                val strictProfile = "${selectedMt5Broker}_$mt5Mode"
                                 val storageProfile = if (slot == 1) strictProfile else "BOT_2_$strictProfile"
                                 val slotClient = MT5RemoteBridgeClient(
                                     secrets, strictProfile, { AppSecurityGuard.authorizeSensitiveAction() },
-                                    accountMode = "DEMO", brokerBrand = selectedMt5Broker,
+                                    accountMode = mt5Mode, brokerBrand = selectedMt5Broker,
                                     modeArmingPolicy = viewModel.app.modeArmingPolicy,
                                     managementIdentityAssertionProvider = { viewModel.issueBridgeIdentityAssertion() },
                                     sessionName = if (slot == 1) "bot_1_session" else "bot_2_session",
@@ -2345,7 +2345,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     "Bot $slot not paired"
                                 }
                             }.joinToString(" · ")
-                            message = "Kill switch requested · ${disarmed} LIVE lease(s) revoked · ${derivStop} · ${mt5Stops}. Existing positions remain at the broker."
+                            message = "Kill switch requested · ${disarmed} LIVE lease(s) revoked · ${derivStop} · ${mt5Stops}. Verify the next MT5 heartbeat for closed Bot-owned positions."
                         } catch (failure: Exception) {
                             message = failure.message?.take(180)
                                 ?: "Kill switch result not confirmed. Verify broker state."
