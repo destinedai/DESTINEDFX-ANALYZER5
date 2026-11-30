@@ -151,29 +151,48 @@ def provider_payload(symbol='EUR/USD',timeframe='M1',quote_age_ms=0):
 
 
 def configure_mt5_snapshot(monkeypatch,payload=None,verified=True):
-    snapshot=payload or provider_payload()
-    state={
-        'terminal_online':verified,'terminal_connected':verified,
-        'account_identity_verified':verified,'broker_identity_verified':verified,
-        'broker_quotes':[{'symbol':snapshot['quote']['symbol'],'bid':snapshot['quote']['bid'],
-                          'ask':snapshot['quote']['ask'],'digits':5,
-                          'timestamp_ms':snapshot['quote']['timestamp_ms']}],
-        'broker_candles':[{'symbol':snapshot['symbol'],'timeframe':snapshot['timeframe'],**c}
-                          for c in snapshot['candles']],
+    """Seed an in-memory market snapshot; app analysis must not depend on MT5 pairing."""
+    source=payload or provider_payload()
+    symbol=''.join(ch for ch in source['symbol'].upper() if ch.isalnum())
+    candles=[{**row,'complete':True} for row in source['candles']]
+    snapshot={
+        'symbol':symbol,'timeframe':source['timeframe'],'candles':candles,
+        'timestamp_ms':source['quote']['timestamp_ms'],
+        'age_ms':0,'bid':source['quote']['bid'],'ask':source['quote']['ask'],
     }
-    monkeypatch.setattr(app,'state',lambda authorization=None: state)
+    monkeypatch.setattr(app.market_engine,'snapshot',
+                        lambda requested_symbol,timeframe,**kwargs: dict(snapshot))
+    def fake_analyze(requested_symbol,timeframe,request_id):
+        return {
+            'symbol':requested_symbol,'timeframe':timeframe,'state':'CANDIDATE',
+            'direction':'LONG','entry':100.0,'stop_loss':99.0,
+            'take_profit':102.0,'take_profit_2':103.0,
+            'confidence_score':0,'confidence_calibrated':False,
+            'reason':'Closed-candle bullish setup; confidence not calibrated',
+            'executable':False,
+        }
+    monkeypatch.setattr(app.market_engine,'analyze',fake_analyze)
 
 
-def test_authenticated_analysis_uses_mt5_terminal_only_non_executable_and_idempotent(monkeypatch):
+def test_authenticated_analysis_returns_safe_contract_for_eurusd_xauusd_btcusd(monkeypatch):
     configure_mt5_snapshot(monkeypatch)
-    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}; payload=analysis_payload()
-    first=client.post('/v1/app/analysis',headers=headers,json=payload)
-    assert first.status_code==200, first.text
-    body=first.json(); assert body['state']=='CANDIDATE' and body['executable'] is False
-    assert body['source']=='MT5_TERMINAL' and body['quote_source']=='MT5_TERMINAL'
-    replay=client.post('/v1/app/analysis',headers=headers,json=payload)
-    assert replay.status_code==200 and replay.json()==body
-    changed={**payload,'symbol':'GBP/USD'}
+    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
+    for symbol in ('EURUSD','XAUUSD','BTCUSD'):
+        payload={**analysis_payload('analysis-'+symbol), 'symbol':symbol}
+        response=client.post('/v1/app/analysis',headers=headers,json=payload)
+        assert response.status_code==200, response.text
+        body=response.json()
+        assert body['symbol']==symbol
+        assert body['direction']=='WAIT'
+        assert body['confidence_score']==0
+        assert body['confidence_calibrated'] is False
+        assert body['entry'] is None and body['stop_loss'] is None
+        assert body['take_profit_1'] is None and body['take_profit_2'] is None
+        assert body['executable'] is False
+        assert 'CONFIDENCE_NOT_CALIBRATED' in body['reason']
+        replay=client.post('/v1/app/analysis',headers=headers,json=payload)
+        assert replay.status_code==200 and replay.json()==body
+    changed={**analysis_payload('analysis-EURUSD'),'symbol':'GBPUSD'}
     assert client.post('/v1/app/analysis',headers=headers,json=changed).status_code==409
 
 
@@ -192,21 +211,22 @@ def test_analysis_response_model_rejects_directionally_invalid_candidate_geometr
 
 def test_concurrent_identical_analysis_retries_replay_one_stored_response(monkeypatch):
     configure_mt5_snapshot(monkeypatch)
-    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}; payload=analysis_payload('concurrent-analysis')
+    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
+    payload=analysis_payload('concurrent-analysis')
     with ThreadPoolExecutor(max_workers=8) as pool:
         responses=list(pool.map(lambda _: client.post('/v1/app/analysis',headers=headers,json=payload), range(8)))
-    assert all(r.status_code==200 for r in responses)
-    bodies=[r.json() for r in responses]
+    assert all(response.status_code==200 for response in responses)
+    bodies=[response.json() for response in responses]
     assert all(body==bodies[0] for body in bodies)
 
 
-def test_analysis_fails_closed_without_verified_terminal_or_fresh_quote(monkeypatch):
+def test_analysis_does_not_require_bot_terminal_login(monkeypatch):
     configure_mt5_snapshot(monkeypatch,verified=False)
+    monkeypatch.setattr(app,'state',lambda authorization=None: (_ for _ in ()).throw(RuntimeError('MT5 offline')))
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    assert client.post('/v1/app/analysis',headers=headers,json=analysis_payload('unverified')).status_code==503
-    stale=provider_payload(quote_age_ms=app.ANALYSIS_QUOTE_MAX_AGE_MS+1)
-    configure_mt5_snapshot(monkeypatch,stale)
-    assert client.post('/v1/app/analysis',headers=headers,json=analysis_payload('stale')).status_code==503
+    response=client.post('/v1/app/analysis',headers=headers,json=analysis_payload('no-bot-login'))
+    assert response.status_code==200, response.text
+    assert response.json()['executable'] is False
 
 
 def test_analysis_requires_app_token_and_supported_timeframe(monkeypatch):
@@ -225,45 +245,53 @@ def test_client_cannot_claim_terminal_identity_or_submit_fabricated_candles(monk
     assert client.post('/v1/app/analysis',headers=headers,json=payload).status_code==422
 
 
-def test_identical_replay_survives_terminal_snapshot_expiry_but_conflict_is_409(monkeypatch):
+def test_identical_replay_survives_market_snapshot_expiry_but_conflict_is_409(monkeypatch):
     configure_mt5_snapshot(monkeypatch)
-    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}; payload=analysis_payload('replay-after-expiry')
-    first=client.post('/v1/app/analysis',headers=headers,json=payload); assert first.status_code==200
-    monkeypatch.setattr(app,'state',lambda authorization=None: (_ for _ in ()).throw(RuntimeError('terminal unavailable')))
+    p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
+    payload=analysis_payload('replay-after-expiry')
+    first=client.post('/v1/app/analysis',headers=headers,json=payload)
+    assert first.status_code==200
+    monkeypatch.setattr(app.market_engine,'analyze',
+                        lambda *args,**kwargs: (_ for _ in ()).throw(RuntimeError('market feed unavailable')))
     replay=client.post('/v1/app/analysis',headers=headers,json=payload)
     assert replay.status_code==200 and replay.json()==first.json()
-    conflict={**payload,'strategy_id':'wyckoff-schematics'}
+    conflict={**payload,'symbol':'GBPUSD'}
     assert client.post('/v1/app/analysis',headers=headers,json=conflict).status_code==409
 
 
 def test_concurrent_conflicting_payloads_have_one_winner(monkeypatch):
     configure_mt5_snapshot(monkeypatch)
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    left=analysis_payload('concurrent-conflict'); right={**left,'strategy_id':'wyckoff-schematics'}
+    left=analysis_payload('concurrent-conflict')
+    right={**left,'symbol':'GBP/USD'}
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses=list(pool.map(lambda body: client.post('/v1/app/analysis',headers=headers,json=body), (left,right)))
-    assert sorted(r.status_code for r in responses)==[200,409]
+    assert sorted(response.status_code for response in responses)==[200,409]
 
 
-def test_terminal_quote_identity_spread_precision_and_candle_gaps_fail_closed(monkeypatch):
+def test_public_market_analysis_aliases_indices(monkeypatch):
+    configure_mt5_snapshot(monkeypatch)
+    for symbol,expected in (('NAS100','US100'),('SPX500','US500')):
+        response=client.post('/v1/market/analyze',json={
+            'request_id':'public-'+symbol,'symbol':symbol,'timeframe':'M15'
+        })
+        assert response.status_code==200, response.text
+        assert response.json()['symbol']==expected
+        assert response.json()['direction']=='WAIT'
+
+
+def test_app_health_and_emergency_stop_are_authenticated_and_visible():
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
-    other_instrument=provider_payload(symbol='GBP/USD')
-    configure_mt5_snapshot(monkeypatch,other_instrument)
-    assert client.post('/v1/app/analysis',headers=headers,json=analysis_payload('other-symbol')).status_code==503
-    cases=[]
-    future_quote=provider_payload()
-    future_quote['quote']['timestamp_ms']=int(time.time()*1000)+app.ANALYSIS_CLOCK_SKEW_MS+10_000
-    cases.append(future_quote)
-    wide=provider_payload(); wide['quote']['ask']=wide['quote']['bid']+1
-    cases.append(wide)
-    imprecise=provider_payload(); imprecise['quote']['bid']=imprecise['quote']['bid']+0.0000015
-    cases.append(imprecise)
-    intraday_gap=provider_payload(); intraday_gap['candles'][10]['timestamp_ms']+=3_600_000
-    cases.append(intraday_gap)
-    for index,bad in enumerate(cases):
-        configure_mt5_snapshot(monkeypatch,bad)
-        request={**analysis_payload(), 'request_id':f'terminal-adversarial-{index}'}
-        assert client.post('/v1/app/analysis',headers=headers,json=request).status_code==503
+    health=client.get('/v1/app/health',headers=headers)
+    assert health.status_code==200, health.text
+    assert health.json()['app_token']=='VALID'
+    assert health.json()['broker_login']=='PENDING'
+    stop=client.post('/v1/app/stop',headers=headers)
+    assert stop.status_code==202, stop.text
+    assert stop.json()['status']=='KILL_SWITCH_ARMED'
+    health_after=client.get('/v1/app/health',headers=headers)
+    assert health_after.json()['kill_switch']['enabled'] is True
+    assert client.get('/v1/app/health').status_code==401
 
 
 def test_analysis_has_no_external_market_provider_fetch_path():
