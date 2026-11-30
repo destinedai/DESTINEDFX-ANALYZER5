@@ -1,15 +1,10 @@
-"""Server-side, source-hidden market data engine for the Analyzer.
-
-Only public market streams and an optional owner-configured institutional stream are
-used. Provider identifiers stay inside this module; client payloads never include them.
-"""
+"""Server-side, source-hidden Analyzer fed only by BIQUOTE ticks."""
 from __future__ import annotations
 
 import asyncio
 from collections import defaultdict, deque
 from dataclasses import dataclass
 import hashlib
-import inspect
 import json
 import logging
 import math
@@ -18,48 +13,25 @@ import sqlite3
 import threading
 import time
 from typing import Any
-from urllib.request import Request, urlopen
-
-import websockets
+from market import SYMBOLS as BIQUOTE_SYMBOLS, iter_live_ticks
 
 from quantitative import analyze_json
 
 LOG = logging.getLogger("destinedfx.market")
-MAX_TICK_AGE_MS = 2_000
-MAX_FUTURE_SKEW_MS = 3_000
-MAX_SOURCE_DIVERGENCE = 0.0005
+MAX_TICK_AGE_MS = 1_500
+MAX_FUTURE_SKEW_MS = 0
 OFFSET_MAX_AGE_MS = 30_000
 TIMEFRAMES_MS = {
-    "M5": 300_000,
-    "M15": 900_000,
-    "H1": 3_600_000,
-    "H4": 14_400_000,
-    "D1": 86_400_000,
+    "M5": 300_000, "M15": 900_000, "H1": 3_600_000,
+    "H4": 14_400_000, "D1": 86_400_000,
 }
-BYBIT_SYMBOLS = {
-    "EURUSD": ("EURUSDUSDT", False),
-    "GBPUSD": ("GBPUSDUSDT", False),
-    "USDJPY": ("JPYUSDUSDT", True),
-    "XAUUSD": ("XAUUSDT", False),
-    "XAGUSD": ("XAGUSDT", False),
+SUPPORTED_SYMBOLS = set(BIQUOTE_SYMBOLS)
+PIP_SIZE = {
+    symbol: (0.01 if symbol.endswith("JPY") else 0.1 if symbol in {"XAUUSD", "XAGUSD"} else 0.0001)
+    for symbol in SUPPORTED_SYMBOLS
 }
-INSTITUTIONAL_SYMBOLS = {
-    "AUDUSD", "NZDUSD", "USDCAD", "EURGBP", "EURJPY", "GBPJPY", "USDCHF",
-}
-SUPPORTED_SYMBOLS = set(BYBIT_SYMBOLS) | INSTITUTIONAL_SYMBOLS
-BINANCE_CANDIDATES = {
-    "EURUSD": (("EURUSDUSDT", False),),
-    "GBPUSD": (("GBPUSDUSDT", False),),
-    "USDJPY": (("USDJPYUSDT", False),),
-    "XAUUSD": (("XAUUSDT", False),),
-    "XAGUSD": (("XAGUSDT", False),),
-}
-PIP_SIZE = {"EURUSD": 0.0001, "GBPUSD": 0.0001, "USDJPY": 0.01,
-            "XAUUSD": 0.01, "XAGUSD": 0.01, "AUDUSD": 0.0001, "NZDUSD": 0.0001,
-    "USDCAD": 0.0001, "EURGBP": 0.0001, "EURJPY": 0.01, "GBPJPY": 0.01, "USDCHF": 0.0001}
 ASSET_CLASS = {symbol: "FOREX" for symbol in SUPPORTED_SYMBOLS}
 ASSET_CLASS.update({"XAUUSD": "METAL", "XAGUSD": "METAL"})
-
 
 def offset_is_fresh(updated_ms: int, now_ms: int) -> bool:
     return updated_ms > 0 and 0 <= now_ms - updated_ms < OFFSET_MAX_AGE_MS
@@ -67,40 +39,10 @@ def offset_is_fresh(updated_ms: int, now_ms: int) -> bool:
 
 def canonical_symbol(raw: str) -> str:
     compact = "".join(ch for ch in str(raw).upper() if ch.isalnum())
-    aliases = {
-        "EURUSD": "EURUSD", "EURUSDUSDT": "EURUSD", "EURUSDT": "EURUSD",
-        "GBPUSD": "GBPUSD", "GBPUSDUSDT": "GBPUSD", "GBPUSDT": "GBPUSD",
-        "USDJPY": "USDJPY", "USDJPYUSDT": "USDJPY",
-        "JPYUSDUSDT": "USDJPY", "JPYUSDT": "USDJPY",
-        "XAUUSD": "XAUUSD", "XAUUSDT": "XAUUSD", "XAUUSDUSDT": "XAUUSD",
-        "XAGUSD": "XAGUSD", "XAGUSDT": "XAGUSD", "XAGUSDUSDT": "XAGUSD",
-        "AUDUSD": "AUDUSD", "AUDUSDUSDT": "AUDUSD",
-        "NZDUSD": "NZDUSD", "NZDUSDUSDT": "NZDUSD",
-        "USDCAD": "USDCAD", "USDCADUSDT": "USDCAD",
-        "EURGBP": "EURGBP", "EURGBPUSDT": "EURGBP",
-        "EURJPY": "EURJPY", "EURJPYUSDT": "EURJPY",
-        "GBPJPY": "GBPJPY", "GBPJPYUSDT": "GBPJPY",
-        "USDCHF": "USDCHF", "USDCHFUSDT": "USDCHF",
-    }
-    exact = aliases.get(compact)
-    if exact:
-        return exact
-    # Broker symbols may carry suffixes (for example EURUSDm); match only a
-    # known canonical prefix, never an arbitrary substring.
-    for prefix in ("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD"):
-        if compact.startswith(prefix):
-            return prefix
+    for symbol in SUPPORTED_SYMBOLS:
+        if compact == symbol or compact.startswith(symbol):
+            return symbol
     return ""
-
-
-def normalize_bybit_market_price(venue_symbol: str, price: float) -> float:
-    if not math.isfinite(price) or price <= 0:
-        raise ValueError("INVALID_MARK_PRICE")
-    if venue_symbol.upper() == "JPYUSDUSDT":
-        jpy_usd_usdt = price
-        usd_jpy = 1.0 / jpy_usd_usdt
-        return usd_jpy
-    return price
 
 
 def normalize_quote(symbol: str, bid: float, ask: float, *, inverse: bool = False) -> tuple[float, float]:
@@ -139,11 +81,8 @@ class MarketEngineConflict(RuntimeError):
 class DestinedFXMarketEngine:
     """Owns public WS connections, validation, offset calibration, candles and analysis."""
 
-    def __init__(self, storage_path: str, *, institutional_ws_url: str = "",
-                 institutional_key: str = ""):
+    def __init__(self, storage_path: str):
         self.storage_path = storage_path
-        self.institutional_ws_url = institutional_ws_url.strip()
-        self.institutional_key = institutional_key.strip()
         self._lock = threading.RLock()
         self._quotes: dict[str, dict[str, SourceQuote]] = defaultdict(dict)
         self._partial: dict[tuple[str, str], dict[str, Any]] = defaultdict(dict)
@@ -207,16 +146,7 @@ class DestinedFXMarketEngine:
         if self._tasks:
             return
         self._stopping = False
-        self._tasks = [
-            asyncio.create_task(self._bybit_loop(), name="market-fast-lane-a"),
-            asyncio.create_task(self._binance_loop(), name="market-fast-lane-b"),
-        ]
-        if self.institutional_ws_url and self.institutional_key:
-            self._tasks.append(asyncio.create_task(
-                self._institutional_loop(), name="market-institutional-slot"
-            ))
-        else:
-            LOG.info("Optional institutional feed slot is not configured; public feeds remain enabled")
+        self._tasks = [asyncio.create_task(self._biquote_loop(), name="biquote-signalr-feed")]
 
     async def stop(self) -> None:
         self._stopping = True
@@ -230,183 +160,21 @@ class DestinedFXMarketEngine:
         with self._lock:
             self._db.commit()
 
-    async def _connect(self, url: str, headers: dict[str, str] | None = None):
-        options: dict[str, Any] = {
-            "ping_interval": 20, "ping_timeout": 10, "close_timeout": 3,
-            "max_size": 1_048_576,
-        }
-        if headers:
-            header_arg = "additional_headers" if "additional_headers" in inspect.signature(websockets.connect).parameters else "extra_headers"
-            options[header_arg] = headers
-        return await websockets.connect(url, **options)
-
-    async def _bybit_loop(self) -> None:
-        delay_s = 0.5
-        url = "wss://stream.bybit.com/v5/public/linear"
-        topics = [f"tickers.{venue_symbol}" for venue_symbol, _ in BYBIT_SYMBOLS.values()]
-        while not self._stopping:
-            try:
-                async with await self._connect(url) as socket:
-                    await socket.send(json.dumps({"op": "subscribe", "args": topics}))
-                    delay_s = 0.5
-                    async for raw in socket:
-                        received_ms = int(time.time() * 1000)
-                        try:
-                            self.ingest_bybit(json.loads(raw), received_ms=received_ms)
-                        except (ValueError, TypeError, KeyError, OverflowError):
-                            continue
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                LOG.warning("Market stream A reconnecting (%s)", type(error).__name__)
-            await asyncio.sleep(delay_s)
-            delay_s = min(5.0, delay_s * 1.7)
-
-    def ingest_bybit(self, message: dict[str, Any], *, received_ms: int | None = None) -> bool:
-        received_ms = int(time.time() * 1000) if received_ms is None else int(received_ms)
-        if not isinstance(message, dict) or not str(message.get("topic", "")).startswith("tickers."):
-            return False
-        data = message.get("data")
-        rows = data if isinstance(data, list) else [data]
-        accepted = False
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            venue_symbol = str(row.get("symbol") or message.get("topic", "").split(".")[-1]).upper()
-            matched = next(((symbol, inverse) for symbol, (name, inverse) in BYBIT_SYMBOLS.items()
-                            if name == venue_symbol), None)
-            if not matched:
-                continue
-            symbol, inverse = matched
-            key = ("bybit", venue_symbol)
-            state = self._partial[key]
-            state.update({k: v for k, v in row.items() if v not in (None, "")})
-            bid = float(state.get("bid1Price", "nan"))
-            ask = float(state.get("ask1Price", "nan"))
-            mark = float(state.get("markPrice", state.get("lastPrice", "nan")))
-            stamp = int(message.get("ts") or received_ms)
-            try:
-                bid, ask = normalize_quote(symbol, bid, ask, inverse=inverse)
-                mark = normalize_bybit_market_price(venue_symbol, mark)
-                accepted |= self.ingest_source_quote(
-                    symbol, "bybit", bid, ask, timestamp_ms=stamp,
-                    received_ms=received_ms, mark_price=mark
-                )
-            except (ValueError, TypeError, OverflowError):
-                continue
-        return accepted
-
-    def discover_binance_symbols(self) -> dict[str, tuple[str, bool]]:
-        """Discover only listed TradFi perpetuals; never assume an unlisted contract exists."""
-        request = Request(
-            "https://fapi.binance.com/fapi/v1/exchangeInfo",
-            headers={"Accept": "application/json", "User-Agent": "DestinedFX-Market"},
-        )
-        try:
-            with urlopen(request, timeout=6) as response:
-                payload = json.loads(response.read(8_000_000))
-        except Exception as error:
-            LOG.warning("Market stream B discovery unavailable (%s)", type(error).__name__)
-            return {}
-        listed = {
-            str(item.get("symbol", "")).upper()
-            for item in payload.get("symbols", [])
-            if isinstance(item, dict)
-            and str(item.get("contractType", "")).upper() == "PERPETUAL"
-            and str(item.get("status", "")).upper() == "TRADING"
-        }
-        result = {}
-        for canonical, candidates in BINANCE_CANDIDATES.items():
-            match = next(((venue, inverse) for venue, inverse in candidates if venue in listed), None)
-            if match:
-                result[canonical] = match
-        return result
-
-    async def _binance_loop(self) -> None:
-        delay_s = 1.0
-        url = "wss://fstream.binance.com/public/stream"
-        while not self._stopping:
-            try:
-                instruments = await asyncio.to_thread(self.discover_binance_symbols)
-                if not instruments:
-                    await asyncio.sleep(5.0)
-                    continue
-                mapping = {venue: (canonical, inverse) for canonical, (venue, inverse) in instruments.items()}
-                streams = [f"{venue.lower()}@bookTicker" for venue in mapping]
-                async with await self._connect(url) as socket:
-                    await socket.send(json.dumps({"method": "SUBSCRIBE", "params": streams, "id": 1}))
-                    delay_s = 1.0
-                    async for raw in socket:
-                        received_ms = int(time.time() * 1000)
-                        try:
-                            envelope = json.loads(raw)
-                            row = envelope.get("data", envelope)
-                            if not isinstance(row, dict):
-                                continue
-                            venue_symbol = str(row.get("s", "")).upper()
-                            target = mapping.get(venue_symbol)
-                            if not target:
-                                continue
-                            canonical, inverse = target
-                            bid, ask = normalize_quote(
-                                canonical, float(row.get("b")), float(row.get("a")), inverse=inverse
-                            )
-                            stamp = int(row.get("E") or row.get("T") or received_ms)
-                            self.ingest_source_quote(
-                                canonical, "binance", bid, ask,
-                                timestamp_ms=stamp, received_ms=received_ms
-                            )
-                        except (ValueError, TypeError, KeyError, OverflowError):
-                            continue
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                LOG.warning("Market stream B reconnecting (%s)", type(error).__name__)
-            await asyncio.sleep(delay_s)
-            delay_s = min(8.0, delay_s * 1.7)
-
-    async def _institutional_loop(self) -> None:
-        """Optional owner-configured feed adapter using the documented normalized JSON contract."""
-        delay_s = 1.0
-        while not self._stopping:
-            try:
-                async with await self._connect(
-                    self.institutional_ws_url,
-                    {"Authorization": "Bearer " + self.institutional_key},
-                ) as socket:
-                    await socket.send(json.dumps({
-                        "op": "subscribe", "symbols": sorted(SUPPORTED_SYMBOLS),
-                        "timeframes": list(TIMEFRAMES_MS),
-                    }))
-                    delay_s = 1.0
-                    async for raw in socket:
-                        received_ms = int(time.time() * 1000)
-                        try:
-                            row = json.loads(raw)
-                            symbol = canonical_symbol(row.get("symbol", ""))
-                            if not symbol:
-                                continue
-                            bid = float(row["bid"]); ask = float(row["ask"])
-                            self.ingest_source_quote(
-                                symbol, "institutional", bid, ask,
-                                timestamp_ms=int(row.get("timestamp_ms") or received_ms),
-                                received_ms=received_ms,
-                                mark_price=float(row["mark_price"]) if row.get("mark_price") is not None else None,
-                            )
-                        except (ValueError, TypeError, KeyError, OverflowError):
-                            continue
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                LOG.warning("Optional institutional stream reconnecting (%s)", type(error).__name__)
-            await asyncio.sleep(delay_s)
-            delay_s = min(8.0, delay_s * 1.7)
+    async def _biquote_loop(self) -> None:
+        async for tick in iter_live_ticks():
+            if self._stopping:
+                return
+            received_ms = int(time.time() * 1000)
+            self.ingest_source_quote(
+                tick["symbol"], "biquote", tick["bid"], tick["ask"],
+                timestamp_ms=tick["timestamp_ms"], received_ms=received_ms,
+            )
 
     def ingest_source_quote(self, symbol: str, source: str, bid: float, ask: float, *,
                             timestamp_ms: int, received_ms: int,
                             mark_price: float | None = None) -> bool:
         symbol = canonical_symbol(symbol)
-        if not symbol or source not in {"bybit", "binance", "institutional"}:
+        if not symbol or source != "biquote":
             return False
         try:
             bid, ask = normalize_quote(symbol, float(bid), float(ask))
@@ -424,21 +192,17 @@ class DestinedFXMarketEngine:
             now_ms = int(time.time() * 1000)
             fresh = [
                 item for item in self._quotes[symbol].values()
-                if 0 <= now_ms - item.received_ms <= MAX_TICK_AGE_MS
-                and -MAX_FUTURE_SKEW_MS <= now_ms - item.timestamp_ms <= MAX_TICK_AGE_MS
+                if item.source == "biquote"
+                and 0 <= now_ms - item.received_ms <= MAX_TICK_AGE_MS
+                and 0 <= now_ms - item.timestamp_ms <= MAX_TICK_AGE_MS
             ]
-            if len(fresh) >= 2:
-                mids = [item.mid for item in fresh]
-                divergence = (max(mids) - min(mids)) / (sum(mids) / len(mids))
-                if divergence > MAX_SOURCE_DIVERGENCE:
-                    return False
             if not fresh:
                 return False
             selected = max(fresh, key=lambda item: item.received_ms)
             self._raw_latest[symbol] = selected
-            offset, offset_at = self._offsets.get(symbol, (0.0, 0))
-            offset_valid = offset_is_fresh(offset_at, now_ms)
-            applied_offset = offset if offset_valid else 0.0
+            offset, offset_at = (0.0, 0)
+            offset_valid = False
+            applied_offset = 0.0
             display_bid = selected.bid + applied_offset
             display_ask = selected.ask + applied_offset
             display_mid = selected.mid + applied_offset
@@ -454,7 +218,7 @@ class DestinedFXMarketEngine:
                 "offset": applied_offset,
                 "offset_at_ms": offset_at if offset_valid else 0,
                 "broker_synced": bool(offset_valid),
-                "age_ms": max(0, now_ms - selected.received_ms),
+                "age_ms": max(0, now_ms - selected.timestamp_ms),
             }
             self._update_candles_locked(symbol, display_mid, selected.received_ms)
             if now_ms - self._last_latency_log_ms >= 1_000:
@@ -465,42 +229,8 @@ class DestinedFXMarketEngine:
 
     def calibrate(self, symbol: str, broker_bid: float, broker_ask: float,
                   broker_timestamp_ms: int, *, now_ms: int | None = None) -> bool:
-        symbol = canonical_symbol(symbol)
-        now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        try:
-            broker_bid, broker_ask = normalize_quote(symbol, float(broker_bid), float(broker_ask))
-        except (ValueError, TypeError, OverflowError):
-            return False
-        if now_ms - int(broker_timestamp_ms) < 0 or now_ms - int(broker_timestamp_ms) > MAX_TICK_AGE_MS:
-            return False
-        with self._lock:
-            raw = self._raw_latest.get(symbol)
-            if not raw or now_ms - raw.received_ms > MAX_TICK_AGE_MS:
-                return False
-            offset = (broker_bid + broker_ask) / 2.0 - raw.mid
-            if not math.isfinite(offset):
-                return False
-            self._offsets[symbol] = (offset, now_ms)
-            self._db.execute(
-                "INSERT OR REPLACE INTO market_engine_offsets(symbol,offset,updated_ms) VALUES(?,?,?)",
-                (symbol, offset, now_ms),
-            )
-            self._db.commit()
-            LOG.info("Broker price offset calibrated symbol=%s offset=%.8f", symbol, offset)
-            # Reapply the exact offset immediately; calibration and displayed price share
-            # one server-side snapshot, avoiding a chart/verdict split during the write.
-            chosen = raw
-            self._latest[symbol] = {
-                "symbol": symbol, "bid": chosen.bid + offset, "ask": chosen.ask + offset,
-                "mid": chosen.mid + offset, "mark_price": (
-                    chosen.mark_price + offset if chosen.mark_price else chosen.mid + offset
-                ),
-                "timestamp_ms": chosen.timestamp_ms, "received_ms": chosen.received_ms,
-                "offset": offset, "offset_at_ms": now_ms, "broker_synced": True,
-                "age_ms": max(0, now_ms - chosen.received_ms),
-            }
-            self._update_candles_locked(symbol, self._latest[symbol]["mid"], chosen.received_ms)
-            return True
+        # BIQUOTE is the sole Analyzer quote source; broker quotes never rewrite it.
+        return False
 
     def _update_candles_locked(self, symbol: str, price: float, timestamp_ms: int) -> None:
         for timeframe, duration in TIMEFRAMES_MS.items():
@@ -542,8 +272,8 @@ class DestinedFXMarketEngine:
         latest = self._latest.get(symbol)
         if not latest:
             return None
-        age_ms = max(0, now_ms - int(latest["received_ms"]))
-        if age_ms > MAX_TICK_AGE_MS:
+        age_ms = now_ms - int(latest["timestamp_ms"])
+        if age_ms < 0 or age_ms > MAX_TICK_AGE_MS:
             return None
         key = (symbol, timeframe)
         closed = list(self._closed.get(key, ()))
@@ -619,9 +349,6 @@ class DestinedFXMarketEngine:
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 64:
             raise ValueError("INVALID_REQUEST_ID")
         now_ms = int(time.time() * 1000)
-        snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
-        if not snap or snap["age_ms"] >= MAX_TICK_AGE_MS:
-            raise MarketEngineUnavailable("NO_FRESH_MARKET_TICK")
         cache_key = request_id.strip()
         identity = hashlib.sha256(f"{symbol}|{timeframe}".encode()).hexdigest()
         with self._lock:
@@ -630,6 +357,9 @@ class DestinedFXMarketEngine:
                 if cached[0] != identity:
                     raise MarketEngineConflict("REQUEST_ID_REUSED")
                 return dict(cached[2])
+            snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
+            if not snap or snap["age_ms"] > MAX_TICK_AGE_MS:
+                raise MarketEngineUnavailable("NO_FRESH_MARKET_TICK")
             candles = [c for c in snap["candles"] if c["complete"]]
             if len(candles) < 22:
                 result = {

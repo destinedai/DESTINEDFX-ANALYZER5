@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,12 +25,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MyApplication
 import com.example.data.market.MarketEngineClient
+import com.example.data.market.MarketSocket
+import com.example.data.market.BIQUOTE_SYMBOLS
 import com.example.data.market.MarketEngineSnapshot
 import com.example.data.market.MarketEngineVerdict
 import kotlinx.coroutines.delay
@@ -56,10 +60,12 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = context.applicationContext as MyApplication
     val client = remember(app) { MarketEngineClient(app.secretsManager) }
-    val snapshot by client.snapshot.collectAsStateWithLifecycle()
-    val connectionStatus by client.status.collectAsStateWithLifecycle()
+    val feed = remember { MarketSocket() }
+    val quotes by feed.quotes.collectAsStateWithLifecycle()
+    val connectionStatus by feed.status.collectAsStateWithLifecycle()
     var symbol by remember { mutableStateOf("EURUSD") }
     var timeframe by remember { mutableStateOf("M15") }
+    val snapshot = remember(quotes, symbol, timeframe) { feed.snapshot(symbol, timeframe) }
     var verdict by remember { mutableStateOf<MarketEngineVerdict?>(null) }
     var analyzing by remember { mutableStateOf(false) }
     var analysisError by remember { mutableStateOf<String?>(null) }
@@ -68,12 +74,12 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
     var clockText by remember { mutableStateOf("--:--:-- UTC") }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(Unit) { feed.connect() }
     LaunchedEffect(symbol, timeframe) {
         verdict = null
         analysisError = null
         previousPrice = null
         priceDirection = 0
-        client.connect(symbol, timeframe)
     }
     LaunchedEffect(Unit) {
         val formatter = SimpleDateFormat("HH:mm:ss 'UTC'", Locale.US).apply {
@@ -94,8 +100,11 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
         }
         previousPrice = current
     }
-    DisposableEffect(client) {
-        onDispose { client.close() }
+    DisposableEffect(client, feed) {
+        onDispose {
+            feed.close()
+            client.close()
+        }
     }
 
     val live = snapshot?.isLive == true && connectionStatus == "LIVE"
@@ -115,11 +124,11 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                 fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(
-                    if (snapshot?.brokerSynced == true && live) TerminalGreen else TerminalMuted
+                    if (live) TerminalGreen else TerminalMuted
                 ))
                 Text(
-                    if (snapshot?.brokerSynced == true && live) "BROKER SYNCED" else "PUBLIC FEED",
-                    color = if (snapshot?.brokerSynced == true && live) TerminalGreen else TerminalMuted,
+                    if (live) "LIVE" else connectionLabel(connectionStatus),
+                    color = if (live) TerminalGreen else TerminalMuted,
                     fontSize = 9.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -130,12 +139,16 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                 .border(1.dp, TerminalLine, RoundedCornerShape(8.dp)).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                listOf("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD").forEach { item ->
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BIQUOTE_SYMBOLS.forEach { item ->
                     TextButton(
                         onClick = { symbol = item },
-                        modifier = Modifier.weight(1f).height(33.dp),
-                        contentPadding = PaddingValues(0.dp)
+                        modifier = Modifier.height(33.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
                         Text(item, color = if (symbol == item) TerminalText else TerminalMuted,
                             fontSize = 9.sp, fontWeight = if (symbol == item) FontWeight.Black else FontWeight.Medium)
@@ -164,10 +177,12 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(if (live) "LIVE" else connectionLabel(connectionStatus),
+                        modifier = Modifier.testTag("market-live-status"),
                         color = if (live) TerminalGreen else TerminalAmber, fontSize = 9.sp,
                         fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
                     Text(
                         if (live) formatTerminalPrice(snapshot!!.mid, symbol) else "—",
+                        modifier = Modifier.testTag("market-live-price"),
                         color = priceColor, fontSize = 32.sp, fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace, letterSpacing = (-1).sp
                     )
@@ -254,9 +269,9 @@ private fun connectionLabel(status: String): String = when (status) {
 }
 
 private fun connectionHint(status: String): String = when (status) {
-    "SERVICE NOT CONFIGURED" -> "Connect the Analyzer engine URL in app settings to receive live prices."
-    "STALE" -> "No fresh tick in the last 2 seconds. Waiting for the feed to recover."
-    "CONNECTION ERROR" -> "The market connection could not be established. Check the Bridge host."
+    "SERVICE NOT CONFIGURED" -> "Connecting to the live market feed. No stale price is displayed."
+    "STALE" -> "No tick is fresh within 1500ms. Waiting for the feed to recover."
+    "CONNECTION ERROR" -> "The live market connection could not be established. Reconnecting."
     else -> "Connecting to the live market engine…"
 }
 

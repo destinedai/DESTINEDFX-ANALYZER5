@@ -25,6 +25,17 @@ jobs:
           python-version: "3.12"
       - name: Install bridge test dependencies
         run: python -m pip install -r bridge/requirements.txt
+      - name: BIQUOTE health and exact REST smoke test
+        run: |
+          set -euo pipefail
+          echo "GET https://biquote.io/health"
+          curl --fail-with-body --silent --show-error --max-time 15 https://biquote.io/health
+          echo
+          echo "GET https://biquote.io/api/latest?symbols=EURUSD&symbols=GBPUSD&symbols=XAUUSD"
+          curl --fail-with-body --silent --show-error --max-time 15 \
+            'https://biquote.io/api/latest?symbols=EURUSD&symbols=GBPUSD&symbols=XAUUSD'
+          echo
+          python bridge/market.py --check
       - name: Check pinned Bridge dependency vulnerabilities
         run: |
           python -m pip install --disable-pip-version-check pip-audit

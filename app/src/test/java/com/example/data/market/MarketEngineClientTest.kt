@@ -46,7 +46,7 @@ class MarketEngineClientTest {
 
     @Test
     fun rejectsStaleOrUnhiddenMarketSnapshots() {
-        assertNull(parseMarketEngineSnapshot(marketFrame(ageMs = 2_001L)))
+        assertNull(parseMarketEngineSnapshot(marketFrame(ageMs = 1_501L)))
         assertNull(parseMarketEngineSnapshot(marketFrame().put("source_hidden", false)))
         assertNull(parseMarketEngineSnapshot(marketFrame().put("status", "STALE")))
     }

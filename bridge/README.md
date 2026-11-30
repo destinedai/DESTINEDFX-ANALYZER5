@@ -59,17 +59,20 @@ ShowMyTrades documentation: https://showmytrades.com/docs/api/economic-calendar
 
 ## Analyzer market engine
 
-The Analyzer market engine is a server-side WebSocket service. It validates live two-sided
-quotes, applies a recent MT5 calibration offset when one is available, and builds M5,
-M15, H1, H4 and D1 candles from accepted ticks. The Android client connects only to the
-Bridge market stream; it does not connect to upstream market venues.
+The Analyzer market source is BIQUOTE only. The Bridge checks `GET https://biquote.io/health`,
+then performs the one-shot REST smoke test
+`GET /api/latest?symbols=EURUSD&symbols=GBPUSD&symbols=XAUUSD`. Live prices then arrive
+through one SignalR connection at `wss://biquote.io/hubs/tick`, subscribed to all 18
+supported FX and metals symbols. There is no recurring REST polling and no second upstream
+price source. Provider identity is kept out of Android UI.
 
-The public fast lanes require no credentials. An optional institutional feed can be
-configured with `MARKET_FEED_WS_URL` and `MARKET_FEED_KEY` in the server environment.
-The optional feed must accept a JSON subscription object containing `op=subscribe`,
-`symbols`, and `timeframes`; it must publish JSON quotes containing `symbol`,
-`bid`, `ask`, and `timestamp_ms`. The key is sent as a server-side Bearer header.
-Leaving either setting empty does not prevent the public fast lanes from starting.
+Every accepted tick is normalized to `{symbol,bid,ask,timestamp_ms}`. Ticks older than
+1,500 ms, future-dated ticks, closed-market values, invalid spreads and unsupported
+symbols are rejected. A selected symbol is shown as `LIVE` only while its own last tick
+remains within that freshness window; otherwise its price is hidden.
 
-The market read endpoints are `GET /v1/market/snapshot`, `POST /v1/market/analyze`,
-and `WS /v1/market/stream`. They are read-only and never submit broker orders.
+`python market.py --check` checks `/health` first, requests the exact three-symbol
+REST batch, prints the raw response and normalized fresh quotes, and exits non-zero when
+the feed or fresh quote check fails. The market engine's read routes remain
+`GET /v1/market/snapshot`, `POST /v1/market/analyze`, and `WS /v1/market/stream`;
+they are read-only and never submit broker orders.

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -68,6 +69,18 @@ class CoreWorkspaceScreenshotTest {
                         composeRule.onNodeWithText("Twelve Data").assertDoesNotExist()
                         composeRule.onNodeWithText("Bybit").assertDoesNotExist()
                         composeRule.onNodeWithText("Binance").assertDoesNotExist()
+                        composeRule.waitUntil(timeoutMillis = 90_000L) {
+                            textForTag("market-live-status") == "LIVE" &&
+                                textForTag("market-live-price").isNotBlank() &&
+                                textForTag("market-live-price") != "—"
+                        }
+                        val firstLivePrice = textForTag("market-live-price")
+                        composeRule.waitUntil(timeoutMillis = 90_000L) {
+                            val nextPrice = textForTag("market-live-price")
+                            nextPrice.isNotBlank() && nextPrice != "—" && nextPrice != firstLivePrice
+                        }
+                        val movedPrice = textForTag("market-live-price")
+                        println("BIQUOTE emulator proof: LIVE price changed $firstLivePrice -> $movedPrice")
                     }
                     if (screen.title == "Bot") {
                         val accountsTitle = composeRule.onNodeWithTag("broker_flow_header_title")
@@ -138,6 +151,11 @@ class CoreWorkspaceScreenshotTest {
             composeRule.waitForIdle()
         }
     }
+
+    private fun textForTag(tag: String): String = runCatching {
+        composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+            .config[SemanticsProperties.Text].firstOrNull()?.text.orEmpty()
+    }.getOrDefault("")
 
     private fun setLogicalDisplay(instrumentation: android.app.Instrumentation, widthDp: Int, heightDp: Int) {
         runShell(instrumentation, "wm density 160")

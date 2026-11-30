@@ -51,8 +51,8 @@ data class MarketEngineSnapshot(
     val tickSize: Double,
     val observedAtMs: Long = System.currentTimeMillis()
 ) {
-    val isLive: Boolean get() = ageMs in 0..2_000L &&
-        System.currentTimeMillis() - observedAtMs <= 2_000L
+    val isLive: Boolean get() = ageMs in 0..1_500L &&
+        System.currentTimeMillis() - observedAtMs <= 1_500L
 }
 
 data class MarketEngineVerdict(
@@ -84,7 +84,7 @@ internal fun parseMarketEngineSnapshot(
         !json.optBoolean("source_hidden", false)) return null
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
-    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD") ||
+    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD") ||
         timeframe !in setOf("M5", "M15", "H1", "H4", "D1")) return null
     val bid = json.optDouble("bid", Double.NaN)
     val ask = json.optDouble("ask", Double.NaN)
@@ -95,7 +95,7 @@ internal fun parseMarketEngineSnapshot(
     val tickSize = json.optDouble("tick_size", Double.NaN)
     if (!bid.isFinite() || !ask.isFinite() || !mid.isFinite() || !mark.isFinite() ||
         bid <= 0.0 || ask < bid || mid <= 0.0 || timestamp <= 0L ||
-        age !in 0..2_000L || !tickSize.isFinite() || tickSize <= 0.0) return null
+        age !in 0..1_500L || !tickSize.isFinite() || tickSize <= 0.0) return null
     val rows = json.optJSONArray("candles") ?: JSONArray()
     val candles = buildList {
         for (index in 0 until rows.length()) {
@@ -134,7 +134,7 @@ internal fun parseMarketEngineSnapshot(
 internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
-    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XAGUSD") ||
+    if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD") ||
         timeframe !in setOf("M5", "M15", "H1", "H4", "D1")) return null
     val direction = json.optString("direction", "WAIT").uppercase(Locale.ROOT)
     if (direction !in setOf("LONG", "SHORT", "WAIT")) return null
@@ -142,7 +142,7 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
     val chartPrice = json.optDouble("chart_price", Double.NaN)
     val tickAge = json.optLong("tick_age_ms", Long.MAX_VALUE)
     if (!priceUsed.isFinite() || priceUsed <= 0.0 || !chartPrice.isFinite() ||
-        chartPrice <= 0.0 || tickAge !in 0..2_000L) return null
+        chartPrice <= 0.0 || tickAge !in 0..1_500L) return null
     val evidenceJson = json.optJSONArray("evidence") ?: JSONArray()
     val evidence = buildList {
         for (index in 0 until evidenceJson.length()) {
@@ -242,7 +242,7 @@ class MarketEngineClient(private val secrets: SecretsManager) {
                         _snapshot.value = parsed
                         _status.value = "LIVE"
                     } else if (json.optString("type") == "heartbeat") {
-                        if (json.optLong("age_ms", Long.MAX_VALUE) > 2_000L) {
+                        if (json.optLong("age_ms", Long.MAX_VALUE) > 1_500L) {
                             _status.value = "STALE"
                         }
                     }

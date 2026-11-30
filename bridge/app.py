@@ -215,11 +215,7 @@ MARKET_ENGINE_DB_PATH=os.getenv(
     'MARKET_ENGINE_DB_PATH', str(Path(DB_PATH).with_name('market-engine.sqlite3'))
 )
 Path(MARKET_ENGINE_DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-market_engine=DestinedFXMarketEngine(
-    MARKET_ENGINE_DB_PATH,
-    institutional_ws_url=os.getenv('MARKET_FEED_WS_URL','').strip(),
-    institutional_key=secret_value('MARKET_FEED_KEY'),
-)
+market_engine=DestinedFXMarketEngine(MARKET_ENGINE_DB_PATH)
 
 @app.on_event('startup')
 async def _start_market_engine():
