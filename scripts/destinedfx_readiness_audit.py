@@ -162,7 +162,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "MiniMarketChart(chartSnapshot)" in analyzer_ui
         and 'Text("ANALYZE"' in analyzer_ui
         and 'sessionName = "analyzer_session"' in analyzer_ui
-        and "quote_timestamp_ms" in market_client
+        and "quote_timestamp_ms" in bridge_client
         and "broker_snapshot=broker_snapshot" in bridge
         and "'quote_source':'MT5_TERMINAL' if broker_snapshot is not None else 'BIQUOTE'" in bridge
         and "MAX_TICK_AGE_MS = 5_000" in market_engine
@@ -284,7 +284,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "PersistOrderState()" in ea
     )
     session_isolation_ok = (
-        'getOrCreateSessionId("analyzer_session")' in market_client
+        'sessionName = "analyzer_session"' in analyzer_ui
+        and "getOrCreateSessionId(sessionName)" in bridge_client
+        and 'require(sessionName in setOf("bot_1_session", "bot_2_session", "analyzer_session"))' in bridge_client
         and 'fun getOrCreateSessionId(sessionName: String)' in secrets
         and all(slot in secrets for slot in ("analyzer_session", "bot_1_session", "bot_2_session"))
         and 'sessionName: String = "bot_1_session"' in bridge_client

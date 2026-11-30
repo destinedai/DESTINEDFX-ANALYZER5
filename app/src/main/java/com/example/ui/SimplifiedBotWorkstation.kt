@@ -2291,6 +2291,92 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
 
     }
 
+        if (broker.usesManagedMt5Terminal && !connected) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, CardBorder)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text("MT5 PAPER LOGIN", color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                    Text("DEMO is the default. Enter the exact broker-issued MT5 login, password and server.",
+                        color = TextSecondary, fontSize = 10.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
+                            FilterChip(
+                                selected = selectedMt5Broker == brand,
+                                onClick = { if (!busy) selectedMt5Broker = brand },
+                                label = { Text(brand, fontSize = 9.sp) }
+                            )
+                        }
+                    }
+                    LoginField("MT5 Login", login, { login = it.filter(Char::isDigit) }, KeyboardType.Number)
+                    LoginField("Password", password, { password = it }, KeyboardType.Password, true)
+                    LoginField("Server", server, { server = it.trim() }, KeyboardType.Text)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = savePassword, onCheckedChange = { savePassword = it }, enabled = !busy)
+                        Spacer(Modifier.size(5.dp))
+                        Text("Save password securely on this phone", color = TextSecondary, fontSize = 10.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = consent, onCheckedChange = { consent = it }, enabled = !busy)
+                        Spacer(Modifier.size(5.dp))
+                        Text("I authorize secure credential relay to DestinedFX", color = TextSecondary, fontSize = 10.sp)
+                    }
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                message = null
+                                try {
+                                    require(login.isNotBlank() && password.isNotBlank() && server.isNotBlank()) {
+                                        "Enter the MT5 login, password and exact server."
+                                    }
+                                    require(consent) { "Confirm the secure credential relay before LOGIN." }
+                                    if (viewModel.app.hostAutoConnectStatus.value != "CONNECTED") {
+                                        viewModel.app.connectHostFromApp()
+                                    }
+                                    val snapshot = requireNotNull(bridge) { "Choose a supported MT5 broker." }
+                                        .registerManagedAccount(
+                                            login = login,
+                                            password = password,
+                                            server = server,
+                                            accessType = "MASTER",
+                                            consent = consent,
+                                            savePasswordLocally = savePassword
+                                        )
+                                    mt5Snapshot = snapshot
+                                    message = when {
+                                        snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh &&
+                                            snapshot.accountVerified && snapshot.brokerIdentityVerified ->
+                                            "LOGIN VERIFIED · MT5 account and broker identity match."
+                                        snapshot.terminalOnline && snapshot.heartbeatFresh ->
+                                            "LOGIN RECEIVED · broker identity is not verified; trading remains blocked."
+                                        else -> "LOGIN RECEIVED · waiting for a fresh MT5 terminal heartbeat."
+                                    }
+                                } catch (failure: Exception) {
+                                    message = failure.message?.take(180) ?: "MT5 login failed."
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        enabled = !busy && login.isNotBlank() && password.isNotBlank() && server.isNotBlank() && consent,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground)
+                    ) {
+                        if (busy) CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = DarkBackground)
+                        else Text("LOGIN", fontWeight = FontWeight.Black)
+                    }
+                    message?.let { Text(it, color = if (it.startsWith("LOGIN VERIFIED")) ProfitGreen else WarningAmber, fontSize = 10.sp) }
+                }
+            }
+        }
+
         if (connected || broker.usesManagedMt5Terminal) {
             ConnectedBotDashboard(
                 broker = broker,
