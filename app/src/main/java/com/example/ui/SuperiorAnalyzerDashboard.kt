@@ -26,6 +26,7 @@ import com.example.data.market.MarketEngineVerdict
 import com.example.data.market.parseMarketEngineVerdict
 import com.example.data.trade.MT5RemoteBridgeClient
 import com.example.data.trade.VerifiedBrokerQuote
+import com.example.data.trade.brokerQuoteTickId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -173,7 +174,11 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
             check(candles.size >= 80) {
                 "WAIT - MT5 has only ${candles.size} completed ${timeframe} bars; 80 are required."
             }
+            val expectedQuoteId = brokerQuoteTickId(displayedQuote)
             val response = client.analyzeBrokerMarket(symbolCanonical, timeframe, displayedQuote)
+            check(response.optString("quote_id") == expectedQuoteId) {
+                "The Bridge returned a different broker tick identity. Refresh before retrying."
+            }
             val result = parseMarketEngineVerdict(response)
                 ?: error("MT5 analysis response failed validation.")
             val displayedBid = displayedQuote.bid
@@ -182,6 +187,7 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
                 "The analysis pair/timeframe differs from the displayed selection."
             }
             check(result.timestampMs == displayedQuote.timestampMs &&
+                result.quoteId == expectedQuoteId &&
                 abs(result.priceUsed - displayedBid) <= priceTolerance) {
                 "Broker price changed between display and analysis. Refresh before retrying."
             }

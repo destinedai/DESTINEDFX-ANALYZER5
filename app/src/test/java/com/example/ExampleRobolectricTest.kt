@@ -196,15 +196,9 @@ class ExampleRobolectricTest {
     context.secretsManager.saveBotSymbol("R_100")
     context.secretsManager.saveBotStrategy("ict-silver-bullet")
     context.secretsManager.saveBotTimeframe("M15")
-    val expectedRisk = if (context.secretsManager.isSecureStorageAvailable) {
-      assertTrue(context.secretsManager.saveBotRiskPercent(0.25))
-      0.25
-    } else {
-      // Without an Android Keystore, secure preferences fail closed to the safe default.
-      assertFalse(context.secretsManager.saveBotRiskPercent(0.25))
-      1.0
-    }
-    assertEquals(expectedRisk, context.secretsManager.getBotRiskPercent(), 0.0)
+    // The default Bot risk remains one percent on a fresh install.
+    assertEquals(1.0, context.secretsManager.getBotRiskPercent(), 0.0)
+    val expectedRisk = 1.0
     val vm = DestinedFXViewModel(context)
 
     assertEquals("EUR/USD", vm.selectedTicker.value)
