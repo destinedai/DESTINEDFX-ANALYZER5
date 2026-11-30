@@ -2785,14 +2785,17 @@ def market_analysis_view(symbol, timeframe, request_id):
     candidate=str(raw.get('direction','WAIT')).upper()
     candidate_side='BUY' if candidate=='LONG' else 'SELL' if candidate=='SHORT' else 'WAIT'
     confidence=max(0,min(100,int(raw.get('confidence_score') or 0)))
+    confidence_calibrated=raw.get('confidence_calibrated') is True
     trend_momentum_agree=trend in ('BUY','SELL') and trend==momentum
-    allowed=(candidate_side in ('BUY','SELL') and confidence>=70 and
-             trend_momentum_agree and candidate_side==trend)
+    allowed=(confidence_calibrated and candidate_side in ('BUY','SELL') and
+             confidence>=70 and trend_momentum_agree and candidate_side==trend)
     direction=candidate_side if allowed else 'WAIT'
     reasons=[]
     base_reason=str(raw.get('reason') or 'No verified directional setup').replace('\n',' ').strip()
     if base_reason:
         reasons.append(base_reason[:140])
+    if not confidence_calibrated:
+        reasons.append('CONFIDENCE_NOT_CALIBRATED')
     if confidence<70:
         reasons.append('CONFIDENCE_BELOW_70')
     if not trend_momentum_agree or candidate_side!=trend:
@@ -2810,7 +2813,7 @@ def market_analysis_view(symbol, timeframe, request_id):
         'candidate_direction':candidate_side,
         'confidence_score':confidence,
         'confidence_pct':confidence,
-        'confidence_calibrated':False,
+        'confidence_calibrated':confidence_calibrated,
         'trend':trend,
         'momentum':momentum,
         'trend_momentum_agree':trend_momentum_agree,
