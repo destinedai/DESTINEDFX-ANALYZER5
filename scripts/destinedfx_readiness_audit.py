@@ -160,7 +160,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "brokerQuotes" not in analyzer_ui
         and "brokerCandles" not in analyzer_ui
         and "MT5_TERMINAL" not in analyzer_ui
-        and "ByQuote ONLY" in analyzer_ui
+        and "BYQUOTE ONLY" in analyzer_ui
         and "client.analyze(exactTick, strategyId)" in analyzer_ui
         and "quoteAgeMs" in analyzer_ui
         and "strategyId" in analyzer_ui

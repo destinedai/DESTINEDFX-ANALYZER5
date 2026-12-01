@@ -81,7 +81,7 @@ class ReadinessAuditTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
         for forbidden in ("MT5RemoteBridgeClient", "brokerQuotes", "brokerCandles", "MT5_TERMINAL", "TradingView", "LightweightCharts"):
             self.assertNotIn(forbidden, client)
-        self.assertIn("ByQuote ONLY", source)
+        self.assertIn("BYQUOTE ONLY", source)
         self.assertIn("MarketEngineClient", source)
         self.assertIn("client.analyze(exactTick, strategyId)", source)
         self.assertIn("quote_id", client)
@@ -124,7 +124,7 @@ class ReadinessAuditTests(unittest.TestCase):
         client = (audit.ROOT / "app/src/main/java/com/example/data/market/MarketEngineClient.kt").read_text()
         self.assertIn("MAX_TICK_AGE_MS = 5_000", engine)
         self.assertIn("MAX_FUTURE_SKEW_MS = 0", engine)
-        self.assertIn("def calibrate(", engine)
+        self.assertNotIn("def calibrate(", engine)
         self.assertIn("biquote_tick_id(", engine)
         self.assertIn("BIQUOTE_TICK_CHANGED", engine)
         self.assertIn("quote_timestamp_ms", bridge)
