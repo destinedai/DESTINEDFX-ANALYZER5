@@ -18,18 +18,17 @@ REST_PATH = "/api/latest"
 HUB_URL = "wss://biquote.io/hubs/tick"
 
 # All configured symbols are sent in one repeated-symbols REST request.
-FOREX_MAJORS = ("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD")
+FOREX_MAJORS = ("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD")
 FOREX_CROSSES = (
-    "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURCAD", "GBPEUR", "GBPJPY",
-    "GBPCHF", "GBPAUD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDCAD", "CADJPY",
-    "CHFJPY", "NZDJPY", "NZDCHF", "NZDCAD", "EURNZD", "GBPNZD", "AUDNZD",
+    "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+    "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
 )
-EXOTICS = ("USDNGN", "USDZAR", "USDMXN", "USDTRY", "USDBRL", "USDINR", "USDKES", "USDGHS")
-METALS = ("XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD")
-INDICES = ("US30", "US100", "US500", "UK100", "DE40", "JP225", "AU200")
-ENERGY = ("USOIL", "UKOIL", "NGAS")
-CRYPTO = ("BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "LTCUSD", "BNBUSD")
-SYMBOLS = FOREX_MAJORS + FOREX_CROSSES + EXOTICS + METALS + INDICES + ENERGY + CRYPTO
+EXOTICS = ()
+METALS = ("XAUUSD", "XAGUSD")
+INDICES = ()
+ENERGY = ()
+CRYPTO = ("BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD")
+SYMBOLS = FOREX_MAJORS + FOREX_CROSSES + METALS + CRYPTO
 REST_TEST_SYMBOLS = SYMBOLS
 MAX_TICK_AGE_MS = 5_000
 RECORD_SEPARATOR = "\x1e"
@@ -129,7 +128,8 @@ def normalize_tick(
     symbol = str(row.get("symbol") or row.get("name") or "").strip().upper()
     if symbol not in SYMBOLS or _is_stale(row.get("stale", False)):
         return None
-    if str(row.get("marketState", "")).lower() == "closed":
+    market_state = str(row.get("marketState", "")).strip().lower()
+    if market_state == "closed" and symbol not in CRYPTO:
         return None
     try:
         raw_mid, raw_bid, raw_ask = row.get("mid"), row.get("bid"), row.get("ask")

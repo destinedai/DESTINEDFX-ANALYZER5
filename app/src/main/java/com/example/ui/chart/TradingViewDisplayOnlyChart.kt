@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 
@@ -24,11 +25,19 @@ internal object TradingViewDisplayOnlyChartRuntime {
 
 internal fun tradingViewSymbolForAnalyzer(symbol: String): String = when (symbol.trim().uppercase()) {
     "GOLD", "XAUUSD" -> "OANDA:XAUUSD"
-    "EURUSD" -> "FX_IDC:EURUSD"
+    "SILVER", "XAGUSD" -> "OANDA:XAGUSD"
     "BTCUSD" -> "COINBASE:BTCUSD"
-    "US30" -> "TVC:DJI"
+    "ETHUSD" -> "COINBASE:ETHUSD"
+    "SOLUSD" -> "COINBASE:SOLUSD"
+    "BNBUSD" -> "BINANCE:BNBUSDT"
+    "XRPUSD" -> "COINBASE:XRPUSD"
+    "DOGEUSD" -> "COINBASE:DOGEUSD"
+    "LTCUSD" -> "COINBASE:LTCUSD"
     else -> "FX_IDC:${symbol.trim().uppercase()}"
 }
+
+internal fun tradingViewChartIdentity(symbol: String, timeframe: String): String =
+    tradingViewSymbolForAnalyzer(symbol) + "|" + tradingViewIntervalForAnalyzer(timeframe)
 
 internal fun tradingViewIntervalForAnalyzer(timeframe: String): String = when (timeframe.trim().uppercase()) {
     "M1" -> "1"
@@ -49,7 +58,7 @@ fun TradingViewDisplayOnlyChart(
 ) {
     val tvSymbol = tradingViewSymbolForAnalyzer(symbol)
     val interval = tradingViewIntervalForAnalyzer(timeframe)
-    val identity = tvSymbol + "|" + interval
+    val identity = tradingViewChartIdentity(symbol, timeframe)
     val html = remember(tvSymbol, interval) { widgetHtml(tvSymbol, interval) }
 
     if (!TradingViewDisplayOnlyChartRuntime.widgetEnabled) {
@@ -60,7 +69,7 @@ fun TradingViewDisplayOnlyChart(
             Text("TRADINGVIEW · DISPLAY ONLY", color = Color(0xFF9A78D8), fontSize = 10.sp)
         }
     } else AndroidView(
-        modifier = modifier.background(Color(0xFF1B1528)),
+        modifier = modifier.background(Color(0xFF1B1528)).testTag("tradingview_display_chart"),
         factory = { context ->
             WebView(context).apply {
                 tag = identity

@@ -37,28 +37,46 @@ class MarketSocketTest {
     }
 
     @Test
-    fun acceptsRequestedForexMetalCryptoAndIndexSymbols() {
+    fun acceptsOnlyTheExactApprovedForexMetalAndCryptoSymbols() {
         val now = System.currentTimeMillis()
-        val quote = parseBiquoteTick(
-            JSONObject().put("symbol", "XAUUSD").put("bid", 4300.10)
-                .put("ask", 4300.20).put("timestamp_ms", now), now
+        val expected = listOf(
+            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
+            "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+            "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
+            "XAUUSD", "XAGUSD",
+            "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
         )
-        assertNotNull(quote)
-        assertEquals("XAUUSD", quote!!.symbol)
-        assertEquals(56, BIQUOTE_SYMBOLS.size)
-        assertNotNull(parseBiquoteTick(
-            JSONObject().put("symbol", "BTCUSD").put("bid", 65000.0).put("ask", 65001.0)
-                .put("timestamp_ms", now), now
-        ))
-        assertNotNull(parseBiquoteTick(
+        assertEquals(expected, BIQUOTE_SYMBOLS)
+        assertEquals(31, BIQUOTE_SYMBOLS.size)
+        expected.forEach { symbol ->
+            assertNotNull(
+                "ByQuote tick parser rejected $symbol",
+                parseBiquoteTick(
+                    JSONObject().put("symbol", symbol).put("bid", 1.0)
+                        .put("ask", 1.0001).put("timestamp_ms", now), now
+                )
+            )
+        }
+        assertNull(parseBiquoteTick(
             JSONObject().put("symbol", "US30").put("bid", 39000.0).put("ask", 39001.0)
                 .put("timestamp_ms", now), now
         ))
     }
 
     @Test
-    fun analyzerVerdictParserAcceptsBtcAndUs30ForM15AndM30() {
-        for (symbol in listOf("BTCUSD", "US30")) {
+    fun cryptoRemainsAvailableWhenForexSessionIsClosed() {
+        val now = System.currentTimeMillis()
+        val crypto = JSONObject().put("symbol", "BTCUSD").put("bid", 65000.0)
+            .put("ask", 65001.0).put("timestamp_ms", now).put("marketState", "closed")
+        assertNotNull(parseBiquoteTick(crypto, now))
+        val forex = JSONObject().put("symbol", "EURUSD").put("bid", 1.1)
+            .put("ask", 1.1001).put("timestamp_ms", now).put("marketState", "closed")
+        assertNull(parseBiquoteTick(forex, now))
+    }
+
+    @Test
+    fun analyzerVerdictParserAcceptsCryptoAndRejectsRemovedUs30ForM15AndM30() {
+        for (symbol in listOf("BTCUSD")) {
             for (timeframe in listOf("M15", "M30")) {
                 val parsed = parseMarketEngineVerdict(
                     JSONObject()
@@ -77,6 +95,17 @@ class MarketSocketTest {
                 assertEquals(symbol, parsed!!.symbol)
                 assertEquals(timeframe, parsed.timeframe)
             }
+        }
+        for (timeframe in listOf("M15", "M30")) {
+            val removed = parseMarketEngineVerdict(
+                JSONObject().put("symbol", "US30").put("timeframe", timeframe)
+                    .put("direction", "WAIT").put("price_used", 39000.0)
+                    .put("chart_price", 39000.0).put("tick_age_ms", 0)
+                    .put("timestamp_ms", 1_800_000_000_000L)
+                    .put("quote_source", "BIQUOTE").put("quote_id", "b".repeat(64))
+                    .put("strategy_id", "smc-confluence-1.0.0")
+            )
+            assertNull("US30 $timeframe must be rejected", removed)
         }
     }
 

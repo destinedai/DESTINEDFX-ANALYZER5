@@ -85,6 +85,29 @@ class MarketEngineClientTest {
     }
 
     @Test
+    fun snapshotAndVerdictParsersAcceptEveryApprovedPairAndRejectRemovedSymbols() {
+        val symbols = listOf(
+            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
+            "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+            "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
+            "XAUUSD", "XAGUSD",
+            "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
+        )
+        symbols.forEach { symbol ->
+            assertNotNull("Snapshot parser rejected $symbol", parseMarketEngineSnapshot(marketFrame().put("symbol", symbol)))
+            val verdict = JSONObject()
+                .put("symbol", symbol).put("timeframe", "M15")
+                .put("direction", "WAIT").put("price_used", 1.1).put("chart_price", 1.1)
+                .put("tick_age_ms", 120L).put("timestamp_ms", System.currentTimeMillis())
+                .put("quote_source", "BIQUOTE").put("quote_id", "e".repeat(64))
+                .put("strategy_id", "smc-confluence-1.0.0")
+            assertNotNull("Verdict parser rejected $symbol", parseMarketEngineVerdict(verdict))
+        }
+        assertNull(parseMarketEngineSnapshot(marketFrame().put("symbol", "US30")))
+        assertNull(parseMarketEngineVerdict(JSONObject().put("symbol", "US30").put("timeframe", "M15")))
+    }
+
+    @Test
     fun verdictParserKeepsPriceUsedAndChartPriceBoundTogether() {
         val json = JSONObject()
             .put("symbol", "EURUSD").put("timeframe", "M15")

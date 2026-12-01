@@ -34,21 +34,17 @@ import java.util.concurrent.TimeUnit
 const val BIQUOTE_MAX_TICK_AGE_MS = 5_000L
 val BIQUOTE_SYMBOLS = listOf(
     // Forex majors
-    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
-    // Forex crosses
-    "EURGBP", "EURJPY", "EURCHF", "EURAUD", "EURCAD", "GBPEUR", "GBPJPY",
-    "GBPCHF", "GBPAUD", "GBPCAD", "AUDJPY", "AUDCHF", "AUDCAD", "CADJPY",
-    "CHFJPY", "NZDJPY", "NZDCHF", "NZDCAD", "EURNZD", "GBPNZD", "AUDNZD",
-    // Exotics
-    "USDNGN", "USDZAR", "USDMXN", "USDTRY", "USDBRL", "USDINR", "USDKES", "USDGHS",
+    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
+    // Forex minors
+    "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+    "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
     // Metals
-    "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD",
-    // Indices
-    "US30", "US100", "US500", "UK100", "DE40", "JP225", "AU200",
-    // Energy
-    "USOIL", "UKOIL", "NGAS",
-    // Crypto
-    "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
+    "XAUUSD", "XAGUSD",
+    // Crypto (24/7)
+    "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
+)
+private val BIQUOTE_CRYPTO_SYMBOLS = setOf(
+    "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
 )
 private val BIQUOTE_TIMEFRAMES_MS = linkedMapOf(
     "M1" to 60_000L, "M5" to 300_000L, "M15" to 900_000L,
@@ -85,8 +81,9 @@ private fun parseBiquoteTimestamp(value: Any?): Long {
 
 internal fun parseBiquoteTick(row: JSONObject, nowMs: Long): MarketSocketQuote? {
     val symbol = row.optString("symbol").ifBlank { row.optString("name") }.trim().uppercase(Locale.ROOT)
+    val isClosed = row.optString("marketState").equals("closed", ignoreCase = true)
     if (symbol !in BIQUOTE_SYMBOLS || row.optBoolean("stale", false) ||
-        row.optString("marketState").equals("closed", ignoreCase = true)) return null
+        (isClosed && symbol !in BIQUOTE_CRYPTO_SYMBOLS)) return null
     val mid = row.optDouble("mid", Double.NaN)
     val bid = row.optDouble("bid", mid)
     val ask = row.optDouble("ask", mid)
@@ -99,7 +96,7 @@ internal fun parseBiquoteTick(row: JSONObject, nowMs: Long): MarketSocketQuote? 
     return MarketSocketQuote(symbol, bid, ask, timestamp)
 }
 
-/** Direct SignalR client. One connection carries all 56 instruments. */
+/** Direct SignalR client. One connection carries exactly the 31 Analyzer instruments. */
 class MarketSocket {
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)

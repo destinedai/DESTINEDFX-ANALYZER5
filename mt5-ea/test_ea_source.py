@@ -517,3 +517,14 @@ def test_ea_bot_uses_mt5_local_price_and_never_calls_analyzer_feed():
     assert "AnalyzerConfidencePass" not in source
     assert "/v1/terminal/analysis" not in source
     assert "/v1/market/analyze" not in source
+
+
+def test_daily_per_symbol_trade_guard_is_implemented_and_fails_closed():
+    source = (Path(__file__).resolve().parent / "DestinedFXTraderEA.mq5").read_text()
+    start = source.index("int TradesTodayForSymbol(string sym)")
+    end = source.index("string DailyRiskLockKey()", start)
+    function = source[start:end]
+    assert "HistorySelect(dayStart,nowServer)" in function
+    assert "DEAL_MAGIC" in function and "DEAL_SYMBOL" in function
+    assert "DEAL_ENTRY_IN" in function and "DEAL_ENTRY_INOUT" in function
+    assert "DEAL_POSITION_ID" in function and "return -1" in function

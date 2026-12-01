@@ -154,6 +154,36 @@ bool IsKillzone(datetime utc){MqlDateTime x;TimeToStruct(utc,x);int m=x.hour*60+
 int CountPositions(){int n=0;for(int i=PositionsTotal()-1;i>=0;i--){ulong t=PositionGetTicket(i);if(t>0)n++;}return n;}
 int CountOurPositions(){int n=0;for(int i=PositionsTotal()-1;i>=0;i--){ulong t=PositionGetTicket(i);if(t>0&&PositionGetInteger(POSITION_MAGIC)==(long)InpMagic)n++;}return n;}
 int CountOurPositionsForSymbol(string sym){int n=0;for(int i=PositionsTotal()-1;i>=0;i--){ulong t=PositionGetTicket(i);if(t>0&&PositionGetInteger(POSITION_MAGIC)==(long)InpMagic&&PositionGetString(POSITION_SYMBOL)==sym)n++;}return n;}
+int TradesTodayForSymbol(string sym)
+{
+   datetime nowServer=TimeCurrent();
+   MqlDateTime dayParts;
+   if(!TimeToStruct(nowServer,dayParts))return -1;
+   dayParts.hour=0;dayParts.min=0;dayParts.sec=0;
+   datetime dayStart=StructToTime(dayParts);
+   if(!HistorySelect(dayStart,nowServer))return -1;
+   ulong positionIds[];
+   int count=0;
+   for(int i=HistoryDealsTotal()-1;i>=0;i--)
+   {
+      ulong deal=HistoryDealGetTicket(i);
+      if(deal==0)continue;
+      if((long)HistoryDealGetInteger(deal,DEAL_MAGIC)!=(long)InpMagic)continue;
+      if(HistoryDealGetString(deal,DEAL_SYMBOL)!=sym)continue;
+      long entry=HistoryDealGetInteger(deal,DEAL_ENTRY);
+      if(entry!=DEAL_ENTRY_IN&&entry!=DEAL_ENTRY_INOUT)continue;
+      ulong positionId=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+      if(positionId==0)return -1;
+      bool seen=false;
+      for(int j=0;j<count;j++)if(positionIds[j]==positionId){seen=true;break;}
+      if(!seen)
+      {
+         if(ArrayResize(positionIds,count+1)!=count+1)return -1;
+         positionIds[count++]=positionId;
+      }
+   }
+   return count;
+}
 string DailyRiskLockKey(){return DayKey()+"_LOCK";}
 string DailyRiskWarningKey(string threshold){return DayKey()+"_WARN_"+threshold;}
 bool DailyRiskLocked(){string key=DailyRiskLockKey();g_dailyLossLocked=GlobalVariableCheck(key)&&GlobalVariableGet(key)>0.5;return g_dailyLossLocked;}

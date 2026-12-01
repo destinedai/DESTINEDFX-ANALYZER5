@@ -16,15 +16,28 @@ class BiquoteMarketTests(unittest.TestCase):
         self.assertEqual(set(SYMBOLS), set(requested))
         self.assertEqual(len(requested), len(set(requested)))
 
-    def test_all_requested_asset_groups_are_present(self):
-        required = {
-            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
-            "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "EURAUD", "GBPAUD", "CADJPY", "CHFJPY",
-            "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "BNBUSD",
-            "XAUUSD", "XAGUSD", "XPTUSD", "US30", "US100", "US500", "USOIL", "UKOIL",
+    def test_symbol_catalog_is_exactly_the_owner_approved_31_pairs(self):
+        expected = (
+            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
+            "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+            "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
+            "XAUUSD", "XAGUSD",
+            "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD",
+        )
+        self.assertEqual(expected, SYMBOLS)
+        self.assertEqual(31, len(SYMBOLS))
+        self.assertEqual(31, len(set(SYMBOLS)))
+        self.assertFalse({"US30", "US100", "US500", "USOIL", "UKOIL", "XPTUSD", "XPDUSD"} & set(SYMBOLS))
+
+    def test_crypto_quotes_are_not_rejected_by_forex_market_closed_state(self):
+        now = 1_800_000_000_000
+        crypto = {
+            "symbol": "BTCUSD", "bid": 60000.0, "ask": 60001.0,
+            "mid": 60000.5, "timestamp_ms": now, "marketState": "closed",
         }
-        self.assertTrue(required.issubset(set(SYMBOLS)))
-        self.assertEqual(57, len(SYMBOLS))
+        self.assertIsNotNone(normalize_tick(crypto, now_ms=now))
+        forex = {**crypto, "symbol": "EURUSD", "bid": 1.1, "ask": 1.1001, "mid": 1.10005}
+        self.assertIsNone(normalize_tick(forex, now_ms=now))
 
     def test_normalizes_bid_ask_mid_timestamp_and_source(self):
         now = 1_800_000_000_000

@@ -58,11 +58,24 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-internal val analyzerPairs = listOf("EURUSD", "GOLD", "BTCUSD", "US30")
+internal val analyzerPairGroups = linkedMapOf(
+    "MAJOR" to listOf("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD"),
+    "MINOR" to listOf(
+        "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+        "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF"
+    ),
+    "METALS" to listOf("GOLD", "SILVER"),
+    "CRYPTO" to listOf("BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD")
+)
+internal val analyzerPairs = analyzerPairGroups.values.flatten()
 internal val analyzerTimeframes = listOf("M1", "M2", "M5", "M15", "M30", "H1", "H4")
 
 internal fun analyzerCanonicalSymbol(symbol: String): String =
-    if (symbol.equals("GOLD", ignoreCase = true)) "XAUUSD" else symbol.trim().uppercase(Locale.ROOT)
+    when (symbol.trim().uppercase(Locale.ROOT)) {
+        "GOLD" -> "XAUUSD"
+        "SILVER" -> "XAGUSD"
+        else -> symbol.trim().uppercase(Locale.ROOT)
+    }
 
 internal fun isFreshByQuoteTick(source: String?, quoteAgeMs: Long, receiveAgeMs: Long): Boolean =
     source == "BIQUOTE" && quoteAgeMs in 0..5_000L && receiveAgeMs in 0..5_000L
@@ -199,7 +212,7 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
             Box(Modifier.weight(1f)) {
                 OutlinedButton(
                     onClick = { pairMenuExpanded = true },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp).testTag("analyzer_pair_selector"),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AnalyzerText)
                 ) {
@@ -207,13 +220,22 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
                     Text("⌄", color = AnalyzerGold)
                 }
                 DropdownMenu(expanded = pairMenuExpanded, onDismissRequest = { pairMenuExpanded = false }) {
-                    analyzerPairs.forEach { pair ->
-                        DropdownMenuItem(text = { Text(pair) }, onClick = {
-                            symbol = pair
-                            pairMenuExpanded = false
-                            verdict = null
-                            reason = "Waiting for ByQuote."
-                        })
+                    analyzerPairGroups.forEach { (category, pairs) ->
+                        Text(category, color = AnalyzerGold, fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
+                        pairs.forEach { pair ->
+                            DropdownMenuItem(
+                                modifier = Modifier.testTag("analyzer_pair_$pair"),
+                                text = { Text(pair) },
+                                onClick = {
+                                    symbol = pair
+                                    pairMenuExpanded = false
+                                    verdict = null
+                                    reason = "Waiting for ByQuote."
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -408,8 +430,8 @@ private fun AnalyzerLevel(label: String, value: String) {
 private fun formatAnalyzerPrice(value: Double, symbol: String): String {
     val digits = when {
         symbol.endsWith("JPY") -> 3
-        symbol in setOf("XAUUSD", "GOLD", "XAGUSD", "XPTUSD", "XPDUSD") -> 2
-        symbol in setOf("BTCUSD", "ETHUSD", "US30", "US100", "US500", "USOIL", "UKOIL") -> 2
+        symbol in setOf("XAUUSD", "GOLD", "XAGUSD", "SILVER") -> 2
+        symbol in setOf("BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD") -> 2
         else -> 5
     }
     return String.format(Locale.US, "%.${digits}f", value)

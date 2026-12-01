@@ -47,20 +47,22 @@ class MarketEngineTests(unittest.TestCase):
             timestamp_ms=stamp or now_ms, received_ms=now_ms,
         )
 
-    def test_all_requested_instruments_and_display_aliases_are_supported(self):
+    def test_supported_instruments_are_exactly_the_approved_31_pairs(self):
         requested = {
-            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
-            "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "EURAUD", "GBPAUD", "CADJPY", "CHFJPY",
-            "BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "BNBUSD",
-            "XAUUSD", "XAGUSD", "XPTUSD", "US30", "US100", "US500", "USOIL", "UKOIL",
+            "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
+            "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+            "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
+            "XAUUSD", "XAGUSD",
+            "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD",
         }
-        self.assertTrue(requested.issubset(SUPPORTED_SYMBOLS))
-        self.assertEqual("US100", canonical_symbol("NAS100"))
-        self.assertEqual("US500", canonical_symbol("SPX500"))
-        self.assertEqual("INDEX", ASSET_CLASS["US100"])
-        self.assertEqual("ENERGY", ASSET_CLASS["USOIL"])
+        self.assertEqual(requested, SUPPORTED_SYMBOLS)
+        self.assertEqual("XAUUSD", canonical_symbol("GOLD"))
+        self.assertEqual("XAGUSD", canonical_symbol("SILVER"))
+        self.assertEqual("", canonical_symbol("US30"))
+        self.assertEqual("", canonical_symbol("US100"))
+        self.assertEqual("METAL", ASSET_CLASS["XAUUSD"])
+        self.assertEqual("METAL", ASSET_CLASS["XAGUSD"])
         self.assertEqual("CRYPTO", ASSET_CLASS["BNBUSD"])
-        self.assertEqual("METAL", ASSET_CLASS["XPTUSD"])
 
     def test_five_second_analysis_cache_reuses_the_same_market_tick(self):
         now_ms = int(time.time() * 1000)

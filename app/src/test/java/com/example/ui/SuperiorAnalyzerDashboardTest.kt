@@ -8,13 +8,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SuperiorAnalyzerDashboardTest {
-    @Test fun analyzerExposesOnlyRequestedPairsAndTimeframes() {
-        assertEquals(listOf("EURUSD", "GOLD", "BTCUSD", "US30"), analyzerPairs)
+    @Test fun analyzerExposesOnlyTheOwnerApprovedPairsAndTimeframes() {
+        assertEquals(listOf("MAJOR", "MINOR", "METALS", "CRYPTO"), analyzerPairGroups.keys.toList())
+        assertEquals(
+            listOf(
+                "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD",
+                "EURGBP", "EURJPY", "GBPJPY", "EURAUD", "GBPAUD", "AUDJPY", "NZDJPY",
+                "EURCAD", "GBPCAD", "AUDCAD", "CHFJPY", "CADJPY", "EURCHF", "GBPCHF", "AUDCHF",
+                "GOLD", "SILVER",
+                "BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "DOGEUSD", "LTCUSD"
+            ),
+            analyzerPairs
+        )
+        assertEquals(31, analyzerPairs.size)
+        assertEquals(analyzerPairs.size, analyzerPairs.toSet().size)
+        assertFalse(analyzerPairs.any { it in setOf("US30", "US100", "US500", "USOIL", "UKOIL", "XPTUSD", "XPDUSD") })
         assertEquals(listOf("M1", "M2", "M5", "M15", "M30", "H1", "H4"), analyzerTimeframes)
     }
 
-    @Test fun goldIsAliasedToTheByQuoteXauusdSymbol() {
+    @Test fun goldAndSilverAreAliasedToTheirByQuoteSymbols() {
         assertEquals("XAUUSD", analyzerCanonicalSymbol("GOLD"))
+        assertEquals("XAGUSD", analyzerCanonicalSymbol("SILVER"))
     }
 
     @Test fun fiveSecondFreshnessBoundaryIsInclusive() {

@@ -208,17 +208,28 @@ jobs:
       - name: Run owner-stack PowerShell contract tests
         shell: pwsh
         run: Invoke-Pester -Path managed-worker/windows/OwnerStack.Tests.ps1 -Output Detailed -CI
-      - name: Install MetaTrader and compile the EA (external vendor download is non-blocking)
+      - name: Compile EA with genuine MetaEditor
         id: metaeditor
-        continue-on-error: true
         shell: pwsh
         run: ./scripts/compile-mt5-ea.ps1 -OutputDir "$env:RUNNER_TEMP\destinedfx-ea"
+      - name: Verify exact compiled EA artifact path
+        shell: pwsh
+        run: |
+          $artifactDir = Join-Path $env:RUNNER_TEMP 'destinedfx-ea'
+          foreach ($name in @('DestinedFXTraderEA.ex5', 'DestinedFXTraderEA.log', 'build-evidence.txt')) {
+            $path = Join-Path $artifactDir $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -le 0) {
+              throw "Required MetaEditor output is missing or empty: $path"
+            }
+          }
       - name: Upload compiled EA and compiler evidence
-        if: steps.metaeditor.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: DestinedFX-MT5-EA-ex5
-          path: ${{ runner.temp }}/destinedfx-ea/
+          path: |
+            ${{ runner.temp }}/destinedfx-ea/DestinedFXTraderEA.ex5
+            ${{ runner.temp }}/destinedfx-ea/DestinedFXTraderEA.log
+            ${{ runner.temp }}/destinedfx-ea/build-evidence.txt
           if-no-files-found: error
 
   android-build-and-unit-tests:
