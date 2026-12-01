@@ -104,7 +104,8 @@ class MarketEngineClientTest {
         val json = JSONObject()
             .put("symbol", "EURUSD").put("timeframe", "M15")
             .put("direction", "WAIT").put("price_used", 1.1)
-            .put("chart_price", 1.1).put("tick_age_ms", 2_001L)
-        assertNull(parseMarketEngineVerdict(json))
+            .put("chart_price", 1.1).put("tick_age_ms", 2_000L)
+        assertNotNull("A verdict at the 2-second freshness boundary remains valid", parseMarketEngineVerdict(json))
+        assertNull(parseMarketEngineVerdict(json.put("tick_age_ms", 2_001L)))
     }
 }

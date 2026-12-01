@@ -31,7 +31,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.TimeZone
 import kotlin.math.abs
+
+internal fun isFreshMt5AnalyzerQuote(identityVerified: Boolean, source: String?, quoteAgeMs: Long): Boolean =
+    identityVerified && source == "MT5_TERMINAL" && quoteAgeMs in 0..5_000L
+
+internal fun formatAnalyzerQuoteTimestamp(timestampMs: Long): String {
+    require(timestampMs > 0L) { "Invalid MT5 quote timestamp" }
+    return SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date(timestampMs))
+}
 
 internal val analyzerPairs = listOf("EURUSD", "GOLD", "BTCUSD", "US30")
 internal val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4")
@@ -115,7 +128,7 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
     val quote = matchingQuotes.firstOrNull { it.symbol.equals(preferredQuoteSymbol, true) }
         ?: matchingQuotes.singleOrNull()
     val quoteAgeMs = quote?.let { nowMs - it.timestampMs } ?: Long.MAX_VALUE
-    val quoteFresh = identityVerified && quote?.source == "MT5_TERMINAL" && quoteAgeMs in 0..5_000L
+    val quoteFresh = isFreshMt5AnalyzerQuote(identityVerified, quote?.source, quoteAgeMs)
     val candles = if (identityVerified && quote != null) {
         terminalSnapshot?.brokerCandles.orEmpty()
             .filter { it.symbol.equals(quote.symbol, ignoreCase = true) && it.timeframe == timeframe && it.complete }
@@ -245,7 +258,7 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
                 }
                 Text(displayedPrice, color = Color(0xFF172033), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    if (quote != null) "Bid ${quote.bid}  ·  Ask ${quote.ask}  ·  ${quote.symbol}" else connectionMessage,
+                    if (quote != null) "Bid ${quote.bid}  ·  Ask ${quote.ask}  ·  ${quote.symbol}  ·  ${formatAnalyzerQuoteTimestamp(quote.timestampMs)}" else connectionMessage,
                     color = Color(0xFF697487), fontSize = 10.sp
                 )
                 MiniMarketChart(chartSnapshot)

@@ -2877,6 +2877,11 @@ private fun ConnectedBotDashboard(
             it.balance?.isFinite() == true && it.equity?.isFinite() == true &&
             it.margin?.isFinite() == true && it.freeMargin?.isFinite() == true
     } == true
+    val mockProofChecks = remember { DestinedFXProofHarness.runMock() }
+    val mockProofPassed = mockProofChecks.size == 10 && mockProofChecks.all { it.passed }
+    val realMt5Verified = mt5Ready && mt5Snapshot?.let {
+        it.actualAccountMode == "LIVE" && it.accountVerified && it.brokerIdentityVerified && it.heartbeatFresh
+    } == true
     val positions = if (mt5Ready) mt5Snapshot?.positions.orEmpty()
         .filter { it.optBoolean("managed_by_ea", false) } else emptyList()
     val currency = mt5Snapshot?.currency.orEmpty()
@@ -2936,6 +2941,62 @@ private fun ConnectedBotDashboard(
                 } else {
                     Text("Broker values appear after a fresh, identity-verified MT5 heartbeat.",
                         color = Color(0xFF8A93A1), fontSize = 10.sp)
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("PROOF REPORT", color = Color(0xFF172033), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (mockProofPassed) "MOCK PASS · 10/10" else "MOCK FAIL",
+                        color = if (mockProofPassed) Color(0xFF16875D) else Color(0xFFB84A4A),
+                        fontSize = 11.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+                mockProofChecks.forEach { proof ->
+                    Text(
+                        "${proof.number}. ${proof.name} · ${if (proof.passed) "PASS" else "FAIL"}",
+                        color = if (proof.passed) Color(0xFF16875D) else Color(0xFFB84A4A),
+                        fontSize = 10.sp
+                    )
+                }
+                Divider(color = Color(0xFFE8EBF0))
+                Text(
+                    DestinedFXProofHarness.realProofLabel(realMt5Verified, mockProofPassed),
+                    color = if (realMt5Verified) Color(0xFF16875D) else Color(0xFFB87922),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold
+                )
+                if (realMt5Verified) {
+                    Text(
+                        "LIVE MT5 · ${mt5Snapshot?.actualLogin.orEmpty()} · ${mt5Snapshot?.actualServer.orEmpty()}",
+                        color = Color(0xFF697487), fontSize = 10.sp
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        BotMetric("BALANCE", currency + " " + mt5Snapshot?.balance)
+                        BotMetric("EQUITY", currency + " " + mt5Snapshot?.equity)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        BotMetric("MARGIN LEVEL", mt5Snapshot?.marginLevel?.let {
+                            String.format(java.util.Locale.US, "%.1f%%", it)
+                        } ?: "—")
+                        BotMetric("FREE MARGIN", currency + " " + mt5Snapshot?.freeMargin)
+                    }
+                    Text(
+                        "Heartbeat: " + mt5Snapshot?.raw?.optString("last_heartbeat_at")
+                            ?.takeIf { it.isNotBlank() }.orEmpty(),
+                        color = Color(0xFF697487), fontSize = 10.sp
+                    )
+                } else {
+                    Text(
+                        "Real Balance, Equity, Margin Level and Free Margin stay hidden until a fresh, identity-verified LIVE MT5 heartbeat is received.",
+                        color = Color(0xFF8791A1), fontSize = 10.sp
+                    )
                 }
             }
         }

@@ -12,6 +12,12 @@ data class DestinedFXProofCheck(
 )
 
 object DestinedFXProofHarness {
+    fun realProofLabel(liveMt5IdentityVerified: Boolean, mockPassed: Boolean): String = when {
+        liveMt5IdentityVerified -> "REAL PASS"
+        mockPassed -> "REAL NOT CONNECTED YET - MOCK PASS"
+        else -> "REAL NOT CONNECTED YET - MOCK FAIL"
+    }
+
     private data class MockPosition(val ticket: String, val symbol: String, val volume: Double)
 
     private class MockMt5 {

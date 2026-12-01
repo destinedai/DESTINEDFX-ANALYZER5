@@ -19,4 +19,17 @@ class SuperiorAnalyzerDashboardTest {
         assertTrue(5_000L in 0..5_000L)
         assertFalse(5_001L in 0..5_000L)
     }
+    @Test fun analyzerAcceptsOnlyFreshIdentityVerifiedMt5Quotes() {
+        assertTrue(isFreshMt5AnalyzerQuote(true, "MT5_TERMINAL", 0L))
+        assertTrue(isFreshMt5AnalyzerQuote(true, "MT5_TERMINAL", 5_000L))
+        assertFalse(isFreshMt5AnalyzerQuote(true, "BIQUOTE", 100L))
+        assertFalse(isFreshMt5AnalyzerQuote(false, "MT5_TERMINAL", 100L))
+        assertFalse(isFreshMt5AnalyzerQuote(true, "MT5_TERMINAL", 5_001L))
+    }
+
+    @Test fun analyzerQuoteTimestampIsExplicitUtcAndIncludesDate() {
+        assertTrue(formatAnalyzerQuoteTimestamp(1_800_000_000_000L).endsWith("UTC"))
+        assertTrue(formatAnalyzerQuoteTimestamp(1_800_000_000_000L).length >= 23)
+    }
+
 }
