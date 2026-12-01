@@ -13,6 +13,7 @@ def test_ci_debug_signer_is_explicit_and_default_developer_signing_is_preserved(
     assert 'if (destinedFxDebugKeystorePath.isNotBlank())' in build
     assert 'DESTINEDFX_DEBUG_KEYSTORE_PATH=$GITHUB_WORKSPACE/debug.keystore' in workflow
     assert 'keyAlias = "androiddebugkey"' in build
+    assert 'keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "upload"' in build
 
  
 def test_production_release_requires_owner_upload_key_and_emulator_but_not_service_origins():
@@ -25,6 +26,9 @@ def test_production_release_requires_owner_upload_key_and_emulator_but_not_servi
     assert "RELEASE APK - DEMO DEFAULT" in build
     assert "android-release-apk:" in workflow
     assert "DESTINEDFX_UPLOAD_KEYSTORE_B64" in workflow
+    assert 'Entry type: PrivateKeyEntry' in workflow
+    assert 'KEY_ALIAS=$KEY_ALIAS' in workflow
+    assert '-storetype JKS' not in workflow
     assert "assembleRelease" in workflow
     assert "live_emulator_accepted" in workflow
     assert "-PdestinedfxCodespacesHostDiscovery=true" in workflow

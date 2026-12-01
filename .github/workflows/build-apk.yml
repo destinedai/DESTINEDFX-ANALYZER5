@@ -1164,11 +1164,28 @@ jobs:
             exit 0
           fi
           chmod 600 "$KEYSTORE_PATH"
-          if ! keytool -list -keystore "$KEYSTORE_PATH" -storetype JKS -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
-            echo "Release blocked: upload keystore, store password or upload alias is invalid." >> "$GITHUB_STEP_SUMMARY"
+          if ! keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" > "$RUNNER_TEMP/destinedfx-keystore-list.txt" 2>&1; then
+            echo "::error::The configured owner keystore cannot be opened with DESTINEDFX_UPLOAD_STORE_PASSWORD."
+            echo "Release blocked: owner keystore format or store password is invalid." >> "$GITHUB_STEP_SUMMARY"
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           fi
+          mapfile -t private_key_aliases < <(awk '
+            /Alias name: / { alias = $0; sub(/^.*Alias name: /, "", alias) }
+            /Entry type: PrivateKeyEntry/ { if (alias != "") { print alias; alias = "" } }
+          ' "$RUNNER_TEMP/destinedfx-keystore-list.txt")
+          if printf '%s\\n' "${private_key_aliases[@]}" | grep -Fxq 'upload'; then
+            KEY_ALIAS="upload"
+          elif (( ${#private_key_aliases[@]} == 1 )); then
+            KEY_ALIAS="${private_key_aliases[0]}"
+          else
+            echo "::error::Owner keystore must contain an 'upload' private-key alias or exactly one private-key entry."
+            echo "Release blocked: owner keystore has no unambiguous private-key alias." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "::notice title=Release signing key::Owner keystore loaded; signing alias selected and not exposed in logs."
           if [[ -n "$MT5_MANAGED_SERVICE_URL" && -n "$MANAGEMENT_API_ORIGIN" ]]; then
           if ! python3 - <<'PY'
           import json, os, urllib.request
@@ -1241,7 +1258,7 @@ jobs:
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
           apksigner="$ANDROID_HOME/build-tools/$tools/apksigner"
           aapt="$ANDROID_HOME/build-tools/$tools/aapt"
-          cert_sha256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storetype JKS -storepass "$STORE_PASSWORD" -alias upload 2>/dev/null | awk 'toupper($1) ~ /^SHA-?256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          cert_sha256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null | awk 'toupper($1) ~ /^SHA-?256:/ {gsub(":", "", $2); print tolower($2); exit}')"
           [[ "$cert_sha256" =~ ^[0-9a-f]{64}$ ]]
           "$apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/release-signature.txt"
           grep -Fq "$cert_sha256" "$RUNNER_TEMP/release-signature.txt"
