@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.ui.DestinedFXScreen
+import com.example.ui.chart.TradingViewDisplayOnlyChartRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -32,6 +33,7 @@ class CoreWorkspaceScreenshotTest {
 
     @Test
     fun capturesAllAppWorkspacesAtCompactAndStandardPhoneWidths() {
+        TradingViewDisplayOnlyChartRuntime.widgetEnabled = false
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val outputDirectory = File(instrumentation.targetContext.filesDir, "ui-review")
         outputDirectory.deleteRecursively()
@@ -149,6 +151,7 @@ class CoreWorkspaceScreenshotTest {
             }
             assertEquals("Expected all app workspace screenshots exported through MediaStore", screens.size * 4, exportedFileNames.size)
         } finally {
+            TradingViewDisplayOnlyChartRuntime.widgetEnabled = true
             runShell(instrumentation, "wm size reset")
             runShell(instrumentation, "wm density reset")
             composeRule.waitForIdle()
@@ -173,6 +176,7 @@ class CoreWorkspaceScreenshotTest {
 
     @Test
     fun everyWorkspaceRouteRendersAtStandardPhoneWidth() {
+        TradingViewDisplayOnlyChartRuntime.widgetEnabled = false
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         setLogicalDisplay(instrumentation, 390, 844)
         try {
@@ -188,6 +192,7 @@ class CoreWorkspaceScreenshotTest {
                 composeRule.waitForIdle()
             }
         } finally {
+            TradingViewDisplayOnlyChartRuntime.widgetEnabled = true
             runShell(instrumentation, "wm size reset")
             runShell(instrumentation, "wm density reset")
             composeRule.waitForIdle()

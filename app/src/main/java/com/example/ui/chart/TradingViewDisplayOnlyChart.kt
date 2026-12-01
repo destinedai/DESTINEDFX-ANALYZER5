@@ -6,12 +6,21 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+
+internal object TradingViewDisplayOnlyChartRuntime {
+    @Volatile var widgetEnabled: Boolean = true
+}
 
 internal fun tradingViewSymbolForAnalyzer(symbol: String): String = when (symbol.trim().uppercase()) {
     "GOLD", "XAUUSD" -> "OANDA:XAUUSD"
@@ -43,7 +52,14 @@ fun TradingViewDisplayOnlyChart(
     val identity = tvSymbol + "|" + interval
     val html = remember(tvSymbol, interval) { widgetHtml(tvSymbol, interval) }
 
-    AndroidView(
+    if (!TradingViewDisplayOnlyChartRuntime.widgetEnabled) {
+        Box(
+            modifier = modifier.fillMaxSize().background(Color(0xFF1B1528)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("TRADINGVIEW · DISPLAY ONLY", color = Color(0xFF9A78D8), fontSize = 10.sp)
+        }
+    } else AndroidView(
         modifier = modifier.background(Color(0xFF1B1528)),
         factory = { context ->
             WebView(context).apply {
