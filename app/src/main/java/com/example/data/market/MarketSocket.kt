@@ -373,7 +373,7 @@ class MarketSocket {
             symbol = cleanSymbol, timeframe = cleanTimeframe,
             bid = cachedQuote.bid, ask = cachedQuote.ask, mid = cachedQuote.mid, markPrice = cachedQuote.mid,
             spread = cachedQuote.spread, timestampMs = cachedQuote.timestampMs, ageMs = ageMs,
-            source = "BIQUOTE", quoteId = quoteId, brokerSynced = false, candles = series,
+            source = "BIQUOTE", quoteId = quoteId, candles = series,
             support = recent.minOfOrNull { it.low },
             resistance = recent.maxOfOrNull { it.high },
             ema20 = nativeFeatures?.ema20 ?: calculateEma(closes, 20),
