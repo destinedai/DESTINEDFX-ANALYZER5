@@ -263,11 +263,13 @@ def test_kill_switch_withholds_queued_entry_commands_from_terminal():
 def test_analysis_has_no_external_market_provider_fetch_path():
     source=app.Path(app.__file__).read_text(encoding='utf-8')
     route=source[source.index("@app.post('/v1/market/analyze')"):]
+    market_view=source[source.index("def market_analysis_view("):source.index("@app.post('/v1/market/analyze')")]
     assert 'ANALYSIS_PROVIDER_URL' not in source
     assert 'fetch_provider_snapshot' not in source
     assert 'MarketAnalysisRequest' in route
-    assert 'quote_id' in route and 'quote_timestamp_ms' in route
-    assert "source='BIQUOTE'" in route
+    assert 'market_analysis_view(x)' in route
+    assert 'quote_id' in market_view and 'quote_timestamp_ms' in market_view
+    assert "source')!='BIQUOTE'" in market_view
 
 
 def test_pairing_single_use_and_token_auth_boundaries():
