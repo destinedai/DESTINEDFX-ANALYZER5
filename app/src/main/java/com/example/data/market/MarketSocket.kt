@@ -360,6 +360,11 @@ class MarketSocket {
         val nowMs = System.currentTimeMillis()
         val ageMs = nowMs - cachedQuote.timestampMs
         if (ageMs !in 0..BIQUOTE_MAX_TICK_AGE_MS) return null
+        val quoteIdentity = "$cleanSymbol|$cleanTimeframe|${cachedQuote.timestampMs}|" +
+            "${java.lang.Double.toHexString(cachedQuote.bid)}|${java.lang.Double.toHexString(cachedQuote.ask)}"
+        val quoteId = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(quoteIdentity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val series = synchronized(candleLock) { candles[cleanSymbol to cleanTimeframe]?.toList().orEmpty() }
         val recent = series.takeLast(20)
         val closes = series.map { it.close }
@@ -368,7 +373,7 @@ class MarketSocket {
             symbol = cleanSymbol, timeframe = cleanTimeframe,
             bid = cachedQuote.bid, ask = cachedQuote.ask, mid = cachedQuote.mid, markPrice = cachedQuote.mid,
             spread = cachedQuote.spread, timestampMs = cachedQuote.timestampMs, ageMs = ageMs,
-            brokerSynced = false, candles = series,
+            source = "BIQUOTE", quoteId = quoteId, brokerSynced = false, candles = series,
             support = recent.minOfOrNull { it.low },
             resistance = recent.maxOfOrNull { it.high },
             ema20 = nativeFeatures?.ema20 ?: calculateEma(closes, 20),
