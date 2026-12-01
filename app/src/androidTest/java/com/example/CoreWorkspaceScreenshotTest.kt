@@ -73,7 +73,7 @@ class CoreWorkspaceScreenshotTest {
                         assertTrue(composeRule.onAllNodesWithText("Bybit").fetchSemanticsNodes().isEmpty())
                         assertTrue(composeRule.onAllNodesWithText("Binance").fetchSemanticsNodes().isEmpty())
                         composeRule.onNodeWithText("BYQUOTE ONLY").assertIsDisplayed()
-                        composeRule.onAllNodesWithText("TRADINGVIEW · DISPLAY ONLY").onFirst().assertIsDisplayed()
+                        composeRule.onAllNodesWithText("TRADINGVIEW · DISPLAY ONLY")[0].assertIsDisplayed()
                         composeRule.waitUntil(timeoutMillis = 90_000L) {
                             textForTag("market-live-status") == "LIVE" &&
                                 textForTag("market-live-price").isNotBlank() &&
