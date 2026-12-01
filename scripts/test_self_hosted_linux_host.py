@@ -240,12 +240,14 @@ def test_android_emulator_and_bootstrap_jobs_wait_for_prior_acceptance_gates():
     assert "JVM acceptance is NOT PASSED" in workflow
 
 
-def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded_hosts():
+def test_locked_release_allows_optional_origins_with_verified_runtime_discovery():
     gradle = (ROOT / "app" / "build.gradle.kts").read_text()
-    assert "val codespacesBootstrapBuild = destinedFxCodespacesHostDiscovery" in gradle
-    assert "destinedFxEndpointsLocked && !codespacesBootstrapBuild" in gradle
-    assert "Codespaces discovery bootstrap APKs are debug-only" in gradle
+    assert "if (destinedFxEndpointsLocked)" in gradle
+    assert "if (mt5ManagedServiceUrl.isNotBlank())" in gradle
+    assert "if (managementApiOrigin.isNotBlank())" in gradle
     assert "DESTINEDFX_CODESPACES_HOST_DISCOVERY" in gradle
+    assert "__CONFIGURATION_REQUIRED__\", ignoreCase = true" in gradle
+    assert "val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl" in gradle
 
 
 def test_codespaces_starts_existing_management_api_and_forwards_port_8010():

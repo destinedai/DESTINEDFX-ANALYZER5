@@ -20,20 +20,20 @@ val mt5ManagedServiceUrlFromFile = rootProject.file(".env").takeIf { it.isFile }
   ?.removeSurrounding("\"")
   ?.removeSurrounding("'")
   .orEmpty()
-val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.takeIf { it.isNotBlank() }
-  ?: mt5ManagedServiceUrlFromEnv.takeIf { it.isNotBlank() }
-  ?: mt5ManagedServiceUrlFromFile.takeIf { it.isNotBlank() }
+val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.takeIf { it.isNotBlank() && !it.contains("__CONFIGURATION_REQUIRED__", ignoreCase = true) }
+  ?: mt5ManagedServiceUrlFromEnv.takeIf { it.isNotBlank() && !it.contains("__CONFIGURATION_REQUIRED__", ignoreCase = true) }
+  ?: mt5ManagedServiceUrlFromFile.takeIf { it.isNotBlank() && !it.contains("__CONFIGURATION_REQUIRED__", ignoreCase = true) }
   ?: ""
 val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
 val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull?.trim()
-  ?.takeIf { it.isNotBlank() }
-  ?: System.getenv("MANAGEMENT_API_ORIGIN")?.trim()?.takeIf { it.isNotBlank() }
+  ?.takeIf { it.isNotBlank() && !it.contains("__CONFIGURATION_REQUIRED__", ignoreCase = true) }
+  ?: System.getenv("MANAGEMENT_API_ORIGIN")?.trim()?.takeIf { it.isNotBlank() && !it.contains("__CONFIGURATION_REQUIRED__", ignoreCase = true) }
   ?: rootProject.file(".env").takeIf { it.isFile }?.readLines()
     ?.firstOrNull { it.trim().startsWith("MANAGEMENT_API_ORIGIN=") }
     ?.substringAfter("=")?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
-    ?.takeIf { it.isNotBlank() }
+    ?.takeIf { it.isNotBlank() && !it.contains("__CONFIGURATION_REQUIRED__", ignoreCase = true) }
   ?: ""
 val managementApiOriginBuildValue = managementApiOrigin.replace("\\", "\\\\").replace("\"", "\\\"")
 val endpointLockRaw = providers.gradleProperty("destinedfxEndpointsLocked").orNull?.trim()
