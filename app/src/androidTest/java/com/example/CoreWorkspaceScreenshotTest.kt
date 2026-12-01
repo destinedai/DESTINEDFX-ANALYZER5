@@ -82,12 +82,12 @@ class CoreWorkspaceScreenshotTest {
                         println("BIQUOTE preview proof: no live quote is fabricated in screenshot mode.")
                     }
                     if (screen.title == "Bot") {
-                        val accountsTitle = composeRule.onNodeWithTag("broker_flow_header_title")
-                        accountsTitle.assertIsDisplayed()
-                        accountsTitle.assertTextEquals("Accounts")
-                        val headerHeightPx = accountsTitle.fetchSemanticsNode().boundsInRoot.height
+                        val botHeaderTitle = composeRule.onNodeWithTag("broker_flow_header_title")
+                        botHeaderTitle.assertIsDisplayed()
+                        botHeaderTitle.assertTextEquals("FBS MT5")
+                        val headerHeightPx = botHeaderTitle.fetchSemanticsNode().boundsInRoot.height
                         assertTrue(
-                            "Broker Accounts title wrapped on ${widthDp}dp phone viewport",
+                            "Bot login title wrapped on ${widthDp}dp phone viewport",
                             headerHeightPx <= 28f,
                         )
                     }
