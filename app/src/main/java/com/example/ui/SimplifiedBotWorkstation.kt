@@ -2966,7 +2966,7 @@ private fun ConnectedBotDashboard(
                         fontSize = 10.sp
                     )
                 }
-                Divider(color = Color(0xFFE8EBF0))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     DestinedFXProofHarness.realProofLabel(realMt5Verified, mockProofPassed),
                     color = if (realMt5Verified) Color(0xFF16875D) else Color(0xFFB87922),
