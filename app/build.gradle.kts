@@ -24,7 +24,7 @@ val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.takeIf { it.isNotBlank
   ?: mt5ManagedServiceUrlFromEnv.takeIf { it.isNotBlank() }
   ?: mt5ManagedServiceUrlFromFile.takeIf { it.isNotBlank() }
   ?: ""
-val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl.ifBlank { "__CONFIGURATION_REQUIRED__" }
+val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
 val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull?.trim()
@@ -34,7 +34,7 @@ val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull
     ?.firstOrNull { it.trim().startsWith("MANAGEMENT_API_ORIGIN=") }
     ?.substringAfter("=")?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
     ?.takeIf { it.isNotBlank() }
-  ?: "__CONFIGURATION_REQUIRED__"
+  ?: ""
 val managementApiOriginBuildValue = managementApiOrigin.replace("\\", "\\\\").replace("\"", "\\\"")
 val endpointLockRaw = providers.gradleProperty("destinedfxEndpointsLocked").orNull?.trim()
   ?: System.getenv("DESTINEDFX_ENDPOINTS_LOCKED")?.trim().orEmpty()
@@ -53,12 +53,9 @@ val destinedFxEndpointsLocked = when (endpointLockRaw.lowercase()) {
 require(!destinedFxCodespacesHostDiscovery || destinedFxEndpointsLocked) {
   "Codespaces host discovery is only permitted in an endpoint-locked APK."
 }
-val codespacesBootstrapBuild = destinedFxCodespacesHostDiscovery &&
-  (mt5ManagedServiceUrl.isBlank() || mt5ManagedServiceUrl == "__CONFIGURATION_REQUIRED__") &&
-  (managementApiOrigin.isBlank() || managementApiOrigin == "__CONFIGURATION_REQUIRED__")
 val destinedFxDebugKeystorePath = System.getenv("DESTINEDFX_DEBUG_KEYSTORE_PATH")?.trim().orEmpty()
 
-if (destinedFxEndpointsLocked && !codespacesBootstrapBuild) {
+if (destinedFxEndpointsLocked) {
   fun requirePublicHttpsOrigin(raw: String, name: String) {
     val uri = runCatching { URI(raw) }.getOrNull()
       ?: error("$name must be a valid HTTPS origin.")
@@ -78,10 +75,16 @@ if (destinedFxEndpointsLocked && !codespacesBootstrapBuild) {
       "$name cannot use a placeholder, private literal or localhost address."
     }
   }
-  requirePublicHttpsOrigin(mt5ManagedServiceUrl, "MT5_MANAGED_SERVICE_URL")
-  requirePublicHttpsOrigin(managementApiOrigin, "MANAGEMENT_API_ORIGIN")
-  require(URI(mt5ManagedServiceUrl).host.lowercase() != URI(managementApiOrigin).host.lowercase()) {
-    "Bridge and management API must use the two distinct hostnames configured by the self-hosted host."
+  if (mt5ManagedServiceUrl.isNotBlank()) {
+    requirePublicHttpsOrigin(mt5ManagedServiceUrl, "MT5_MANAGED_SERVICE_URL")
+  }
+  if (managementApiOrigin.isNotBlank()) {
+    requirePublicHttpsOrigin(managementApiOrigin, "MANAGEMENT_API_ORIGIN")
+  }
+  if (mt5ManagedServiceUrl.isNotBlank() && managementApiOrigin.isNotBlank()) {
+    require(URI(mt5ManagedServiceUrl).host.lowercase() != URI(managementApiOrigin).host.lowercase()) {
+      "Bridge and management API must use the two distinct hostnames configured by the self-hosted host."
+    }
   }
 }
 val codespacesGithubClientIdRaw = providers.gradleProperty("codespacesGithubClientId").orNull?.trim()
@@ -124,7 +127,7 @@ android {
     versionName = "1.0.15"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\"__CONFIGURATION_REQUIRED__\"")
+    buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\"$mt5ManagedServiceUrlBuildValue\"")
     buildConfigField("String", "MARKET_ENGINE_SERVICE_URL", "\"__CONFIGURATION_REQUIRED__\"")
     buildConfigField("String", "MANAGEMENT_API_ORIGIN", "\"$managementApiOriginBuildValue\"")
     buildConfigField("String", "CODESPACES_GITHUB_CLIENT_ID", "\"$codespacesGithubClientIdBuildValue\"")
@@ -189,54 +192,8 @@ android {
         !System.getenv("STORE_PASSWORD").isNullOrBlank() && !System.getenv("KEY_PASSWORD").isNullOrBlank()) {
         "Production release signing is blocked: configure KEYSTORE_PATH, STORE_PASSWORD and KEY_PASSWORD with the owner upload key."
       }
-      require(!destinedFxCodespacesHostDiscovery) {
-        "Codespaces discovery bootstrap APKs are debug-only; release APKs must embed the persistent production endpoints."
-      }
       require(destinedFxEndpointsLocked) {
         "Release APKs must embed the verified self-hosted Bridge and management API origins; build with -PdestinedfxEndpointsLocked=true."
-      }
-      val uri = runCatching { URI(mt5ManagedServiceUrl) }.getOrNull()
-      val host = uri?.host?.lowercase().orEmpty()
-      val port = runCatching { uri?.port ?: -2 }.getOrNull() ?: -2
-      val literalAddress = if (host.matches(Regex("^[0-9a-fA-F:.]+$"))) runCatching { InetAddress.getByName(host) }.getOrNull() else null
-      val specialIpv4 = Regex("^(0|10|127|169)\\..*|^100\\.(6[4-9]|[7-9][0-9])\\..*|^172\\.(1[6-9]|2[0-9]|3[01])\\..*|^192\\.168\\..*|^192\\.0\\.(0|2)\\..*|^198\\.(18|19)\\..*|^198\\.51\\.100\\..*|^203\\.0\\.113\\..*|^224\\..*").matches(host)
-      val mappedIpv6 = host.lowercase().startsWith("::ffff:")
-      require(uri != null && uri.scheme.equals("https", ignoreCase = true) && host.isNotBlank() && uri.userInfo == null &&
-        uri.query == null && uri.fragment == null && uri.path.orEmpty().trimEnd('/').isBlank() && port != 0 && port in -1..65535) {
-        "Release builds require MT5_MANAGED_SERVICE_URL to be a public HTTPS origin (no path, credentials, query, or fragment)."
-      }
-      require(host !in setOf("example.com", "localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]") &&
-        !(literalAddress == null && (host.contains(":") || host.matches(Regex("^[0-9.]+$")))) &&
-        !specialIpv4 && !mappedIpv6 &&
-        literalAddress?.let { !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isSiteLocalAddress && !it.isMulticastAddress } != false &&
-        !host.endsWith(".example") && !host.endsWith(".example.com") && !host.endsWith(".localhost") &&
-        !host.endsWith(".test") && !host.endsWith(".invalid") && !host.contains("placeholder")) {
-        "Release builds cannot use a placeholder managed-service host."
-      }
-
-      // The DestinedFX management API signs Bridge identity and LIVE step-up assertions.
-      // A release must embed its real HTTPS origin rather than a placeholder that silently
-      // disables registration, pairing identity and password reauthentication.
-      val managementUri = runCatching { URI(managementApiOrigin) }.getOrNull()
-      val managementHost = managementUri?.host?.lowercase().orEmpty()
-      val managementPort = runCatching { managementUri?.port ?: -2 }.getOrNull() ?: -2
-      val managementIp = if (managementHost.matches(Regex("^[0-9a-fA-F:.]+$")))
-        runCatching { InetAddress.getByName(managementHost) }.getOrNull() else null
-      val managementSpecialIpv4 = Regex("^(0|10|127|169)\\..*|^100\\.(6[4-9]|[7-9][0-9])\\..*|^172\\.(1[6-9]|2[0-9]|3[01])\\..*|^192\\.168\\..*|^192\\.0\\.(0|2)\\..*|^198\\.(18|19)\\..*|^198\\.51\\.100\\..*|^203\\.0\\.113\\..*|^224\\..*").matches(managementHost)
-      require(managementUri != null && managementUri.scheme.equals("https", ignoreCase = true) &&
-        managementHost.isNotBlank() && managementUri.userInfo == null && managementUri.query == null &&
-        managementUri.fragment == null && managementUri.path.orEmpty().trimEnd('/').isBlank() &&
-        managementPort != 0 && managementPort in -1..65535) {
-        "Release builds require MANAGEMENT_API_ORIGIN to be a public HTTPS origin (no path, credentials, query, or fragment)."
-      }
-      require(managementHost !in setOf("example.com", "localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]") && !managementHost.contains("example") &&
-        !(managementIp == null && (managementHost.contains(":") || managementHost.matches(Regex("^[0-9.]+$")))) &&
-        !managementSpecialIpv4 &&
-        managementIp?.let { !it.isAnyLocalAddress && !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isSiteLocalAddress && !it.isMulticastAddress } != false &&
-        !managementHost.endsWith(".example") && !managementHost.endsWith(".example.com") &&
-        !managementHost.endsWith(".localhost") && !managementHost.endsWith(".test") &&
-        !managementHost.endsWith(".invalid") && !managementHost.contains("placeholder")) {
-        "Release builds cannot use a placeholder management API host."
       }
     }
   }

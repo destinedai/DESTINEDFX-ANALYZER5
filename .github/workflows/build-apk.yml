@@ -717,8 +717,8 @@ jobs:
           ./gradlew assembleDebug \
             -PdestinedfxEndpointsLocked=true \
             -PdestinedfxCodespacesHostDiscovery=true \
-            -Pmt5ManagedServiceUrl=__CONFIGURATION_REQUIRED__ \
-            -PmanagementApiOrigin=__CONFIGURATION_REQUIRED__ \
+            -Pmt5ManagedServiceUrl= \
+            -PmanagementApiOrigin= \
             -PcodespacesGithubClientId="$CODESPACES_GITHUB_CLIENT_ID" \
             --stacktrace
           set -euxo pipefail
@@ -729,8 +729,8 @@ jobs:
           test -n "$config"
           grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = true' "$config"
           grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true' "$config"
-          grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"' "$config"
-          grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"' "$config"
+          grep -Fq 'MT5_MANAGED_SERVICE_URL = ""' "$config"
+          grep -Fq 'MANAGEMENT_API_ORIGIN = ""' "$config"
           grep -Fq "CODESPACES_GITHUB_CLIENT_ID" "$config"
           if [[ -n "$CODESPACES_GITHUB_CLIENT_ID" ]]; then
             grep -Fq "CODESPACES_GITHUB_CLIENT_ID = \"$CODESPACES_GITHUB_CLIENT_ID\"" "$config"
@@ -799,8 +799,8 @@ jobs:
           test -n "$config"
           grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = false' "$config"
           grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = false' "$config"
-          grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"' "$config"
-          grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"' "$config"
+          grep -Fq 'MT5_MANAGED_SERVICE_URL =' "$config"
+          grep -Fq 'MANAGEMENT_API_ORIGIN =' "$config"
           mkdir -p app/build/outputs/apk/debug/verified
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts \
@@ -1114,7 +1114,7 @@ jobs:
 
 
   android-release-apk:
-    name: Production-signed Android release APK (persistent host gated)
+    name: Production-signed Android release APK (optional endpoints with runtime discovery)
     needs: [python-tests, android-build-and-unit-tests, android-emulator-instrumentation, backend-tests, secret-scan, broker-validation, mt5-ea-windows-compile, package-windows-worker-kit]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -1143,8 +1143,6 @@ jobs:
           [[ -n "$DESTINEDFX_UPLOAD_KEYSTORE_B64" ]] || blockers+=("DESTINEDFX_UPLOAD_KEYSTORE_B64 secret is missing")
           [[ -n "$STORE_PASSWORD" ]] || blockers+=("DESTINEDFX_UPLOAD_STORE_PASSWORD secret is missing")
           [[ -n "$KEY_PASSWORD" ]] || blockers+=("DESTINEDFX_UPLOAD_KEY_PASSWORD secret is missing")
-          [[ -n "$MT5_MANAGED_SERVICE_URL" ]] || blockers+=("MT5_MANAGED_SERVICE_URL repository variable is missing")
-          [[ -n "$MANAGEMENT_API_ORIGIN" ]] || blockers+=("MANAGEMENT_API_ORIGIN repository variable is missing")
           [[ "$EMULATOR_ACCEPTED" == "true" ]] || blockers+=("API 34 emulator acceptance did not pass; a skipped emulator run does not count")
           if (( ${#blockers[@]} > 0 )); then
             {
@@ -1153,7 +1151,7 @@ jobs:
               echo ""
               echo "1. On a trusted owner workstation, create an upload key with keytool and keep an offline backup of the .jks file."
               echo "2. Add DESTINEDFX_UPLOAD_KEYSTORE_B64 as a repository Actions secret: base64 -w0 <destinedfx-upload.jks> | gh secret set DESTINEDFX_UPLOAD_KEYSTORE_B64"
-              echo "3. Add DESTINEDFX_UPLOAD_STORE_PASSWORD and DESTINEDFX_UPLOAD_KEY_PASSWORD as repository Actions secrets. Set MT5_MANAGED_SERVICE_URL and MANAGEMENT_API_ORIGIN to the two persistent-host HTTPS origins as repository variables."
+              echo "3. Add DESTINEDFX_UPLOAD_STORE_PASSWORD and DESTINEDFX_UPLOAD_KEY_PASSWORD as repository Actions secrets."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -1171,6 +1169,7 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [[ -n "$MT5_MANAGED_SERVICE_URL" && -n "$MANAGEMENT_API_ORIGIN" ]]; then
           if ! python3 - <<'PY'
           import json, os, urllib.request
           from urllib.parse import urlsplit
@@ -1215,6 +1214,9 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          else
+            echo "Bridge and Management API origins are not embedded. The signed release will use strict in-app Codespaces endpoint discovery; actual host readiness, terminal isolation, backup and LIVE safety checks remain mandatory at runtime." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "DESTINEDFX_EMULATOR_ACCEPTED=true" >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -1227,7 +1229,7 @@ jobs:
             -Pmt5ManagedServiceUrl="$MT5_MANAGED_SERVICE_URL" \
             -PmanagementApiOrigin="$MANAGEMENT_API_ORIGIN" \
             -PdestinedfxEndpointsLocked=true \
-            -PdestinedfxCodespacesHostDiscovery=false \
+            -PdestinedfxCodespacesHostDiscovery=true \
             -PdestinedfxEmulatorAccepted=true
       - name: Verify release signature, version, package and SHA-256
         if: steps.release-preflight.outputs.ready == 'true'
@@ -1243,19 +1245,19 @@ jobs:
           [[ "$cert_sha256" =~ ^[0-9a-f]{64}$ ]]
           "$apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/release-signature.txt"
           grep -Fq "$cert_sha256" "$RUNNER_TEMP/release-signature.txt"
-          mkdir -p dist/DestinedFX-RELEASE-APK-v1.0.14
+          mkdir -p dist/DestinedFX-RELEASE-APK-v1.0.15
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts --apksigner "$apksigner" --aapt "$aapt" \
             --source-sha "$GITHUB_SHA" --expected-certificate-sha256 "$cert_sha256" \
-            --output dist/DestinedFX-RELEASE-APK-v1.0.14/apk-metadata.json
-          cp "$apk" dist/DestinedFX-RELEASE-APK-v1.0.14/DestinedFX-1.0.14-release.apk
-          sha256sum dist/DestinedFX-RELEASE-APK-v1.0.14/DestinedFX-1.0.14-release.apk > dist/DestinedFX-RELEASE-APK-v1.0.14/DestinedFX-1.0.14-release.apk.sha256
-          cat dist/DestinedFX-RELEASE-APK-v1.0.14/DestinedFX-1.0.14-release.apk.sha256
-          cat dist/DestinedFX-RELEASE-APK-v1.0.14/apk-metadata.json >> "$GITHUB_STEP_SUMMARY"
+            --output dist/DestinedFX-RELEASE-APK-v1.0.15/apk-metadata.json
+          cp "$apk" dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk
+          sha256sum dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk > dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk.sha256
+          cat dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk.sha256
+          cat dist/DestinedFX-RELEASE-APK-v1.0.15/apk-metadata.json >> "$GITHUB_STEP_SUMMARY"
       - name: Upload production-signed release APK
         if: steps.release-preflight.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DestinedFX-RELEASE-APK-v1.0.14
-          path: dist/DestinedFX-RELEASE-APK-v1.0.14/
+          name: DestinedFX-RELEASE-APK-v1.0.15
+          path: dist/DestinedFX-RELEASE-APK-v1.0.15/
           if-no-files-found: error

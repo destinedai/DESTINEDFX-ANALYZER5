@@ -504,7 +504,7 @@ class MT5RemoteBridgeClientTest {
     }
 
     @Test fun buildsRequireExplicitBridgeConfigurationAndSavedUrlOverridesIt() {
-        assertEquals("__CONFIGURATION_REQUIRED__", BuildConfig.MT5_MANAGED_SERVICE_URL)
+        assertEquals("", BuildConfig.MT5_MANAGED_SERVICE_URL)
         assertEquals("", MT5RemoteBridgeClient.initialServiceUrl("", BuildConfig.MT5_MANAGED_SERVICE_URL))
         assertEquals("https://saved.example.org", MT5RemoteBridgeClient.initialServiceUrl(
             "https://saved.example.org", BuildConfig.MT5_MANAGED_SERVICE_URL
@@ -539,10 +539,19 @@ class MT5RemoteBridgeClientTest {
         val codespaces = "https://destinedfx-host-abc123-8000.app.github.dev"
         assertTrue(isCodespacesForwardedBridgeOrigin(codespaces))
         assertEquals("", MT5RemoteBridgeClient.resolveServiceOrigin(
-            codespaces, "__CONFIGURATION_REQUIRED__", locked = true
+            codespaces, "", locked = true
         ))
         assertEquals("", MT5RemoteBridgeClient.initialServiceUrl(
-            codespaces, "__CONFIGURATION_REQUIRED__", locked = true
+            codespaces, "", locked = true
+        ))
+        assertEquals(codespaces, MT5RemoteBridgeClient.resolveServiceOrigin(
+            codespaces, "", locked = true, allowCodespacesDiscovery = true
+        ))
+        assertEquals(codespaces, MT5RemoteBridgeClient.initialServiceUrl(
+            codespaces, "", locked = true, allowCodespacesDiscovery = true
+        ))
+        assertEquals("", MT5RemoteBridgeClient.resolveServiceOrigin(
+            "https://attacker-8000.github.com", "", locked = true, allowCodespacesDiscovery = true
         ))
         assertEquals(codespaces, MT5RemoteBridgeClient.resolveServiceOrigin(
             codespaces, "__CONFIGURATION_REQUIRED__", locked = true, allowCodespacesDiscovery = true

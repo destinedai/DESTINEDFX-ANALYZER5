@@ -81,6 +81,23 @@ class ManagementApiClientTest {
         assertFalse(isCodespacesForwardedManagementApiOrigin("https://steady-lizard-abc123-8010.app.github.dev/path"))
     }
 
+    @Test fun lockedReleaseWithoutEmbeddedOriginAcceptsOnlyVerifiedCodespacesManagementOrigin() {
+        val codespaces = "https://steady-lizard-abc123-8010.app.github.dev"
+        assertEquals("", ManagementApiClient.resolveConfiguredOrigin("", "", locked = true))
+        assertEquals(
+            codespaces,
+            ManagementApiClient.resolveConfiguredOrigin(
+                codespaces, "", locked = true, allowCodespacesDiscovery = true
+            )
+        )
+        assertEquals(
+            "",
+            ManagementApiClient.resolveConfiguredOrigin(
+                "https://attacker.example.com", "", locked = true, allowCodespacesDiscovery = true
+            )
+        )
+    }
+
     @Test fun runtimeOriginIsAcceptedOnlyWhenBackendAndEdDsaKeyAreReady() {
         val requests = mutableListOf<String>()
         val pem = "-----BEGIN PUBLIC KEY-----\\n" + "A".repeat(48) + "\\n-----END PUBLIC KEY-----"
