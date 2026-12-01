@@ -129,7 +129,7 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("BIQUOTE_TICK_CHANGED", engine)
         self.assertIn("quote_timestamp_ms", bridge)
         self.assertIn("MarketAnalysisRequest", bridge)
-        self.assertIn("MIN_BACKTEST_BARS = 80", engine)        self.assertIn("MIN_BACKTEST_BARS = 80", engine)
+        self.assertIn("MIN_BACKTEST_BARS = 80", engine)
         self.assertIn("MIN_DIRECTIONAL_BACKTEST_TRADES = 20", engine)
         self.assertIn("MIN_CALIBRATED_CONFIDENCE = 70", engine)
         self.assertIn("@app.websocket('/v1/market/stream')", bridge)
