@@ -91,7 +91,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("field_login").assertIsDisplayed()
         composeRule.onNodeWithTag("field_password").assertIsDisplayed()
         composeRule.onNodeWithTag("server_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("login_button").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         assertTrue(composeRule.onAllNodesWithText("Accounts").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("ADD ACCOUNT").fetchSemanticsNodes().isEmpty())
     }
