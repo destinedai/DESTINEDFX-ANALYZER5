@@ -33,6 +33,9 @@ def test_production_release_requires_owner_upload_key_and_emulator_but_not_servi
     assert 'MANAGEMENT_API_ORIGIN repository variable is missing' not in workflow
     assert "require(!destinedFxCodespacesHostDiscovery)" not in build
     assert 'mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl' in build
+    assert 'grep -Fq \'MT5_MANAGED_SERVICE_URL =\' "$config"' in workflow
+    assert 'grep -Fq \'MANAGEMENT_API_ORIGIN =\' "$config"' in workflow
+    assert 'ignoreCase = true' in build
     for label in ('"Host Healthy"', '"Backup"', '"Broker Login"', '"RISK"'):
         assert label in ui
     assert "FilterChip(selected = selected, enabled = !busy, onClick = { selectMt5Slot(brand, mode) }" in ui

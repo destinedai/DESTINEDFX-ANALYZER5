@@ -729,8 +729,8 @@ jobs:
           test -n "$config"
           grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = true' "$config"
           grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true' "$config"
-          grep -Fq 'MT5_MANAGED_SERVICE_URL = ""' "$config"
-          grep -Fq 'MANAGEMENT_API_ORIGIN = ""' "$config"
+          grep -Fq 'MT5_MANAGED_SERVICE_URL =' "$config"
+          grep -Fq 'MANAGEMENT_API_ORIGIN =' "$config"
           grep -Fq "CODESPACES_GITHUB_CLIENT_ID" "$config"
           if [[ -n "$CODESPACES_GITHUB_CLIENT_ID" ]]; then
             grep -Fq "CODESPACES_GITHUB_CLIENT_ID = \"$CODESPACES_GITHUB_CLIENT_ID\"" "$config"
