@@ -89,7 +89,12 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                 ) {
                     Text("DestinedFX", color = Color(0xFF172033), fontSize = 17.sp,
                         fontWeight = FontWeight.Bold)
-                    Text(selectedScreen.title, color = Color(0xFF788396), fontSize = 12.sp)
+                    Text(
+                        selectedScreen.title,
+                        color = Color(0xFF788396),
+                        fontSize = 12.sp,
+                        modifier = Modifier.testTag("workspace_header_title")
+                    )
                 }
             }
         },
