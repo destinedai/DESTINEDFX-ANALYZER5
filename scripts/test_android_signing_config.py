@@ -16,7 +16,7 @@ def test_ci_debug_signer_is_explicit_and_default_developer_signing_is_preserved(
     assert 'keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "upload"' in build
 
  
-def test_production_release_requires_owner_upload_key_and_emulator_but_not_service_origins():
+def test_production_release_requires_owner_upload_key_emulator_and_service_origins():
     build = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
     ui = (ROOT / "app" / "src" / "main" / "java" / "com" / "example" / "ui" / "SimplifiedBotWorkstation.kt").read_text(encoding="utf-8")
@@ -31,11 +31,18 @@ def test_production_release_requires_owner_upload_key_and_emulator_but_not_servi
     assert '-storetype JKS' not in workflow
     assert "assembleRelease" in workflow
     assert "live_emulator_accepted" in workflow
-    assert "-PdestinedfxCodespacesHostDiscovery=true" in workflow
-    assert 'if [[ -n "$MT5_MANAGED_SERVICE_URL" && -n "$MANAGEMENT_API_ORIGIN" ]]; then' in workflow
+    assert "-PdestinedfxCodespacesHostDiscovery=false" in workflow
+    assert "-PdestinedfxCodespacesHostDiscovery=true" not in workflow
+    assert 'if [[ -n "$MT5_MANAGED_SERVICE_URL" && -n "$MANAGEMENT_API_ORIGIN" ]]; then' not in workflow
+    assert "require(mt5ManagedServiceUrl.isNotBlank())" in build
+    assert "require(managementApiOrigin.isNotBlank())" in build
+    assert "require(!destinedFxCodespacesHostDiscovery)" in build
+    assert "MT5_MANAGED_SERVICE_URL: ${{ secrets.MT5_MANAGED_SERVICE_URL }}" in workflow
+    assert "MANAGEMENT_API_ORIGIN: ${{ secrets.MANAGEMENT_API_ORIGIN }}" in workflow
+    assert "--variant release" in workflow
     assert 'MT5_MANAGED_SERVICE_URL repository variable is missing' not in workflow
     assert 'MANAGEMENT_API_ORIGIN repository variable is missing' not in workflow
-    assert "require(!destinedFxCodespacesHostDiscovery)" not in build
+    assert "require(!destinedFxCodespacesHostDiscovery)" in build
     assert 'mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl' in build
     assert 'grep -Fq \'MT5_MANAGED_SERVICE_URL =\' "$config"' in workflow
     assert 'grep -Fq \'MANAGEMENT_API_ORIGIN =\' "$config"' in workflow
