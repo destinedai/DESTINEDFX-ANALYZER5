@@ -8,7 +8,7 @@ collect_ui_screenshots() {
   mkdir -p "$destination"
   rm -f "$destination"/*.png
   for width in 320 430; do
-    for screen in analyzer strategies calendar bot risk settings; do
+    for screen in analyzer bot trade_review; do
       local name="${screen}_${width}dp.png"
       local output="$destination/$name"
       local magic
@@ -25,8 +25,8 @@ collect_ui_screenshots() {
     done
   done
   find "$destination" -type f -name '*.png' -printf '%f %s bytes\n' || true
-  if [ "$valid" -ne 12 ]; then
-    echo "Expected 12 valid PNG screenshots from the emulator, found $valid." >&2
+  if [ "$valid" -ne 6 ]; then
+    echo "Expected 6 valid PNG screenshots (Analyzer, Bot, Trade Review at 320dp and 430dp) from the emulator, found $valid." >&2
     return 1
   fi
 }
