@@ -495,7 +495,6 @@ class DestinedFXMarketEngine:
             CREATE INDEX IF NOT EXISTS idx_market_engine_m15_execution_recent
                 ON market_engine_m15_execution_candles(symbol,timestamp_ms DESC);
         """)
-        self._load_state()
 
         for symbol, timeframe in self._db.execute(
             "SELECT DISTINCT symbol,timeframe FROM market_engine_candles"
