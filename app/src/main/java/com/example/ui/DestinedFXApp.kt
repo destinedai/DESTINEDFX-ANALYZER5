@@ -436,17 +436,6 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                     TradingChartContainer(
                         activeSymbol = activeSymbol,
                         selectedTimeframe = selectedTimeframe,
-                        currentSpotPrice = ticker?.takeIf {
-                            com.example.data.market.classifyQuoteFreshness(it, System.currentTimeMillis()) ==
-                                com.example.data.market.QuoteFreshness.LIVE
-                        }?.price,
-                        activeStrategy = selectedStrategyId,
-                        dynamicAnalysis = analysis ?: DynamicAnalysisInfo(symbol = activeSymbol),
-                        candles = viewModel.candlesForChart(activeSymbol, selectedTimeframe),
-                        candleSource = viewModel.marketDataSource(activeSymbol, selectedTimeframe),
-                        isRealTradingViewEnabled = useTradingViewChart,
-                        onToggleChartType = { enabled -> useTradingViewChart = enabled },
-                        onPriceUpdate = { sym, price -> viewModel.updatePriceFromChart(sym, price) },
                         modifier = Modifier.fillMaxWidth().weight(1f)
                     )
                     // Keep status inside the bounded chart column so it cannot overflow the

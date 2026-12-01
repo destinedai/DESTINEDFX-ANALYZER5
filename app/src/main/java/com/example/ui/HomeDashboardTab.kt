@@ -268,17 +268,6 @@ fun HomeDashboardTab(viewModel: DestinedFXViewModel) {
                     TradingChartContainer(
                         activeSymbol = activeSymbol,
                         selectedTimeframe = activeTimeframe,
-                        currentSpotPrice = activeTicker?.takeIf {
-                            com.example.data.market.classifyQuoteFreshness(it, System.currentTimeMillis()) ==
-                                com.example.data.market.QuoteFreshness.LIVE
-                        }?.price,
-                        activeStrategy = selectedStrategyId,
-                        dynamicAnalysis = DynamicAnalysisInfo(symbol = activeSymbol),
-                        candles = viewModel.candlesForChart(activeSymbol, activeTimeframe),
-                        candleSource = viewModel.marketDataSource(activeSymbol, activeTimeframe),
-                        isRealTradingViewEnabled = true,
-                        onToggleChartType = { },
-                        onPriceUpdate = { sym, price -> viewModel.updatePriceFromChart(sym, price) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }

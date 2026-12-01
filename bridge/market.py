@@ -1,8 +1,7 @@
-"""BIQUOTE market feed with one batched REST request and Yahoo fallback."""
+"""ByQuote-only market feed with one batched REST request and SignalR ticks."""
 from __future__ import annotations
 import argparse
 import asyncio
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import logging
@@ -33,18 +32,9 @@ CRYPTO = ("BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "DOGEUSD", "LTCUSD", "BNBUSD")
 SYMBOLS = FOREX_MAJORS + FOREX_CROSSES + EXOTICS + METALS + INDICES + ENERGY + CRYPTO
 REST_TEST_SYMBOLS = SYMBOLS
 MAX_TICK_AGE_MS = 5_000
-YAHOO_MAX_AGE_MS = 300_000
 RECORD_SEPARATOR = "\x1e"
 LOG = logging.getLogger("destinedfx.market")
 
-YAHOO_SPECIAL_TICKERS = {
-    "XAUUSD": "GC=F", "XAGUSD": "SI=F", "XPTUSD": "PL=F", "XPDUSD": "PA=F",
-    "US30": "^DJI", "US100": "^NDX", "US500": "^GSPC", "UK100": "^FTSE",
-    "DE40": "^GDAXI", "JP225": "^N225", "AU200": "^AXJO",
-    "USOIL": "CL=F", "UKOIL": "BZ=F", "NGAS": "NG=F",
-    "BTCUSD": "BTC-USD", "ETHUSD": "ETH-USD", "SOLUSD": "SOL-USD",
-    "XRPUSD": "XRP-USD", "DOGEUSD": "DOGE-USD", "LTCUSD": "LTC-USD", "BNBUSD": "BNB-USD",
-}
 
 
 class BiquoteError(RuntimeError):
@@ -180,69 +170,10 @@ def normalize_latest(
     return [quotes[symbol] for symbol in symbols if symbol in quotes]
 
 
-def _yahoo_ticker(symbol: str) -> str:
-    return YAHOO_SPECIAL_TICKERS.get(symbol, f"{symbol}=X")
-
-
-def _fetch_yahoo_quote(symbol: str) -> dict[str, Any] | None:
-    ticker = _yahoo_ticker(symbol)
-    endpoint = (
-        "https://query1.finance.yahoo.com/v8/finance/chart/"
-        + quote(ticker, safe="") + "?range=1d&interval=1m"
-    )
-    payload = _read_json(endpoint, timeout=15.0)
-    chart = payload.get("chart", {}) if isinstance(payload, dict) else {}
-    if chart.get("error"):
-        raise BiquoteError(f"YAHOO_CHART_ERROR {symbol}: {chart['error']}")
-    results = chart.get("result") or []
-    if not results or not isinstance(results[0], dict):
-        return None
-    result = results[0]
-    meta = result.get("meta") if isinstance(result.get("meta"), dict) else {}
-    indicators = result.get("indicators") if isinstance(result.get("indicators"), dict) else {}
-    quote_sets = indicators.get("quote") or []
-    quote_set = quote_sets[0] if quote_sets and isinstance(quote_sets[0], dict) else {}
-    closes, timestamps = quote_set.get("close") or [], result.get("timestamp") or []
-    price, stamp = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
-    if price is None:
-        valid_closes = [value for value in closes if isinstance(value, (int, float))]
-        if not valid_closes:
-            return None
-        price = valid_closes[-1]
-    if stamp is None:
-        stamp = timestamps[-1] if timestamps else 0
-    row = {
-        "symbol": symbol, "mid": price, "bid": meta.get("bid"), "ask": meta.get("ask"),
-        "timestamp": stamp, "stale": False, "marketState": meta.get("marketState", "REGULAR"),
-    }
-    return normalize_tick(row, max_age_ms=YAHOO_MAX_AGE_MS, source="YAHOO")
-
-
-def fetch_yahoo_latest(symbols: tuple[str, ...] = SYMBOLS) -> list[dict[str, Any]]:
-    """Yahoo fallback quotes are indicative snapshots, not executable bid/ask."""
-    quotes: dict[str, dict[str, Any]] = {}
-    failures = 0
-    with ThreadPoolExecutor(max_workers=min(12, max(1, len(symbols)))) as executor:
-        futures = {executor.submit(_fetch_yahoo_quote, symbol): symbol for symbol in symbols}
-        for future in as_completed(futures):
-            symbol = futures[future]
-            try:
-                tick = future.result()
-                if tick is not None:
-                    quotes[symbol] = tick
-            except Exception as error:
-                failures += 1
-                LOG.debug("Yahoo fallback skipped %s: %s", symbol, str(error)[:180])
-    result = [quotes[symbol] for symbol in symbols if symbol in quotes]
-    LOG.info("market source succeeded: YAHOO indicative_quotes=%d/%d failures=%d",
-             len(result), len(symbols), failures)
-    return result
-
-
 def fetch_market_snapshot(
     symbols: tuple[str, ...] = SYMBOLS,
 ) -> tuple[dict[str, Any] | None, Any, list[dict[str, Any]]]:
-    """Prefer BIQUOTE; fall back to Yahoo only when its REST quote request fails."""
+    """Return only ByQuote ticks. A ByQuote failure is empty/stale, never another feed."""
     health: dict[str, Any] | None = None
     try:
         health = check_health()
@@ -257,8 +188,8 @@ def fetch_market_snapshot(
                  len(quotes), len(symbols), stale_count)
         return health, raw, quotes
     except Exception as error:
-        LOG.warning("BIQUOTE REST failed; switching to Yahoo fallback: %s", str(error)[:500])
-        return health, None, fetch_yahoo_latest(symbols)
+        LOG.warning("BIQUOTE REST failed; Analyzer remains stale: %s", str(error)[:500])
+        return health, None, []
 
 
 def rest_check() -> tuple[dict[str, Any] | None, Any, list[dict[str, Any]]]:
@@ -345,7 +276,7 @@ async def iter_live_ticks() -> AsyncIterator[dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check BIQUOTE and Yahoo market snapshots.")
+    parser = argparse.ArgumentParser(description="Check ByQuote-only Analyzer market snapshots.")
     parser.add_argument("--check", action="store_true", help="fetch all configured symbols once")
     args = parser.parse_args()
     if not args.check:

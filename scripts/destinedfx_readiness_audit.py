@@ -142,38 +142,68 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     refresh_ok = (
         vm.count("withTimeoutOrNull(8_000L)") >= 2
         and 'override val selectedApiSource = MutableStateFlow("DERIV_PUBLIC")' in market
-        and "verifiedMt5Snapshot" in market
+        and "MarketEngineClient" in analyzer_ui
         and "withTimeout(65_000)" in signal
     )
     add_check(
         checks,
         "Analyzer outer refresh and MTF budgets",
         refresh_ok,
-        "MT5 Analyzer uses the app-lifetime Bridge snapshot; existing provider and multi-timeframe operations retain bounded timeouts.",
+        "Analyzer market-data refresh is separate from account-bound MT5 Bot state; existing provider and MTF work retains bounded timeouts.",
     )
 
+    tradingview_chart = read_text(root, "app/src/main/java/com/example/ui/chart/TradingViewDisplayOnlyChart.kt")
+    market_provider = read_text(root, "bridge/market.py")
     diagnostics_ok = (
-        "MT5RemoteBridgeClient" in analyzer_ui
-        and "client.analyzeBrokerMarket(symbolCanonical, timeframe, displayedQuote)" in analyzer_ui
-        and "client.state()" in analyzer_ui
-        and "result.symbol == symbolCanonical && result.timeframe == timeframe" in analyzer_ui
-        and 'listOf("M1", "M5", "M15", "M30", "H1", "H4")' in analyzer_ui
-        and "quoteAgeMs in 0..5_000L" in analyzer_ui
-        and "MiniMarketChart(chartSnapshot)" in analyzer_ui
-        and 'Text("ANALYZE"' in analyzer_ui
-        and 'sessionName = "analyzer_session"' in analyzer_ui
-        and "quote_timestamp_ms" in bridge_client
-        and "broker_snapshot=broker_snapshot" in bridge
-        and "'quote_source':'MT5_TERMINAL' if broker_snapshot is not None else 'BIQUOTE'" in bridge
-        and "MAX_TICK_AGE_MS = 5_000" in market_engine
-        and "BROKER_QUOTE_MAX_AGE_MS = 5_000" in bridge
-        and "MIN_BACKTEST_BARS = 80" in market_engine
-        and "MIN_DIRECTIONAL_BACKTEST_TRADES = 20" in market_engine
-        and "MIN_CALIBRATED_CONFIDENCE = 70" in market_engine
+        "MarketEngineClient" in analyzer_ui
+        and "MT5RemoteBridgeClient" not in analyzer_ui
+        and "brokerQuotes" not in analyzer_ui
+        and "brokerCandles" not in analyzer_ui
+        and "MT5_TERMINAL" not in analyzer_ui
+        and "ByQuote ONLY" in analyzer_ui
+        and "client.analyze(exactTick, strategyId)" in analyzer_ui
+        and "quoteAgeMs" in analyzer_ui
+        and "strategyId" in analyzer_ui
+        and 'listOf("M1", "M2", "M5", "M15", "M30", "H1", "H4")' in analyzer_ui
+        and "TradingViewDisplayOnlyChart(" in analyzer_ui
+        and "symbol: String" in tradingview_chart
+        and "timeframe: String" in tradingview_chart
+        and "LightweightCharts" not in tradingview_chart
+        and "MarketEngineClient" not in tradingview_chart
+        and "MT5RemoteBridgeClient" not in tradingview_chart
+        and "quote_id" in market_client
+        and "quote_bid" in market_client
+        and "quote_ask" in market_client
+        and "quote_timestamp_ms" in market_client
+        and 'source != "BIQUOTE"' in market_client
+        and "broker_snapshot" not in market_engine
+        and "broker_synced" not in market_engine
+        and "calibrate(" not in market_engine
+        and "MT5_TERMINAL" not in market_engine
+        and "BIQUOTE" in market_engine
+        and "BIQUOTE_TICK_CHANGED" in market_engine
+        and "fetch_yahoo_latest" not in market_provider
+        and "Yahoo fallback" not in market_provider
+        and "/v1/app/analysis" not in bridge
+        and "/v1/terminal/analysis" not in bridge
+        and "MT5RemoteBridgeClient" in clean_bot_ui
+        and "MarketEngineClient" not in clean_bot_ui
+        and "BIQUOTE" not in clean_bot_ui
+        and "CopyRates(" in ea
+        and "TrendMomentumAgree(" in ea
+        and "FastAnalysisApi" not in ea
+        and "AnalyzerConfidencePass" not in ea
         and "TradeReviewScreen(viewModel)" in main_ui
         and "HostSessionPanel(" not in analyzer_ui
         and "CONNECT HOST" not in analyzer_ui
     )
+    add_check(
+        checks,
+        "Analyzer ByQuote-only, TradingView display-only and Bot MT5-only separation",
+        diagnostics_ok,
+        "Analyzer prices and analysis use exact ByQuote ticks only. TradingView receives only selected symbol/timeframe. Bot keeps its independent MT5 EA price and order path.",
+    )
+
     simple_navigation_ok = (
         "listOf(Analyzer, Bot, TradeReview)" in read_text(root, "app/src/main/java/com/example/ui/DestinedFXScreen.kt")
         and "DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel)" in main_ui
@@ -284,7 +314,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "PersistOrderState()" in ea
     )
     session_isolation_ok = (
-        'sessionName = "analyzer_session"' in analyzer_ui
+        'getOrCreateSessionId("analyzer_session")' in market_client
         and "getOrCreateSessionId(sessionName)" in bridge_client
         and 'require(sessionName in setOf("bot_1_session", "bot_2_session", "analyzer_session"))' in bridge_client
         and 'fun getOrCreateSessionId(sessionName: String)' in secrets

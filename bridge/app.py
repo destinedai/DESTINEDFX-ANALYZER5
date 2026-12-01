@@ -194,7 +194,7 @@ HOST_AGENT_URL=os.getenv('HOST_AGENT_URL','http://127.0.0.1:8787/health/ready').
 ANALYSIS_CLOCK_SKEW_MS=max(0,int(os.getenv('ANALYSIS_CLOCK_SKEW_SECONDS','120')))*1000
 ANALYSIS_QUOTE_MAX_AGE_MS=max(1,int(os.getenv('ANALYSIS_QUOTE_MAX_AGE_SECONDS','15')))*1000
 ANALYSIS_TIMEFRAME_POLICY={
-    'M1':(60_000,300_000),'M5':(300_000,900_000),'M15':(900_000,2_700_000),
+    'M1':(60_000,300_000),'M2':(120_000,600_000),'M5':(300_000,900_000),'M15':(900_000,2_700_000),
     'M30':(1_800_000,5_400_000),'H1':(3_600_000,10_800_000),
     'H4':(14_400_000,43_200_000),'D1':(86_400_000,172_800_000),
     'W1':(604_800_000,1_209_600_000),
@@ -877,99 +877,16 @@ class LiveProfileAssociationRequest(BaseModel):
     demo_acceptance_id:str=Field(min_length=1,max_length=128)
     confirm_association:StrictBool
 class CloseAllConfirmation(BaseModel): model_config=ConfigDict(extra='forbid'); confirm_close_all:StrictBool
-class AnalysisCandle(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    timestamp_ms:StrictInt=Field(gt=0)
-    open:float=Field(gt=0,allow_inf_nan=False)
-    high:float=Field(gt=0,allow_inf_nan=False)
-    low:float=Field(gt=0,allow_inf_nan=False)
-    close:float=Field(gt=0,allow_inf_nan=False)
-    volume:float=Field(default=0.0,ge=0,allow_inf_nan=False)
-    complete:StrictBool=True
-    source:StrictStr=Field(min_length=1,max_length=128)
-    retrieved_at_ms:StrictInt=Field(gt=0)
-class AnalysisRequest(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    request_id:StrictStr=Field(min_length=1,max_length=64)
-    symbol:StrictStr=Field(min_length=1,max_length=64)
-    timeframe:StrictStr=Field(min_length=1,max_length=16)
-    strategy_id:StrictStr=Field(default='smc-confluence-1.0.0',min_length=1,max_length=64)
-    quote_symbol:StrictStr|None=Field(default=None,min_length=1,max_length=32)
-    quote_bid:StrictFloat|None=Field(default=None,gt=0,allow_inf_nan=False)
-    quote_ask:StrictFloat|None=Field(default=None,gt=0,allow_inf_nan=False)
-    quote_timestamp_ms:StrictInt|None=Field(default=None,gt=0)
-    quote_id:StrictStr|None=Field(default=None,min_length=64,max_length=64,pattern=r'^[0-9a-f]{64}$')
-
 class MarketAnalysisRequest(BaseModel):
     model_config=ConfigDict(extra='forbid')
     request_id:StrictStr=Field(min_length=1,max_length=64)
     symbol:StrictStr=Field(min_length=1,max_length=32)
     timeframe:StrictStr=Field(min_length=2,max_length=3)
-class ProviderCandle(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    timestamp_ms:StrictInt=Field(gt=0)
-    open:StrictFloat=Field(gt=0,allow_inf_nan=False)
-    high:StrictFloat=Field(gt=0,allow_inf_nan=False)
-    low:StrictFloat=Field(gt=0,allow_inf_nan=False)
-    close:StrictFloat=Field(gt=0,allow_inf_nan=False)
-    volume:StrictFloat=Field(ge=0,allow_inf_nan=False)
-    complete:StrictBool
-class ProviderQuote(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    symbol:StrictStr=Field(min_length=1,max_length=64)
-    bid:StrictFloat=Field(gt=0,allow_inf_nan=False)
-    ask:StrictFloat=Field(gt=0,allow_inf_nan=False)
-    timestamp_ms:StrictInt=Field(gt=0)
-class ProviderSnapshot(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    provider_id:StrictStr=Field(min_length=1,max_length=128)
-    symbol:StrictStr=Field(min_length=1,max_length=64)
-    timeframe:StrictStr=Field(min_length=1,max_length=16)
-    quote:ProviderQuote
-    candles:list[ProviderCandle]=Field(min_length=1,max_length=500)
-class AnalysisResponse(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    symbol:StrictStr
-    strategy_id:StrictStr
-    strategy_version:StrictStr
-    timeframe:StrictStr
-    state:StrictStr
-    direction:StrictStr
-    entry:float|None=None
-    stop_loss:float|None=None
-    take_profit:float|None=None
-    reward_to_risk:float|None=None
-    confidence_score:StrictInt
-    score_basis:list[StrictStr]
-    evidence:list[StrictStr]
-    reason:StrictStr
-    rejection_reasons:list[StrictStr]
-    source:StrictStr
-    candle_timestamp_ms:StrictInt
-    provider_retrieved_at_ms:StrictInt
-    quote_bid:float
-    quote_ask:float
-    quote_retrieved_at_ms:StrictInt
-    quote_source:StrictStr
-    server_now_ms:StrictInt
-    executable:StrictBool
-
-    @model_validator(mode='after')
-    def validate_candidate_geometry(self):
-        if self.state != 'CANDIDATE':
-            return self
-        if self.direction not in ('LONG', 'SHORT') or None in (self.entry, self.stop_loss, self.take_profit, self.reward_to_risk):
-            raise ValueError('Candidate requires direction, entry, stop, target and reward-to-risk')
-        entry=float(self.entry); stop=float(self.stop_loss); target=float(self.take_profit)
-        if not all(math.isfinite(value) and value > 0 for value in (entry, stop, target)):
-            raise ValueError('Candidate prices must be finite and positive')
-        risk=entry-stop if self.direction=='LONG' else stop-entry
-        reward=target-entry if self.direction=='LONG' else entry-target
-        rr=float(self.reward_to_risk)
-        computed=reward/risk if risk>0 else float('nan')
-        if risk<=0 or reward<=0 or not math.isfinite(computed) or computed<2.0 or not math.isfinite(rr) or abs(computed-rr)>0.02:
-            raise ValueError('Candidate stop/target geometry is invalid for its direction')
-        return self
+    strategy_id:StrictStr=Field(default='smc-confluence-1.0.0',min_length=1,max_length=64)
+    quote_id:StrictStr=Field(min_length=64,max_length=64,pattern=r'^[0-9a-f]{64}$')
+    quote_bid:StrictFloat=Field(gt=0,allow_inf_nan=False)
+    quote_ask:StrictFloat=Field(gt=0,allow_inf_nan=False)
+    quote_timestamp_ms:StrictInt=Field(gt=0)
 
 class Position(BaseModel):
     model_config=ConfigDict(extra='forbid')
@@ -1251,81 +1168,6 @@ def managed_config():
 def durable_execution_enabled():
     """Require explicit operator confirmation that execution storage survives restarts."""
     return os.getenv('EXECUTION_STORAGE_DURABLE','false').strip().lower() == 'true'
-
-def fetch_mt5_terminal_snapshot(symbol, timeframe, authorization):
-    """Build analysis input only from the current, identity-verified MT5 terminal snapshot."""
-    terminal = state(authorization)
-    if (not terminal.get('terminal_online') or not terminal.get('terminal_connected') or
-        not terminal.get('account_identity_verified') or not terminal.get('broker_identity_verified')):
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_NOT_VERIFIED','message':'The selected MT5 account and terminal heartbeat are not verified'})
-    observed_ms=int(time.time()*1000)
-    def canonical_symbol(value):
-        return ''.join(ch for ch in str(value or '').upper() if ch.isalnum())
-    requested_key=canonical_symbol(symbol)
-    matching_quotes=[q for q in terminal.get('broker_quotes',[])
-                     if str(q.get('symbol','')).strip().upper()==symbol or
-                        (requested_key and canonical_symbol(q.get('symbol'))==requested_key)]
-    if len(matching_quotes)!=1:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_QUOTE_UNAVAILABLE','message':'No unique fresh bid/ask for this symbol was reported by the selected MT5 terminal; configure the exact broker symbol if it has a suffix'})
-    quote_row=matching_quotes[0]
-    terminal_symbol=str(quote_row.get('symbol','')).strip()
-    candle_rows=[c for c in terminal.get('broker_candles',[])
-                 if str(c.get('symbol','')).strip().upper()==terminal_symbol.upper() and
-                    str(c.get('timeframe','')).strip().upper()==timeframe and c.get('complete') is True]
-    candle_rows=sorted(candle_rows,key=lambda c:int(c.get('timestamp_ms',0)))[-250:]
-    if len(candle_rows)<60:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_OHLC_UNAVAILABLE','message':'The selected MT5 terminal has not supplied at least 60 closed bars for this symbol and timeframe'})
-    try:
-        quote=ProviderQuote.model_validate({k:quote_row[k] for k in ('symbol','bid','ask','timestamp_ms')})
-        candles=[ProviderCandle.model_validate({k:c[k] for k in ('timestamp_ms','open','high','low','close','volume','complete')}) for c in candle_rows]
-    except Exception as error:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_MARKET_DATA_INVALID','message':'MT5 terminal quote or OHLC data failed validation'}) from error
-    asset_class,decimals,max_spread,max_deviation=ANALYSIS_SYMBOL_POLICY[symbol]
-    precision=10**(-decimals)
-    if any(abs(value-round(value,decimals))>precision/10 for value in (quote.bid,quote.ask)):
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_INVALID_PRECISION','message':'MT5 terminal quote exceeds the instrument precision policy'})
-    if quote.ask < quote.bid or quote.ask-quote.bid > max_spread:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_INVALID_SPREAD','message':'MT5 terminal quote spread is invalid or exceeds policy'})
-    if quote.timestamp_ms>observed_ms+ANALYSIS_CLOCK_SKEW_MS or observed_ms-quote.timestamp_ms>ANALYSIS_QUOTE_MAX_AGE_MS:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_QUOTE_STALE','message':'MT5 terminal quote is stale or future-dated'})
-    if any(a.timestamp_ms>=b.timestamp_ms for a,b in zip(candles,candles[1:])):
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_CANDLES_UNORDERED','message':'MT5 terminal OHLC bars are not strictly ordered'})
-    interval_ms,max_age_ms=ANALYSIS_TIMEFRAME_POLICY[timeframe]
-    latest=candles[-1]
-    if latest.timestamp_ms>observed_ms+ANALYSIS_CLOCK_SKEW_MS or observed_ms-latest.timestamp_ms>max_age_ms:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_CANDLES_STALE','message':'Latest closed MT5 terminal bar is stale'})
-    for previous,current in zip(candles,candles[1:]):
-        delta=current.timestamp_ms-previous.timestamp_ms
-        if delta==interval_ms:
-            continue
-        weekend_gap=asset_class in ('FOREX','METAL') and 2*86_400_000<=delta<=72*60*60*1000
-        if not weekend_gap:
-            raise HTTPException(503,detail={'code':'MT5_TERMINAL_CANDLE_GAP','message':'MT5 terminal OHLC has an unexplained session gap'})
-    if max(abs(quote.bid-latest.close),abs(quote.ask-latest.close))/latest.close>max_deviation:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_QUOTE_DEVIATION','message':'Live MT5 bid/ask differs materially from its latest closed broker candle'})
-    snapshot=ProviderSnapshot.model_validate({
-        'provider_id':'MT5_TERMINAL','symbol':terminal_symbol,'timeframe':timeframe,
-        'quote':quote.model_dump(mode='python'),
-        'candles':[c.model_dump(mode='python') for c in candles]
-    })
-    analysis_candles=[AnalysisCandle(timestamp_ms=c.timestamp_ms,open=c.open,high=c.high,low=c.low,
-                     close=c.close,volume=c.volume,complete=c.complete,source='MT5_TERMINAL',
-                     retrieved_at_ms=observed_ms) for c in snapshot.candles]
-    return {'provider_id':'MT5_TERMINAL','observed_ms':observed_ms,'quote':snapshot.quote,
-            'candles':analysis_candles,'asset_class':asset_class}
-
-def validate_analysis_snapshot(x, provider):
-    server_now_ms=provider['observed_ms']
-    timeframe=x.timeframe.strip().upper()
-    policy=ANALYSIS_TIMEFRAME_POLICY.get(timeframe)
-    if policy is None:
-        raise HTTPException(422,'Unsupported timeframe; expected one of M1, M5, M15, M30, H1, H4, D1, W1')
-    interval_ms,max_age_ms=policy
-    if x.strategy_id not in STRATEGY_RULESETS:
-        raise HTTPException(422,'Unsupported strategy ID')
-    if provider['asset_class'] not in ANALYSIS_SESSION_POLICY:
-        raise HTTPException(422,'Unsupported instrument session metadata')
-    return server_now_ms,timeframe,interval_ms,max_age_ms,ANALYSIS_SESSION_POLICY[provider['asset_class']]
 
 def require_durable_execution():
     if not durable_execution_enabled():
@@ -2780,29 +2622,31 @@ def app_calibration_status(authorization:str|None=Header(default=None)):
         raise HTTPException(422,detail={'code':'INVALID_CALIBRATION_SYMBOL','message':str(error)})
 
 
-def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
-    """Shared read-only signal projection for app and terminal clients.
-
-    The raw analyzer score remains zero until a real calibration dataset exists.
-    BUY/SELL is therefore withheld rather than presenting rule matches as
-    statistically calibrated confidence.
-    """
-    clean_symbol=canonical_symbol(symbol)
-    clean_timeframe=str(timeframe or '').strip().upper()
+def market_analysis_view(x):
+    """ByQuote-only Analyzer; bind the exact tick shown on the phone."""
+    clean_symbol=canonical_symbol(x.symbol)
+    clean_timeframe=str(x.timeframe or '').strip().upper()
+    strategy_id=str(x.strategy_id or '').strip()
     if not clean_symbol:
         raise ValueError('UNSUPPORTED_SYMBOL')
     if clean_timeframe not in ANALYSIS_TIMEFRAME_POLICY:
         raise ValueError('UNSUPPORTED_TIMEFRAME')
-    if broker_snapshot is None:
-        raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id)
-    else:
-        raw=market_engine.analyze(clean_symbol,clean_timeframe,request_id,broker_snapshot=broker_snapshot)
-    snapshot=broker_snapshot if broker_snapshot is not None else market_engine.snapshot(clean_symbol,clean_timeframe)
-    if not snapshot:
-        raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')
+    if strategy_id not in STRATEGY_RULESETS:
+        raise ValueError('UNSUPPORTED_STRATEGY')
+    raw=market_engine.analyze(
+        clean_symbol,clean_timeframe,x.request_id,
+        quote_id=x.quote_id,quote_bid=x.quote_bid,quote_ask=x.quote_ask,
+        quote_timestamp_ms=x.quote_timestamp_ms,strategy_id=strategy_id,
+    )
+    snapshot=market_engine.snapshot(clean_symbol,clean_timeframe)
+    if (not snapshot or snapshot.get('source')!='BIQUOTE' or
+        snapshot.get('quote_id')!=x.quote_id or
+        snapshot.get('timestamp_ms')!=x.quote_timestamp_ms or
+        snapshot.get('bid')!=x.quote_bid or snapshot.get('ask')!=x.quote_ask):
+        raise MarketEngineConflict('BIQUOTE_TICK_CHANGED_DURING_ANALYSIS')
     age_ms=snapshot.get('age_ms')
     if isinstance(age_ms,bool) or not isinstance(age_ms,(int,float)) or not math.isfinite(float(age_ms)) or not 0<=float(age_ms)<=MAX_TICK_AGE_MS:
-        raise MarketEngineUnavailable('NO_FRESH_MARKET_TICK')
+        raise MarketEngineUnavailable('BIQUOTE_TICK_STALE')
 
     candles=[row for row in snapshot.get('candles',[]) if isinstance(row,dict) and row.get('complete') is True]
     closes=[float(row['close']) for row in candles if isinstance(row.get('close'),(int,float))]
@@ -2832,7 +2676,7 @@ def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
              confidence>=70 and trend_momentum_agree and candidate_side==trend)
     direction=candidate_side if allowed else 'WAIT'
     reasons=[]
-    base_reason=str(raw.get('reason') or 'No verified directional setup').replace('\n',' ').strip()
+    base_reason=str(raw.get('reason') or 'No verified directional setup').replace('\\n',' ').strip()
     if base_reason:
         reasons.append(base_reason[:140])
     if not confidence_calibrated:
@@ -2848,35 +2692,20 @@ def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
     tp1=raw.get('take_profit') if allowed else None
     tp2=raw.get('take_profit_2') if allowed else None
     return {
-        'symbol':clean_symbol,
-        'timeframe':clean_timeframe,
-        'direction':direction,
-        'candidate_direction':candidate_side,
-        'confidence_score':confidence,
-        'confidence_pct':confidence,
-        'confidence_calibrated':confidence_calibrated,
-        'trend':trend,
-        'momentum':momentum,
-        'trend_momentum_agree':trend_momentum_agree,
-        'entry':entry,
-        'stop_loss':stop,
-        'take_profit':tp1,
-        'take_profit_1':tp1,
-        'take_profit_2':tp2,
+        'symbol':clean_symbol,'timeframe':clean_timeframe,'strategy_id':strategy_id,
+        'direction':direction,'candidate_direction':candidate_side,
+        'confidence_score':confidence,'confidence_pct':confidence,
+        'confidence_calibrated':confidence_calibrated,'trend':trend,'momentum':momentum,
+        'trend_momentum_agree':trend_momentum_agree,'entry':entry,'stop_loss':stop,
+        'take_profit':tp1,'take_profit_1':tp1,'take_profit_2':tp2,
         'reason':'; '.join(reasons)[:220] or 'No verified directional setup',
-        'state':raw.get('state','WAIT'),
-        'timestamp_ms':snapshot.get('timestamp_ms'),
-        'market_age_ms':snapshot.get('age_ms'),
-        'price_used':raw.get('price_used'),
-        'chart_price':raw.get('chart_price'),
-        'tick_age_ms':raw.get('tick_age_ms'),
+        'state':raw.get('state','WAIT'),'timestamp_ms':snapshot['timestamp_ms'],
+        'market_age_ms':snapshot['age_ms'],'price_used':snapshot['mid'],
+        'chart_price':snapshot['mid'],'tick_age_ms':snapshot['age_ms'],
         'analyzed_at_ms':raw.get('analyzed_at_ms'),
-        'quote_bid':snapshot.get('bid'),
-        'quote_ask':snapshot.get('ask'),
-        'quote_source':'MT5_TERMINAL' if broker_snapshot is not None else 'BIQUOTE',
-        'broker_synced':snapshot.get('broker_synced') is True,
-        'executable':False,
-        'source_hidden':True,
+        'quote_bid':snapshot['bid'],'quote_ask':snapshot['ask'],
+        'quote_id':snapshot['quote_id'],'quote_source':'BIQUOTE',
+        'executable':False,'source_hidden':True,
     }
 
 
@@ -2884,7 +2713,7 @@ def market_analysis_view(symbol, timeframe, request_id, broker_snapshot=None):
 def market_analyze(x:MarketAnalysisRequest):
     """Fast read-only analysis from the cached server market snapshot."""
     try:
-        return market_analysis_view(x.symbol,x.timeframe,x.request_id)
+        return market_analysis_view(x)
     except MarketEngineUnavailable as error:
         raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
     except MarketEngineConflict as error:
@@ -2908,126 +2737,6 @@ async def market_stream(websocket:WebSocket):
     except WebSocketDisconnect:
         return
 
-
-def broker_quote_tick_id(symbol, bid, ask, digits, timestamp_ms):
-    """Hash the exact terminal symbol, timestamp and digit-quantized bid/ask."""
-    digits=int(digits)
-    if digits < 0 or digits > 12:
-        raise ValueError('INVALID_QUOTE_DIGITS')
-    scale=10 ** digits
-    bid_units=round(float(bid)*scale)
-    ask_units=round(float(ask)*scale)
-    identity=f"{str(symbol).strip().upper()}|{int(timestamp_ms)}|{digits}|{bid_units}|{ask_units}"
-    return hashlib.sha256(identity.encode('utf-8')).hexdigest()
-
-
-@app.post('/v1/app/analysis')
-def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
-    """Authenticated, non-executable analysis bound to the exact verified MT5 tick."""
-    p=auth(authorization,'app')
-    identity_payload=x.model_dump(mode='json')
-    identity_raw=json.dumps(identity_payload,sort_keys=True,separators=(',',':'),allow_nan=False)
-    payload_hash=digest(identity_raw)
-    with tx() as c:
-        prior=c.execute(
-            'SELECT payload_hash,response FROM analysis_requests WHERE pairing_id=? AND request_id=?',
-            (p['id'],x.request_id)
-        ).fetchone()
-    if prior:
-        if not hmac.compare_digest(prior['payload_hash'],payload_hash):
-            raise HTTPException(409,'request_id was already used for a different analysis payload')
-        return json.loads(prior['response'])
-    if x.strategy_id!='smc-confluence-1.0.0':
-        raise HTTPException(422,'Unsupported strategy_id; expected smc-confluence-1.0.0')
-    broker_snapshot=None
-    quote_fields=(x.quote_symbol,x.quote_bid,x.quote_ask,x.quote_timestamp_ms,x.quote_id)
-    if not all(value is not None for value in quote_fields):
-        raise HTTPException(422,detail={'code':'BROKER_QUOTE_FIELDS_REQUIRED','message':'Analyzer requires the exact displayed MT5 symbol, bid, ask, timestamp and tick ID'})
-    if any(value is not None for value in quote_fields):
-        market_state=state(authorization)
-        if not (market_state.get('terminal_online') is True and
-                market_state.get('terminal_connected') is True and
-                market_state.get('account_identity_verified') is True and
-                market_state.get('broker_identity_verified') is True):
-            raise HTTPException(409,detail={'code':'MT5_ACCOUNT_NOT_VERIFIED','message':'A fresh identity-verified MT5 terminal is required for broker-price analysis'})
-        clean_symbol=canonical_symbol(x.symbol)
-        clean_timeframe=str(x.timeframe).strip().upper()
-        if not clean_symbol or clean_timeframe not in ANALYSIS_TIMEFRAME_POLICY:
-            raise HTTPException(422,detail={'code':'UNSUPPORTED_SYMBOL_OR_TIMEFRAME','message':'The selected Analyzer pair or timeframe is unsupported'})
-        now_ms=int(time.time()*1000)
-        quote_symbol=x.quote_symbol.strip()
-        if canonical_symbol(quote_symbol) != clean_symbol:
-            raise HTTPException(409,detail={'code':'BROKER_QUOTE_SYMBOL_MISMATCH','message':'The displayed MT5 quote symbol does not match the selected Analyzer pair'})
-        quotes=[q for q in market_state.get('broker_quotes',[])
-                if isinstance(q,dict) and q.get('symbol','').strip().upper()==quote_symbol.upper()]
-        if len(quotes)!=1:
-            raise HTTPException(409,detail={'code':'BROKER_QUOTE_NOT_FOUND','message':'The exact broker symbol is missing or ambiguous in the MT5 snapshot'})
-        quote=quotes[0]
-        age_ms=now_ms-int(quote.get('timestamp_ms',0))
-        tolerance=0.5*(10.0**(-int(quote.get('digits',5))))
-        if (quote.get('timestamp_ms')!=x.quote_timestamp_ms or age_ms<0 or age_ms>5_000 or
-            abs(float(quote.get('bid',0))-float(x.quote_bid))>tolerance or
-            abs(float(quote.get('ask',0))-float(x.quote_ask))>tolerance):
-            raise HTTPException(409,detail={'code':'BROKER_QUOTE_CHANGED','message':'The broker tick changed or became stale; refresh the displayed price before analysis'})
-        terminal_candles=[row for row in market_state.get('broker_candles',[])
-            if isinstance(row,dict) and row.get('symbol','').strip().upper()==quote_symbol.upper()
-            and row.get('timeframe')==clean_timeframe and row.get('complete') is True]
-        terminal_candles.sort(key=lambda row:int(row.get('timestamp_ms',0)))
-        if len(terminal_candles)<80:
-            raise HTTPException(409,detail={'code':'BROKER_CANDLE_HISTORY_INSUFFICIENT','message':'At least 80 completed MT5 bars are required for this exact symbol and timeframe'})
-        expected_quote_id=broker_quote_tick_id(quote_symbol,quote['bid'],quote['ask'],quote.get('digits',5),quote['timestamp_ms'])
-        if x.quote_id != expected_quote_id:
-            raise HTTPException(409,detail={'code':'BROKER_QUOTE_ID_CHANGED','message':'The displayed tick ID does not match the exact current MT5 quote'})
-        broker_snapshot={
-            'symbol':clean_symbol,'timeframe':clean_timeframe,
-            'bid':float(quote['bid']),'ask':float(quote['ask']),
-            'mid':float(quote['bid']),
-            'timestamp_ms':int(quote['timestamp_ms']),'age_ms':age_ms,
-            'tick_size':10.0**(-int(quote.get('digits',5))),
-            'broker_synced':True,'status':'LIVE','source_hidden':True,
-            'candles':terminal_candles[-500:],
-        }
-    try:
-        response=market_analysis_view(x.symbol,x.timeframe,x.request_id,broker_snapshot=broker_snapshot)
-    except MarketEngineUnavailable as error:
-        raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
-    except MarketEngineConflict as error:
-        raise HTTPException(409,detail={'code':'ANALYSIS_REQUEST_CONFLICT','message':str(error)})
-    except ValueError as error:
-        raise HTTPException(422,detail={'code':'INVALID_MARKET_ANALYSIS_REQUEST','message':str(error)})
-    response['strategy_id']=x.strategy_id
-    if x.quote_id is not None:
-        response['quote_id']=x.quote_id
-    serialized=json.dumps(response,sort_keys=True,separators=(',',':'),allow_nan=False)
-    with tx(True) as c:
-        try:
-            c.execute(
-                'INSERT INTO analysis_requests(pairing_id,request_id,payload_hash,response,created) VALUES(?,?,?,?,?)',
-                (p['id'],x.request_id,payload_hash,serialized,time.time())
-            )
-        except sqlite3.IntegrityError:
-            prior=c.execute(
-                'SELECT payload_hash,response FROM analysis_requests WHERE pairing_id=? AND request_id=?',
-                (p['id'],x.request_id)
-            ).fetchone()
-            if not prior or not hmac.compare_digest(prior['payload_hash'],payload_hash):
-                raise HTTPException(409,'request_id was already used for a different analysis payload')
-            serialized=prior['response']
-    return json.loads(serialized)
-
-
-@app.post('/v1/terminal/analysis')
-def terminal_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
-    """Terminal-authenticated analysis used by EA signal qualification."""
-    auth(authorization,'terminal')
-    try:
-        return market_analysis_view(x.symbol,x.timeframe,x.request_id)
-    except MarketEngineUnavailable as error:
-        raise HTTPException(503,detail={'code':'MARKET_TICK_UNAVAILABLE','message':str(error)})
-    except MarketEngineConflict as error:
-        raise HTTPException(409,detail={'code':'ANALYSIS_REQUEST_CONFLICT','message':str(error)})
-    except ValueError as error:
-        raise HTTPException(422,detail={'code':'INVALID_MARKET_ANALYSIS_REQUEST','message':str(error)})
 
 
 @app.get('/v1/terminal/news-verdict')
@@ -4113,15 +3822,6 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
                 worker['expires_at']>received and x.state in ('READY','RUNNING') and x.trade_allowed and
                 managed['credential_generation']):
                 record_demo_soak_heartbeat(c,p,managed,job,worker,payload,received,dt.astimezone(timezone.utc).date().isoformat())
-        # Only account-identity-verified terminal quotes can calibrate public display prices.
-        if (managed and not managed['revoked'] and
-            managed['account_mode']==x.account.account_mode and
-            broker_company_matches(managed['broker_brand'],x.account.company) and
-            x.terminal_connected and terminal_identity_matches(p,managed['account_mode'],payload)):
-            for quote_row in fresh_terminal_broker_quotes(payload):
-                market_engine.calibrate(
-                    quote_row['symbol'],quote_row['bid'],quote_row['ask'],quote_row['timestamp_ms']
-                )
         # Heartbeats establish terminal telemetry only.  A heartbeat must never
         # promote a provisioning job: after lease expiry, an old terminal could
         # otherwise mark a job reclaimed by another worker as READY.  Only the

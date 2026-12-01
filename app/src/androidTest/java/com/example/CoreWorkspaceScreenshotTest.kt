@@ -8,9 +8,10 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -63,12 +64,14 @@ class CoreWorkspaceScreenshotTest {
                     }
                     composeRule.onNodeWithTag("workspace_header_title").assertIsDisplayed()
                     if (screen.title == "Analyzer") {
-                        composeRule.onNodeWithText("DESTINEDFX  /  ANALYZER").assertIsDisplayed()
-                        composeRule.onNodeWithText("Waiting for MT5").assertDoesNotExist()
-                        composeRule.onNodeWithText("OANDA").assertDoesNotExist()
-                        composeRule.onNodeWithText("Twelve Data").assertDoesNotExist()
-                        composeRule.onNodeWithText("Bybit").assertDoesNotExist()
-                        composeRule.onNodeWithText("Binance").assertDoesNotExist()
+                        composeRule.onNodeWithText("ANALYZER").assertIsDisplayed()
+                        assertTrue(composeRule.onAllNodesWithText("Waiting for MT5").fetchSemanticsNodes().isEmpty())
+                        assertTrue(composeRule.onAllNodesWithText("OANDA").fetchSemanticsNodes().isEmpty())
+                        assertTrue(composeRule.onAllNodesWithText("Twelve Data").fetchSemanticsNodes().isEmpty())
+                        assertTrue(composeRule.onAllNodesWithText("Bybit").fetchSemanticsNodes().isEmpty())
+                        assertTrue(composeRule.onAllNodesWithText("Binance").fetchSemanticsNodes().isEmpty())
+                        composeRule.onNodeWithText("BYQUOTE ONLY").assertIsDisplayed()
+                        composeRule.onNodeWithText("TRADINGVIEW · DISPLAY ONLY").assertIsDisplayed()
                         composeRule.waitUntil(timeoutMillis = 90_000L) {
                             textForTag("market-live-status") == "LIVE" &&
                                 textForTag("market-live-price").isNotBlank() &&

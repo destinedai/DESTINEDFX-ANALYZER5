@@ -8,6 +8,7 @@ from collections import deque
 from market_engine import (
     DestinedFXMarketEngine,
     MarketEngineConflict,
+    MarketEngineUnavailable,
     MAX_TICK_AGE_MS,
     normalize_quote,
     canonical_symbol,
@@ -25,6 +26,19 @@ class MarketEngineTests(unittest.TestCase):
     def tearDown(self):
         self.engine.close()
         self.temp.cleanup()
+
+    def analyze_byquote(self, symbol, timeframe, request_id, strategy_id="smc-confluence-1.0.0"):
+        snapshot = self.engine.snapshot(symbol, timeframe)
+        if snapshot is None:
+            raise AssertionError(f"No ByQuote snapshot for {symbol} {timeframe}")
+        return self.engine.analyze(
+            symbol, timeframe, request_id,
+            quote_id=snapshot["quote_id"],
+            quote_bid=snapshot["bid"],
+            quote_ask=snapshot["ask"],
+            quote_timestamp_ms=snapshot["timestamp_ms"],
+            strategy_id=strategy_id,
+        )
 
     def quote(self, symbol="EURUSD", source="biquote", mid=1.1000, stamp=None):
         now_ms = int(time.time() * 1000)
@@ -54,8 +68,8 @@ class MarketEngineTests(unittest.TestCase):
             "EURUSD", "biquote", 1.10000, 1.10010,
             timestamp_ms=now_ms, received_ms=now_ms,
         ))
-        first = self.engine.analyze("EURUSD", "M15", "cache-one")
-        second = self.engine.analyze("EURUSD", "M15", "cache-two")
+        first = self.analyze_byquote("EURUSD", "M15", "cache-one")
+        second = self.analyze_byquote("EURUSD", "M15", "cache-two")
         self.assertEqual(first["timestamp_ms"], second["timestamp_ms"])
         self.assertEqual(first["analyzed_at_ms"], second["analyzed_at_ms"])
         self.assertEqual(first, second)
@@ -73,7 +87,8 @@ class MarketEngineTests(unittest.TestCase):
         self.assertIsNotNone(snapshot)
         self.assertEqual("LIVE", snapshot["status"])
         self.assertTrue(snapshot["source_hidden"])
-        self.assertNotIn("source", snapshot)
+        self.assertEqual("BIQUOTE", snapshot["source"])
+        self.assertRegex(snapshot["quote_id"], r"^[0-9a-f]{64}$")
         self.assertNotIn("provider", snapshot)
 
     def test_reject_stale_tick_over_5000ms(self):
@@ -94,19 +109,18 @@ class MarketEngineTests(unittest.TestCase):
         ))
         self.assertIsNotNone(self.engine.snapshot("EURUSD", "M15", now_ms=now_ms))
 
-    def test_broker_calibration_never_changes_biquote_prices(self):
+    def test_byquote_engine_has_no_broker_calibration_path(self):
         now_ms = int(time.time() * 1000)
         self.assertTrue(self.engine.ingest_source_quote(
             "EURUSD", "biquote", 1.10000, 1.10010,
             timestamp_ms=now_ms, received_ms=now_ms,
         ))
-        self.assertFalse(self.engine.calibrate(
-            "EURUSD", 1.10020, 1.10030, now_ms, now_ms=now_ms
-        ))
         snapshot = self.engine.snapshot("EURUSD", "M15", now_ms=now_ms)
         self.assertIsNotNone(snapshot)
         self.assertAlmostEqual(snapshot["mid"], 1.10005, places=8)
-        self.assertFalse(snapshot["broker_synced"])
+        self.assertNotIn("broker_synced", snapshot)
+        self.assertFalse(hasattr(self.engine, "calibrate"))
+
 
     def test_display_price_chart_close_and_analysis_price_are_one_snapshot(self):
         now_ms = int(time.time() * 1000)
@@ -128,7 +142,7 @@ class MarketEngineTests(unittest.TestCase):
             for index in range(23)
         ], maxlen=499)
         snapshot = self.engine.snapshot("EURUSD", "M15", now_ms=now_ms)
-        result = self.engine.analyze("EURUSD", "M15", "one-click-analysis")
+        result = self.analyze_byquote("EURUSD", "M15", "one-click-analysis")
         self.assertEqual(snapshot["mid"], snapshot["candles"][-1]["close"])
         self.assertAlmostEqual(result["price_used"], result["chart_price"], places=10)
         self.assertLessEqual(abs(result["price_used"] - snapshot["mid"]), snapshot["tick_size"])
@@ -141,11 +155,12 @@ class MarketEngineTests(unittest.TestCase):
             "EURUSD", "biquote", 1.10000, 1.10010,
             timestamp_ms=now_ms, received_ms=now_ms,
         ))
-        first = self.engine.analyze("EURUSD", "M15", "same-click")
-        second = self.engine.analyze("EURUSD", "M15", "same-click")
+        first = self.analyze_byquote("EURUSD", "M15", "same-click")
+        second = self.analyze_byquote("EURUSD", "M15", "same-click")
         self.assertEqual(first, second)
+        self.quote("GBPUSD", "biquote", 1.2700)
         with self.assertRaises(MarketEngineConflict):
-            self.engine.analyze("GBPUSD", "M15", "same-click")
+            self.analyze_byquote("GBPUSD", "M15", "same-click")
 
 
 
@@ -229,59 +244,53 @@ class MarketEngineTests(unittest.TestCase):
             }
             for index in range(23)
         ], maxlen=BACKTEST_HISTORY_BARS - 1)
-        result = self.engine.analyze("EURUSD", "M15", "no-history-calibration")
+        result = self.analyze_byquote("EURUSD", "M15", "no-history-calibration")
         self.assertEqual(result["direction"], "WAIT")
         self.assertEqual(result["confidence_score"], 0)
         self.assertEqual(result["calibration_status"], "INSUFFICIENT_HISTORY")
         self.assertEqual(result["backtest_trade_count"], 0)
         self.assertFalse(result["executable"])
 
-    def test_mt5_broker_snapshot_analysis_uses_the_exact_displayed_price(self):
+    def test_analysis_binds_exact_byquote_tick_and_selected_strategy(self):
         now_ms = int(time.time() * 1000)
-        bars = []
-        price = 1.2800
-        for index in range(80):
-            close = price + 0.00002
-            bars.append({
-                "timestamp_ms": now_ms - (79 - index) * 900_000,
-                "open": price, "high": close + 0.00005,
-                "low": price - 0.00005, "close": close,
-                "volume": 100.0, "complete": True,
-            })
-            price = close
-        snapshot = {
-            "symbol": "EURUSD", "timeframe": "M15",
-            "bid": 1.28000, "ask": 1.28010, "mid": 1.28005,
-            "timestamp_ms": now_ms, "age_ms": 0,
-            "tick_size": 0.00001, "broker_synced": True, "candles": bars,
-        }
-        result = self.engine.analyze("EURUSD", "M15", "mt5-price-proof", broker_snapshot=snapshot)
-        self.assertEqual(result["timestamp_ms"], now_ms)
-        self.assertEqual(result["price_used"], 1.28005)
-        self.assertEqual(result["timeframe"], "M15")
-        self.assertLessEqual(result["tick_age_ms"], 5_000)
-        self.assertFalse(result["executable"])
+        self.assertTrue(self.engine.ingest_source_quote(
+            "EURUSD", "biquote", 1.28000, 1.28010,
+            timestamp_ms=now_ms, received_ms=now_ms,
+        ))
+        snapshot = self.engine.snapshot("EURUSD", "M15", now_ms=now_ms)
+        result = self.engine.analyze(
+            "EURUSD", "M15", "byquote-exact-price-proof",
+            quote_id=snapshot["quote_id"], quote_bid=snapshot["bid"],
+            quote_ask=snapshot["ask"], quote_timestamp_ms=snapshot["timestamp_ms"],
+            strategy_id="ict-silver-bullet",
+        )
+        self.assertEqual("BIQUOTE", snapshot["source"])
+        self.assertEqual(snapshot["quote_id"], result["quote_id"])
+        self.assertEqual(snapshot["timestamp_ms"], result["timestamp_ms"])
+        self.assertEqual(snapshot["mid"], result["price_used"])
+        self.assertEqual(result["price_used"], result["chart_price"])
+        self.assertEqual("BIQUOTE", result["quote_source"])
+        self.assertEqual("ict-silver-bullet", result["strategy_id"])
 
-    def test_mt5_broker_snapshot_rejects_stale_quotes_and_preserves_m30(self):
+    def test_analysis_rejects_changed_and_stale_byquote_ticks(self):
         now_ms = int(time.time() * 1000)
-        bars = [{
-            "timestamp_ms": now_ms - (79 - index) * 1_800_000,
-            "open": 1.1000, "high": 1.1002, "low": 1.0998,
-            "close": 1.1001, "volume": 20.0, "complete": True,
-        } for index in range(80)]
-        stale = {
-            "symbol": "EURUSD", "timeframe": "M30",
-            "bid": 1.1000, "ask": 1.1001, "mid": 1.10005,
-            "timestamp_ms": now_ms - 5_001, "age_ms": 5_001,
-            "tick_size": 0.00001, "broker_synced": True, "candles": bars,
+        self.assertTrue(self.engine.ingest_source_quote(
+            "EURUSD", "biquote", 1.10000, 1.10010,
+            timestamp_ms=now_ms, received_ms=now_ms,
+        ))
+        snapshot = self.engine.snapshot("EURUSD", "M30", now_ms=now_ms)
+        args = {
+            "quote_id": snapshot["quote_id"], "quote_bid": snapshot["bid"],
+            "quote_ask": snapshot["ask"], "quote_timestamp_ms": snapshot["timestamp_ms"],
+            "strategy_id": "smc-confluence-1.0.0",
         }
-        with self.assertRaises(Exception):
-            self.engine.analyze("EURUSD", "M30", "mt5-stale-proof", broker_snapshot=stale)
-        fresh = dict(stale, timestamp_ms=now_ms, age_ms=0)
-        result = self.engine.analyze("EURUSD", "M30", "mt5-m30-proof", broker_snapshot=fresh)
-        self.assertEqual(result["timeframe"], "M30")
-        self.assertEqual(result["timestamp_ms"], now_ms)
-        self.assertEqual(result["price_used"], 1.10005)
+        with self.assertRaises(MarketEngineConflict):
+            self.engine.analyze("EURUSD", "M30", "byquote-changed-tick",
+                **{**args, "quote_id": "0" * 64})
+        self.engine._latest["EURUSD"]["timestamp_ms"] = now_ms - 5_001
+        with self.assertRaises(MarketEngineUnavailable):
+            self.engine.analyze("EURUSD", "M30", "byquote-stale-tick", **args)
+
 
 
 if __name__ == "__main__":

@@ -66,6 +66,15 @@ class BiquoteMarketTests(unittest.TestCase):
         self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "timestamp_ms": now + 1}, now_ms=now))
         self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "marketState": "closed"}, now_ms=now))
         self.assertIsNone(normalize_tick({**base, "symbol": "EURUSD", "ask": 1.0}, now_ms=now))
+    def test_byquote_failure_returns_empty_without_fallback(self):
+        from unittest.mock import patch
+        market_module = __import__("market")
+        with patch("market.check_health", return_value={"status": "healthy"}), \
+             patch("market.fetch_latest", side_effect=RuntimeError("ByQuote offline")):
+            health, raw, quotes = market_module.fetch_market_snapshot(("EURUSD",))
+        self.assertEqual({"status": "healthy"}, health)
+        self.assertIsNone(raw)
+        self.assertEqual([], quotes)
 
 
 if __name__ == "__main__":

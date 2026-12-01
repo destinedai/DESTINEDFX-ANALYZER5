@@ -505,3 +505,15 @@ def test_phone_position_stop_edit_only_tightens_sl_and_preserves_tp():
     assert "bool Ack(string id,string outcome,string msg,string resultJson" in source
     assert 'Ack(g_sigCommandId,finalOutcome,g_sigRationale,"")' in source
     assert 'g_sigOrder=commandId' not in source
+
+
+def test_ea_bot_uses_mt5_local_price_and_never_calls_analyzer_feed():
+    source = (Path(__file__).resolve().parent / "DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
+    assert "CopyRates(" in source
+    assert "TrendMomentumAgree(" in source
+    assert "FindStrategySetup(" in source
+    assert "trade.Buy(" in source and "trade.Sell(" in source
+    assert "FastAnalysisApi" not in source
+    assert "AnalyzerConfidencePass" not in source
+    assert "/v1/terminal/analysis" not in source
+    assert "/v1/market/analyze" not in source

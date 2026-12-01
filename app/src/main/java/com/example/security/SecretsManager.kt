@@ -972,6 +972,9 @@ class SecretsManager internal constructor(
     fun saveTelegramConnectionStatus(status: String) = prefs.edit().putString(TG_STATUS, status).apply()
     fun saveTelegramNotificationsEnabled(enabled: Boolean) = prefs.edit().putBoolean(TG_NOTIF_ENABLED, enabled).apply()
 
+    /** The Analyzer reads this public ByQuote engine origin; it never reads a Bot login or token. */
+    fun getMarketEngineServiceUrl(): String = getManagedMT5ServiceUrl()
+
     /** Store only a public service origin, never a credential or token. */
     fun getManagedMT5ServiceUrl(): String = if (isSecureStorageAvailable) prefs.getString(MT5_MANAGED_SERVICE_URL, "") ?: "" else ""
     fun saveManagedMT5ServiceUrl(value: String): Boolean {

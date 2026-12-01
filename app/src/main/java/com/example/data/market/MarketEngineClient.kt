@@ -42,7 +42,8 @@ data class MarketEngineSnapshot(
     val spread: Double,
     val timestampMs: Long,
     val ageMs: Long,
-    val brokerSynced: Boolean,
+    val source: String,
+    val quoteId: String,
     val candles: List<MarketEngineCandle>,
     val support: Double?,
     val resistance: Double?,
@@ -52,7 +53,7 @@ data class MarketEngineSnapshot(
     val observedAtMs: Long = System.currentTimeMillis()
 ) {
     val isLive: Boolean get() = ageMs in 0..5_000L &&
-        System.currentTimeMillis() - observedAtMs <= 5_000L
+        System.currentTimeMillis() - observedAtMs in 0..5_000L
 }
 
 data class MarketEngineVerdict(
@@ -74,7 +75,8 @@ data class MarketEngineVerdict(
     val analyzedAtMs: Long,
     val tickAgeMs: Long,
     val executable: Boolean,
-    val quoteId: String = ""
+    val quoteId: String = "",
+    val strategyId: String = "smc-confluence-1.0.0"
 )
 
 data class CalibrationProgress(
@@ -137,7 +139,7 @@ internal fun parseMarketEngineSnapshot(
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
     if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD", "BTCUSD", "US30") ||
-        timeframe !in setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")) return null
+        timeframe !in setOf("M1", "M2", "M5", "M15", "M30", "H1", "H4", "D1")) return null
     val bid = json.optDouble("bid", Double.NaN)
     val ask = json.optDouble("ask", Double.NaN)
     val mid = json.optDouble("mid", Double.NaN)
@@ -145,9 +147,12 @@ internal fun parseMarketEngineSnapshot(
     val timestamp = json.optLong("timestamp_ms", 0L)
     val age = json.optLong("age_ms", Long.MAX_VALUE)
     val tickSize = json.optDouble("tick_size", Double.NaN)
+    val source = json.optString("source")
+    val quoteId = json.optString("quote_id")
     if (!bid.isFinite() || !ask.isFinite() || !mid.isFinite() || !mark.isFinite() ||
         bid <= 0.0 || ask < bid || mid <= 0.0 || timestamp <= 0L ||
-        age !in 0..1_500L || !tickSize.isFinite() || tickSize <= 0.0) return null
+        age !in 0..5_000L || source != "BIQUOTE" ||
+        !quoteId.matches(Regex("[0-9a-f]{64}")) || !tickSize.isFinite() || tickSize <= 0.0) return null
     val rows = json.optJSONArray("candles") ?: JSONArray()
     val candles = buildList {
         for (index in 0 until rows.length()) {
@@ -173,8 +178,7 @@ internal fun parseMarketEngineSnapshot(
     return MarketEngineSnapshot(
         symbol = symbol, timeframe = timeframe, bid = bid, ask = ask, mid = mid,
         markPrice = mark, spread = json.optDouble("spread", ask - bid),
-        timestampMs = timestamp, ageMs = age,
-        brokerSynced = json.optBoolean("broker_synced", false),
+        timestampMs = timestamp, ageMs = age, source = source, quoteId = quoteId,
         candles = candles, support = json.optDouble("support", Double.NaN).takeIf { it.isFinite() && it > 0 },
         resistance = json.optDouble("resistance", Double.NaN).takeIf { it.isFinite() && it > 0 },
         ema20 = json.optDouble("ema20", Double.NaN).takeIf { it.isFinite() && it > 0 },
@@ -187,14 +191,19 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
     val symbol = json.optString("symbol").uppercase(Locale.ROOT)
     val timeframe = json.optString("timeframe").uppercase(Locale.ROOT)
     if (symbol !in setOf("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDCAD", "EURJPY", "GBPJPY", "AUDJPY", "EURGBP", "EURAUD", "GBPAUD", "EURCHF", "USDCHF", "AUDCAD", "NZDJPY", "XAUUSD", "XAGUSD", "BTCUSD", "US30") ||
-        timeframe !in setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")) return null
+        timeframe !in setOf("M1", "M2", "M5", "M15", "M30", "H1", "H4", "D1")) return null
     val direction = json.optString("direction", "WAIT").uppercase(Locale.ROOT)
     if (direction !in setOf("LONG", "SHORT", "WAIT")) return null
     val priceUsed = json.optDouble("price_used", Double.NaN)
     val chartPrice = json.optDouble("chart_price", Double.NaN)
     val tickAge = json.optLong("tick_age_ms", Long.MAX_VALUE)
+    val timestamp = json.optLong("timestamp_ms", 0L)
+    val quoteId = json.optString("quote_id")
+    val strategyId = json.optString("strategy_id")
     if (!priceUsed.isFinite() || priceUsed <= 0.0 || !chartPrice.isFinite() ||
-        chartPrice <= 0.0 || tickAge !in 0..5_000L) return null
+        chartPrice != priceUsed || tickAge !in 0..5_000L || timestamp <= 0L ||
+        json.optString("quote_source") != "BIQUOTE" ||
+        !quoteId.matches(Regex("[0-9a-f]{64}")) || strategyId.isBlank()) return null
     val evidenceJson = json.optJSONArray("evidence") ?: JSONArray()
     val evidence = buildList {
         for (index in 0 until evidenceJson.length()) {
@@ -212,10 +221,11 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
         rewardToRisk = json.optDouble("reward_to_risk", Double.NaN).takeIf { it.isFinite() && it > 0 },
         reason = json.optString("reason", "No confirmed setup").take(180),
         evidence = evidence, priceUsed = priceUsed, chartPrice = chartPrice,
-        timestampMs = json.optLong("timestamp_ms", 0L),
+        timestampMs = timestamp,
         analyzedAtMs = json.optLong("analyzed_at_ms", 0L), tickAgeMs = tickAge,
         executable = json.optBoolean("executable", true),
-        quoteId = json.optString("quote_id")
+        quoteId = quoteId,
+        strategyId = strategyId
     )
 }
 
@@ -240,8 +250,8 @@ class MarketEngineClient(private val secrets: SecretsManager) {
     @Volatile private var activeKey: String = ""
 
     private fun serviceOrigin(): String {
-        val saved = secrets.getManagedMT5ServiceUrl().trim().trimEnd('/')
-        val configured = BuildConfig.MT5_MANAGED_SERVICE_URL.trim().takeUnless {
+        val saved = secrets.getMarketEngineServiceUrl().trim().trimEnd('/')
+        val configured = BuildConfig.MARKET_ENGINE_SERVICE_URL.trim().takeUnless {
             it.isBlank() || it == "__CONFIGURATION_REQUIRED__"
         }.orEmpty()
         val raw = saved.ifBlank { configured }.trim().trimEnd('/')
@@ -296,7 +306,7 @@ class MarketEngineClient(private val secrets: SecretsManager) {
                         _snapshot.value = parsed
                         _status.value = "LIVE"
                     } else if (json.optString("type") == "heartbeat") {
-                        if (json.optLong("age_ms", Long.MAX_VALUE) > 1_500L) {
+                        if (json.optLong("age_ms", Long.MAX_VALUE) > 5_000L) {
                             _status.value = "STALE"
                         }
                     }
@@ -323,13 +333,22 @@ class MarketEngineClient(private val secrets: SecretsManager) {
         })
     }
 
-    suspend fun analyze(symbol: String, timeframe: String): MarketEngineVerdict =
+    suspend fun analyze(snapshot: MarketEngineSnapshot, strategyId: String): MarketEngineVerdict =
         withContext(Dispatchers.IO) {
+            require(snapshot.source == "BIQUOTE" && snapshot.isLive) {
+                "STALE - ByQuote tick is older than five seconds. No analysis requested."
+            }
+            require(strategyId.isNotBlank() && strategyId.length <= 64) { "INVALID_STRATEGY" }
             val origin = serviceOrigin()
             val payload = JSONObject()
                 .put("request_id", UUID.randomUUID().toString())
-                .put("symbol", symbol.trim().uppercase(Locale.ROOT))
-                .put("timeframe", timeframe.trim().uppercase(Locale.ROOT))
+                .put("symbol", snapshot.symbol)
+                .put("timeframe", snapshot.timeframe)
+                .put("strategy_id", strategyId)
+                .put("quote_id", snapshot.quoteId)
+                .put("quote_bid", snapshot.bid)
+                .put("quote_ask", snapshot.ask)
+                .put("quote_timestamp_ms", snapshot.timestampMs)
             val request = Request.Builder()
                 .url("$origin/v1/market/analyze")
                 .header("Accept", "application/json")
@@ -345,11 +364,21 @@ class MarketEngineClient(private val secrets: SecretsManager) {
                 }
                 .post(payload.toString().toRequestBody(jsonType))
                 .build()
-            http.newCall(request).execute().use { response ->
+            val fastAnalysisHttp = http.newBuilder()
+                .callTimeout(900, TimeUnit.MILLISECONDS)
+                .build()
+            fastAnalysisHttp.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 check(response.isSuccessful) { "ANALYSIS_HTTP_" + response.code }
-                parseMarketEngineVerdict(JSONObject(body))
+                val verdict = parseMarketEngineVerdict(JSONObject(body))
                     ?: throw IllegalStateException("ANALYSIS_RESPONSE_INVALID")
+                check(verdict.symbol == snapshot.symbol && verdict.timeframe == snapshot.timeframe &&
+                    verdict.strategyId == strategyId && verdict.quoteId == snapshot.quoteId &&
+                    verdict.timestampMs == snapshot.timestampMs &&
+                    verdict.priceUsed == snapshot.mid && verdict.chartPrice == snapshot.mid) {
+                    "ANALYSIS_BYQUOTE_TICK_MISMATCH"
+                }
+                verdict
             }
         }
 

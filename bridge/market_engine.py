@@ -15,14 +15,18 @@ import time
 from typing import Any
 from market import SYMBOLS as BIQUOTE_SYMBOLS, iter_live_ticks
 
-from quantitative import analyze_json
+from quantitative import STRATEGY_RULESETS, analyze_json
 
 LOG = logging.getLogger("destinedfx.market")
 MAX_TICK_AGE_MS = 5_000
+
+
+def biquote_tick_id(symbol: str, timeframe: str, bid: float, ask: float, timestamp_ms: int) -> str:
+    identity = f"{symbol}|{timeframe}|{int(timestamp_ms)}|{float(bid).hex()}|{float(ask).hex()}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 MAX_FUTURE_SKEW_MS = 0
-OFFSET_MAX_AGE_MS = 30_000
 TIMEFRAMES_MS = {
-    "M1": 60_000, "M5": 300_000, "M15": 900_000, "M30": 1_800_000,
+    "M1": 60_000, "M2": 120_000, "M5": 300_000, "M15": 900_000, "M30": 1_800_000,
     "H1": 3_600_000, "H4": 14_400_000, "D1": 86_400_000, "W1": 604_800_000,
 }
 SUPPORTED_SYMBOLS = set(BIQUOTE_SYMBOLS)
@@ -405,10 +409,6 @@ def _walk_forward_backtest(symbol: str, execution_bars: list[dict[str, Any]]) ->
     }
 
 
-def offset_is_fresh(updated_ms: int, now_ms: int) -> bool:
-    return updated_ms > 0 and 0 <= now_ms - updated_ms < OFFSET_MAX_AGE_MS
-
-
 def canonical_symbol(raw: str) -> str:
     compact = "".join(ch for ch in str(raw).upper() if ch.isalnum())
     compact = SYMBOL_ALIASES.get(compact, compact)
@@ -452,16 +452,14 @@ class MarketEngineConflict(RuntimeError):
 
 
 class DestinedFXMarketEngine:
-    """Owns public WS connections, validation, offset calibration, candles and analysis."""
+    """Owns the public ByQuote stream, validation, candles and analysis."""
 
     def __init__(self, storage_path: str):
         self.storage_path = storage_path
         self._lock = threading.RLock()
         self._quotes: dict[str, dict[str, SourceQuote]] = defaultdict(dict)
         self._partial: dict[tuple[str, str], dict[str, Any]] = defaultdict(dict)
-        self._raw_latest: dict[str, SourceQuote] = {}
         self._latest: dict[str, dict[str, Any]] = {}
-        self._offsets: dict[str, tuple[float, int]] = {}
         self._closed: dict[tuple[str, str], deque[dict[str, Any]]] = {}
         self._m15_exec_closed: dict[str, deque[dict[str, Any]]] = {}
         self._m15_exec_forming: dict[str, dict[str, Any]] = {}
@@ -470,7 +468,7 @@ class DestinedFXMarketEngine:
         self._analysis_cache: dict[str, tuple[str, int, dict[str, Any]]] = {}
         # Same-tick analysis reuse avoids rerunning indicators for 5 seconds;
         # a new accepted tick automatically creates a different cache key.
-        self._snapshot_analysis_cache: dict[tuple[str, str, int], tuple[int, dict[str, Any]]] = {}
+        self._snapshot_analysis_cache: dict[tuple[str, str, str, str], tuple[int, dict[str, Any]]] = {}
         self._tasks: list[asyncio.Task] = []
         self._stopping = False
         self._last_latency_log_ms = 0
@@ -478,9 +476,6 @@ class DestinedFXMarketEngine:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript("""
-            CREATE TABLE IF NOT EXISTS market_engine_offsets(
-                symbol TEXT PRIMARY KEY, offset REAL NOT NULL, updated_ms INTEGER NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS market_engine_candles(
                 symbol TEXT NOT NULL, timeframe TEXT NOT NULL, timestamp_ms INTEGER NOT NULL,
                 open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL,
@@ -502,13 +497,6 @@ class DestinedFXMarketEngine:
         """)
         self._load_state()
 
-    def _load_state(self) -> None:
-        now_ms = int(time.time() * 1000)
-        for symbol, offset, updated_ms in self._db.execute(
-            "SELECT symbol,offset,updated_ms FROM market_engine_offsets"
-        ):
-            if symbol in SUPPORTED_SYMBOLS and offset_is_fresh(int(updated_ms), now_ms):
-                self._offsets[symbol] = (float(offset), int(updated_ms))
         for symbol, timeframe in self._db.execute(
             "SELECT DISTINCT symbol,timeframe FROM market_engine_candles"
         ):
@@ -606,25 +594,18 @@ class DestinedFXMarketEngine:
             if not fresh:
                 return False
             selected = max(fresh, key=lambda item: item.received_ms)
-            self._raw_latest[symbol] = selected
-            offset, offset_at = (0.0, 0)
-            offset_valid = False
-            applied_offset = 0.0
-            display_bid = selected.bid + applied_offset
-            display_ask = selected.ask + applied_offset
-            display_mid = selected.mid + applied_offset
+            display_bid = selected.bid
+            display_ask = selected.ask
+            display_mid = selected.mid
             if min(display_bid, display_ask, display_mid) <= 0:
                 return False
             self._latest[symbol] = {
                 "symbol": symbol, "bid": display_bid, "ask": display_ask,
                 "mid": display_mid, "mark_price": (
-                    selected.mark_price + applied_offset if selected.mark_price else display_mid
+                    selected.mark_price if selected.mark_price else display_mid
                 ),
                 "timestamp_ms": selected.timestamp_ms,
                 "received_ms": selected.received_ms,
-                "offset": applied_offset,
-                "offset_at_ms": offset_at if offset_valid else 0,
-                "broker_synced": bool(offset_valid),
                 "age_ms": max(0, now_ms - selected.timestamp_ms),
             }
             self._update_candles_locked(symbol, display_mid, selected.timestamp_ms)
@@ -634,11 +615,6 @@ class DestinedFXMarketEngine:
                 LOG.info("Market tick accepted age_ms=%d feed_age_ms=%d", self._latest[symbol]["age_ms"], max(0, now_ms - selected.timestamp_ms))
             self._notify_locked(symbol)
             return True
-
-    def calibrate(self, symbol: str, broker_bid: float, broker_ask: float,
-                  broker_timestamp_ms: int, *, now_ms: int | None = None) -> bool:
-        # BIQUOTE is the sole Analyzer quote source; broker quotes never rewrite it.
-        return False
 
     def _update_candles_locked(self, symbol: str, price: float, timestamp_ms: int) -> None:
         for timeframe, duration in TIMEFRAMES_MS.items():
@@ -748,10 +724,10 @@ class DestinedFXMarketEngine:
         ema20 = self._ema(values, 20)
         rsi14 = self._rsi(values, 14)
         recent = candles[-20:]
-        offset_age = now_ms - int(latest.get("offset_at_ms") or 0) if latest.get("offset_at_ms") else None
-        offset_fresh = offset_age is not None and offset_age < OFFSET_MAX_AGE_MS
         return {
             "type": "market",
+            "source": "BIQUOTE",
+            "quote_id": biquote_tick_id(symbol, timeframe, float(latest["bid"]), float(latest["ask"]), int(latest["timestamp_ms"])),
             "symbol": symbol,
             "timeframe": timeframe,
             "bid": float(latest["bid"]),
@@ -761,9 +737,6 @@ class DestinedFXMarketEngine:
             "spread": float(latest["ask"] - latest["bid"]),
             "timestamp_ms": int(latest["timestamp_ms"]),
             "age_ms": age_ms,
-            "offset": float(latest["offset"]),
-            "offset_age_ms": offset_age,
-            "broker_synced": bool(latest["broker_synced"] and offset_fresh),
             "status": "LIVE",
             "source_hidden": True,
             "candles": candles,
@@ -806,63 +779,57 @@ class DestinedFXMarketEngine:
             return dict(result) if result else None
 
     def analyze(self, symbol: str, timeframe: str, request_id: str,
-                broker_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+                *, quote_id: str, quote_bid: float, quote_ask: float,
+                quote_timestamp_ms: int, strategy_id: str) -> dict[str, Any]:
+        """Analyze the exact current ByQuote tick displayed on the phone."""
         symbol = canonical_symbol(symbol)
         timeframe = str(timeframe).upper()
+        strategy_id = str(strategy_id or "").strip()
         if symbol not in SUPPORTED_SYMBOLS or timeframe not in TIMEFRAMES_MS:
             raise ValueError("UNSUPPORTED_SYMBOL_OR_TIMEFRAME")
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 64:
             raise ValueError("INVALID_REQUEST_ID")
+        if strategy_id not in STRATEGY_RULESETS:
+            raise ValueError("UNSUPPORTED_STRATEGY")
+        if (not isinstance(quote_id, str) or len(quote_id) != 64 or
+                any(ch not in "0123456789abcdef" for ch in quote_id) or
+                not isinstance(quote_timestamp_ms, int) or isinstance(quote_timestamp_ms, bool) or
+                not all(isinstance(value, (int, float)) and math.isfinite(float(value)) for value in (quote_bid, quote_ask))):
+            raise MarketEngineUnavailable("BIQUOTE_TICK_FIELDS_INVALID")
         now_ms = int(time.time() * 1000)
+        snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
+        if not snap or snap.get("source") != "BIQUOTE" or not snap.get("quote_id"):
+            raise MarketEngineUnavailable("BIQUOTE_TICK_STALE")
+        if snap.get("age_ms", MAX_TICK_AGE_MS + 1) not in range(MAX_TICK_AGE_MS + 1):
+            raise MarketEngineUnavailable("BIQUOTE_TICK_STALE")
+        if (quote_id != snap["quote_id"] or quote_timestamp_ms != snap["timestamp_ms"] or
+                float(quote_bid) != snap["bid"] or float(quote_ask) != snap["ask"]):
+            raise MarketEngineConflict("BIQUOTE_TICK_CHANGED")
         cache_key = request_id.strip()
-        quote_identity = ""
-        if broker_snapshot is not None:
-            if not isinstance(broker_snapshot, dict):
-                raise MarketEngineUnavailable("BROKER_SNAPSHOT_INVALID")
-            try:
-                quote_identity = "|".join(str(broker_snapshot[key]) for key in ("timestamp_ms", "bid", "ask"))
-            except KeyError:
-                raise MarketEngineUnavailable("BROKER_SNAPSHOT_INVALID")
-        identity = hashlib.sha256(f"{symbol}|{timeframe}|{quote_identity}".encode()).hexdigest()
+        identity = hashlib.sha256(
+            f"{symbol}|{timeframe}|{strategy_id}|{quote_id}".encode("utf-8")
+        ).hexdigest()
         with self._lock:
             cached = self._analysis_cache.get(cache_key)
             if cached:
                 if cached[0] != identity:
                     raise MarketEngineConflict("REQUEST_ID_REUSED")
                 return dict(cached[2])
-            if broker_snapshot is not None:
-                snap = dict(broker_snapshot)
-                numeric = ("bid", "ask", "mid", "timestamp_ms", "age_ms", "tick_size")
-                if (snap.get("symbol") != symbol or snap.get("timeframe") != timeframe or
-                    not all(isinstance(snap.get(key), (int, float)) and
-                            math.isfinite(float(snap[key])) for key in numeric) or
-                    snap["bid"] <= 0 or snap["ask"] < snap["bid"] or
-                    snap["mid"] <= 0 or snap["age_ms"] < 0 or
-                    snap["age_ms"] > MAX_TICK_AGE_MS or snap["tick_size"] <= 0 or
-                    not isinstance(snap.get("candles"), list)):
-                    raise MarketEngineUnavailable("BROKER_SNAPSHOT_INVALID_OR_STALE")
-                candles = [c for c in snap["candles"] if isinstance(c, dict) and c.get("complete") is True]
-                if len(candles) < 80:
-                    raise MarketEngineUnavailable("BROKER_CANDLE_HISTORY_INSUFFICIENT")
-                snap["candles"] = candles
-                snapshot_cache_key = None
-            else:
-                snap = self.snapshot(symbol, timeframe, now_ms=now_ms)
-                if not snap or snap["age_ms"] > MAX_TICK_AGE_MS:
-                    raise MarketEngineUnavailable("NO_FRESH_MARKET_TICK")
-                snapshot_cache_key = (symbol, timeframe, int(snap["timestamp_ms"]))
-                snapshot_cached = self._snapshot_analysis_cache.get(snapshot_cache_key)
-                if snapshot_cached and 0 <= now_ms - snapshot_cached[0] <= 5_000:
-                    cached_result = dict(snapshot_cached[1])
-                    self._analysis_cache[cache_key] = (identity, now_ms, cached_result)
-                    return cached_result
-                candles = [c for c in snap["candles"] if c["complete"]]
+            snapshot_cache_key = (symbol, timeframe, quote_id, strategy_id)
+            snapshot_cached = self._snapshot_analysis_cache.get(snapshot_cache_key)
+            if snapshot_cached and 0 <= now_ms - snapshot_cached[0] <= 5_000:
+                cached_result = dict(snapshot_cached[1])
+                self._analysis_cache[cache_key] = (identity, now_ms, cached_result)
+                return cached_result
+            candles = [c for c in snap["candles"] if c.get("complete") is True]
             if len(candles) < 80:
                 result = {
-                    "symbol": symbol, "timeframe": timeframe, "direction": "WAIT",
-                    "state": "DATA_UNAVAILABLE", "confidence_score": 0,
+                    "symbol": symbol, "timeframe": timeframe, "strategy_id": strategy_id,
+                    "direction": "WAIT", "state": "DATA_UNAVAILABLE",
+                    "confidence_score": 0,
                     "entry": None, "stop_loss": None, "take_profit": None,
-                    "reward_to_risk": None, "reason": "BUILDING_CLOSED_CANDLE_HISTORY",
+                    "reward_to_risk": None,
+                    "reason": "BUILDING_CLOSED_CANDLE_HISTORY",
                     "evidence": [], "price_used": snap["mid"],
                 }
             else:
@@ -872,13 +839,13 @@ class DestinedFXMarketEngine:
                     "timestamp_ms": int(c["timestamp_ms"]), "open": float(c["open"]),
                     "high": float(c["high"]), "low": float(c["low"]),
                     "close": float(c["close"]), "volume": float(c["volume"]),
-                    "complete": True, "source": "MT5_TERMINAL" if broker_snapshot is not None else "MARKET_ENGINE",
+                    "complete": True, "source": "BIQUOTE",
                     "retrieved_at_ms": now_ms,
                 } for c in candles[-500:]]
                 payload = {
                     "symbol": symbol, "timeframe": timeframe,
-                    "strategy_id": "smc-confluence-1.0.0",
-                    "source": "MARKET_ENGINE", "now_ms": now_ms,
+                    "strategy_id": strategy_id,
+                    "source": "BIQUOTE", "now_ms": now_ms,
                     "provider_retrieved_at_ms": now_ms,
                     "max_candle_age_ms": max_age_ms,
                     "asset_class": ASSET_CLASS[symbol],
@@ -945,12 +912,16 @@ class DestinedFXMarketEngine:
                 "symbol": symbol, "timeframe": timeframe,
                 "take_profit_2": take_profit_2 if calibrated else None,
                 "price_used": snap["mid"],
-                "chart_price": snap["candles"][-1]["close"] if snap["candles"] else snap["mid"],
+                "chart_price": snap["mid"],
                 "timestamp_ms": snap["timestamp_ms"],
                 "analyzed_at_ms": now_ms,
                 "tick_age_ms": snap["age_ms"],
                 "tick_size": snap["tick_size"],
-                "broker_synced": snap["broker_synced"],
+                "quote_id": snap["quote_id"],
+                "quote_bid": snap["bid"],
+                "quote_ask": snap["ask"],
+                "quote_source": "BIQUOTE",
+                "strategy_id": strategy_id,
                 "backtest": backtest,
                 "confidence_calibrated": calibrated,
                 "backtest_win_rate_pct": directional_stats.get("win_rate_pct"),
@@ -964,7 +935,7 @@ class DestinedFXMarketEngine:
             })
             # Confidence is assigned only from the spread-aware M15 walk-forward sample above.
             self._analysis_cache[cache_key] = (identity, now_ms, dict(result))
-            if broker_snapshot is None and snapshot_cache_key is not None:
+            if snapshot_cache_key is not None:
                 self._snapshot_analysis_cache[snapshot_cache_key] = (now_ms, dict(result))
             for key, value in list(self._snapshot_analysis_cache.items()):
                 if now_ms - value[0] > 5_000:

@@ -11,8 +11,9 @@ import org.junit.Test
 
 class MarketEngineClientTest {
     private fun marketFrame(ageMs: Long = 120L): JSONObject {
+        val timestampMs = System.currentTimeMillis() - ageMs
         val candle = JSONObject()
-            .put("timestamp_ms", 1_800_000_000_000L)
+            .put("timestamp_ms", timestampMs)
             .put("open", 1.1000).put("high", 1.1010)
             .put("low", 1.0990).put("close", 1.1005)
             .put("volume", 0.0).put("complete", false)
@@ -22,38 +23,42 @@ class MarketEngineClientTest {
             .put("timeframe", "M15")
             .put("status", "LIVE")
             .put("source_hidden", true)
+            .put("source", "BIQUOTE").put("quote_id", "a".repeat(64))
             .put("bid", 1.1004).put("ask", 1.1006)
             .put("mid", 1.1005).put("mark_price", 1.1005)
             .put("spread", 0.0002)
-            .put("timestamp_ms", 1_800_000_000_000L)
+            .put("timestamp_ms", timestampMs)
             .put("age_ms", ageMs)
             .put("tick_size", 0.00001)
-            .put("broker_synced", true)
             .put("candles", JSONArray().put(candle))
     }
 
     @Test
     fun acceptsFreshSourceHiddenServerSnapshot() {
-        val snapshot = parseMarketEngineSnapshot(marketFrame(), observedAtMs = 1_800_000_000_100L)
+        val snapshot = parseMarketEngineSnapshot(marketFrame(), observedAtMs = System.currentTimeMillis())
         assertNotNull(snapshot)
         assertEquals("EURUSD", snapshot!!.symbol)
         assertEquals("M15", snapshot.timeframe)
+        assertEquals("BIQUOTE", snapshot.source)
+        assertEquals("a".repeat(64), snapshot.quoteId)
         assertEquals(1.1005, snapshot.mid, 0.0000001)
-        assertTrue(snapshot.brokerSynced)
         assertEquals(snapshot.mid, snapshot.candles.last().close, 0.0000001)
         assertTrue(snapshot.isLive)
     }
 
     @Test
     fun rejectsStaleOrUnhiddenMarketSnapshots() {
-        assertNull(parseMarketEngineSnapshot(marketFrame(ageMs = 1_501L)))
+        assertNotNull("Five seconds is inclusive", parseMarketEngineSnapshot(marketFrame(ageMs = 5_000L)))
+        assertNull(parseMarketEngineSnapshot(marketFrame(ageMs = 5_001L)))
+        assertNull(parseMarketEngineSnapshot(marketFrame().put("source", "MT5_TERMINAL")))
+        assertNull(parseMarketEngineSnapshot(marketFrame().put("quote_id", "invalid")))
         assertNull(parseMarketEngineSnapshot(marketFrame().put("source_hidden", false)))
         assertNull(parseMarketEngineSnapshot(marketFrame().put("status", "STALE")))
     }
 
     @Test
     fun marketSnapshotParserAcceptsM1AndM30() {
-        listOf("M1", "M30").forEach { timeframe ->
+        listOf("M1", "M2", "M30").forEach { timeframe ->
             val snapshot = parseMarketEngineSnapshot(
                 marketFrame().put("timeframe", timeframe),
                 observedAtMs = 1_800_000_000_100L
@@ -65,11 +70,14 @@ class MarketEngineClientTest {
 
     @Test
     fun marketVerdictParserAcceptsM1AndM30() {
-        listOf("M1", "M30").forEach { timeframe ->
+        listOf("M1", "M2", "M30").forEach { timeframe ->
             val json = JSONObject()
                 .put("symbol", "EURUSD").put("timeframe", timeframe)
                 .put("direction", "WAIT").put("price_used", 1.1)
                 .put("chart_price", 1.1).put("tick_age_ms", 250L)
+                .put("timestamp_ms", System.currentTimeMillis())
+                .put("quote_source", "BIQUOTE").put("quote_id", "b".repeat(64))
+                .put("strategy_id", "smc-confluence-1.0.0")
             val verdict = parseMarketEngineVerdict(json)
             assertNotNull("Expected $timeframe verdict", verdict)
             assertEquals(timeframe, verdict!!.timeframe)
@@ -87,6 +95,8 @@ class MarketEngineClientTest {
             .put("evidence", JSONArray().put("BOS_UP_CLOSED_CANDLE"))
             .put("price_used", 1.1005).put("chart_price", 1.1005)
             .put("timestamp_ms", 1_800_000_000_000L)
+            .put("quote_source", "BIQUOTE").put("quote_id", "c".repeat(64))
+            .put("strategy_id", "smc-confluence-1.0.0")
             .put("analyzed_at_ms", 1_800_000_000_150L)
             .put("tick_age_ms", 150L).put("executable", false)
         val verdict = parseMarketEngineVerdict(json)
@@ -97,6 +107,8 @@ class MarketEngineClientTest {
         assertEquals(0, verdict.confidenceScore)
         assertFalse(verdict.executable)
         assertEquals(150L, verdict.tickAgeMs)
+        assertEquals("c".repeat(64), verdict.quoteId)
+        assertEquals("smc-confluence-1.0.0", verdict.strategyId)
     }
 
     @Test
@@ -105,6 +117,9 @@ class MarketEngineClientTest {
             .put("symbol", "EURUSD").put("timeframe", "M15")
             .put("direction", "WAIT").put("price_used", 1.1)
             .put("chart_price", 1.1).put("tick_age_ms", 5_000L)
+            .put("timestamp_ms", 1_800_000_000_000L)
+            .put("quote_source", "BIQUOTE").put("quote_id", "d".repeat(64))
+            .put("strategy_id", "smc-confluence-1.0.0")
         assertNotNull("A verdict at the 5-second freshness boundary remains valid", parseMarketEngineVerdict(json))
         assertNull(parseMarketEngineVerdict(json.put("tick_age_ms", 5_001L)))
     }
