@@ -43,7 +43,7 @@ The app must distinguish market analysis from broker evidence. A public quote, T
 
 The selected public analysis source defaults to DERIV_PUBLIC. The Deriv market-data gateway connects to the public WebSocket, reads the current active-symbol directory, and requests provider OHLC history for the exact instrument it has verified. The app does not construct substitute instrument codes or manufacture candles when a provider request fails.
 
-OANDA is an optional alternative source when the owner configures the required API key and account ID. A selected source is not silently replaced with another venue. Quote and candle provenance is compared before the result can become executable. The chart uses TradingView for display; TradingView is not treated as the application's OHLC API or broker execution feed.
+**OANDA market-data integration: REMOVED.** The Android app no longer accepts OANDA feed credentials or routes OANDA quotes/candles. The remaining broker selections—FBS, Exness, Deriv and HFM—retain their existing independent paths. Quote and candle provenance is compared before the result can become executable. The chart uses TradingView for display; TradingView is not treated as the application's OHLC API or broker execution feed.
 
 ### Analysis sequence
 

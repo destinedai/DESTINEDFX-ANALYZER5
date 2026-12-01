@@ -21,7 +21,7 @@
 - **cTrader:** OAuth and account-data classes exist. The current inspected account gateway does not place orders. Spotware approval and live account verification remain owner steps.
 - **Deriv:** authenticated account/session and Multiplier execution code exists. The Multiplier path checks account mode, fresh evidence, acceptance or LIVE lease, symbol support and product-specific risk before submission. The generic Forex/CFD adapter does not translate plans into Multiplier contracts. No genuine account or fill was verified.
 - **MT5:** direct Android connection and order methods fail closed. The remote bridge, worker and EA form a separate managed route with account-mode checks. Broker-specific behavior and real host operation are unverified.
-- **OANDA:** market-data adapters are separate from account access. The broker manager's account gateway is unavailable; do not infer account or trading support from a feed.
+- **OANDA:** market-data adapters are REMOVED from the Android app. No OANDA feed credentials, quote routing, candle routing, or stream lifecycle remains; retained documentation is historical only.
 - **FBS, Exness, HFM and Deriv MT5:** brand selection can route through a shared managed MT5 path. This is not a separate provider API implementation for every brand.
 
 ## Rules for changes

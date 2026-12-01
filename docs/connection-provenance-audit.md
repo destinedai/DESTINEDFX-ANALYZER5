@@ -3,7 +3,7 @@
 **Repository:** `destinedai/DESTINEDFX-ANALYZER5`
 **Branch:** `free/phone-only-v1`
 **Audited HEAD:** `6c4dbeb` before the provenance change
-**Scope:** phone-compatible, read-only broker foundation; no broker order was attempted.
+**Scope:** historical phone-compatible, read-only broker foundation; OANDA market data has since been REMOVED. No broker order was attempted.
 
 ## Repository evidence
 
@@ -14,7 +14,7 @@
 | MT5 | managed-terminal/bridge protocol, `MT5GatewayRepository`, adapter, bridge and EA sources | Partial | Phone-only operation depends on a separate terminal/bridge. Direct MT5 Android connection is fail-closed and no terminal/MetaEditor/broker acceptance was available. |
 | Broker manager | `BrokerManager`, `BrokerCapabilityMatrix`, `UnavailableBrokerGateway` | Implemented, not proof of readiness | Provider routing and capability disclosure exist. A capability entry is not connection evidence. |
 | Account data | `AccountMetrics` flows in Deriv/MT5 adapters | Partial | The prior contract did not carry origin, freshness, environment, or validity as a normalized value. This change adds `BrokerAccountSnapshot`. |
-| Market data | Deriv, OANDA, Binance and other provider paths with source/freshness helpers | Partial | Public market data remains separate from authenticated account data; provider-specific rate-limit and delay acceptance still require evidence. |
+| Market data | Deriv, Binance and other provider paths with source/freshness helpers; OANDA market data REMOVED | Partial | Public market data remains separate from authenticated account data; provider-specific rate-limit and delay acceptance still require evidence. |
 | Android build | `.github/workflows/build-apk.yml` | Pending in this sandbox | The local read-only verifier passes. Local Gradle compilation is blocked before source compilation because no Android SDK is configured. |
 
 ## Implemented in this change
@@ -30,7 +30,7 @@ The Deriv adapter derives snapshots from its authenticated account metrics and r
 | Deriv Options/Multipliers | Yes, provider-specific | Code path present; source/freshness gated | Native API path | Not verified against a genuine account in this task |
 | cTrader | Read-only quote/session path present | Read-only account path present | Native Open API path | Not verified against a genuine account in this task |
 | MT5 | Depends on managed terminal/bridge | Depends on authenticated terminal/bridge | Not direct Android API | Not verified; terminal and bridge acceptance required |
-| OANDA | Public provider feed path | No broker execution/account gateway | Public data only in this build | Account integration not implemented |
+| OANDA | REMOVED | No feed or credentials accepted | No active route | REMOVED from Android market-data source |
 
 ## Verification performed
 

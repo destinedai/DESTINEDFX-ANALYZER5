@@ -75,16 +75,19 @@ if (destinedFxEndpointsLocked) {
       "$name cannot use a placeholder, private literal or localhost address."
     }
   }
-  if (mt5ManagedServiceUrl.isNotBlank()) {
-    requirePublicHttpsOrigin(mt5ManagedServiceUrl, "MT5_MANAGED_SERVICE_URL")
+  require(mt5ManagedServiceUrl.isNotBlank()) {
+    "MT5_MANAGED_SERVICE_URL is mandatory for production and endpoint-locked builds; set the MT5_MANAGED_SERVICE_URL GitHub Actions secret."
   }
-  if (managementApiOrigin.isNotBlank()) {
-    requirePublicHttpsOrigin(managementApiOrigin, "MANAGEMENT_API_ORIGIN")
+  require(managementApiOrigin.isNotBlank()) {
+    "MANAGEMENT_API_ORIGIN is mandatory for production and endpoint-locked builds; set the MANAGEMENT_API_ORIGIN GitHub Actions secret."
   }
-  if (mt5ManagedServiceUrl.isNotBlank() && managementApiOrigin.isNotBlank()) {
-    require(URI(mt5ManagedServiceUrl).host.lowercase() != URI(managementApiOrigin).host.lowercase()) {
-      "Bridge and management API must use the two distinct hostnames configured by the self-hosted host."
-    }
+  require(!destinedFxCodespacesHostDiscovery) {
+    "Endpoint-locked builds must embed verified service origins; Codespaces runtime discovery is disabled."
+  }
+  requirePublicHttpsOrigin(mt5ManagedServiceUrl, "MT5_MANAGED_SERVICE_URL")
+  requirePublicHttpsOrigin(managementApiOrigin, "MANAGEMENT_API_ORIGIN")
+  require(URI(mt5ManagedServiceUrl).host.lowercase() != URI(managementApiOrigin).host.lowercase()) {
+    "Bridge and management API must use two distinct hostnames."
   }
 }
 val codespacesGithubClientIdRaw = providers.gradleProperty("codespacesGithubClientId").orNull?.trim()
@@ -192,8 +195,8 @@ android {
         !System.getenv("STORE_PASSWORD").isNullOrBlank() && !System.getenv("KEY_PASSWORD").isNullOrBlank()) {
         "Production release signing is blocked: configure KEYSTORE_PATH, STORE_PASSWORD and KEY_PASSWORD with the owner upload key."
       }
-      require(destinedFxEndpointsLocked) {
-        "Release APKs must embed the verified self-hosted Bridge and management API origins; build with -PdestinedfxEndpointsLocked=true."
+      require(destinedFxEndpointsLocked && !destinedFxCodespacesHostDiscovery) {
+        "Release APKs require two verified build-time HTTPS origins; runtime Codespaces discovery is not permitted."
       }
     }
   }

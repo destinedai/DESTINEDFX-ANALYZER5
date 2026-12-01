@@ -240,15 +240,33 @@ def test_android_emulator_and_bootstrap_jobs_wait_for_prior_acceptance_gates():
     assert "JVM acceptance is NOT PASSED" in workflow
 
 
-def test_locked_release_allows_optional_origins_with_verified_runtime_discovery():
-    gradle = (ROOT / "app" / "build.gradle.kts").read_text()
-    assert "if (destinedFxEndpointsLocked)" in gradle
-    assert "if (mt5ManagedServiceUrl.isNotBlank())" in gradle
-    assert "if (managementApiOrigin.isNotBlank())" in gradle
-    assert "DESTINEDFX_CODESPACES_HOST_DISCOVERY" in gradle
-    assert "__CONFIGURATION_REQUIRED__\", ignoreCase = true" in gradle
-    assert "val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl" in gradle
 
+def test_locked_release_requires_two_embedded_https_origins_and_disables_discovery():
+    gradle = (ROOT / "app" / "build.gradle.kts").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text()
+    assert "require(mt5ManagedServiceUrl.isNotBlank())" in gradle
+    assert "require(managementApiOrigin.isNotBlank())" in gradle
+    assert "require(!destinedFxCodespacesHostDiscovery)" in gradle
+    assert "MT5_MANAGED_SERVICE_URL: ${{ secrets.MT5_MANAGED_SERVICE_URL }}" in workflow
+    assert "MANAGEMENT_API_ORIGIN: ${{ secrets.MANAGEMENT_API_ORIGIN }}" in workflow
+    assert "-PdestinedfxCodespacesHostDiscovery=false" in workflow
+    assert "--variant release" in workflow
+    assert "if: env.MT5_MANAGED_SERVICE_URL != ''" not in workflow
+    assert "if: env.MANAGEMENT_API_ORIGIN != ''" not in workflow
+
+
+def test_android_main_source_contains_no_active_oanda_routing_or_adapters():
+    source_root = ROOT / "app" / "src" / "main" / "java"
+    references = []
+    for path in source_root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in {".kt", ".java", ".xml"}:
+            continue
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "oanda" in line.lower():
+                references.append(f"{path.relative_to(ROOT)}:{line_number}: {line.strip()}")
+    assert not references, "Active Android OANDA references remain:\\n" + "\\n".join(references)
+    assert not (source_root / "com" / "example" / "data" / "market" / "OandaProvider.kt").exists()
+    assert not (source_root / "com" / "destinedfx" / "core" / "marketdata" / "OandaStream.kt").exists()
 
 def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     import json

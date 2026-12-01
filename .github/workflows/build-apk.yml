@@ -238,10 +238,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # APK assembly and upload are intentionally independent of emulator health.
-    # Set this public URL only after the managed bridge is deployed; never put secrets here.
+    # Both service origins must be configured as repository Actions secrets, never as Variables.
     env:
-      MT5_MANAGED_SERVICE_URL: ${{ vars.MT5_MANAGED_SERVICE_URL }}
-      MANAGEMENT_API_ORIGIN: ${{ vars.MANAGEMENT_API_ORIGIN }}
+      MT5_MANAGED_SERVICE_URL: ${{ secrets.MT5_MANAGED_SERVICE_URL }}
+      MANAGEMENT_API_ORIGIN: ${{ secrets.MANAGEMENT_API_ORIGIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -387,17 +387,13 @@ jobs:
           install -m 600 debug.keystore "$HOME/.android/debug.keystore"
       - name: Create .env from example (public placeholders only)
         run: cp .env.example .env
-      - name: Explain runtime management API setup when no origin is embedded
-        if: env.MANAGEMENT_API_ORIGIN == ''
-        run: |
-          echo "::warning title=Management API origin required::Configure MANAGEMENT_API_ORIGIN in the APK build variables or enter and verify it in Settings > Account & Management Service > Management API HTTPS origin."
-          echo "Management registration, Bridge identity assertions and LIVE password reauthentication cannot reach the backend until an origin is configured." >> "$GITHUB_STEP_SUMMARY"
-      - name: Validate configured management API and EdDSA key (if supplied)
-        if: env.MANAGEMENT_API_ORIGIN != ''
+      - name: Validate mandatory management API HTTPS origin and EdDSA key
         run: |
           python - <<'PY'
           import ipaddress, json, os, urllib.error, urllib.parse, urllib.request
           raw = os.environ["MANAGEMENT_API_ORIGIN"].strip()
+          if not raw:
+              raise SystemExit("Required GitHub Actions secret MANAGEMENT_API_ORIGIN is empty.")
           try:
               u = urllib.parse.urlsplit(raw)
               host = (u.hostname or "").lower().rstrip(".")
@@ -441,18 +437,14 @@ jobs:
               raise SystemExit("Management API does not publish the expected EdDSA Bridge verification key.")
           print("Management API HTTPS, database readiness and EdDSA public-key configuration verified (URL and key omitted).")
           PY
-      - name: Explain automatic in-app host discovery when no Bridge URL is embedded
-        if: env.MT5_MANAGED_SERVICE_URL == ''
-        run: |
-          echo "::notice title=In-app host discovery::No Bridge URL is embedded. The Android app starts the repository Codespace and discovers the verified forwarded Bridge after one-time GitHub App owner approval."
-          echo "No manual Bridge URL or Bot token is required. Codespaces owner authorization and a real host health check are still required." >> "$GITHUB_STEP_SUMMARY"
-      - name: Validate configured managed-service URL (if supplied)
-        if: env.MT5_MANAGED_SERVICE_URL != ''
+      - name: Validate mandatory managed-service HTTPS origin
         run: |
           python - <<'PY'
           import ipaddress, os
           from urllib.parse import urlparse
           raw = os.environ["MT5_MANAGED_SERVICE_URL"].strip()
+          if not raw:
+              raise SystemExit("Required GitHub Actions secret MT5_MANAGED_SERVICE_URL is empty.")
           try:
               u = urlparse(raw)
               host = (u.hostname or "").lower().rstrip(".")
@@ -477,8 +469,7 @@ jobs:
               raise SystemExit("MT5_MANAGED_SERVICE_URL must be a real public HTTPS origin without a path, credentials, query, or fragment.")
           print("Managed-service URL format accepted; no connection or deployment is implied.")
           PY
-      - name: Check managed bridge readiness when configured
-        if: env.MT5_MANAGED_SERVICE_URL != ''
+      - name: Require managed Bridge readiness
         run: |
           set -euo pipefail
           url="${MT5_MANAGED_SERVICE_URL%/}"
@@ -712,13 +703,16 @@ jobs:
           echo "0 matches: fake balance, hardcoded balance, mock balance, universal FBS-Real/Deriv-Demo server assignment."
           echo "Release source integrity grep: **0 prohibited matches**." >> "$GITHUB_STEP_SUMMARY"
       - name: Compile locked Codespaces bootstrap APK without waiting for Robolectric tests
+        env:
+          MT5_MANAGED_SERVICE_URL: ${{ secrets.MT5_MANAGED_SERVICE_URL }}
+          MANAGEMENT_API_ORIGIN: ${{ secrets.MANAGEMENT_API_ORIGIN }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug \
             -PdestinedfxEndpointsLocked=true \
-            -PdestinedfxCodespacesHostDiscovery=true \
-            -Pmt5ManagedServiceUrl= \
-            -PmanagementApiOrigin= \
+            -PdestinedfxCodespacesHostDiscovery=false \
+            -Pmt5ManagedServiceUrl="$MT5_MANAGED_SERVICE_URL" \
+            -PmanagementApiOrigin="$MANAGEMENT_API_ORIGIN" \
             -PcodespacesGithubClientId="$CODESPACES_GITHUB_CLIENT_ID" \
             --stacktrace
           set -euxo pipefail
@@ -728,9 +722,25 @@ jobs:
           config="$(find app/build/generated/source/buildConfig/debug -type f -name BuildConfig.java -print -quit)"
           test -n "$config"
           grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = true' "$config"
-          grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true' "$config"
-          grep -Fq 'MT5_MANAGED_SERVICE_URL =' "$config"
-          grep -Fq 'MANAGEMENT_API_ORIGIN =' "$config"
+          grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = false' "$config"
+          python - "$config" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          source = Path(sys.argv[1]).read_text(encoding="utf-8")
+          expected = {
+              "MT5_MANAGED_SERVICE_URL": os.environ["MT5_MANAGED_SERVICE_URL"].strip(),
+              "MANAGEMENT_API_ORIGIN": os.environ["MANAGEMENT_API_ORIGIN"].strip(),
+          }
+          for name, value in expected.items():
+              if not value.startswith("https://"):
+                  raise SystemExit(f"{name} secret is empty or not HTTPS.")
+              match = re.search(r'public static final String ' + name + r' = "([^"]*)";', source)
+              if not match or match.group(1) != value:
+                  raise SystemExit(f"BuildConfig {name} does not match its HTTPS secret.")
+          if expected["MT5_MANAGED_SERVICE_URL"] == expected["MANAGEMENT_API_ORIGIN"]:
+              raise SystemExit("Bridge and Management API secrets must use distinct hostnames.")
+          print("BuildConfig proof: both endpoints are non-empty HTTPS values matching protected secrets (masked).")
+          PY
           grep -Fq "CODESPACES_GITHUB_CLIENT_ID" "$config"
           if [[ -n "$CODESPACES_GITHUB_CLIENT_ID" ]]; then
             grep -Fq "CODESPACES_GITHUB_CLIENT_ID = \"$CODESPACES_GITHUB_CLIENT_ID\"" "$config"
@@ -1114,13 +1124,13 @@ jobs:
 
 
   android-release-apk:
-    name: Production-signed Android release APK (optional endpoints with runtime discovery)
+    name: Production-signed Android release APK (mandatory pinned endpoints; no runtime discovery)
     needs: [python-tests, android-build-and-unit-tests, android-emulator-instrumentation, backend-tests, secret-scan, broker-validation, mt5-ea-windows-compile, package-windows-worker-kit]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      MT5_MANAGED_SERVICE_URL: ${{ vars.MT5_MANAGED_SERVICE_URL }}
-      MANAGEMENT_API_ORIGIN: ${{ vars.MANAGEMENT_API_ORIGIN }}
+      MT5_MANAGED_SERVICE_URL: ${{ secrets.MT5_MANAGED_SERVICE_URL }}
+      MANAGEMENT_API_ORIGIN: ${{ secrets.MANAGEMENT_API_ORIGIN }}
       DESTINEDFX_UPLOAD_KEYSTORE_B64: ${{ secrets.DESTINEDFX_UPLOAD_KEYSTORE_B64 }}
       STORE_PASSWORD: ${{ secrets.DESTINEDFX_UPLOAD_STORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.DESTINEDFX_UPLOAD_KEY_PASSWORD }}
@@ -1140,6 +1150,8 @@ jobs:
         run: |
           set -euo pipefail
           blockers=()
+          [[ -n "$MT5_MANAGED_SERVICE_URL" ]] || { echo "::error::Required GitHub Actions secret MT5_MANAGED_SERVICE_URL is missing."; exit 1; }
+          [[ -n "$MANAGEMENT_API_ORIGIN" ]] || { echo "::error::Required GitHub Actions secret MANAGEMENT_API_ORIGIN is missing."; exit 1; }
           [[ -n "$DESTINEDFX_UPLOAD_KEYSTORE_B64" ]] || blockers+=("DESTINEDFX_UPLOAD_KEYSTORE_B64 secret is missing")
           [[ -n "$STORE_PASSWORD" ]] || blockers+=("DESTINEDFX_UPLOAD_STORE_PASSWORD secret is missing")
           [[ -n "$KEY_PASSWORD" ]] || blockers+=("DESTINEDFX_UPLOAD_KEY_PASSWORD secret is missing")
@@ -1186,7 +1198,6 @@ jobs:
           fi
           echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "::notice title=Release signing key::Owner keystore loaded; signing alias selected and not exposed in logs."
-          if [[ -n "$MT5_MANAGED_SERVICE_URL" && -n "$MANAGEMENT_API_ORIGIN" ]]; then
           if ! python3 - <<'PY'
           import json, os, urllib.request
           from urllib.parse import urlsplit
@@ -1194,7 +1205,7 @@ jobs:
           management = os.environ["MANAGEMENT_API_ORIGIN"].rstrip("/")
           def origin(value, name):
               parsed = urlsplit(value)
-              if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.port not in (None, 443):
+              if not value or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.port not in (None, 443):
                   raise ValueError(f"{name} must be a bare public HTTPS origin")
               return parsed.hostname.lower()
           if origin(bridge, "Bridge") == origin(management, "Management API"):
@@ -1229,10 +1240,7 @@ jobs:
           then
             echo "Release blocked: persistent host, backup or Management API preflight failed. No release artifact produced." >> "$GITHUB_STEP_SUMMARY"
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          else
-            echo "Bridge and Management API origins are not embedded. The signed release will use strict in-app Codespaces endpoint discovery; actual host readiness, terminal isolation, backup and LIVE safety checks remain mandatory at runtime." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "DESTINEDFX_EMULATOR_ACCEPTED=true" >> "$GITHUB_ENV"
@@ -1246,7 +1254,7 @@ jobs:
             -Pmt5ManagedServiceUrl="$MT5_MANAGED_SERVICE_URL" \
             -PmanagementApiOrigin="$MANAGEMENT_API_ORIGIN" \
             -PdestinedfxEndpointsLocked=true \
-            -PdestinedfxCodespacesHostDiscovery=true \
+            -PdestinedfxCodespacesHostDiscovery=false \
             -PdestinedfxEmulatorAccepted=true
       - name: Verify release signature, version, package and SHA-256
         if: steps.release-preflight.outputs.ready == 'true'
@@ -1255,6 +1263,29 @@ jobs:
           set -euo pipefail
           apk="app/build/outputs/apk/release/app-release.apk"
           test -s "$apk"
+          config="$(find app/build/generated/source/buildConfig/release -type f -name BuildConfig.java -print -quit)"
+          test -n "$config"
+          python - "$config" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          source = Path(sys.argv[1]).read_text(encoding="utf-8")
+          expected = {
+              "MT5_MANAGED_SERVICE_URL": os.environ["MT5_MANAGED_SERVICE_URL"].strip(),
+              "MANAGEMENT_API_ORIGIN": os.environ["MANAGEMENT_API_ORIGIN"].strip(),
+          }
+          for name, value in expected.items():
+              if not value.startswith("https://"):
+                  raise SystemExit(f"{name} secret is empty or not HTTPS.")
+              match = re.search(r'public static final String ' + name + r' = "([^"]*)";', source)
+              if not match or match.group(1) != value:
+                  raise SystemExit(f"Release BuildConfig {name} does not match its HTTPS secret.")
+          if expected["MT5_MANAGED_SERVICE_URL"] == expected["MANAGEMENT_API_ORIGIN"]:
+              raise SystemExit("Bridge and Management API secrets must be distinct hostnames.")
+          engine = re.search(r'public static final String MARKET_ENGINE_SERVICE_URL = "([^"]*)";', source)
+          if not engine or engine.group(1) != expected["MT5_MANAGED_SERVICE_URL"]:
+              raise SystemExit("MARKET_ENGINE_SERVICE_URL does not match the Bridge secret.")
+          print("Release BuildConfig proof: Bridge, Management API and market engine match non-empty HTTPS secrets (values masked).")
+          PY
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
           apksigner="$ANDROID_HOME/build-tools/$tools/apksigner"
           aapt="$ANDROID_HOME/build-tools/$tools/aapt"
@@ -1266,6 +1297,7 @@ jobs:
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts --apksigner "$apksigner" --aapt "$aapt" \
             --source-sha "$GITHUB_SHA" --expected-certificate-sha256 "$cert_sha256" \
+            --variant release \
             --output dist/DestinedFX-RELEASE-APK-v1.0.15/apk-metadata.json
           cp "$apk" dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk
           sha256sum dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk > dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk.sha256

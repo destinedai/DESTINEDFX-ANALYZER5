@@ -33,12 +33,7 @@ class GlobalMarketMatrixEngine(
     private val clock: () -> Long = System::currentTimeMillis,
     private val scanIntervalMs: Long = DEFAULT_SCAN_INTERVAL_MS,
     private val providerTimeoutMs: Long = DEFAULT_PROVIDER_TIMEOUT_MS,
-    private val instrumentProvider: () -> List<String> = {
-        SymbolRegistry.getAllCanonical().filter { symbol ->
-            val info = SymbolRegistry.get(symbol)
-            info.oandaInstrument.isNotBlank() || isCryptoSymbol(symbol)
-        }
-    },
+    private val instrumentProvider: () -> List<String> = { SymbolRegistry.getAllCanonical() },
     private val signalGenerationUseCase: SignalGenerationUseCase? = null,
     private val signalTimeframe: String = "M15",
     private val signalStrategyId: String = "smc-confluence-1.0.0"
@@ -189,10 +184,6 @@ class GlobalMarketMatrixEngine(
     private suspend fun scanOne(repository: MarketDataRepository, symbol: String): InstrumentSnapshot {
         if (symbol !in SymbolRegistry.getAllCanonical()) {
             return InstrumentSnapshot(symbol, InstrumentState.UNSUPPORTED, reason = "Symbol is not in the authoritative registry")
-        }
-        val info = SymbolRegistry.get(symbol)
-        if (info.oandaInstrument.isBlank() && !isCryptoSymbol(symbol)) {
-            return InstrumentSnapshot(symbol, InstrumentState.UNSUPPORTED, reason = "No supported provider mapping")
         }
         val ticker = try {
             withTimeout(providerTimeoutMs.coerceAtLeast(1L)) { repository.refreshSymbol(symbol) }

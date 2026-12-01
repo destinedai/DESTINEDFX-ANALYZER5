@@ -17,7 +17,7 @@ import com.destinedfx.core.security.Redactor
 
 /**
  * Institutional Keystore-backed secrets manager.
- * Stores Supabase, Broker (MT5, OANDA), and Risk Configuration.
+ * Stores Supabase, MT5 broker profiles, and risk configuration.
  * All values stored in Android Keystore via EncryptedSharedPreferences.
  */
 class SecretsManager internal constructor(
@@ -47,8 +47,6 @@ class SecretsManager internal constructor(
         private const val MT5_SESSION_STATUS = "mt5_session_status"
         private const val MT5_CURRENCY = "mt5_currency"
         private const val MT5_LAST_LOGIN_MS = "mt5_last_login_ms"
-        private const val OANDA_KEY = "oanda_api_key"
-        private const val OANDA_ACC = "oanda_account_id"
         private const val SELECTED_STRATEGY = "selected_strategy_id"
         private const val BROKER_SYMBOL_OVERRIDES = "broker_symbol_overrides"
         private const val DERIV_API_TOKEN = "deriv_api_token" // legacy, migrated on first read
@@ -779,8 +777,6 @@ class SecretsManager internal constructor(
     fun saveMT5SessionStatus(v: String): Boolean = isSecureStorageAvailable && prefs.edit().putString(MT5_SESSION_STATUS, v).commit()
     fun saveMT5Currency(v: String): Boolean = isSecureStorageAvailable && prefs.edit().putString(MT5_CURRENCY, v).commit()
     fun saveMT5LastLoginMs(v: Long): Boolean = isSecureStorageAvailable && v >= 0L && prefs.edit().putLong(MT5_LAST_LOGIN_MS, v).commit()
-    fun saveOandaApiKey(v: String): Boolean = isSecureStorageAvailable && prefs.edit().putString(OANDA_KEY, v).commit()
-    fun saveOandaAccountId(v: String): Boolean = isSecureStorageAvailable && prefs.edit().putString(OANDA_ACC, v).commit()
     fun saveSelectedStrategy(v: String) = prefs.edit().putString(SELECTED_STRATEGY, v).apply()
     fun saveBotSymbol(v: String) { if (isSecureStorageAvailable && v.isNotBlank()) prefs.edit().putString(BOT_SYMBOL, v.trim()).apply() }
     fun getBotSymbol(): String = if (isSecureStorageAvailable) prefs.getString(BOT_SYMBOL, "EUR/USD") ?: "EUR/USD" else "EUR/USD"
@@ -1447,8 +1443,6 @@ class SecretsManager internal constructor(
     fun getMT5SessionStatus(): String  = prefs.getString(MT5_SESSION_STATUS, "DISCONNECTED") ?: "DISCONNECTED"
     fun getMT5Currency(): String       = prefs.getString(MT5_CURRENCY, "USD") ?: "USD"
     fun getMT5LastLoginMs(): Long      = prefs.getLong(MT5_LAST_LOGIN_MS, 0L)
-    fun getOandaApiKey(): String       = prefs.getString(OANDA_KEY, "") ?: ""
-    fun getOandaAccountId(): String    = prefs.getString(OANDA_ACC, "") ?: ""
     fun getSelectedStrategy(): String  = prefs.getString(SELECTED_STRATEGY, "smc-confluence-1.0.0") ?: "smc-confluence-1.0.0"
 
 

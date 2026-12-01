@@ -148,10 +148,8 @@ class MarketDataSafetyTest {
     @Test
     fun quoteUpdatesCannotBeMixedIntoAnotherVenueCandleHistory() {
         assertTrue(canMergeQuoteIntoCandle("Deriv public OHLC", "Deriv public WebSocket"))
-        assertTrue(canMergeQuoteIntoCandle("OANDA", "OANDA Pricing stream"))
         assertFalse(canMergeQuoteIntoCandle("Deriv public OHLC", "Unverified external chart snapshot"))
-        assertFalse(canMergeQuoteIntoCandle("OANDA", "Deriv public WebSocket"))
-        assertFalse(canMergeQuoteIntoCandle("", "OANDA"))
+        assertFalse(canMergeQuoteIntoCandle("", "Deriv public WebSocket"))
     }
 
     @Test
@@ -221,7 +219,7 @@ class MarketDataSafetyTest {
     @Test
     fun freshStreamingProviderCannotBeReplacedByAnotherStream() {
         val active = quote("Deriv public WebSocket", "STREAM", 99_000L)
-        val competing = quote("OANDA Pricing stream", "STREAM", 100_000L)
+        val competing = quote("Unverified external venue stream", "STREAM", 100_000L)
         assertTrue(QuoteArbiter.accept(
             active, competing, "Deriv public WebSocket", 99_000L, 2_500L, 100_000L
         ) is Decision.Reject)

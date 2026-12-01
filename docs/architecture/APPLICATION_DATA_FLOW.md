@@ -61,7 +61,7 @@ sequenceDiagram
 
 ## Market source selection and provenance
 
-`MarketDataRepositoryImpl` selects a configured or default feed and caches candles by symbol and timeframe. TradingView scanner, Binance REST, OANDA REST/stream, and Deriv paths are distinct. They must not be silently combined as one feed. Some adapters stamp local retrieval time rather than provider event time. Local receipt time does not prove upstream freshness.
+`MarketDataRepositoryImpl` selects a configured or default feed and caches candles by symbol and timeframe. TradingView scanner, Binance REST, and Deriv paths are distinct. OANDA REST/stream adapters have been REMOVED from the Android app; any remaining OANDA research references are historical only. Active feeds must not be silently combined as one feed. Some adapters stamp local retrieval time rather than provider event time. Local receipt time does not prove upstream freshness.
 
 Quotes and candles are validated before analysis. Missing values remain unavailable; malformed candles must not be repaired into plausible OHLC. A failed calendar request is not the same as a verified empty event window. Cached data after a provider failure does not prove current coverage.
 

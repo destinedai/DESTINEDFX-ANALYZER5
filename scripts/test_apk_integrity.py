@@ -96,3 +96,14 @@ def test_badging_rejects_missing_target_sdk_or_abi():
             pass
         else:
             raise AssertionError("Incomplete APK metadata must be rejected.")
+
+
+def test_apk_debug_only_metadata_tracks_build_variant():
+    assert verifier.debug_only_for_variant("debug") is True
+    assert verifier.debug_only_for_variant("release") is False
+    try:
+        verifier.debug_only_for_variant("production")
+    except verifier.VerificationError:
+        pass
+    else:
+        raise AssertionError("Unknown APK variants must not be classified as debug or release.")

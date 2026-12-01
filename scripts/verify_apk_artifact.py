@@ -75,6 +75,13 @@ def _normalize_sha256(value: str) -> str:
     return re.sub(r"[^0-9a-f]", "", value.lower())
 
 
+def debug_only_for_variant(variant: str) -> bool:
+    normalized = variant.strip().lower()
+    if normalized not in {"debug", "release"}:
+        raise VerificationError("APK build variant must be either debug or release.")
+    return normalized == "debug"
+
+
 def parse_apksigner_output(content: str) -> tuple[str, list[str]]:
     verified = [
         match.group(1).strip()
@@ -102,6 +109,7 @@ def verify_apk(
     aapt: Path,
     source_sha: str,
     expected_certificate_sha256: str,
+    variant: str = "debug",
 ) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-fA-F]{40}", source_sha):
         raise VerificationError("The supplied source SHA is not a full Git commit SHA.")
@@ -130,7 +138,7 @@ def verify_apk(
     if not expected or len(expected) != 64:
         raise VerificationError("A valid prepared signing-certificate fingerprint is required.")
     if certificate_sha256 != expected:
-        raise VerificationError("APK signer fingerprint does not match the certificate in the prepared debug keystore.")
+        raise VerificationError("APK signer fingerprint does not match the certificate in the prepared signing keystore.")
 
     badging = subprocess.run(
         [str(aapt), "dump", "badging", str(apk)],
@@ -159,7 +167,7 @@ def verify_apk(
         "sha256": digest.hexdigest(),
         "certificate_sha256": certificate_sha256,
         "verified_signature_schemes": verified_schemes,
-        "debug_only": True,
+        "debug_only": debug_only_for_variant(variant),
     }
 
 
@@ -171,6 +179,7 @@ def main() -> int:
     parser.add_argument("--aapt", type=Path, required=True, help="Android aapt or aapt2 binary")
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--expected-certificate-sha256", required=True)
+    parser.add_argument("--variant", choices=("debug", "release"), default="debug")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -181,6 +190,7 @@ def main() -> int:
             args.aapt,
             args.source_sha,
             args.expected_certificate_sha256,
+            args.variant,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

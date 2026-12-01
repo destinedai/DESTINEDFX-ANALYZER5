@@ -9,9 +9,6 @@ import com.example.data.trade.VerifiedBrokerQuote
 import com.example.data.trade.VerifiedBrokerCandle
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.destinedfx.core.marketdata.ExponentialBackoff
-import com.destinedfx.core.marketdata.MarketQuote
-import com.destinedfx.core.marketdata.OandaPricingStream
 import com.example.domain.repository.MarketDataRepository
 import com.example.security.SecretsManager
 import kotlinx.coroutines.CoroutineScope
@@ -59,11 +56,7 @@ internal fun canMergeQuoteIntoCandle(candleSource: String, quoteSource: String):
     val candle = candleSource.trim().uppercase(java.util.Locale.ROOT)
     val quote = quoteSource.trim().uppercase(java.util.Locale.ROOT)
     if (candle.isBlank() || quote.isBlank()) return false
-    return when {
-        candle.startsWith("DERIV") -> quote.contains("DERIV")
-        candle.startsWith("OANDA") -> quote.contains("OANDA")
-        else -> false
-    }
+    return candle.startsWith("DERIV") && quote.contains("DERIV")
 }
 
 /** Explicit-feed detector; the Analyzer defaults to the unauthenticated public Deriv feed. */
@@ -99,13 +92,6 @@ class MarketDataRepositoryImpl(
 
 
 
-    private val oandaProvider = OandaProvider(
-        apiKeyProvider = { secrets.getOandaApiKey() },
-        accountIdProvider = { secrets.getOandaAccountId() },
-        isPracticeModeProvider = { !secrets.getOandaAccountId().trim().startsWith("001-") }
-    )
-
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> Log.e(TAG, "Uncaught in repository scope: ${e.javaClass.simpleName}") })
     private data class CachedCandles(val candles: List<Candle>, val timestamp: Long)
     private val candleCache = mutableMapOf<String, CachedCandles>()
@@ -138,7 +124,6 @@ class MarketDataRepositoryImpl(
 
     init {
         startLivePolling()
-        startLiveStreams()
         
         // Expired streams remain visibly stale; they are never relabelled as fresh polled quotes.
         scope.launch {
@@ -282,7 +267,7 @@ class MarketDataRepositoryImpl(
 
     /**
      * Analyzer price data must be bound to the currently selected, encrypted broker profile.
-     * No Deriv, OANDA, MetaAPI, or chart-widget fallback is accepted on this path.
+     * No Deriv, MetaAPI, or chart-widget fallback is accepted on this path.
      */
     private suspend fun verifiedMt5Snapshot(forceRefresh: Boolean = false): MT5RemoteBridgeClient.Snapshot? =
         withContext(Dispatchers.IO) {
@@ -433,9 +418,6 @@ class MarketDataRepositoryImpl(
         if (isExplicitDerivPublicSource(preferred) && derivMarketDataGateway != null) {
             derivTickerForSymbol(sym, 15_000L, waitForFreshQuote = true)?.let { return it }
         }
-        if (preferred == "OANDA" && secrets.getOandaApiKey().isNotBlank()) {
-            withTimeoutOrNull(3_000L) { oandaProvider.getLiveQuote(sym)?.copy(source = "OANDA") }?.let { return it }
-        }
         return null
     }
 
@@ -444,9 +426,6 @@ class MarketDataRepositoryImpl(
         if (preferred == "MT5_BRIDGE") return fetchMt5BridgeQuote(sym)
         if (isExplicitDerivPublicSource(preferred) && derivMarketDataGateway != null) {
             derivTickerForSymbol(sym, 20_000L, waitForFreshQuote = false)?.let { return it }
-        }
-        if (preferred == "OANDA" && secrets.getOandaApiKey().isNotBlank()) {
-            withTimeoutOrNull(2_000L) { oandaProvider.getLiveQuote(sym)?.copy(source = "OANDA") }?.let { return it }
         }
         return null
     }
@@ -510,67 +489,6 @@ class MarketDataRepositoryImpl(
     }
 
     private val lastSourceUpdate = ConcurrentHashMap<String, Long>()
-
-    private fun startLiveStreams() {
-        // OANDA remains optional; Analyzer defaults to the unauthenticated Deriv public WebSocket feed.
-        scope.launch {
-            val oandaSymbols = listOf(
-                "EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "USD/CAD", "NZD/USD",
-                "EUR/GBP", "EUR/JPY", "GBP/JPY", "XAU/USD", "XAG/USD", "SPX500", "NAS100", "DJ30"
-            )
-            val backoff = ExponentialBackoff()
-            while (true) {
-                val apiKey = secrets.getOandaApiKey().trim()
-                val accountId = secrets.getOandaAccountId().trim()
-                if (selectedApiSource.value == "OANDA" && apiKey.isNotBlank() && accountId.isNotBlank()) {
-                    try {
-                        val isPractice = !accountId.startsWith("001-")
-                        val stream = OandaPricingStream(
-                            accountId = accountId,
-                            tokenProvider = { secrets.getOandaApiKey() },
-                            practice = isPractice
-                        )
-                        stream.run(
-                            symbols = oandaSymbols,
-                            onQuote = { q ->
-                                val ticker = MarketTicker(
-                                    symbol = q.symbol,
-                                    price = q.mid ?: 0.0,
-                                    changePercent = 0.0,
-                                    high = 0.0,
-                                    low = 0.0,
-                                    spread = q.spread ?: 0.0,
-                                    bias = "NEUTRAL",
-                                    confidence = 0,
-                                    lastUpdateMillis = q.receivedAtMs,
-                                    isLive = true,
-                                    source = q.source,
-                                    bid = q.bid,
-                                    ask = q.ask,
-                                    hasRealSpread = q.spread != null,
-                                    kind = "STREAM"
-                                )
-                                if (ticker.price > 0.0 && shouldUpdateTicker(q.symbol, ticker)) {
-                                    _tickers.update { current -> current + (q.symbol to ticker) }
-                                    _quoteDiagnostics.update { current -> current - q.symbol }
-                                }
-                            },
-                            onHeartbeat = {}
-                        )
-                        backoff.reset()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "OANDA stream reconnecting: ${e.javaClass.simpleName}")
-                    }
-                }
-                delay(backoff.nextDelayMs())
-            }
-        }
-
-        // Legacy Deriv quotes and candles are subscribed on demand only when an explicit legacy source is selected.
-        // instrument codes are confirmed against active_symbols. They are not broker execution prices.
-    }
 
     private suspend fun pollAllSymbolsParallel() {
         val symbols = SymbolRegistry.getBackgroundSymbols()
@@ -729,10 +647,6 @@ class MarketDataRepositoryImpl(
 
         // Only provider-returned OHLC bars may feed analysis. A live quote snapshot is
         // never expanded into fabricated historical candles.
-        if (preferred == "OANDA" && secrets.getOandaApiKey().isNotBlank()) {
-            candles = withTimeoutOrNull(4_000L) { oandaProvider.getCandles(symbol, timeframe, count) } ?: emptyList()
-            if (candles.isNotEmpty()) sourceUsed = "OANDA"
-        }
 
         // Public Deriv OHLC candles are used only after the exact code is found in active_symbols.
         if (candles.isEmpty() && isExplicitDerivPublicSource(preferred) && derivMarketDataGateway != null) {
@@ -794,8 +708,6 @@ class MarketDataRepositoryImpl(
                 !providerError.isNullOrBlank() -> "Deriv public feed could not verify or fetch " + symbol + " " + timeframe + ". Provider detail: " + providerError.take(240)
                 derivSymbol == null && preferred == "DERIV_PUBLIC" ->
                     "The current provider directory has not verified an instrument for " + symbol + ". No substitute price series was used."
-                preferred == "OANDA" && secrets.getOandaApiKey().isBlank() ->
-                    "An OANDA market-data credential is not configured for " + symbol + "."
                 else -> "No fresh OHLC history was returned for " + symbol + " " + timeframe + ". No substitute candles were generated."
             }
             _candleFetchErrors.update { it + (key to errorMsg) }
