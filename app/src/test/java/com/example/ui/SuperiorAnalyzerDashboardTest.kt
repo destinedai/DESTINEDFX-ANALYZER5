@@ -68,7 +68,7 @@ class SuperiorAnalyzerDashboardTest {
 
     @Test fun byQuoteTimestampIsExplicitUtcAndIncludesDate() {
         assertTrue(formatByQuoteTimestamp(1_800_000_000_000L).endsWith("UTC"))
-        assertTrue(formatAnalyzerQuoteTimestamp(1_800_000_000_000L).length >= 23)
+        assertTrue(formatByQuoteTimestamp(1_800_000_000_000L).length >= 23)
     }
 
 }
