@@ -24,8 +24,8 @@ internal object TradingViewDisplayOnlyChartRuntime {
 }
 
 internal fun tradingViewSymbolForAnalyzer(symbol: String): String = when (symbol.trim().uppercase()) {
-    "GOLD", "XAUUSD" -> "OANDA:XAUUSD"
-    "SILVER", "XAGUSD" -> "OANDA:XAGUSD"
+    "GOLD", "XAUUSD" -> "FX_IDC:XAUUSD"
+    "SILVER", "XAGUSD" -> "FX_IDC:XAGUSD"
     "BTCUSD" -> "COINBASE:BTCUSD"
     "ETHUSD" -> "COINBASE:ETHUSD"
     "SOLUSD" -> "COINBASE:SOLUSD"
