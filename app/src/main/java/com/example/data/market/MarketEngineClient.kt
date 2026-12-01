@@ -194,7 +194,7 @@ internal fun parseMarketEngineVerdict(json: JSONObject): MarketEngineVerdict? {
     val chartPrice = json.optDouble("chart_price", Double.NaN)
     val tickAge = json.optLong("tick_age_ms", Long.MAX_VALUE)
     if (!priceUsed.isFinite() || priceUsed <= 0.0 || !chartPrice.isFinite() ||
-        chartPrice <= 0.0 || tickAge !in 0..2_000L) return null
+        chartPrice <= 0.0 || tickAge !in 0..5_000L) return null
     val evidenceJson = json.optJSONArray("evidence") ?: JSONArray()
     val evidence = buildList {
         for (index in 0 until evidenceJson.length()) {
