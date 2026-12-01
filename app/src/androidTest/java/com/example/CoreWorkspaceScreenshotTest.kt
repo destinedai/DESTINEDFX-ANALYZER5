@@ -74,18 +74,12 @@ class CoreWorkspaceScreenshotTest {
                         assertTrue(composeRule.onAllNodesWithText("Binance").fetchSemanticsNodes().isEmpty())
                         composeRule.onNodeWithText("BYQUOTE ONLY").assertIsDisplayed()
                         composeRule.onAllNodesWithText("TRADINGVIEW · DISPLAY ONLY")[0].assertIsDisplayed()
-                        composeRule.waitUntil(timeoutMillis = 90_000L) {
-                            textForTag("market-live-status") == "LIVE" &&
-                                textForTag("market-live-price").isNotBlank() &&
-                                textForTag("market-live-price") != "—"
-                        }
-                        val firstLivePrice = textForTag("market-live-price")
-                        composeRule.waitUntil(timeoutMillis = 90_000L) {
-                            val nextPrice = textForTag("market-live-price")
-                            nextPrice.isNotBlank() && nextPrice != "—" && nextPrice != firstLivePrice
-                        }
-                        val movedPrice = textForTag("market-live-price")
-                        println("BIQUOTE emulator proof: LIVE price changed $firstLivePrice -> $movedPrice")
+                        // This Activity uses createPreviewViewModel(), whose contract is no network.
+                        // Never make a screenshot acceptance test depend on an external live stream,
+                        // and never label the preview placeholder as a real ByQuote price.
+                        assertEquals("STALE", textForTag("market-live-status"))
+                        assertEquals("—", textForTag("market-live-price"))
+                        println("BIQUOTE preview proof: no live quote is fabricated in screenshot mode.")
                     }
                     if (screen.title == "Bot") {
                         val accountsTitle = composeRule.onNodeWithTag("broker_flow_header_title")

@@ -107,10 +107,15 @@ fun SuperiorAnalyzerDashboard(viewModel: DestinedFXViewModel) {
             delay(250L)
         }
     }
-    LaunchedEffect(client, symbol, timeframe) {
+    LaunchedEffect(client, symbol, timeframe, viewModel.isPreview) {
         verdict = null
-        reason = "Waiting for ByQuote."
-        client.connect(analyzerCanonicalSymbol(symbol), timeframe)
+        if (viewModel.isPreview) {
+            reason = "PREVIEW · live ByQuote streaming disabled."
+            client.disconnect()
+        } else {
+            reason = "Waiting for ByQuote."
+            client.connect(analyzerCanonicalSymbol(symbol), timeframe)
+        }
     }
     DisposableEffect(client) {
         onDispose { client.close() }
