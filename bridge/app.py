@@ -1414,14 +1414,25 @@ def validate_analysis_snapshot(x, provider):
     return server_now_ms,timeframe,interval_ms,max_age_ms,ANALYSIS_SESSION_POLICY[provider['asset_class']]
 
 def require_durable_execution():
-    if not durable_execution_enabled():
+    # Render Free uses reset-prone /tmp storage. Permit it only after an explicit
+    # owner opt-in, and never when the Bridge is configured for public exposure.
+    ephemeral_opt_in=os.getenv('ALLOW_EPHEMERAL_EXECUTION','false').strip().lower()=='true'
+    if not durable_execution_enabled() and (not ephemeral_opt_in or PUBLIC_EXPOSURE):
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Execution-sensitive operations are disabled on non-durable storage'})
 
 def require_demo_registration_storage(account_mode=None):
-    enabled=os.getenv('ALLOW_EPHEMERAL_DEMO_REGISTRATION','false').strip().lower()=='true'
-    if enabled and not PUBLIC_EXPOSURE and account_mode in (None,'DEMO'):
+    if durable_execution_enabled():
         return
-    require_durable_execution()
+    if PUBLIC_EXPOSURE:
+        raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Account registration is disabled on public non-durable storage'})
+    if account_mode in (None,'DEMO'):
+        enabled=os.getenv('ALLOW_EPHEMERAL_DEMO_REGISTRATION','false').strip().lower()=='true'
+    elif account_mode == 'LIVE':
+        enabled=os.getenv('ALLOW_EPHEMERAL_LIVE_REGISTRATION','false').strip().lower()=='true'
+    else:
+        enabled=False
+    if not enabled:
+        raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Account registration requires durable storage or the matching private ephemeral-registration opt-in'})
 def worker_auth(header):
     managed_config()
     if not header or not header.startswith('Bearer '):
