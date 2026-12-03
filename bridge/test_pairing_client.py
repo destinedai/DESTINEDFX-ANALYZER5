@@ -76,36 +76,104 @@ def test_expiry_parser_requires_timezone_and_returns_epoch_milliseconds():
         parse_expiry_ms("2026-12-04T12:00:00")
 
 
-def test_check_uses_authenticated_state_endpoint_and_never_returns_full_token():
+def test_check_verifies_code_token_pair_then_checks_authenticated_state():
     config = config_from_env(VALID_ENV)
-    captured = {}
+    captured = []
+    expires = parse_expiry_ms(config.expires_at)
 
     def opener(request, timeout):
-        captured["url"] = request.full_url
-        captured["authorization"] = request.get_header("Authorization")
-        captured["timeout"] = timeout
+        captured.append({
+            "url": request.full_url,
+            "method": request.get_method(),
+            "authorization": request.get_header("Authorization"),
+            "body": request.body.decode("utf-8") if request.body else None,
+            "timeout": timeout,
+        })
+        if request.full_url.endswith("/v1/app/pairing/verify"):
+            return FakeResponse({
+                "pairing_id": "fixture-pairing",
+                "pairing_code_status": "AVAILABLE",
+                "terminal_claimed": False,
+                "expires_at": config.expires_at,
+                "app_token_authenticated": True,
+            })
         return FakeResponse({"terminal_connected": True, "heartbeat_fresh": True})
 
-    expires = parse_expiry_ms(config.expires_at)
     result = check_pairing(config, opener=opener, now_ms=expires - 1)
-    assert captured["url"].endswith("/v1/app/state")
-    assert captured["authorization"] == "Bearer " + config.app_token
+    assert [item["url"].rsplit("/", 1)[-1] for item in captured] == ["verify", "state"]
+    assert captured[0]["method"] == "POST"
+    assert json.loads(captured[0]["body"]) == {"pairing_code": config.pairing_code}
+    assert captured[1]["method"] == "GET"
+    assert all(item["authorization"] == "Bearer " + config.app_token for item in captured)
     assert result["status"] == "AUTHENTICATED"
-    assert result["pairing_code_status"] == "WITHIN_CLAIM_WINDOW"
+    assert result["pairing_code_status"] == "AVAILABLE"
+    assert result["terminal_connected"] is True
     assert result["app_token"] == config.app_token[:4] + "..."
     assert config.app_token not in json.dumps(result)
+    assert config.pairing_code not in json.dumps(result)
 
 
-def test_expired_claim_code_is_reported_without_confusing_app_token_expiry():
+def test_expired_claim_code_is_reported_even_when_app_token_still_authenticates():
     config = config_from_env(VALID_ENV)
+
+    def opener(request, _timeout):
+        if request.full_url.endswith("/verify"):
+            return FakeResponse({
+                "pairing_id": "fixture-pairing",
+                "pairing_code_status": "EXPIRED",
+                "terminal_claimed": False,
+                "expires_at": config.expires_at,
+                "app_token_authenticated": True,
+            })
+        return FakeResponse({"terminal_connected": False})
+
+    result = check_pairing(config, opener=opener, now_ms=parse_expiry_ms(config.expires_at))
+    assert result["status"] == "PAIRING_CODE_EXPIRED"
+    assert result["pairing_code_status"] == "EXPIRED"
+    assert "App token is accepted" in result["message"]
+
+
+def test_already_claimed_code_is_not_treated_as_expired():
+    config = config_from_env(VALID_ENV)
+
+    def opener(request, _timeout):
+        if request.full_url.endswith("/verify"):
+            return FakeResponse({
+                "pairing_id": "fixture-pairing",
+                "pairing_code_status": "CLAIMED",
+                "terminal_claimed": True,
+                "expires_at": config.expires_at,
+                "app_token_authenticated": True,
+            })
+        return FakeResponse({"terminal_connected": True, "heartbeat_fresh": True})
+
     result = check_pairing(
         config,
-        opener=lambda *_args, **_kwargs: FakeResponse({"terminal_connected": False}),
-        now_ms=parse_expiry_ms(config.expires_at),
+        opener=opener,
+        now_ms=parse_expiry_ms(config.expires_at) + 60_000,
     )
-    assert result["status"] == "PAIRING_CODE_EXPIRED"
-    assert "App token is accepted" in result["message"]
-    assert result["pairing_code_status"] == "EXPIRED"
+    assert result["status"] == "AUTHENTICATED"
+    assert result["pairing_code_status"] == "CLAIMED"
+    assert result["terminal_claimed"] is True
+
+
+def test_mismatched_expiry_is_rejected_without_state_poll():
+    config = config_from_env(VALID_ENV)
+    calls = []
+
+    def opener(request, _timeout):
+        calls.append(request.full_url)
+        return FakeResponse({
+            "pairing_id": "fixture-pairing",
+            "pairing_code_status": "AVAILABLE",
+            "terminal_claimed": False,
+            "expires_at": "2026-12-04T12:01:00Z",
+            "app_token_authenticated": True,
+        })
+
+    result = check_pairing(config, opener=opener)
+    assert result["status"] == "PAIRING_DETAILS_MISMATCH"
+    assert len(calls) == 1
 
 
 def test_unauthorized_app_token_requires_repair_and_never_echoes_response_body():
