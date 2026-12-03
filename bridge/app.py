@@ -1416,6 +1416,12 @@ def validate_analysis_snapshot(x, provider):
 def require_durable_execution():
     if not durable_execution_enabled():
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Execution-sensitive operations are disabled on non-durable storage'})
+
+def require_demo_registration_storage(account_mode=None):
+    enabled=os.getenv('ALLOW_EPHEMERAL_DEMO_REGISTRATION','false').strip().lower()=='true'
+    if enabled and not PUBLIC_EXPOSURE and account_mode in (None,'DEMO'):
+        return
+    require_durable_execution()
 def worker_auth(header):
     managed_config()
     if not header or not header.startswith('Bearer '):
@@ -1836,7 +1842,7 @@ def record_demo_soak_heartbeat(c,p,managed,job,worker,payload,received,day_utc):
 @app.post('/v1/app/managed-account',status_code=202)
 def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None),
                     x_management_identity:str|None=Header(default=None)):
-    require_durable_execution()
+    require_demo_registration_storage(x.account_mode)
     # In Linux host mode, accept enrolment only after the root host agent has
     # verified that isolated per-pairing Unix/Wine/X11 slots can be provisioned.
     # The password remains encrypted at rest and is withheld from the worker until
@@ -2382,7 +2388,7 @@ def create_owner_bootstrap_code(request:Request, x_management_identity:str|None=
 
 @app.post('/v1/pairings',status_code=201)
 def create_pair(request:Request, x_owner_bootstrap:str|None=Header(default=None), x_management_identity:str|None=Header(default=None)):
-    require_durable_execution()
+    require_demo_registration_storage()
     # Validate the short-lived signed tenant identity before consuming the owner's one-time code.
     if not x_management_identity:
         raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_REQUIRED','message':'A signed management identity is required for MT5 pairing'})
