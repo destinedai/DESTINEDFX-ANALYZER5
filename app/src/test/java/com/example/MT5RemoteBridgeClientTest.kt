@@ -114,6 +114,22 @@ class MT5RemoteBridgeClientTest {
         assertEquals("", unknown.timeframe)
     }
 
+    @Test fun expiredTerminalClaimCodeIsTrackedSeparatelyFromAppTokenAuthentication() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val secrets = SecretsManager(context)
+        if (!secrets.isSecureStorageAvailable) return
+        val token = "opaque-token_" + "x".repeat(40)
+        val pastExpiry = System.currentTimeMillis() - 1L
+        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", "pair-code_1234", token, pastExpiry))
+        val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
+        assertTrue(client.hasPairing())
+        assertTrue(client.pairingCodeExpired())
+
+        val activeExpiry = System.currentTimeMillis() + 60_000L
+        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", "pair-code_1234", token, activeExpiry))
+        assertFalse(client.pairingCodeExpired())
+    }
+
     @Test fun unavailableEncryptedStorageBlocksManagedRegistrationBeforeNetwork() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val secrets = SecretsManager(context) { throw IllegalStateException("simulated keystore failure") }
@@ -382,7 +398,7 @@ class MT5RemoteBridgeClientTest {
         val unknownHost = java.net.UnknownHostException("private host details")
         val untrusted = IllegalStateException("raw body contains private data")
 
-        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unauthorized).contains("HTTP 401"))
+        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unauthorized).contains("Pairing expired or was revoked"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(forbidden).contains("HTTP 403"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(rateLimited).contains("HTTP 429"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(signIn).contains("Management API sign-in"))
