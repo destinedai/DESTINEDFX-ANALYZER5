@@ -3588,3 +3588,29 @@ def test_health_config_is_200_with_private_ephemeral_execution_opt_in(monkeypatc
     assert response.json()['status'] == 'configured'
     assert response.json()['database'] == 'ok'
     assert response.json()['managed_execution'] == 'configured'
+
+
+def test_issuer_mismatch_exposes_exact_unicode_codepoints_and_lengths():
+    hidden_issuer = 'destinedfx-management\\u200b'
+    claims = {
+        'iss': hidden_issuer,
+        'aud': 'destinedfx-bridge',
+        'sub': 'destinedfx-owner-local',
+        'tenant_id': 'destinedfx-owner-local',
+        'sid': 'destinedfx-owner-browser',
+        'jti': uuid.uuid4().hex,
+        'iat': int(time.time()) - 60,
+        'exp': int(time.time()) + 240,
+        'purpose': 'bridge_pairing',
+    }
+    token = jwt.encode(claims, app.TEST_STEP_UP_PRIVATE_KEY, algorithm='EdDSA')
+    with pytest.raises(app.HTTPException) as error:
+        app._management_identity_claims(token)
+
+    detail = error.value.detail
+    assert detail['reason_code'] == 'ISSUER_MISMATCH'
+    assert detail['expected_issuer_length'] == len('destinedfx-management')
+    assert detail['received_issuer_length'] == len(hidden_issuer)
+    assert detail['received_issuer_codepoints'][-1] == 'U+200B'
+    assert detail['expected_issuer_codepoints'][-1] == 'U+0074'
+    assert r'\\u200b' in detail['received_issuer_ascii_repr']
