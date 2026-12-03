@@ -3479,3 +3479,16 @@ def test_ephemeral_execution_opt_in_bypasses_only_the_storage_guard_on_private_b
     with pytest.raises(app.HTTPException) as public_error:
         app.require_durable_execution()
     assert public_error.value.status_code == 503
+
+
+def test_health_config_is_200_with_private_ephemeral_execution_opt_in(monkeypatch):
+    managed_env(monkeypatch)
+    monkeypatch.setenv('EXECUTION_STORAGE_DURABLE','false')
+    monkeypatch.setenv('ALLOW_EPHEMERAL_EXECUTION','true')
+    monkeypatch.setattr(app,'durable_execution_enabled',lambda:False)
+    monkeypatch.setattr(app,'PUBLIC_EXPOSURE',False)
+    response=client.get('/health/config')
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'configured'
+    assert response.json()['database'] == 'ok'
+    assert response.json()['managed_execution'] == 'configured'
