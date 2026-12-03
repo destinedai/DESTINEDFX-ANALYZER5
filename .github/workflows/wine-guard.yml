@@ -7,6 +7,8 @@ on:
       - 'app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt'
       - 'bridge/app.py'
       - 'bridge/test_app.py'
+      - 'bridge/pairing_client.py'
+      - 'bridge/test_pairing_client.py'
       - 'scripts/linux-host/wine-*.sh'
       - 'scripts/linux-host/install-mt5.sh'
       - 'scripts/linux-host/launch-mt5.sh'
@@ -55,6 +57,6 @@ jobs:
             scripts/linux-host/launch-mt5.sh scripts/linux-host/check-wine-mt5-compat.sh \
             scripts/linux-host/wine-guard.sh scripts/linux-host/wine-probe.sh
       - name: Run Wine and readiness regressions
-        run: pytest -q scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py bridge/test_app.py
+        run: pytest -q scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py bridge/test_app.py bridge/test_pairing_client.py
       - name: Run Codespaces shell contract
         run: bash deploy/codespaces/test-codespaces.sh
