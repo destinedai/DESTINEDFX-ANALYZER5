@@ -128,7 +128,7 @@ def check_pairing(
         state_expiry = expires_ms <= (
             int(datetime.now(timezone.utc).timestamp() * 1000) if now_ms is None else int(now_ms)
         )
-        if code_status == "EXPIRED" or state_expiry:
+        if code_status == "EXPIRED" or (code_status == "AVAILABLE" and state_expiry):
             return {
                 **base,
                 "status": "PAIRING_CODE_EXPIRED",
