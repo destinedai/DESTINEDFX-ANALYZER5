@@ -1103,6 +1103,30 @@ class SecretsManager internal constructor(
     private fun mt5AccountKey(kind: String, profileKey: String): String =
         "mt5_account_${mt5AccountProfile(profileKey).lowercase()}_${kind}"
 
+    /** Atomically persist both pairing credentials and the one-time terminal-claim expiry in Keystore-backed storage. */
+    fun saveMT5BridgePairingCredentials(
+        profileKey: String,
+        pairingCode: String,
+        appToken: String,
+        expiresAtMillis: Long
+    ): Boolean {
+        val code = pairingCode.trim()
+        val token = appToken.trim()
+        if (!isSecureStorageAvailable || !code.matches(Regex("[A-Za-z0-9_-]{8,200}")) ||
+            !token.matches(Regex("[A-Za-z0-9_-]{32,200}")) || expiresAtMillis <= 0L) return false
+        return prefs.edit()
+            .putString(mt5AccountKey("pairing_code", profileKey), code)
+            .putString(mt5AccountKey("bridge_token", profileKey), token)
+            .putLong(mt5AccountKey("pairing_code_expires_at", profileKey), expiresAtMillis)
+            .commit()
+    }
+
+    fun getMT5BridgeAccountPairingCode(profileKey: String): String =
+        if (isSecureStorageAvailable) prefs.getString(mt5AccountKey("pairing_code", profileKey), "") ?: "" else ""
+
+    fun getMT5BridgeAccountPairingExpiresAtMillis(profileKey: String): Long =
+        if (isSecureStorageAvailable) prefs.getLong(mt5AccountKey("pairing_code_expires_at", profileKey), 0L) else 0L
+
     fun saveMT5BridgeAccountAppToken(profileKey: String, value: String): Boolean =
         isSecureStorageAvailable && value.isNotBlank() &&
             prefs.edit().putString(mt5AccountKey("bridge_token", profileKey), value).commit()
@@ -1111,7 +1135,11 @@ class SecretsManager internal constructor(
         if (isSecureStorageAvailable) prefs.getString(mt5AccountKey("bridge_token", profileKey), "") ?: "" else ""
 
     fun clearMT5BridgeAccountAppToken(profileKey: String): Boolean =
-        isSecureStorageAvailable && prefs.edit().remove(mt5AccountKey("bridge_token", profileKey)).commit()
+        isSecureStorageAvailable && prefs.edit()
+            .remove(mt5AccountKey("bridge_token", profileKey))
+            .remove(mt5AccountKey("pairing_code", profileKey))
+            .remove(mt5AccountKey("pairing_code_expires_at", profileKey))
+            .commit()
 
     // GitHub Codespaces owner controls: a public GitHub App client ID plus
     // per-owner OAuth tokens are stored separately from all broker credentials.
