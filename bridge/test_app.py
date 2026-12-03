@@ -326,6 +326,44 @@ def test_pairing_single_use_and_token_auth_boundaries():
     assert client.get('/v1/terminal/commands',headers={'Authorization':'Bearer '+p['app_token']}).status_code==401
     assert client.get('/v1/terminal/commands',headers={'Authorization':'Bearer '+t['terminal_token']}).status_code==200
 
+def test_app_pairing_verify_binds_code_to_token_and_reports_available_claimed_and_expired():
+    p=pair()
+    headers={'Authorization':'Bearer '+p['app_token']}
+    missing_auth=client.post('/v1/app/pairing/verify',json={'pairing_code':p['pairing_code']})
+    assert missing_auth.status_code==401
+
+    available=client.post('/v1/app/pairing/verify',headers=headers,json={'pairing_code':p['pairing_code']})
+    assert available.status_code==200, available.text
+    assert available.json()['pairing_id']==p['pairing_id']
+    assert available.json()['pairing_code_status']=='AVAILABLE'
+    assert available.json()['terminal_claimed'] is False
+    assert available.json()['app_token_authenticated'] is True
+
+    wrong_code=client.post('/v1/app/pairing/verify',headers=headers,json={'pairing_code':'different-code_12345'})
+    assert wrong_code.status_code==401
+    assert wrong_code.json()['detail']['code']=='PAIRING_CODE_MISMATCH'
+    assert p['pairing_code'] not in wrong_code.text
+    assert p['app_token'] not in wrong_code.text
+
+    terminal=claimed(p)
+    assert terminal['terminal_token']
+    claimed_check=client.post('/v1/app/pairing/verify',headers=headers,json={'pairing_code':p['pairing_code']})
+    assert claimed_check.status_code==200
+    assert claimed_check.json()['pairing_code_status']=='CLAIMED'
+    assert claimed_check.json()['terminal_claimed'] is True
+
+    expired=pair()
+    expired_headers={'Authorization':'Bearer '+expired['app_token']}
+    with app.tx(True) as db_conn:
+        db_conn.execute('UPDATE pairings SET expires=? WHERE id=?',(time.time()-1,expired['pairing_id']))
+    expired_check=client.post('/v1/app/pairing/verify',headers=expired_headers,
+                              json={'pairing_code':expired['pairing_code']})
+    assert expired_check.status_code==200
+    assert expired_check.json()['pairing_code_status']=='EXPIRED'
+    # Pairing-code expiry does not itself expire the app bearer token.
+    assert client.get('/v1/app/state',headers=expired_headers).status_code==200
+
+
 def test_pairing_expiry():
     p=pair()
     with app.tx(True) as c: c.execute('UPDATE pairings SET expires=? WHERE id=?',(time.time()-1,p['pairing_id']))
