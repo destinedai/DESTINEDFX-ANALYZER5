@@ -258,6 +258,11 @@ class MT5RemoteBridgeClient(
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     data class Pairing(val pairingId: String, val code: String, val expiresAt: String)
+    data class ImportedPairing(
+        val snapshot: Snapshot,
+        val expiresAtMillis: Long,
+        val pairingCodeExpired: Boolean
+    )
     data class DemoAcceptance(
         val acceptanceId: String,
         val pairingId: String,
@@ -513,8 +518,47 @@ class MT5RemoteBridgeClient(
         require(code.isNotBlank() && token.isNotBlank()) { "Bridge returned an incomplete pairing response." }
         val pairingId = body.optString("pairing_id")
         require(pairingId.isNotBlank()) { "Bridge returned an incomplete pairing identity." }
-        check(secrets.saveMT5BridgeAccountAppToken(profile, token)) { "Bridge app token could not be durably stored in encrypted preferences." }
-        return Pairing(pairingId, code, body.optString("expires_at"))
+        val expiresAt = body.optString("expires_at")
+        val expiresAtMillis = parseServerTimeMillis(expiresAt)
+        require(expiresAtMillis > 0L) { "Bridge returned an invalid pairing-code expiry." }
+        check(secrets.saveMT5BridgePairingCredentials(profile, code, token, expiresAtMillis)) {
+            "Bridge pairing credentials could not be durably stored in encrypted preferences."
+        }
+        return Pairing(pairingId, code, expiresAt)
+    }
+
+    /**
+     * Import an already-created pairing. This deliberately calls GET /v1/app/state,
+     * never POST /v1/pairings (which would create a second pairing).
+     */
+    suspend fun importPairingCredentials(
+        pairingCode: String,
+        appToken: String,
+        expiresAt: String
+    ): ImportedPairing {
+        check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; pairing credentials were not saved." }
+        val code = pairingCode.trim()
+        val token = appToken.trim()
+        require(code.matches(Regex("[A-Za-z0-9_-]{8,200}"))) { "Pairing code is missing or malformed." }
+        require(token.matches(Regex("[A-Za-z0-9_-]{32,200}"))) { "App token is missing or malformed." }
+        val expiryMillis = parseServerTimeMillis(expiresAt)
+        require(expiryMillis > 0L) { "Pairing expires_at must be a timezone-aware ISO-8601 timestamp." }
+        check(secrets.saveMT5BridgePairingCredentials(profile, code, token, expiryMillis)) {
+            "Pairing credentials could not be saved in encrypted device storage."
+        }
+        // The one-time terminal claim code may expire independently. An existing app token
+        // is still checked with the Bridge and remains usable until revoked.
+        val authenticatedSnapshot = state()
+        return ImportedPairing(
+            snapshot = authenticatedSnapshot,
+            expiresAtMillis = expiryMillis,
+            pairingCodeExpired = expiryMillis <= System.currentTimeMillis()
+        )
+    }
+
+    fun pairingCodeExpired(): Boolean {
+        val expiry = secrets.getMT5BridgeAccountPairingExpiresAtMillis(profile)
+        return expiry > 0L && expiry <= System.currentTimeMillis()
     }
 
     override suspend fun state(): Snapshot {
@@ -1532,7 +1576,7 @@ class MT5RemoteBridgeClient(
                     bridgeError.safeDescription == "OWNER_BOOTSTRAP_REQUIRED" ->
                         "Owner bootstrap authorization is required. No pairing or terminal connection is verified."
                     bridgeError.status == 401 ->
-                        "Bridge authentication failed (HTTP 401). Re-authenticate the selected pairing; terminal state remains unverified."
+                        "Pairing expired or was revoked; re-pair in DestinedFX Settings. Terminal state remains unverified."
                     bridgeError.status == 403 ->
                         "Bridge authorization was denied (HTTP 403). Verify the selected account pairing; terminal state remains unverified."
                     bridgeError.status == 429 ->
