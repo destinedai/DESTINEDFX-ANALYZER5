@@ -3445,8 +3445,9 @@ def test_recognized_synthetic_indices_have_no_currency_macro_mapping():
 
     assert app.relevant_news_currencies("Unknown Index 999") is None
 
-def test_ephemeral_demo_registration_opt_in_is_demo_only(monkeypatch):
+def test_ephemeral_registration_opt_in_is_scoped_to_selected_account_mode(monkeypatch):
     monkeypatch.setenv('ALLOW_EPHEMERAL_DEMO_REGISTRATION','true')
+    monkeypatch.setenv('ALLOW_EPHEMERAL_LIVE_REGISTRATION','false')
     monkeypatch.setenv('EXECUTION_STORAGE_DURABLE','false')
     monkeypatch.setattr(app,'PUBLIC_EXPOSURE',False)
     app.require_demo_registration_storage()
@@ -3454,6 +3455,27 @@ def test_ephemeral_demo_registration_opt_in_is_demo_only(monkeypatch):
     with pytest.raises(app.HTTPException) as error:
         app.require_demo_registration_storage('LIVE')
     assert error.value.status_code == 503
+    monkeypatch.setenv('ALLOW_EPHEMERAL_LIVE_REGISTRATION','true')
+    app.require_demo_registration_storage('LIVE')
+    with pytest.raises(app.HTTPException):
+        app.require_demo_registration_storage('UNVERIFIED')
     monkeypatch.setattr(app,'PUBLIC_EXPOSURE',True)
     with pytest.raises(app.HTTPException):
         app.require_demo_registration_storage('DEMO')
+    with pytest.raises(app.HTTPException):
+        app.require_demo_registration_storage('LIVE')
+
+
+def test_ephemeral_execution_opt_in_bypasses_only_the_storage_guard_on_private_bridge(monkeypatch):
+    monkeypatch.setenv('EXECUTION_STORAGE_DURABLE','false')
+    monkeypatch.setenv('ALLOW_EPHEMERAL_EXECUTION','false')
+    monkeypatch.setattr(app,'PUBLIC_EXPOSURE',False)
+    with pytest.raises(app.HTTPException) as error:
+        app.require_durable_execution()
+    assert error.value.status_code == 503
+    monkeypatch.setenv('ALLOW_EPHEMERAL_EXECUTION','true')
+    app.require_durable_execution()
+    monkeypatch.setattr(app,'PUBLIC_EXPOSURE',True)
+    with pytest.raises(app.HTTPException) as public_error:
+        app.require_durable_execution()
+    assert public_error.value.status_code == 503
