@@ -1590,18 +1590,21 @@ def _management_step_up_claims(assertion):
         raise HTTPException(401,detail={'code':'STEP_UP_INVALID','message':'Signed management step-up assertion is invalid'})
     return claims
 
-def _management_identity_invalid(reason_code, exception_type=''):
-    # Log only the validation category and exception class. Never log a JWT,
+def _management_identity_invalid(reason_code, exception_type='', failure_field=None):
+    # Log only the validation category and missing claim name. Never log a JWT,
     # signature, private key, or any identity credential.
     logging.getLogger('destinedfx.bridge.auth').warning(
-        'Management identity rejected: reason=%s exception=%s',
-        reason_code, exception_type or 'none',
+        'Management identity rejected: reason=%s exception=%s field=%s',
+        reason_code, exception_type or 'none', failure_field or 'none',
     )
-    raise HTTPException(401,detail={
+    detail={
         'code':'MANAGEMENT_IDENTITY_INVALID',
         'message':'Signed management identity assertion is invalid',
         'reason_code':reason_code,
-    })
+    }
+    if failure_field:
+        detail['failure_field']=failure_field
+    raise HTTPException(401,detail=detail)
 
 def _management_identity_claims(assertion):
     if not MANAGEMENT_STEP_UP_PUBLIC_KEY:
@@ -1625,7 +1628,12 @@ def _management_identity_claims(assertion):
             'MissingRequiredClaimError':'REQUIRED_CLAIM_MISSING',
             'DecodeError':'JWT_DECODE_ERROR',
         }
-        _management_identity_invalid(reason_codes.get(exception_type,'JWT_VALIDATION_FAILED'),exception_type)
+        missing_claim=getattr(exc,'claim',None) if exception_type=='MissingRequiredClaimError' else None
+        _management_identity_invalid(
+            reason_codes.get(exception_type,'JWT_VALIDATION_FAILED'),
+            exception_type,
+            missing_claim if isinstance(missing_claim,str) else None,
+        )
     if not isinstance(claims,dict):
         _management_identity_invalid('JWT_PAYLOAD_NOT_OBJECT')
     if claims.get('purpose') != 'bridge_pairing':
