@@ -1581,6 +1581,22 @@ def test_management_identity_reports_issuer_audience_purpose_and_tenant_mismatch
         assert error.value.detail['reason_code']==reason
 
 
+def test_issuer_mismatch_reports_exact_expected_and_received_values():
+    claims={
+        'iss':'destinedfx-management-wrong','aud':'destinedfx-bridge',
+        'sub':'destinedfx-owner-local','tenant_id':'destinedfx-owner-local',
+        'sid':'destinedfx-owner-browser','jti':uuid.uuid4().hex,
+        'iat':int(time.time())-60,'exp':int(time.time())+240,
+        'purpose':'bridge_pairing',
+    }
+    token=jwt.encode(claims,app.TEST_STEP_UP_PRIVATE_KEY,algorithm='EdDSA')
+    with pytest.raises(app.HTTPException) as error:
+        app._management_identity_claims(token)
+    assert error.value.detail['reason_code']=='ISSUER_MISMATCH'
+    assert error.value.detail['expected_issuer']=='destinedfx-management'
+    assert error.value.detail['received_issuer']=='destinedfx-management-wrong'
+
+
 def test_configuration_health_exposes_render_deploy_identity(monkeypatch):
     managed_env(monkeypatch)
     monkeypatch.setenv('RENDER_SERVICE_NAME','destinedfx-managed-bridge-free')
