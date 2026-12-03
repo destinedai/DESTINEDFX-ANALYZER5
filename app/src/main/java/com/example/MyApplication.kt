@@ -176,12 +176,16 @@ class MyApplication : Application() {
                     continue
                 }
                 try {
-                    client.state()
+                    val snapshot = client.state()
                     val expiry = secrets.getMT5BridgeAccountPairingExpiresAtMillis(profile)
-                    results += if (expiry > 0L && expiry <= System.currentTimeMillis()) {
-                        "$brand $mode: app token authenticated; one-time terminal claim code expired."
-                    } else {
-                        "$brand $mode: app token authenticated."
+                    val serverPairingStatus = snapshot.raw.optString("pairing_status", "UNKNOWN").uppercase()
+                    results += when {
+                        serverPairingStatus == "PAIRED" ->
+                            "$brand $mode: app token authenticated; terminal claim code has already been consumed."
+                        serverPairingStatus == "PAIRING" && expiry > 0L && expiry <= System.currentTimeMillis() ->
+                            "$brand $mode: app token authenticated; terminal claim code expired before it was claimed. Create a fresh pairing to claim a terminal."
+                        else ->
+                            "$brand $mode: app token authenticated."
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
