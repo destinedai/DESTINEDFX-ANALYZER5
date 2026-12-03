@@ -3444,3 +3444,16 @@ def test_recognized_synthetic_indices_have_no_currency_macro_mapping():
         assert app.validate_news_verdict(verdict, symbol)[0] is True
 
     assert app.relevant_news_currencies("Unknown Index 999") is None
+
+def test_ephemeral_demo_registration_opt_in_is_demo_only(monkeypatch):
+    monkeypatch.setenv('ALLOW_EPHEMERAL_DEMO_REGISTRATION','true')
+    monkeypatch.setenv('EXECUTION_STORAGE_DURABLE','false')
+    monkeypatch.setattr(app,'PUBLIC_EXPOSURE',False)
+    app.require_demo_registration_storage()
+    app.require_demo_registration_storage('DEMO')
+    with pytest.raises(app.HTTPException) as error:
+        app.require_demo_registration_storage('LIVE')
+    assert error.value.status_code == 503
+    monkeypatch.setattr(app,'PUBLIC_EXPOSURE',True)
+    with pytest.raises(app.HTTPException):
+        app.require_demo_registration_storage('DEMO')
