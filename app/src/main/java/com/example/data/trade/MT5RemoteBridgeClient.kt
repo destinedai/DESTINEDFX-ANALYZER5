@@ -525,7 +525,7 @@ class MT5RemoteBridgeClient(
             "POST",
             "/v1/app/pairing/verify",
             JSONObject().put("pairing_code", code),
-            includeAppAuthorization = false,
+            includeAppAuthorization = true,
             appTokenOverride = token
         )
         require(verification.optString("pairing_id") == pairingId &&
@@ -561,7 +561,7 @@ class MT5RemoteBridgeClient(
             "POST",
             "/v1/app/pairing/verify",
             JSONObject().put("pairing_code", code),
-            includeAppAuthorization = false,
+            includeAppAuthorization = true,
             appTokenOverride = token
         )
         val serverExpiry = parseServerTimeMillis(verification.optString("expires_at"))
