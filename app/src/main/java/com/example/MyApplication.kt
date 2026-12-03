@@ -176,16 +176,22 @@ class MyApplication : Application() {
                     continue
                 }
                 try {
+                    val savedCode = secrets.getMT5BridgeAccountPairingCode(profile)
+                    val pairingVerification = if (savedCode.isNotBlank()) client.verifySavedPairing() else null
                     val snapshot = client.state()
-                    val expiry = secrets.getMT5BridgeAccountPairingExpiresAtMillis(profile)
-                    val serverPairingStatus = snapshot.raw.optString("pairing_status", "UNKNOWN").uppercase()
-                    results += when {
-                        serverPairingStatus == "PAIRED" ->
+                    val serverPairingStatus = pairingVerification?.optString("pairing_code_status")
+                        ?.uppercase().orEmpty()
+                    results += when (serverPairingStatus) {
+                        "AVAILABLE" ->
+                            "$brand $mode: app token authenticated; terminal claim code is still available."
+                        "CLAIMED" ->
                             "$brand $mode: app token authenticated; terminal claim code has already been consumed."
-                        serverPairingStatus == "PAIRING" && expiry > 0L && expiry <= System.currentTimeMillis() ->
+                        "EXPIRED" ->
                             "$brand $mode: app token authenticated; terminal claim code expired before it was claimed. Create a fresh pairing to claim a terminal."
-                        else ->
-                            "$brand $mode: app token authenticated."
+                        else -> when (snapshot.raw.optString("pairing_status").uppercase()) {
+                            "PAIRED" -> "$brand $mode: legacy app token authenticated; terminal claim already completed."
+                            else -> "$brand $mode: app token authenticated."
+                        }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
