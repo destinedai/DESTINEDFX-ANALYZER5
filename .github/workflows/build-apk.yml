@@ -53,7 +53,7 @@ jobs:
             TAILSCALE_IPV4=127.0.0.1 BRIDGE_HOST=bridge.ci.example.ts.net \
             docker compose -f bridge/compose.owner.yaml config --quiet
           docker build --file bridge/Dockerfile --tag destinedfx-bridge:ci bridge
-          docker run --rm --entrypoint python destinedfx-bridge:ci -c "import app, quantitative; print('Bridge image imports passed')"
+          docker run --rm --entrypoint python destinedfx-bridge:ci -c "import app, quantitative, pairing_client; print('Bridge and pairing client image imports passed')"
           docker run --rm -e BRIDGE_HOST=bridge.ci.example.ts.net \
             -v "$GITHUB_WORKSPACE/bridge/Caddyfile.owner:/etc/caddy/Caddyfile:ro" \
             caddy:2.10-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
