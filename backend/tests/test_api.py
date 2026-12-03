@@ -119,12 +119,14 @@ def test_bridge_verification_key_endpoint_publishes_only_ed25519_public_key(monk
         "step_up_private_key_pem",
         type(main.settings.step_up_private_key_pem)(private_pem),
     )
+    monkeypatch.setattr(main.settings, "step_up_issuer", " destinedfx-management \t")
+    monkeypatch.setattr(main.settings, "step_up_audience", " destinedfx-bridge ")
     response = client.get("/api/v1/auth/bridge-verification-key")
     assert response.status_code == 200
     payload = response.json()
     assert payload["algorithm"] == "EdDSA"
-    assert payload["issuer"] == main.settings.step_up_issuer
-    assert payload["audience"] == main.settings.step_up_audience
+    assert payload["issuer"] == "destinedfx-management"
+    assert payload["audience"] == "destinedfx-bridge"
     assert "PRIVATE KEY" not in payload["public_key_pem"]
     exported = serialization.load_pem_public_key(payload["public_key_pem"].encode())
     assert exported.public_bytes(
@@ -227,3 +229,41 @@ def test_codespaces_owner_token_rejects_other_github_accounts_and_non_codespaces
         "/api/v1/auth/owner-setup-token",
         headers={"X-GitHub-Owner-Authorization": "Bearer ghu_" + "b" * 48},
     ).status_code == 404
+
+
+def test_bridge_identity_generator_signs_with_normalized_issuer_and_audience(monkeypatch, client):
+    from app import main
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    key = Ed25519PrivateKey.generate()
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    monkeypatch.setattr(
+        main.settings,
+        "step_up_private_key_pem",
+        type(main.settings.step_up_private_key_pem)(private_pem),
+    )
+    monkeypatch.setattr(main.settings, "step_up_issuer", " destinedfx-management \t")
+    monkeypatch.setattr(main.settings, "step_up_audience", " destinedfx-bridge ")
+
+    assert register(client).status_code == 201
+    access_token = login(client).json()["access_token"]
+    response = client.post(
+        "/api/v1/auth/bridge-identity",
+        headers={"Authorization": "Bearer " + access_token},
+    )
+    assert response.status_code == 200, response.text
+    claims = main.jwt.decode(
+        response.json()["assertion"],
+        key.public_key(),
+        algorithms=["EdDSA"],
+        issuer="destinedfx-management",
+        audience="destinedfx-bridge",
+    )
+    assert claims["iss"] == "destinedfx-management"
+    assert claims["aud"] == "destinedfx-bridge"
+    assert claims["purpose"] == "bridge_pairing"
