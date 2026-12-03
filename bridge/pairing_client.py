@@ -78,48 +78,76 @@ def check_pairing(
     timeout_seconds: float = 8.0,
 ) -> dict:
     expires_ms = parse_expiry_ms(config.expires_at)
-    current_ms = int(datetime.now(timezone.utc).timestamp() * 1000) if now_ms is None else int(now_ms)
-    code_expired = expires_ms <= current_ms
-    request = Request(
-        config.bridge_url + "/v1/app/state",
-        headers={
-            "Accept": "application/json",
-            "Authorization": "Bearer " + config.app_token,
-        },
-        method="GET",
-    )
     base = {
-        "pairing_code_status": "EXPIRED" if code_expired else "WITHIN_CLAIM_WINDOW",
         "expires_at": config.expires_at,
         "app_token": token_hint(config.app_token),
     }
-    try:
+
+    def send(path: str, method: str, payload: dict | None = None) -> dict:
+        data = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers = {
+            "Accept": "application/json",
+            "Authorization": "Bearer " + config.app_token,
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(config.bridge_url + path, data=data, headers=headers, method=method)
         with opener(request, timeout=timeout_seconds) as response:
             status = int(getattr(response, "status", response.getcode()))
-            payload = json.loads(response.read(128_000).decode("utf-8"))
-            if status != 200 or not isinstance(payload, dict):
-                return {
-                    **base,
-                    "status": "BRIDGE_RESPONSE_INVALID",
-                    "message": "Bridge did not return a valid authenticated state response.",
-                    "http_status": status,
-                }
-            if code_expired:
-                return {
-                    **base,
-                    "status": "PAIRING_CODE_EXPIRED",
-                    "message": "App token is accepted; the one-time terminal claim code has expired. Create a new pairing before claiming a terminal.",
-                    "http_status": status,
-                    "terminal_connected": bool(payload.get("terminal_connected", False)),
-                }
+            body = json.loads(response.read(128_000).decode("utf-8"))
+            if status != 200 or not isinstance(body, dict):
+                raise PairingClientError("Bridge returned an invalid pairing verification response.")
+            return body
+
+    try:
+        verification = send(
+            "/v1/app/pairing/verify",
+            "POST",
+            {"pairing_code": config.pairing_code},
+        )
+        server_expiry = parse_expiry_ms(str(verification.get("expires_at", "")))
+        if server_expiry != expires_ms:
             return {
                 **base,
-                "status": "AUTHENTICATED",
-                "message": "Bridge accepted the saved app token.",
-                "http_status": status,
-                "terminal_connected": bool(payload.get("terminal_connected", False)),
-                "heartbeat_fresh": bool(payload.get("heartbeat_fresh", False)),
+                "status": "PAIRING_DETAILS_MISMATCH",
+                "message": "The supplied expires_at does not match the code issued by Bridge.",
+                "http_status": 200,
             }
+        code_status = str(verification.get("pairing_code_status", "")).upper()
+        if code_status not in {"AVAILABLE", "CLAIMED", "EXPIRED"} or not verification.get("app_token_authenticated"):
+            return {
+                **base,
+                "status": "PAIRING_VERIFICATION_INVALID",
+                "message": "Bridge did not confirm that the pairing code and app token belong together.",
+                "http_status": 200,
+            }
+
+        # Check normal app-token access separately: the one-time code expiry does not
+        # automatically expire an app token that has already been issued.
+        state = send("/v1/app/state", "GET")
+        state_expiry = expires_ms <= (
+            int(datetime.now(timezone.utc).timestamp() * 1000) if now_ms is None else int(now_ms)
+        )
+        if code_status == "EXPIRED" or state_expiry:
+            return {
+                **base,
+                "status": "PAIRING_CODE_EXPIRED",
+                "pairing_code_status": "EXPIRED",
+                "terminal_claimed": bool(verification.get("terminal_claimed", False)),
+                "message": "App token is accepted; the one-time terminal claim code has expired. A fresh pairing is required only if the terminal has not claimed it.",
+                "http_status": 200,
+                "terminal_connected": bool(state.get("terminal_connected", False)),
+            }
+        return {
+            **base,
+            "status": "AUTHENTICATED",
+            "pairing_code_status": code_status,
+            "terminal_claimed": bool(verification.get("terminal_claimed", False)),
+            "message": "Bridge confirmed that the pairing code and app token match.",
+            "http_status": 200,
+            "terminal_connected": bool(state.get("terminal_connected", False)),
+            "heartbeat_fresh": bool(state.get("heartbeat_fresh", False)),
+        }
     except HTTPError as exc:
         if exc.code == 401:
             return {
@@ -131,8 +159,15 @@ def check_pairing(
         return {
             **base,
             "status": "BRIDGE_REQUEST_REJECTED",
-            "message": f"Bridge rejected the authenticated state check (HTTP {exc.code}).",
+            "message": f"Bridge rejected the pairing check (HTTP {exc.code}).",
             "http_status": exc.code,
+        }
+    except PairingClientError as exc:
+        return {
+            **base,
+            "status": "PAIRING_VERIFICATION_INVALID",
+            "message": str(exc),
+            "http_status": None,
         }
     except (URLError, TimeoutError, OSError):
         return {
