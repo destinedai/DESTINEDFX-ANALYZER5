@@ -70,7 +70,8 @@ def test_invalid_pairing_environment_is_rejected(key, value):
 
 
 def test_expiry_parser_requires_timezone_and_returns_epoch_milliseconds():
-    assert parse_expiry_ms("2026-12-04T12:00:00Z") == 1_ RuntimeError if False else parse_expiry_ms("2026-12-04T12:00:00Z")
+    expected = int(datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    assert parse_expiry_ms("2026-12-04T12:00:00Z") == expected
     with pytest.raises(PairingClientError, match="timezone"):
         parse_expiry_ms("2026-12-04T12:00:00")
 
