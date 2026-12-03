@@ -3481,6 +3481,30 @@ def test_ephemeral_execution_opt_in_bypasses_only_the_storage_guard_on_private_b
     assert public_error.value.status_code == 503
 
 
+def test_private_ephemeral_opt_in_queues_polls_and_acknowledges_normal_terminal_command(monkeypatch):
+    managed_env(monkeypatch)
+    pairing=pair()
+    terminal=claimed(pairing)
+    app_headers={'Authorization':'Bearer '+pairing['app_token']}
+    terminal_headers={'Authorization':'Bearer '+terminal['terminal_token']}
+    monkeypatch.setenv('EXECUTION_STORAGE_DURABLE','false')
+    monkeypatch.setenv('ALLOW_EPHEMERAL_EXECUTION','true')
+    monkeypatch.setattr(app,'durable_execution_enabled',lambda:False)
+    monkeypatch.setattr(app,'PUBLIC_EXPOSURE',False)
+
+    queued=client.post('/v1/app/commands',headers=app_headers,json=command_req('SET_ANALYZER_CHART'))
+    assert queued.status_code==202, queued.text
+    polled=client.get('/v1/terminal/commands?cursor=0',headers=terminal_headers)
+    assert polled.status_code==200
+    assert [row['action'] for row in polled.json()['commands']]==['SET_ANALYZER_CHART']
+    ack=client.post(
+        f"/v1/terminal/commands/{queued.json()['id']}/ack",
+        headers=terminal_headers,
+        json={'outcome':'APPLIED','state':'READY','message':'Chart selection accepted'},
+    )
+    assert ack.status_code==200, ack.text
+
+
 def test_health_config_is_200_with_private_ephemeral_execution_opt_in(monkeypatch):
     managed_env(monkeypatch)
     monkeypatch.setenv('EXECUTION_STORAGE_DURABLE','false')
