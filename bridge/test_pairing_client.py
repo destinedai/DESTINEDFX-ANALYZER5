@@ -86,7 +86,7 @@ def test_check_verifies_code_token_pair_then_checks_authenticated_state():
             "url": request.full_url,
             "method": request.get_method(),
             "authorization": request.get_header("Authorization"),
-            "body": request.body.decode("utf-8") if request.body else None,
+            "body": request.data.decode("utf-8") if request.data else None,
             "timeout": timeout,
         })
         if request.full_url.endswith("/v1/app/pairing/verify"):
@@ -116,7 +116,7 @@ def test_check_verifies_code_token_pair_then_checks_authenticated_state():
 def test_expired_claim_code_is_reported_even_when_app_token_still_authenticates():
     config = config_from_env(VALID_ENV)
 
-    def opener(request, _timeout):
+    def opener(request, timeout=None, **_kwargs):
         if request.full_url.endswith("/verify"):
             return FakeResponse({
                 "pairing_id": "fixture-pairing",
@@ -136,7 +136,7 @@ def test_expired_claim_code_is_reported_even_when_app_token_still_authenticates(
 def test_already_claimed_code_is_not_treated_as_expired():
     config = config_from_env(VALID_ENV)
 
-    def opener(request, _timeout):
+    def opener(request, timeout=None, **_kwargs):
         if request.full_url.endswith("/verify"):
             return FakeResponse({
                 "pairing_id": "fixture-pairing",
