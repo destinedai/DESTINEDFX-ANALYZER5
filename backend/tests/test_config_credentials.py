@@ -103,3 +103,28 @@ def test_settings_rejects_public_management_signing_key_file(monkeypatch, tmp_pa
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_settings_trims_step_up_issuer_and_audience_environment(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://test:test@127.0.0.1/test")
+    monkeypatch.setenv("STEP_UP_ISSUER", " \tdestinedfx-management \r\n")
+    monkeypatch.setenv("STEP_UP_AUDIENCE", " destinedfx-bridge ")
+    settings = Settings(_env_file=None)
+    assert settings.step_up_issuer == "destinedfx-management"
+    assert settings.step_up_audience == "destinedfx-bridge"
+
+
+@pytest.mark.parametrize(
+    ("environment_name", "value"),
+    [
+        ("STEP_UP_ISSUER", "destinedfx-management\\u200b"),
+        ("STEP_UP_AUDIENCE", "destinedfx-bridge\\u200b"),
+    ],
+)
+def test_settings_rejects_invisible_unicode_in_step_up_identifiers(
+    monkeypatch, environment_name, value
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://test:test@127.0.0.1/test")
+    monkeypatch.setenv(environment_name, value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
