@@ -1540,6 +1540,62 @@ def test_pairing_requires_management_identity_assertion():
     assert response.json()['detail']['code']=='MANAGEMENT_IDENTITY_REQUIRED'
 
 
+def test_management_identity_reports_each_required_jwt_claim(monkeypatch):
+    claims={
+        'iss':'destinedfx-management','aud':'destinedfx-bridge',
+        'sub':'destinedfx-owner-local','tenant_id':'destinedfx-owner-local',
+        'sid':'destinedfx-owner-browser','jti':uuid.uuid4().hex,
+        'iat':int(time.time())-60,'exp':int(time.time())+240,
+        'purpose':'bridge_pairing',
+    }
+    for field in ('sid','jti'):
+        incomplete=dict(claims)
+        incomplete.pop(field)
+        token=jwt.encode(incomplete,app.TEST_STEP_UP_PRIVATE_KEY,algorithm='EdDSA')
+        with pytest.raises(app.HTTPException) as error:
+            app._management_identity_claims(token)
+        assert error.value.status_code==401
+        assert error.value.detail['reason_code']=='REQUIRED_CLAIM_MISSING'
+        assert error.value.detail['failure_field']==field
+
+
+def test_management_identity_reports_issuer_audience_purpose_and_tenant_mismatches():
+    base={
+        'iss':'destinedfx-management','aud':'destinedfx-bridge',
+        'sub':'destinedfx-owner-local','tenant_id':'destinedfx-owner-local',
+        'sid':'destinedfx-owner-browser','jti':uuid.uuid4().hex,
+        'iat':int(time.time())-60,'exp':int(time.time())+240,
+        'purpose':'bridge_pairing',
+    }
+    cases=(
+        ({**base,'iss':'wrong-issuer'},'ISSUER_MISMATCH'),
+        ({**base,'aud':'wrong-audience'},'AUDIENCE_MISMATCH'),
+        ({**base,'purpose':'step_up'},'PURPOSE_MISMATCH'),
+        ({**base,'tenant_id':'another-owner'},'TENANT_SUBJECT_MISMATCH'),
+    )
+    for claims,reason in cases:
+        token=jwt.encode(claims,app.TEST_STEP_UP_PRIVATE_KEY,algorithm='EdDSA')
+        with pytest.raises(app.HTTPException) as error:
+            app._management_identity_claims(token)
+        assert error.value.status_code==401
+        assert error.value.detail['reason_code']==reason
+
+
+def test_configuration_health_exposes_render_deploy_identity(monkeypatch):
+    managed_env(monkeypatch)
+    monkeypatch.setenv('RENDER_SERVICE_NAME','destinedfx-managed-bridge-free')
+    monkeypatch.setenv('RENDER_GIT_REPO_SLUG','destinedai/DESTINEDFX-ANALYZER5')
+    monkeypatch.setenv('RENDER_GIT_BRANCH','main')
+    monkeypatch.setenv('RENDER_GIT_COMMIT','0db8024c71e9396738cb84b9d9943f92c3e207ae')
+    response=client.get('/health/config')
+    assert response.status_code==200
+    body=response.json()
+    assert body['render_service_name']=='destinedfx-managed-bridge-free'
+    assert body['render_git_repo_slug']=='destinedai/DESTINEDFX-ANALYZER5'
+    assert body['render_git_branch']=='main'
+    assert body['render_git_commit']=='0db8024c71e9396738cb84b9d9943f92c3e207ae'
+
+
 def test_managed_account_registration_requires_current_pairing_owner(monkeypatch):
     managed_env(monkeypatch)
     pairing,headers=managed_pair()
