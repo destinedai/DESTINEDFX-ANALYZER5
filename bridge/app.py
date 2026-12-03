@@ -1,4 +1,4 @@
-import asyncio, os, sqlite3, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
+import asyncio, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
 import re
 import threading
 import stat
@@ -17,6 +17,19 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 import jwt
 from jwt import PyJWKClient
+# --- Turso shim - use Turbo if set, else local sqlite ---
+import sqlite3 as _sqlite3
+sqlite3 = _sqlite3
+try:
+    import libsql
+    _TURSO_URL =os.getenv("TURSO_DATABASE_URL")
+    _TURSO_TOKEN = os.getenv("TURSO_AUTH_TOKEN")
+    if _TURSO_URL and _TURSO_TOKEN:
+        def _turso_connect(*args, **kwargs):
+            return libsql.connect(_TURSO_URL, auth_token=_TURSO_TOKEN)
+            _sqlite3.connect = _turso_connect
+except Exception:
+    pass
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
