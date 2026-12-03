@@ -48,6 +48,8 @@ class MyApplication : Application() {
     val db: AppDatabase get() = _db ?: throw IllegalStateException("AppDatabase not initialized")
 
     val storageAvailable = MutableStateFlow(false)
+    val bridgePairingStartupStatus = MutableStateFlow("Saved Bridge pairings have not been checked yet.")
+    private val bridgePairingStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val cTraderCallback = MutableStateFlow<android.net.Uri?>(null)
     fun acceptCTraderCallback(uri: android.net.Uri) {
         if (_cTraderOAuthClient?.isCallbackRedirectAllowed(uri) == true) cTraderCallback.value = uri
@@ -139,6 +141,58 @@ class MyApplication : Application() {
 
     fun prewarmManagedMt5Host() {
         if (storageAvailable.value) scheduleManagedMt5HostWarmup()
+    }
+
+    /**
+     * On app startup, authenticate every locally saved MT5 app token with GET /v1/app/state.
+     * Never call POST /v1/pairings here: that endpoint creates a new pairing.
+     */
+    private fun validateSavedBridgePairingsOnStartup(secrets: SecretsManager) {
+        if (!secrets.isSecureStorageAvailable) {
+            bridgePairingStartupStatus.value = "Encrypted storage is unavailable; saved pairings cannot be checked."
+            return
+        }
+        bridgePairingStartupScope.launch {
+            val profiles = secrets.getConfiguredMT5AccountProfileKeys()
+            if (profiles.isEmpty()) {
+                bridgePairingStartupStatus.value = "No saved Bridge pairings."
+                return@launch
+            }
+            val results = mutableListOf<String>()
+            for (profile in profiles) {
+                val pieces = profile.split("_")
+                val mode = pieces.lastOrNull().orEmpty()
+                val brand = pieces.dropLast(1).joinToString("_")
+                if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV") || mode !in setOf("DEMO", "LIVE")) {
+                    continue
+                }
+                val client = runCatching {
+                    com.example.data.trade.MT5RemoteBridgeClient(
+                        secrets, profile, accountMode = mode, brokerBrand = brand
+                    )
+                }.getOrNull() ?: continue
+                if (!client.managedConfigured()) {
+                    results += "$brand $mode: Bridge URL is not configured."
+                    continue
+                }
+                try {
+                    client.state()
+                    val expiry = secrets.getMT5BridgeAccountPairingExpiresAtMillis(profile)
+                    results += if (expiry > 0L && expiry <= System.currentTimeMillis()) {
+                        "$brand $mode: app token authenticated; one-time terminal claim code expired."
+                    } else {
+                        "$brand $mode: app token authenticated."
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    results += "$brand $mode: " +
+                        com.example.data.trade.MT5RemoteBridgeClient.connectionFailureMessage(failure)
+                }
+            }
+            bridgePairingStartupStatus.value = results.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                ?: "No valid saved Bridge pairing profiles were found."
+        }
     }
 
     suspend fun pingManagedMt5HostActivity() {
@@ -366,7 +420,8 @@ class MyApplication : Application() {
             )
             
             initStatus.value = InitState.Ready
-            
+            validateSavedBridgePairingsOnStartup(secrets)
+
             // No public Deriv market-data socket is started at app launch.
             // The Analyzer uses the unauthenticated public Deriv market feed; MT5 account state remains separate.
         } catch (e: Exception) {
