@@ -117,8 +117,8 @@ def test_settings_trims_step_up_issuer_and_audience_environment(monkeypatch):
 @pytest.mark.parametrize(
     ("environment_name", "value"),
     [
-        ("STEP_UP_ISSUER", "destinedfx-management\\u200b"),
-        ("STEP_UP_AUDIENCE", "destinedfx-bridge\\u200b"),
+        ("STEP_UP_ISSUER", "destinedfx-management\u200b"),
+        ("STEP_UP_AUDIENCE", "destinedfx-bridge\u200b"),
     ],
 )
 def test_settings_rejects_invisible_unicode_in_step_up_identifiers(
