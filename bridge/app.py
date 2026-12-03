@@ -2844,6 +2844,27 @@ def analyzer_market_state():
     }
 
 
+@app.post('/v1/app/pairing/verify')
+def verify_app_pairing(body:dict, authorization:str|None=Header(default=None)):
+    """Verify that a one-time terminal claim code belongs to the authenticated app token."""
+    pairing=auth(authorization,'app')
+    code=body.get('pairing_code')
+    if (not isinstance(code,str) or len(code)>200 or
+            not re.fullmatch(r'[A-Za-z0-9_-]{8,200}',code)):
+        raise HTTPException(422,detail={'code':'PAIRING_CODE_INVALID','message':'A valid pairing code is required'})
+    if not hmac.compare_digest(pairing['code_hash'],digest(code)):
+        raise HTTPException(401,detail={'code':'PAIRING_CODE_MISMATCH','message':'Pairing code does not belong to this app token'})
+    claimed=bool(pairing['consumed'])
+    expired=not claimed and float(pairing['expires'])<=time.time()
+    return {
+        'pairing_id':pairing['id'],
+        'pairing_code_status':'CLAIMED' if claimed else ('EXPIRED' if expired else 'AVAILABLE'),
+        'terminal_claimed':claimed,
+        'expires_at':iso(datetime.fromtimestamp(float(pairing['expires']),timezone.utc)),
+        'app_token_authenticated':True,
+    }
+
+
 @app.get('/v1/app/state')
 def state(authorization:str|None=Header(default=None)):
     # Passive state polling must not keep an idle engine awake indefinitely.
