@@ -78,6 +78,29 @@ class SecretsManagerBridgePendingTest {
         assertTrue(!profiles.contains("HFM_DEMO"))
     }
 
+    @Test fun completePairingCredentialsPersistEncryptedAndClearTogether() {
+        val manager = SecretsManager(ApplicationProvider.getApplicationContext())
+        if (!manager.isSecureStorageAvailable) return
+        val code = "pair-code_1234"
+        val token = "opaque-token_" + "x".repeat(40)
+        val expiry = System.currentTimeMillis() + 600_000L
+        assertTrue(manager.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, expiry))
+
+        val restored = SecretsManager(ApplicationProvider.getApplicationContext())
+        assertEquals(code, restored.getMT5BridgeAccountPairingCode("FBS_DEMO"))
+        assertEquals(token, restored.getMT5BridgeAccountAppToken("FBS_DEMO"))
+        assertEquals(expiry, restored.getMT5BridgeAccountPairingExpiresAtMillis("FBS_DEMO"))
+
+        assertFalse(restored.saveMT5BridgePairingCredentials("FBS_DEMO", "bad code", token, expiry))
+        assertFalse(restored.saveMT5BridgePairingCredentials("FBS_DEMO", code, "short", expiry))
+        assertFalse(restored.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, 0L))
+
+        assertTrue(restored.clearMT5BridgeAccountAppToken("FBS_DEMO"))
+        assertEquals("", restored.getMT5BridgeAccountPairingCode("FBS_DEMO"))
+        assertEquals("", restored.getMT5BridgeAccountAppToken("FBS_DEMO"))
+        assertEquals(0L, restored.getMT5BridgeAccountPairingExpiresAtMillis("FBS_DEMO"))
+    }
+
     @Test fun derivApiTokensAreIsolatedByDemoAndRealMode() {
         val manager = SecretsManager(ApplicationProvider.getApplicationContext())
         if (!manager.isSecureStorageAvailable) return
