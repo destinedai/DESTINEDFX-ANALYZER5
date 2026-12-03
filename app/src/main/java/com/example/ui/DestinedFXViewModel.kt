@@ -1299,10 +1299,13 @@ open class DestinedFXViewModel(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: MT5RemoteBridgeClient.BridgeHttpException) {
-                bridgePairingImportMessage.value = if (failure.status == 401) {
-                    "Pairing expired or was revoked; re-pair in DestinedFX Settings."
-                } else {
-                    "Bridge rejected the pairing check (HTTP ${failure.status}). Verify the selected Bridge service."
+                bridgePairingImportMessage.value = when {
+                    failure.safeDescription == "PAIRING_CODE_MISMATCH" ->
+                        "Pairing code and app token do not match. Paste both values from the same Bridge pairing response."
+                    failure.status == 401 ->
+                        "Pairing expired or was revoked; re-pair in DestinedFX Settings."
+                    else ->
+                        "Bridge rejected the pairing check (HTTP ${failure.status}). Verify the selected Bridge service."
                 }
             } catch (failure: Exception) {
                 bridgePairingImportMessage.value = failure.message
