@@ -59,6 +59,25 @@ class Settings(BaseSettings):
     step_up_issuer: str = "destinedfx-management"
     step_up_audience: str = "destinedfx-bridge"
 
+    @field_validator("step_up_issuer", "step_up_audience", mode="before")
+    @classmethod
+    def normalize_step_up_identifiers(cls, value):
+        """Trim deployment whitespace and reject invisible/non-ASCII JWT identifiers."""
+        if not isinstance(value, str):
+            raise ValueError("Step-up issuer and audience must be strings")
+        normalized = value.strip()
+        if (
+            not normalized
+            or len(normalized) > 256
+            or any(not character.isascii() or not character.isprintable() or character.isspace()
+                   for character in normalized)
+        ):
+            raise ValueError(
+                "Step-up issuer and audience must contain only visible ASCII characters "
+                "with no embedded whitespace"
+            )
+        return normalized
+
     @field_validator("database_url", mode="before")
     @classmethod
     def load_database_url_from_credentials(cls, value):
