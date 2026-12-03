@@ -593,6 +593,17 @@ class MT5RemoteBridgeClient(
         return expiry > 0L && expiry <= System.currentTimeMillis()
     }
 
+    /** Re-confirm the saved one-time claim code belongs to this profile's authenticated app token. */
+    suspend fun verifySavedPairing(): JSONObject {
+        val code = secrets.getMT5BridgeAccountPairingCode(profile)
+        require(code.isNotBlank()) { "No saved one-time pairing code exists for this profile." }
+        return request(
+            "POST",
+            "/v1/app/pairing/verify",
+            JSONObject().put("pairing_code", code)
+        )
+    }
+
     override suspend fun state(): Snapshot {
         val obj = request("GET", "/v1/app/state")
         val account = obj.optJSONObject("account")
