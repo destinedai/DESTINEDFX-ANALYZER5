@@ -1590,17 +1590,40 @@ def _management_step_up_claims(assertion):
         raise HTTPException(401,detail={'code':'STEP_UP_INVALID','message':'Signed management step-up assertion is invalid'})
     return claims
 
+def _issuer_character_diagnostics(value):
+    """Describe issuer text exactly without exposing a token or signing material."""
+    if not isinstance(value, str):
+        return {
+            'type': type(value).__name__,
+            'length': None,
+            'codepoints': [],
+            'codepoints_truncated': False,
+            'ascii_repr': ascii(value)[:520],
+        }
+    return {
+        'type': 'str',
+        'length': len(value),
+        'codepoints': [f'U+{ord(character):04X}' for character in value[:256]],
+        'codepoints_truncated': len(value) > 256,
+        'ascii_repr': ascii(value)[:520],
+    }
+
+
 def _management_identity_invalid(reason_code, exception_type='', failure_field=None, diagnostics=None):
     # Log only bounded claim/config diagnostics. Never log a JWT, signature,
     # private key, or any identity credential.
     diagnostics=diagnostics or {}
     expected_issuer=diagnostics.get('expected_issuer')
     received_issuer=diagnostics.get('received_issuer')
+    expected_chars=_issuer_character_diagnostics(expected_issuer)
+    received_chars=_issuer_character_diagnostics(received_issuer)
     logging.getLogger('destinedfx.bridge.auth').warning(
-        'Management identity rejected: reason=%s exception=%s field=%s expected_issuer=%s received_issuer=%s',
+        'Management identity rejected: reason=%s exception=%s field=%s '
+        'expected_issuer=%s expected_length=%s expected_codepoints=%s '
+        'received_issuer=%s received_length=%s received_codepoints=%s',
         reason_code, exception_type or 'none', failure_field or 'none',
-        ascii(expected_issuer)[:260] if expected_issuer is not None else 'none',
-        ascii(received_issuer)[:260] if received_issuer is not None else 'none',
+        expected_chars['ascii_repr'], expected_chars['length'], expected_chars['codepoints'],
+        received_chars['ascii_repr'], received_chars['length'], received_chars['codepoints'],
     )
     detail={
         'code':'MANAGEMENT_IDENTITY_INVALID',
@@ -1612,6 +1635,16 @@ def _management_identity_invalid(reason_code, exception_type='', failure_field=N
     if 'expected_issuer' in diagnostics:
         detail['expected_issuer']=expected_issuer
         detail['received_issuer']=received_issuer
+        detail['expected_issuer_ascii_repr']=expected_chars['ascii_repr']
+        detail['received_issuer_ascii_repr']=received_chars['ascii_repr']
+        detail['expected_issuer_type']=expected_chars['type']
+        detail['received_issuer_type']=received_chars['type']
+        detail['expected_issuer_length']=expected_chars['length']
+        detail['received_issuer_length']=received_chars['length']
+        detail['expected_issuer_codepoints']=expected_chars['codepoints']
+        detail['received_issuer_codepoints']=received_chars['codepoints']
+        detail['expected_issuer_codepoints_truncated']=expected_chars['codepoints_truncated']
+        detail['received_issuer_codepoints_truncated']=received_chars['codepoints_truncated']
     raise HTTPException(401,detail=detail)
 
 def _management_identity_claims(assertion):
