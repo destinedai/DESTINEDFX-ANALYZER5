@@ -3591,7 +3591,7 @@ def test_health_config_is_200_with_private_ephemeral_execution_opt_in(monkeypatc
 
 
 def test_issuer_mismatch_exposes_exact_unicode_codepoints_and_lengths():
-    hidden_issuer = 'destinedfx-management\\u200b'
+    hidden_issuer = 'destinedfx-management\u200b'
     claims = {
         'iss': hidden_issuer,
         'aud': 'destinedfx-bridge',
@@ -3613,4 +3613,4 @@ def test_issuer_mismatch_exposes_exact_unicode_codepoints_and_lengths():
     assert detail['received_issuer_length'] == len(hidden_issuer)
     assert detail['received_issuer_codepoints'][-1] == 'U+200B'
     assert detail['expected_issuer_codepoints'][-1] == 'U+0074'
-    assert r'\\u200b' in detail['received_issuer_ascii_repr']
+    assert r'\u200b' in detail['received_issuer_ascii_repr']
