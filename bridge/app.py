@@ -1590,12 +1590,17 @@ def _management_step_up_claims(assertion):
         raise HTTPException(401,detail={'code':'STEP_UP_INVALID','message':'Signed management step-up assertion is invalid'})
     return claims
 
-def _management_identity_invalid(reason_code, exception_type='', failure_field=None):
-    # Log only the validation category and missing claim name. Never log a JWT,
-    # signature, private key, or any identity credential.
+def _management_identity_invalid(reason_code, exception_type='', failure_field=None, diagnostics=None):
+    # Log only bounded claim/config diagnostics. Never log a JWT, signature,
+    # private key, or any identity credential.
+    diagnostics=diagnostics or {}
+    expected_issuer=diagnostics.get('expected_issuer')
+    received_issuer=diagnostics.get('received_issuer')
     logging.getLogger('destinedfx.bridge.auth').warning(
-        'Management identity rejected: reason=%s exception=%s field=%s',
+        'Management identity rejected: reason=%s exception=%s field=%s expected_issuer=%s received_issuer=%s',
         reason_code, exception_type or 'none', failure_field or 'none',
+        ascii(expected_issuer)[:260] if expected_issuer is not None else 'none',
+        ascii(received_issuer)[:260] if received_issuer is not None else 'none',
     )
     detail={
         'code':'MANAGEMENT_IDENTITY_INVALID',
@@ -1604,6 +1609,9 @@ def _management_identity_invalid(reason_code, exception_type='', failure_field=N
     }
     if failure_field:
         detail['failure_field']=failure_field
+    if 'expected_issuer' in diagnostics:
+        detail['expected_issuer']=expected_issuer
+        detail['received_issuer']=received_issuer
     raise HTTPException(401,detail=detail)
 
 def _management_identity_claims(assertion):
@@ -1629,10 +1637,22 @@ def _management_identity_claims(assertion):
             'DecodeError':'JWT_DECODE_ERROR',
         }
         missing_claim=getattr(exc,'claim',None) if exception_type=='MissingRequiredClaimError' else None
+        diagnostics=None
+        if exception_type=='InvalidIssuerError':
+            try:
+                unverified=jwt.decode(assertion,options={'verify_signature':False})
+                received_issuer=unverified.get('iss') if isinstance(unverified,dict) else None
+            except Exception:
+                received_issuer=None
+            diagnostics={
+                'expected_issuer':MANAGEMENT_STEP_UP_ISSUER,
+                'received_issuer':received_issuer,
+            }
         _management_identity_invalid(
             reason_codes.get(exception_type,'JWT_VALIDATION_FAILED'),
             exception_type,
             missing_claim if isinstance(missing_claim,str) else None,
+            diagnostics,
         )
     if not isinstance(claims,dict):
         _management_identity_invalid('JWT_PAYLOAD_NOT_OBJECT')
