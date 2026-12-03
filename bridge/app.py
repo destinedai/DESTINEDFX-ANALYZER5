@@ -1590,6 +1590,19 @@ def _management_step_up_claims(assertion):
         raise HTTPException(401,detail={'code':'STEP_UP_INVALID','message':'Signed management step-up assertion is invalid'})
     return claims
 
+def _management_identity_invalid(reason_code, exception_type=''):
+    # Log only the validation category and exception class. Never log a JWT,
+    # signature, private key, or any identity credential.
+    logging.getLogger('destinedfx.bridge.auth').warning(
+        'Management identity rejected: reason=%s exception=%s',
+        reason_code, exception_type or 'none',
+    )
+    raise HTTPException(401,detail={
+        'code':'MANAGEMENT_IDENTITY_INVALID',
+        'message':'Signed management identity assertion is invalid',
+        'reason_code':reason_code,
+    })
+
 def _management_identity_claims(assertion):
     if not MANAGEMENT_STEP_UP_PUBLIC_KEY:
         raise HTTPException(503,detail={'code':'MANAGEMENT_IDENTITY_NOT_CONFIGURED','message':'Management identity verification is not configured'})
@@ -1601,9 +1614,24 @@ def _management_identity_claims(assertion):
             leeway=10,
         )
     except Exception as exc:
-        raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_INVALID','message':'Signed management identity assertion is invalid'}) from exc
-    if claims.get('purpose') != 'bridge_pairing' or claims.get('tenant_id') != claims.get('sub'):
-        raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_INVALID','message':'Signed management identity assertion is invalid'})
+        exception_type=type(exc).__name__
+        reason_codes={
+            'InvalidSignatureError':'SIGNATURE_INVALID_OR_KEY_MISMATCH',
+            'InvalidAudienceError':'AUDIENCE_MISMATCH',
+            'InvalidIssuerError':'ISSUER_MISMATCH',
+            'ExpiredSignatureError':'TOKEN_EXPIRED',
+            'ImmatureSignatureError':'TOKEN_NOT_YET_VALID',
+            'InvalidIssuedAtError':'IAT_INVALID_OR_FUTURE',
+            'MissingRequiredClaimError':'REQUIRED_CLAIM_MISSING',
+            'DecodeError':'JWT_DECODE_ERROR',
+        }
+        _management_identity_invalid(reason_codes.get(exception_type,'JWT_VALIDATION_FAILED'),exception_type)
+    if not isinstance(claims,dict):
+        _management_identity_invalid('JWT_PAYLOAD_NOT_OBJECT')
+    if claims.get('purpose') != 'bridge_pairing':
+        _management_identity_invalid('PURPOSE_MISMATCH')
+    if claims.get('tenant_id') != claims.get('sub'):
+        _management_identity_invalid('TENANT_SUBJECT_MISMATCH')
     return claims
 
 def _current_ready_context(p, expected_mode):
@@ -2342,6 +2370,11 @@ def configuration_health():
         'database': 'ok',
         'managed_execution': 'configured',
         'host_profile': HOST_PROFILE,
+        # Render supplies these non-secret deployment identifiers automatically.
+        'render_service_name': os.getenv('RENDER_SERVICE_NAME',''),
+        'render_git_repo_slug': os.getenv('RENDER_GIT_REPO_SLUG',''),
+        'render_git_branch': os.getenv('RENDER_GIT_BRANCH',''),
+        'render_git_commit': os.getenv('RENDER_GIT_COMMIT',''),
         'management_step_up_key_fingerprint_sha256': management_step_up_key_fingerprint(),
         'management_step_up_issuer': MANAGEMENT_STEP_UP_ISSUER if management_step_up_key_fingerprint() else '',
         'management_step_up_audience': MANAGEMENT_STEP_UP_AUDIENCE if management_step_up_key_fingerprint() else '',
