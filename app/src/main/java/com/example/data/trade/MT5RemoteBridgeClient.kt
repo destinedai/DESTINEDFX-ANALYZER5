@@ -521,6 +521,18 @@ class MT5RemoteBridgeClient(
         val expiresAt = body.optString("expires_at")
         val expiresAtMillis = parseServerTimeMillis(expiresAt)
         require(expiresAtMillis > 0L) { "Bridge returned an invalid pairing-code expiry." }
+        val verification = request(
+            "POST",
+            "/v1/app/pairing/verify",
+            JSONObject().put("pairing_code", code),
+            includeAppAuthorization = false,
+            appTokenOverride = token
+        )
+        require(verification.optString("pairing_id") == pairingId &&
+            verification.optString("pairing_code_status") == "AVAILABLE" &&
+            parseServerTimeMillis(verification.optString("expires_at")) == expiresAtMillis &&
+            verification.optBoolean("app_token_authenticated", false)
+        ) { "Bridge pairing response did not pass code/token verification." }
         check(secrets.saveMT5BridgePairingCredentials(profile, code, token, expiresAtMillis)) {
             "Bridge pairing credentials could not be durably stored in encrypted preferences."
         }
@@ -543,16 +555,36 @@ class MT5RemoteBridgeClient(
         require(token.matches(Regex("[A-Za-z0-9_-]{32,200}"))) { "App token is missing or malformed." }
         val expiryMillis = parseServerTimeMillis(expiresAt)
         require(expiryMillis > 0L) { "Pairing expires_at must be a timezone-aware ISO-8601 timestamp." }
-        check(secrets.saveMT5BridgePairingCredentials(profile, code, token, expiryMillis)) {
+        // Prove that both pasted values belong to the same Bridge pairing before replacing
+        // any currently stored credentials for this broker/mode slot.
+        val verification = request(
+            "POST",
+            "/v1/app/pairing/verify",
+            JSONObject().put("pairing_code", code),
+            includeAppAuthorization = false,
+            appTokenOverride = token
+        )
+        val serverExpiry = parseServerTimeMillis(verification.optString("expires_at"))
+        require(serverExpiry == expiryMillis) {
+            "The supplied expires_at does not match the pairing code issued by Bridge."
+        }
+        val codeStatus = verification.optString("pairing_code_status").uppercase()
+        require(codeStatus in setOf("AVAILABLE", "CLAIMED", "EXPIRED")) {
+            "Bridge returned an unknown pairing-code status."
+        }
+        check(verification.optBoolean("app_token_authenticated", false)) {
+            "Bridge did not authenticate the supplied app token."
+        }
+        check(secrets.saveMT5BridgePairingCredentials(profile, code, token, serverExpiry)) {
             "Pairing credentials could not be saved in encrypted device storage."
         }
-        // The one-time terminal claim code may expire independently. An existing app token
-        // is still checked with the Bridge and remains usable until revoked.
+        // Verify ordinary authenticated app access separately. The claim code can expire
+        // while this app token remains valid.
         val authenticatedSnapshot = state()
         return ImportedPairing(
             snapshot = authenticatedSnapshot,
-            expiresAtMillis = expiryMillis,
-            pairingCodeExpired = expiryMillis <= System.currentTimeMillis()
+            expiresAtMillis = serverExpiry,
+            pairingCodeExpired = codeStatus == "EXPIRED"
         )
     }
 
@@ -1293,13 +1325,16 @@ class MT5RemoteBridgeClient(
         }
     }
 
-    private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true, appTokenOverride: String? = null): JSONObject = withContext(Dispatchers.IO) {
         val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "CONFIGURATION_REQUIRED" else "Managed service URL is invalid; HTTPS is required.")
         val builder = Request.Builder().url(base.trimEnd('/') + path).header("Accept", "application/json")
         addOptionalAccessHeaders(builder)
         addOwnerBootstrapHeader(builder, method, path, ownerBootstrapCode)
         addManagementIdentityHeader(builder, method, path, managementIdentityAssertion)
-        if (includeAppAuthorization) secrets.getMT5BridgeAccountAppToken(profile).takeIf(String::isNotBlank)?.let { builder.header("Authorization", "Bearer $it") }
+        if (includeAppAuthorization) {
+            (appTokenOverride ?: secrets.getMT5BridgeAccountAppToken(profile))
+                .takeIf(String::isNotBlank)?.let { builder.header("Authorization", "Bearer $it") }
+        }
         when (method) { "GET" -> builder.get(); "DELETE" -> builder.delete(); else -> builder.method(method, (body ?: JSONObject()).toString().toRequestBody(jsonType)) }
         http.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty().take(256 * 1024)
