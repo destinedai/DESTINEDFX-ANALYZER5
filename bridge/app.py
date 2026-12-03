@@ -1413,11 +1413,17 @@ def validate_analysis_snapshot(x, provider):
         raise HTTPException(422,'Unsupported instrument session metadata')
     return server_now_ms,timeframe,interval_ms,max_age_ms,ANALYSIS_SESSION_POLICY[provider['asset_class']]
 
+def ephemeral_execution_opt_in():
+    return (not PUBLIC_EXPOSURE and
+            os.getenv('ALLOW_EPHEMERAL_EXECUTION','false').strip().lower()=='true')
+
+def execution_storage_available():
+    return durable_execution_enabled() or ephemeral_execution_opt_in()
+
 def require_durable_execution():
     # Render Free uses reset-prone /tmp storage. Permit it only after an explicit
     # owner opt-in, and never when the Bridge is configured for public exposure.
-    ephemeral_opt_in=os.getenv('ALLOW_EPHEMERAL_EXECUTION','false').strip().lower()=='true'
-    if not durable_execution_enabled() and (not ephemeral_opt_in or PUBLIC_EXPOSURE):
+    if not execution_storage_available():
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Execution-sensitive operations are disabled on non-durable storage'})
 
 def require_demo_registration_storage(account_mode=None):
@@ -3785,7 +3791,7 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     # safety stop to a terminal already paired in the current process. It must
     # never create a new START/RESUME or a destructive trading command.
     safety_actions = {'STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'}
-    if not durable_execution_enabled() and x.action not in safety_actions:
+    if not execution_storage_available() and x.action not in safety_actions:
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only STOP, PAUSE and EMERGENCY_STOP are available on non-durable storage'})
     try: uuid.UUID(x.request_id)
     except ValueError: raise HTTPException(422,'request_id must be a UUID')
@@ -3821,7 +3827,7 @@ def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=
             for row in blocked:
                 c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',
                           (json.dumps({'outcome':'REJECTED','state':'STOPPED','message':'EPHEMERAL_HOST_RESTART_RECONCILE_REQUIRED','code':'EPHEMERAL_HOST_RESTART_RECONCILE_REQUIRED'},separators=(',',':')),row['id']))
-        if durable_execution_enabled():
+        if execution_storage_available():
             rows=c.execute('SELECT * FROM commands WHERE pairing_id=? AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id',(p['id'],cursor,time.time())).fetchall()
         else:
             # Never deliver a previously queued START/RESUME from an ephemeral
@@ -3839,7 +3845,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
     with tx(True) as c:
         r=c.execute('SELECT * FROM commands WHERE id=? AND pairing_id=?',(command_id,p['id'])).fetchone()
         if not r: raise HTTPException(404,'Command not found')
-        if not durable_execution_enabled() and r['action'] not in ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'):
+        if not execution_storage_available() and r['action'] not in ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'):
             raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only safety-stop acknowledgements are accepted on non-durable storage'})
         if r['expires_at'] is not None and r['expires_at']<=time.time() and not r['ack']: raise HTTPException(410,'Command expired')
         if r['action'] in DESTRUCTIVE_ACTIONS:
