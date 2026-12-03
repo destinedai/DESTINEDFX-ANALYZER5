@@ -161,7 +161,7 @@ def test_mismatched_expiry_is_rejected_without_state_poll():
     config = config_from_env(VALID_ENV)
     calls = []
 
-    def opener(request, _timeout):
+    def opener(request, timeout=None, **_kwargs):
         calls.append(request.full_url)
         return FakeResponse({
             "pairing_id": "fixture-pairing",
