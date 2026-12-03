@@ -21,6 +21,8 @@ on:
   pull_request:
     paths:
       - '.devcontainer/**'
+      - 'bridge/pairing_client.py'
+      - 'bridge/test_pairing_client.py'
       - 'app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt'
       - 'bridge/app.py'
       - 'bridge/test_app.py'
