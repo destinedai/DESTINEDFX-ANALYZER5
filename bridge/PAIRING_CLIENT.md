@@ -19,7 +19,7 @@ Run it from the Bridge container shell:
 python pairing_client.py
 ```
 
-The client calls `GET /v1/app/state` with the app token. It deliberately does not call `POST /v1/pairings` because that endpoint creates a new pairing and requires a signed Management identity.
+The client first calls `POST /v1/app/pairing/verify` with the supplied code and app token, proving both values belong to the same pairing. It then calls `GET /v1/app/state` with the same app token. It deliberately does not call `POST /v1/pairings` because that endpoint creates a new pairing and requires a signed Management identity.
 
 The Bridge's `expires_at` is the 10-minute expiry for the one-time terminal-claim code. The `app_token` is looked up independently and remains accepted by Bridge until the pairing is revoked. Therefore, an expired code can be reported alongside a successfully authenticated app token. A `401` from the authenticated state endpoint is reported as “Pairing expired or was revoked; re-pair”.
 
