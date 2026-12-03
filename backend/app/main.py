@@ -285,8 +285,8 @@ def bridge_verification_key():
     return {
         "algorithm": "EdDSA",
         "public_key_pem": public_pem,
-        "issuer": settings.step_up_issuer,
-        "audience": settings.step_up_audience,
+        "issuer": settings.step_up_issuer.strip(),
+        "audience": settings.step_up_audience.strip(),
     }
 
 
@@ -329,8 +329,8 @@ def live_step_up(
         raise HTTPException(503, "LIVE step-up signing is not configured") from exc
     issued = int(time.time())
     claims = {
-        "iss": settings.step_up_issuer,
-        "aud": settings.step_up_audience,
+        "iss": settings.step_up_issuer.strip(),
+        "aud": settings.step_up_audience.strip(),
         "sub": str(user.id),
         "tenant_id": str(user.id),
         "sid": token_hash(authorization[7:]),
@@ -372,8 +372,8 @@ def bridge_identity(
         raise HTTPException(503, "LIVE step-up signing is not configured") from exc
     issued = int(time.time())
     claims = {
-        "iss": settings.step_up_issuer,
-        "aud": settings.step_up_audience,
+        "iss": settings.step_up_issuer.strip(),
+        "aud": settings.step_up_audience.strip(),
         "sub": str(user.id),
         "tenant_id": str(user.id),
         "sid": token_hash(authorization[7:]),
