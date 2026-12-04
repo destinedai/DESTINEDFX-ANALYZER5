@@ -404,7 +404,7 @@ class MT5RemoteBridgeClientTest {
         val unknownHost = java.net.UnknownHostException("private host details")
         val untrusted = IllegalStateException("raw body contains private data")
 
-        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unauthorized).contains("Pairing expired or was revoked"))
+        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unauthorized).contains("Bridge identity could not be refreshed automatically"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(forbidden).contains("HTTP 403"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(rateLimited).contains("HTTP 429"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(signIn).contains("Management API sign-in"))
