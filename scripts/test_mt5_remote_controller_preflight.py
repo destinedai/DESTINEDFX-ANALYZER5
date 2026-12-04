@@ -73,6 +73,41 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("PAIRING_MIGRATION_PENDING", registration)
         self.assertNotIn("revoke()", registration)
 
+    def test_codespaces_main_discovery_is_automated_single_route_and_bounded(self):
+        bridge = (ROOT / "bridge/app.py").read_text(encoding="utf-8")
+        self.assertEqual(1, bridge.count("@app.get('/bridge/discovery')"))
+        self.assertIn("async def bridge_discovery()", bridge)
+        self.assertIn("httpx.Timeout(5.0,connect=3.0)", bridge)
+        self.assertIn("MAIN_REGISTRATION_FILE=os.getenv('MAIN_REGISTRATION_FILE','/tmp/destinedfx-main-bridge-registration.json')", bridge)
+        self.assertIn("await asyncio.wait_for(request.json(),timeout=5.0)", bridge)
+
+        codespaces = (ROOT / "deploy/codespaces/start.sh").read_text(encoding="utf-8")
+        registrar = (ROOT / "scripts/host/register_main_bridge.py").read_text(encoding="utf-8")
+        self.assertIn("start_main_registration", codespaces)
+        self.assertIn("--interval 20", codespaces)
+        self.assertIn("default=20", registrar)
+        self.assertIn("timeout=5", registrar)
+        self.assertIn("MAIN_BRIDGE_REGISTERED", registrar)
+
+        android = (ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt").read_text(encoding="utf-8")
+        bot = (ROOT / "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt").read_text(encoding="utf-8")
+        self.assertIn("suspend fun refreshMainBridgeDiscovery()", android)
+        self.assertIn("$support/bridge/discovery", android)
+        self.assertIn("delay(20_000L)", bot)
+        self.assertNotIn("managed_bridge_url", bot)
+        self.assertNotIn("SAVE BRIDGE URL", bot)
+
+        ea = (ROOT / "mt5-ea/DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
+        self.assertIn('string g_bridgeBaseURL="http://127.0.0.1:8000";', ea)
+        self.assertNotIn("input string InpBridgeBaseURL", ea)
+        self.assertIn("MainExecutionLeaseReady()", ea)
+        self.assertIn("g_lastMainDiscoveryCheck>=20", ea)
+
+        worker = (ROOT / "scripts/linux-host/linux-slot-worker.py").read_text(encoding="utf-8")
+        self.assertIn("MAIN_DISCOVERY_REFRESH_SECONDS = 20.0", worker)
+        self.assertIn("MAIN_DISCOVERY_TIMEOUT_SECONDS = 5.0", worker)
+        self.assertIn('CONTROL_URL + "/bridge/discovery"', worker)
+        self.assertIn("or not main_bridge_online", worker)
     def test_render_bridge_blueprint_keeps_free_ephemeral_storage_explicit_and_worker_bootstrap(self):
         render = (ROOT / "render.yaml").read_text(encoding="utf-8")
         self.assertIn("plan: free", render)
