@@ -242,7 +242,7 @@ ANALYSIS_SYMBOL_POLICY={
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0', telemetry={'tracing':False,'metrics':False,'logs':False,'operation_spans':False})
-BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','MAIN').strip().upper()
+BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','SUPPORT' if os.getenv('RENDER_SERVICE_ID','').strip() else 'MAIN').strip().upper()
 if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
     raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')
 LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lower()=='true'
@@ -390,7 +390,9 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
         raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_AUTH_REQUIRED','message':'A signed Codespaces Main registration assertion is required'})
     claims=_verify_main_registration_assertion(authorization[7:].strip())
     try:
-        payload=await request.json()
+        payload=await asyncio.wait_for(request.json(),timeout=5.0)
+    except asyncio.TimeoutError:
+        raise HTTPException(408,detail={'code':'MAIN_REGISTRATION_BODY_TIMEOUT','message':'Codespaces Main registration body timed out'}) from None
     except Exception:
         raise HTTPException(400,detail={'code':'MAIN_REGISTRATION_BODY_INVALID','message':'A JSON registration payload is required'}) from None
     if not isinstance(payload,dict):
