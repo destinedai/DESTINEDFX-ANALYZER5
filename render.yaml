@@ -18,6 +18,12 @@ services:
         value: "false"
       - key: BRIDGE_HOST_PROFILE
         value: EPHEMERAL
+      - key: BRIDGE_ROLE
+        value: SUPPORT
+      - key: LIVE_EXECUTION_ENABLED
+        value: "false"
+      - key: DESTINEDFX_RENDER_SUPPORT_URL
+        value: https://destinedfx-managed-bridge.onrender.com
       - key: AUTO_PAIR_ON_BOOT
         value: "true"
       - key: ALLOW_LOOPBACK_HTTP
