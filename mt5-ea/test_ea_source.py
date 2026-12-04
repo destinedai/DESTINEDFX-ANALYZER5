@@ -571,7 +571,7 @@ def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live
     assert 'Api("GET","/health/main-summary","",false)' in source
     assert 'bool MainExecutionLeaseReady()' in source
     assert 'now-g_lastMainDiscoveryCheck>=20' in source
-    place = source[source.index("bool Place("):source.index("\\nvoid SetWait", source.index("bool Place("))]
+    place = source[source.index("bool Place("):source.index("\n\nbool ExecutePhoneMarketOrder(", source.index("bool Place("))]
     assert 'InpExpectedAccountMode=="LIVE"&&!MainExecutionLeaseReady()' in place
     phone = source.split("bool ExecutePhoneMarketOrder(", 1)[1].split("bool ExecutePhonePositionStopTighten(", 1)[0]
     assert 'mode=="LIVE"&&!MainExecutionLeaseReady()' in phone
