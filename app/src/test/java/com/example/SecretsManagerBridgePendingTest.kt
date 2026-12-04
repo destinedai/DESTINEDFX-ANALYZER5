@@ -70,8 +70,8 @@ class SecretsManagerBridgePendingTest {
     @Test fun configuredMT5AccountProfilesAreEnumeratedWithoutExposingTokens() {
         val manager = SecretsManager(ApplicationProvider.getApplicationContext())
         if (!manager.isSecureStorageAvailable) return
-        assertTrue(manager.saveMT5BridgeAccountAppToken("FBS_DEMO", "opaque-demo-token"))
-        assertTrue(manager.saveMT5BridgeAccountAppToken("EXNESS_LIVE", "opaque-live-token"))
+        assertTrue(manager.saveMT5BridgeAccountAppToken("FBS_DEMO", java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()))
+        assertTrue(manager.saveMT5BridgeAccountAppToken("EXNESS_LIVE", java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()))
         val profiles = manager.getConfiguredMT5AccountProfileKeys()
         assertTrue(profiles.contains("FBS_DEMO"))
         assertTrue(profiles.contains("EXNESS_LIVE"))
@@ -81,8 +81,8 @@ class SecretsManagerBridgePendingTest {
     @Test fun completePairingCredentialsPersistEncryptedAndClearTogether() {
         val manager = SecretsManager(ApplicationProvider.getApplicationContext())
         if (!manager.isSecureStorageAvailable) return
-        val code = "pair-code_1234"
-        val token = "opaque-token_" + "x".repeat(40)
+        val code = java.util.UUID.randomUUID().toString().replace("-", "")
+        val token = java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
         val expiry = System.currentTimeMillis() + 600_000L
         assertTrue(manager.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, expiry))
 
@@ -99,6 +99,23 @@ class SecretsManagerBridgePendingTest {
         assertEquals("", restored.getMT5BridgeAccountPairingCode("FBS_DEMO"))
         assertEquals("", restored.getMT5BridgeAccountAppToken("FBS_DEMO"))
         assertEquals(0L, restored.getMT5BridgeAccountPairingExpiresAtMillis("FBS_DEMO"))
+        assertFalse(restored.isMT5BridgeAutoPaired("FBS_DEMO"))
+    }
+
+    @Test fun automaticBridgeIdentityIsStoredEncryptedAndMarkedForSilentRecovery() {
+        val manager = SecretsManager(ApplicationProvider.getApplicationContext())
+        if (!manager.isSecureStorageAvailable) return
+        val code = java.util.UUID.randomUUID().toString().replace("-", "")
+        val token = java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
+        val expiry = System.currentTimeMillis() + 600_000L
+        assertTrue(manager.saveMT5BridgeAutoPairingCredentials("FBS_DEMO", code, token, expiry))
+        val restored = SecretsManager(ApplicationProvider.getApplicationContext())
+        assertTrue(restored.isMT5BridgeAutoPaired("FBS_DEMO"))
+        assertEquals(code, restored.getMT5BridgeAccountPairingCode("FBS_DEMO"))
+        assertEquals(token, restored.getMT5BridgeAccountAppToken("FBS_DEMO"))
+        assertEquals(expiry, restored.getMT5BridgeAccountPairingExpiresAtMillis("FBS_DEMO"))
+        assertTrue(restored.clearMT5BridgeAccountAppToken("FBS_DEMO"))
+        assertFalse(restored.isMT5BridgeAutoPaired("FBS_DEMO"))
     }
 
     @Test fun derivApiTokensAreIsolatedByDemoAndRealMode() {
