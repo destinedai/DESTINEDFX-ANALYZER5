@@ -79,7 +79,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(length) if length else None
         try:
             origin = self.server.main_origin.get()
-            headers = {"Accept": self.headers.get("Accept", "application/json")}
+            headers = {"Accept": self.headers.get("Accept", "application/json"), "X-Tunnel-Skip-AntiPhishing-Page": "true"}
             for key in ("Authorization", "Content-Type", "Cf-Access-Client-Id", "Cf-Access-Client-Secret", "X-Owner-Bootstrap"):
                 value = self.headers.get(key)
                 if value:
