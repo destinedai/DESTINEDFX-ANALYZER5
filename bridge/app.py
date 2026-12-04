@@ -1,4 +1,5 @@
 import asyncio, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
+import httpx
 import re
 import threading
 import stat
@@ -248,6 +249,7 @@ LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lo
 MAIN_BRIDGE_LEASE_FILE=os.getenv('MAIN_BRIDGE_LEASE_FILE','').strip()
 MAIN_BRIDGE_LEASE_TTL_SECONDS=75
 MAIN_REGISTRATION_TTL_SECONDS=75
+MAIN_REGISTRATION_FILE=os.getenv('MAIN_REGISTRATION_FILE','/tmp/destinedfx-main-bridge-registration.json')
 _MAIN_REGISTRATION_LOCK=threading.RLock()
 _MAIN_REGISTRATION_STATE={}
 RENDER_SUPPORT_URL=os.getenv('DESTINEDFX_RENDER_SUPPORT_URL','https://destinedfx-managed-bridge.onrender.com').strip().rstrip('/')
@@ -272,7 +274,10 @@ def live_execution_enabled():
 
 
 def require_main_live_execution():
-    if not live_execution_enabled():
+    # Unit/dev instances which are not configured for LIVE retain the existing
+    # DEMO compatibility path. A production Codespaces Main explicitly sets
+    # LIVE_EXECUTION_ENABLED=true and must hold the live registration lease.
+    if LIVE_EXECUTION_CONFIGURED and not live_execution_enabled():
         raise HTTPException(503,detail={
             'code':'MAIN_BRIDGE_LEASE_REQUIRED',
             'message':'Codespaces Main Bridge is not registered as the active execution host; new LIVE entries are blocked',
@@ -294,10 +299,47 @@ def validate_codespaces_bridge_url(raw, codespace_name):
         return None
 
 
+def _load_main_registration_state():
+    try:
+        path=Path(MAIN_REGISTRATION_FILE)
+        if path.is_symlink() or not path.is_file():
+            return {}
+        info=path.stat()
+        if info.st_size>16384 or (os.name!='nt' and stat.S_IMODE(info.st_mode)&0o077):
+            return {}
+        value=json.loads(path.read_text(encoding='utf-8'))
+        return value if isinstance(value,dict) else {}
+    except (OSError,ValueError,TypeError):
+        return {}
+
+
+def _save_main_registration_state(value):
+    path=Path(MAIN_REGISTRATION_FILE)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if path.parent.is_symlink():
+        raise OSError('Registration directory may not be a symlink')
+    temporary=path.with_name(path.name+'.tmp')
+    flags=os.O_CREAT|os.O_WRONLY|os.O_TRUNC|getattr(os,'O_NOFOLLOW',0)
+    fd=os.open(temporary,flags,0o600)
+    try:
+        if os.name!='nt':
+            os.fchmod(fd,0o600)
+        with os.fdopen(fd,'w',encoding='utf-8') as stream:
+            fd=-1
+            json.dump(value,stream,separators=(',',':'),sort_keys=True,allow_nan=False)
+            stream.write('\\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+    finally:
+        if fd>=0:
+            os.close(fd)
+    os.replace(temporary,path)
+
+
 def main_registration_snapshot(now_epoch=None):
     current=time.time() if now_epoch is None else float(now_epoch)
     with _MAIN_REGISTRATION_LOCK:
-        row=dict(_MAIN_REGISTRATION_STATE)
+        row=dict(_MAIN_REGISTRATION_STATE) or _load_main_registration_state()
     last_seen=float(row.get('last_seen_epoch',0) or 0)
     online=bool(row and last_seen>0 and current-last_seen<=MAIN_REGISTRATION_TTL_SECONDS)
     return {
@@ -332,8 +374,7 @@ def _verify_main_registration_assertion(assertion):
 
 @app.middleware('http')
 async def render_support_execution_guard(request:Request,call_next):
-    if (BRIDGE_ROLE=='SUPPORT' and request.method in ('POST','PUT','PATCH','DELETE')
-            and request.url.path.startswith('/v1/')):
+    if BRIDGE_ROLE=='SUPPORT' and request.url.path.startswith('/v1/'):
         return JSONResponse(status_code=403,content={'detail':{
             'code':'LIVE_EXECUTION_DISABLED_ON_RENDER',
             'message':'Live execution disabled on Render - use Codespaces Main Bridge',
@@ -352,6 +393,8 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
         payload=await request.json()
     except Exception:
         raise HTTPException(400,detail={'code':'MAIN_REGISTRATION_BODY_INVALID','message':'A JSON registration payload is required'}) from None
+    if not isinstance(payload,dict):
+        raise HTTPException(400,detail={'code':'MAIN_REGISTRATION_BODY_INVALID','message':'A JSON object is required'})
     name=str(payload.get('codespace_name') or '').strip()
     if name!=claims.get('codespace_name'):
         raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_IDENTITY_MISMATCH','message':'Codespace name does not match the signed registration'})
@@ -359,16 +402,22 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
     if not bridge_url:
         raise HTTPException(422,detail={'code':'MAIN_BRIDGE_URL_INVALID','message':'Codespaces Main must register its verified GitHub forwarded port 8000 URL'})
     try:
-        probe=urllib.request.Request(bridge_url+'/health',headers={'Accept':'application/json','X-Tunnel-Skip-AntiPhishing-Page':'true'})
-        with urllib.request.urlopen(probe,timeout=8) as response:
-            health_payload=json.loads(response.read(32768).decode('utf-8'))
-        if (not isinstance(health_payload,dict) or health_payload.get('status')!='ok'
+        # Async, bounded five-second health verification: never block the
+        # Render event loop while checking a forwarded Codespaces endpoint.
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0,connect=3.0)) as client:
+            response=await client.get(
+                bridge_url+'/health',
+                headers={'Accept':'application/json','X-Tunnel-Skip-AntiPhishing-Page':'true'},
+            )
+        health_payload=response.json()
+        if (response.status_code!=200 or not isinstance(health_payload,dict)
+                or health_payload.get('status')!='ok'
                 or health_payload.get('bridge_role')!='MAIN'
                 or health_payload.get('live_execution_configured') is not True
                 or health_payload.get('expected_forwarded_host')!=urlparse(bridge_url).hostname):
             raise ValueError('Main health identity mismatch')
     except Exception:
-        raise HTTPException(503,detail={'code':'MAIN_BRIDGE_HEALTH_UNVERIFIED','message':'Codespaces Main did not pass public health and role verification'}) from None
+        raise HTTPException(503,detail={'code':'MAIN_BRIDGE_HEALTH_UNVERIFIED','message':'Codespaces Main did not pass public health and forwarded-host verification within 5 seconds'}) from None
     current=time.time()
     with _MAIN_REGISTRATION_LOCK:
         existing=dict(_MAIN_REGISTRATION_STATE)
@@ -380,6 +429,11 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
             'codespace_url':bridge_url,'codespace_name':name,'last_seen_epoch':current,
             'last_heartbeat':iso(),'auto_wake_status':str(payload.get('auto_wake_status') or 'ACTIVE')[:48],
         })
+        try:
+            _save_main_registration_state(_MAIN_REGISTRATION_STATE)
+        except OSError:
+            _MAIN_REGISTRATION_STATE.clear()
+            raise HTTPException(503,detail={'code':'MAIN_REGISTRATION_STORAGE_UNAVAILABLE','message':'Render Support could not safely store the Main Bridge lease'}) from None
     return {'registered':True,'status':'ONLINE','codespace_name':name,'lease_seconds':MAIN_REGISTRATION_TTL_SECONDS,'last_heartbeat':iso()}
 
 
@@ -2672,6 +2726,11 @@ def configuration_health():
 @app.get('/health/ready')
 def readiness():
     """Report infrastructure and isolated-slot capacity without claiming an account is logged in."""
+    if BRIDGE_ROLE=='SUPPORT':
+        discovery=main_registration_snapshot()
+        return {'status':'support-only','bridge_role':'SUPPORT','live_execution_enabled':False,
+                'main_bridge_status':discovery['status'],'last_heartbeat':discovery['last_heartbeat'],
+                'message':'Render Support has no execution authority'}
     if not durable_execution_enabled():
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Execution readiness is disabled because this deployment uses ephemeral storage'})
     try:
