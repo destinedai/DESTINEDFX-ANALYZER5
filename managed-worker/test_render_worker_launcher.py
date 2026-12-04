@@ -5,6 +5,7 @@ WORKER_DIR = ROOT / "managed-worker"
 LAUNCHER = (WORKER_DIR / "launch-worker.ps1").read_text(encoding="utf-8")
 WORKER = (WORKER_DIR / "worker.py").read_text(encoding="utf-8")
 JOURNAL = WORKER_DIR / "mt5_journal.py"
+PROXY = WORKER_DIR / "main_bridge_proxy.py"
 WORKFLOW = (ROOT / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
 
 
@@ -42,3 +43,23 @@ def test_worker_journal_import_is_included_in_packaged_kit():
     assert JOURNAL.is_file()
     assert "from mt5_journal import" in WORKER
     assert "managed-worker/mt5_journal.py" in WORKFLOW
+
+
+def test_main_bridge_proxy_is_packaged_and_loopback_only():
+    proxy = PROXY.read_text(encoding="utf-8")
+    assert PROXY.is_file()
+    assert '("127.0.0.1", 8000)' in proxy
+    assert 'discover_main_bridge_url' in proxy
+    assert 'Authorization' in proxy
+    assert 'LIVE_EXECUTION_DISABLED' not in proxy
+
+
+def test_worker_and_launcher_discover_main_without_manual_bridge_url():
+    assert "def discover_main_bridge_url" in WORKER
+    assert "support_discovery_url" in WORKER
+    assert "main_bridge_proxy.py" in WORKER
+    assert 'Read-Host "Render Bridge HTTPS origin"' not in LAUNCHER
+    assert "main_bridge_proxy.py" in LAUNCHER
+    assert "Render /bridge/discovery" in LAUNCHER or "/bridge/discovery" in LAUNCHER
+    assert "https://destinedfx-managed-bridge.onrender.com" in LAUNCHER
+    assert "InpBridgeBaseURL=" not in WORKER
