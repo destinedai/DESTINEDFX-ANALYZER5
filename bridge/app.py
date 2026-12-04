@@ -440,13 +440,14 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
 
 
 @app.get('/bridge/discovery')
-def bridge_discovery():
+async def bridge_discovery():
     if BRIDGE_ROLE=='SUPPORT':
         return main_registration_snapshot()
     try:
-        request=urllib.request.Request(RENDER_SUPPORT_URL+'/bridge/discovery',headers={'Accept':'application/json'})
-        with urllib.request.urlopen(request,timeout=5) as response:
-            payload=json.loads(response.read(32768).decode('utf-8'))
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0,connect=3.0)) as client:
+            response=await client.get(RENDER_SUPPORT_URL+'/bridge/discovery',headers={'Accept':'application/json'})
+        response.raise_for_status()
+        payload=response.json()
         if not isinstance(payload,dict):
             raise ValueError('invalid discovery response')
         return payload
