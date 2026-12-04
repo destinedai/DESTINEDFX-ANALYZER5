@@ -221,24 +221,36 @@ def test_codespaces_bootstrap_apk_has_independent_ci_job():
 
 
 
-def test_android_emulator_and_bootstrap_jobs_wait_for_prior_acceptance_gates():
+def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_non_blocking():
     workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text()
 
-    android_start = workflow.index("  android-build-and-unit-tests:")
+    jvm_start = workflow.index("  android-jvm-tests:")
+    apk_start = workflow.index("  android-build-and-unit-tests:")
     bootstrap_start = workflow.index("  codespaces-bootstrap-apk:")
     emulator_start = workflow.index("  android-emulator-instrumentation:")
     worker_start = workflow.index("  package-windows-worker-kit:", emulator_start)
 
-    android_job = workflow[android_start:bootstrap_start]
+    jvm_job = workflow[jvm_start:apk_start]
+    apk_job = workflow[apk_start:bootstrap_start]
     bootstrap_job = workflow[bootstrap_start:emulator_start]
     emulator_job = workflow[emulator_start:worker_start]
 
-    assert "needs: []" in android_job
-    assert "needs: []" in bootstrap_job
-    assert "needs: [python-tests, android-build-and-unit-tests]" in emulator_job
-    assert "\\n    if: always()" not in emulator_job
-    assert "JVM acceptance is NOT PASSED" in workflow
+    assert "name: Android JVM unit tests (required)" in jvm_job
+    assert "needs: []" in jvm_job
+    assert "testDebugUnitTest" in jvm_job
+    assert "JVM acceptance is NOT PASSED" in jvm_job
+    assert "continue-on-error" not in jvm_job
 
+    assert "needs: [android-jvm-tests]" in apk_job
+    assert "assembleDebug" in apk_job
+    assert "testDebugUnitTest" not in apk_job
+    assert '--source-sha "$GITHUB_SHA" --production-release' not in apk_job
+
+    assert "needs: []" in bootstrap_job
+    assert "needs: [python-tests, android-jvm-tests]" in emulator_job
+    assert "continue-on-error: true" in emulator_job
+    assert "if-no-files-found: warn" in emulator_job
+    assert "\\n    if: always()" not in emulator_job
 
 def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded_hosts():
     gradle = (ROOT / "app" / "build.gradle.kts").read_text()
