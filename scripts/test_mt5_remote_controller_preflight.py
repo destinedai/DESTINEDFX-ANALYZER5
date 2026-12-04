@@ -84,6 +84,17 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("key: MANAGEMENT_STEP_UP_PUBLIC_KEY", render)
         self.assertIn("key: AUTO_PAIR_ON_BOOT", render)
 
+    def test_render_disk_is_fixed_at_runtime_before_bridge_drops_privileges(self):
+        dockerfile = (ROOT / "bridge/Dockerfile").read_text(encoding="utf-8")
+        entrypoint = (ROOT / "bridge/docker-entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("gosu bridge:bridge", entrypoint)
+        self.assertIn("chown bridge:bridge /data", entrypoint)
+        self.assertIn("chmod 0700 /data", entrypoint)
+        self.assertIn("bridge.sqlite3-wal", entrypoint)
+        self.assertIn("ENTRYPOINT [\"/usr/local/bin/docker-entrypoint.sh\"]", dockerfile)
+        self.assertIn("gosu", dockerfile)
+        self.assertNotIn("USER bridge", dockerfile)
+
 
     def test_remote_preflight_requires_root_attested_persistent_linux_slots_and_real_pairing_evidence(self):
         management = "https://management.owner.ts.net"
