@@ -374,7 +374,7 @@ def _verify_main_registration_assertion(assertion):
 
 @app.middleware('http')
 async def render_support_execution_guard(request:Request,call_next):
-    if BRIDGE_ROLE=='SUPPORT' and request.url.path.startswith('/v1/'):
+    if BRIDGE_ROLE=='SUPPORT' and (request.url.path.startswith('/v1/') or request.url.path=='/account/live'):
         return JSONResponse(status_code=403,content={'detail':{
             'code':'LIVE_EXECUTION_DISABLED_ON_RENDER',
             'message':'Live execution disabled on Render - use Codespaces Main Bridge',
@@ -3274,6 +3274,77 @@ def state(authorization:str|None=Header(default=None)):
     result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS}
     if managed is not None: result['managed_execution']=managed
     return result
+
+
+@app.get('/account/live')
+def live_account(authorization:str|None=Header(default=None)):
+    """Return only the current authenticated MT5 EA account heartbeat; never synthesize metrics."""
+    p=auth(authorization,'app')
+    with tx() as c:
+        managed=c.execute(
+            'SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',
+            (p['id'],)
+        ).fetchone()
+        job=c.execute(
+            "SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",
+            (p['id'],)
+        ).fetchone()
+    if not managed or managed['revoked'] or managed['account_mode'] not in ('DEMO','LIVE'):
+        raise HTTPException(409,detail={'code':'MANAGED_ACCOUNT_NOT_READY','message':'A verified managed MT5 account is required'})
+    beat=fresh_heartbeat(p)
+    if not beat:
+        raise HTTPException(503,detail={'code':'MT5_HEARTBEAT_STALE','message':'Waiting for a fresh authenticated MT5 account heartbeat; reconnecting automatically'})
+    if not execution_state_eligible(beat) or not terminal_identity_matches(p,managed['account_mode'],beat):
+        raise HTTPException(409,detail={'code':'MT5_ACCOUNT_IDENTITY_UNVERIFIED','message':'The live MT5 heartbeat does not match the selected account identity'})
+    fernet,_=managed_config()
+    expected_server=fernet.decrypt(managed['server_enc']).decode()
+    account=beat.get('account') if isinstance(beat.get('account'),dict) else {}
+    if (not broker_company_matches(managed['broker_brand'],account.get('company',''))
+            or not broker_server_matches(managed['broker_brand'],expected_server,account.get('server',''))):
+        raise HTTPException(409,detail={'code':'MT5_BROKER_IDENTITY_UNVERIFIED','message':'The broker-reported company or server failed verification'})
+    if not job or job['status']!='READY':
+        raise HTTPException(503,detail={'code':'MT5_WORKER_NOT_READY','message':'The authenticated MT5 worker is not READY'})
+    def metric(key,allow_zero=False):
+        value=account.get(key)
+        valid=(isinstance(value,(int,float)) and not isinstance(value,bool)
+               and math.isfinite(float(value)) and (float(value)>=0 if allow_zero else float(value)>0))
+        return float(value) if valid else None
+    balance=metric('balance')
+    equity=metric('equity')
+    margin=metric('margin',True)
+    free_margin=metric('free_margin',True)
+    margin_level=metric('margin_level',True)
+    if any(value is None for value in (balance,equity,margin,free_margin,margin_level)):
+        raise HTTPException(503,detail={'code':'ACCOUNT_BALANCE_UNAVAILABLE','message':'The MT5 terminal did not report a complete finite balance/equity/margin snapshot'})
+    age=max(0,int(time.time()-datetime.fromisoformat(beat['timestamp'].replace('Z','+00:00')).timestamp()))
+    positions=beat.get('open_positions')
+    orders=beat.get('active_orders')
+    if not isinstance(positions,list) or not isinstance(orders,list):
+        raise HTTPException(503,detail={'code':'MT5_POSITION_SNAPSHOT_UNAVAILABLE','message':'Open positions and active orders were not fully reported by MT5'})
+    payload={
+        'success':True,
+        'source':'authenticated_mt5_ea_heartbeat',
+        'fresh':True,
+        'heartbeat_age_seconds':age,
+        'heartbeat_stale_seconds':STALE,
+        'last_heartbeat':beat['timestamp'],
+        'account_mode':managed['account_mode'],
+        'login':account.get('login'),
+        'server':account.get('server'),
+        'company':account.get('company'),
+        'currency':account.get('currency'),
+        'balance':balance,
+        'equity':equity,
+        'margin':margin,
+        'free_margin':free_margin,
+        'margin_level':margin_level,
+        'leverage':account.get('leverage'),
+        'open_positions':positions,
+        'active_orders':orders,
+        'open_position_count':len(positions),
+        'active_order_count':len(orders),
+    }
+    return JSONResponse(content=payload,headers={'Cache-Control':'no-store','Pragma':'no-cache'})
 
 
 def _require_pairing_owner(p, assertion):
