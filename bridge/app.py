@@ -3292,6 +3292,8 @@ def live_account(authorization:str|None=Header(default=None)):
         ).fetchone()
     if not managed or managed['revoked'] or managed['account_mode'] not in ('DEMO','LIVE'):
         raise HTTPException(409,detail={'code':'MANAGED_ACCOUNT_NOT_READY','message':'A verified managed MT5 account is required'})
+    if managed['account_mode']=='LIVE':
+        require_main_live_execution()
     if job and job['status']=='FAILED':
         error_code=str(job['error_code'] or 'MT5_LOGIN_FAILED')[:64]
         error_message=str(job['error_message'] or 'MT5 login failed; reconnecting is blocked until the cause is corrected')[:160]
