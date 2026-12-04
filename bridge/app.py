@@ -3288,7 +3288,7 @@ def live_account(authorization:str|None=Header(default=None)):
             (p['id'],)
         ).fetchone()
         job=c.execute(
-            "SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",
+            "SELECT status,error_code,error_message FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",
             (p['id'],)
         ).fetchone()
     if not managed or managed['revoked'] or managed['account_mode'] not in ('DEMO','LIVE'):
