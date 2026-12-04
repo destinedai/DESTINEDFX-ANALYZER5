@@ -86,7 +86,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     headers[key] = value
             req = urllib.request.Request(origin + self.path, data=body, headers=headers, method=self.command)
             try:
-                with urllib.request.urlopen(req, timeout=20) as response:
+                with urllib.request.urlopen(req, timeout=5) as response:
                     status, response_body = response.status, response.read(MAX_BODY_BYTES + 1)
                     response_type = response.headers.get("Content-Type", "application/json")
             except urllib.error.HTTPError as error:
