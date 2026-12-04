@@ -285,7 +285,10 @@ class MT5RemoteBridgeClient(
         val hostProfile: String = "UNKNOWN",
         val backupStatus: String = "NOT_VERIFIED",
         val isolatedSlots: Int = 0,
-        val maxIsolatedSlots: Int = 0
+        val maxIsolatedSlots: Int = 0,
+        val bridgeRole: String = "UNKNOWN",
+        val liveExecutionConfigured: Boolean = false,
+        val liveExecutionEnabled: Boolean = false
     ) {
         /**
          * /health/ready reports infrastructure, not account readiness.
@@ -424,7 +427,10 @@ class MT5RemoteBridgeClient(
                     hostProfile = body.optString("host_profile", "UNKNOWN"),
                     backupStatus = body.optJSONObject("backup")?.optString("status", "NOT_VERIFIED") ?: "NOT_VERIFIED",
                     isolatedSlots = body.optInt("isolated_slots", 0),
-                    maxIsolatedSlots = body.optInt("max_isolated_slots", 0)
+                    maxIsolatedSlots = body.optInt("max_isolated_slots", 0),
+                    bridgeRole = body.optString("bridge_role", "UNKNOWN").uppercase(),
+                    liveExecutionConfigured = body.optBoolean("live_execution_configured", false),
+                    liveExecutionEnabled = body.optBoolean("live_execution_enabled", false)
                 )
             }
         } catch (e: BridgeGatewayException) {
