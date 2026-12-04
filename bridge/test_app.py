@@ -3823,6 +3823,52 @@ def test_main_registration_file_restores_support_discovery_after_worker_restart(
     assert expired['main_bridge_url']==''
 
 
+def test_signed_codespaces_main_registration_updates_render_discovery(monkeypatch,tmp_path):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_TTL_SECONDS',75)
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(tmp_path/'main-registration.json'))
+    app._MAIN_REGISTRATION_STATE.clear()
+
+    class FakeMainHealthResponse:
+        status_code=200
+        def json(self):
+            return {
+                'status':'ok','bridge_role':'MAIN','live_execution_configured':True,
+                'expected_forwarded_host':'steady-celery-8000.app.github.dev',
+            }
+
+    class FakeAsyncClient:
+        def __init__(self,timeout):
+            assert timeout.connect == 3.0
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self,*args):
+            return False
+        async def get(self,url,headers=None):
+            assert url=='https://steady-celery-8000.app.github.dev/health'
+            return FakeMainHealthResponse()
+
+    monkeypatch.setattr(app.httpx,'AsyncClient',FakeAsyncClient)
+    issued=int(time.time())
+    assertion=jwt.encode({
+        'iss':'destinedfx-management','aud':'destinedfx-bridge',
+        'sub':'codespaces-main','iat':issued,'exp':issued+60,
+        'purpose':'codespaces-main-registration','codespace_name':'steady-celery',
+    },app.TEST_STEP_UP_PRIVATE_KEY,algorithm='EdDSA')
+    response=client.post('/bridge/register',headers={'Authorization':'Bearer '+assertion},json={
+        'codespace_url':'https://steady-celery-8000.app.github.dev',
+        'codespace_name':'steady-celery','status':'ONLINE','last_heartbeat':app.iso(),
+        'auto_wake_status':'ACTIVE',
+    })
+    assert response.status_code==200,response.text
+    assert response.json()['registered'] is True
+    discovery=client.get('/bridge/discovery')
+    assert discovery.status_code==200
+    body=discovery.json()
+    assert body['status']=='ONLINE'
+    assert body['main_bridge_url']=='https://steady-celery-8000.app.github.dev'
+    assert body['codespace_name']=='steady-celery'
+    assert body['auto_wake_status']=='ACTIVE'
 def test_render_support_discovery_mode_has_no_v1_execution_routes(monkeypatch):
     monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
     response=client.post('/v1/terminal/heartbeat',json={})
