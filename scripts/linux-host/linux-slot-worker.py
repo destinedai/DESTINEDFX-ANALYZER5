@@ -215,6 +215,43 @@ def _api(method: str, path: str, payload: dict | None = None, timeout: int = 20)
     return worker.request_json(f"{CONTROL_URL}{path}", WORKER_TOKEN, method, payload, timeout=timeout)
 
 
+def _refresh_main_discovery(force: bool = False) -> bool:
+    """Refresh Render's Main lease through the local Bridge, at most every 20s."""
+    global _MAIN_DISCOVERY_LAST_CHECK, _MAIN_DISCOVERY_ONLINE
+    now = time.monotonic()
+    if not force and now - _MAIN_DISCOVERY_LAST_CHECK < MAIN_DISCOVERY_REFRESH_SECONDS:
+        return _MAIN_DISCOVERY_ONLINE
+    _MAIN_DISCOVERY_LAST_CHECK = now
+    _MAIN_DISCOVERY_ONLINE = False
+    codespace_name = os.environ.get("CODESPACE_NAME", "").strip()
+    if not codespace_name:
+        return False
+    request = urllib.request.Request(
+        CONTROL_URL + "/bridge/discovery",
+        headers={"Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=MAIN_DISCOVERY_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read(32768).decode("utf-8"))
+        if not isinstance(payload, dict) or payload.get("status") != "ONLINE":
+            return False
+        bridge_url = str(payload.get("main_bridge_url") or "")
+        registered_name = str(payload.get("codespace_name") or "")
+        parsed = urlsplit(bridge_url)
+        host = (parsed.hostname or "").lower()
+        valid_domain = any(host.endswith("-8000." + domain) for domain in
+                           ("app.github.dev", "preview.app.github.dev", "githubpreview.dev"))
+        if (registered_name.lower() != codespace_name.lower() or parsed.scheme != "https"
+                or parsed.username or parsed.password or parsed.port is not None
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+                or not host.startswith(codespace_name.lower() + "-8000.") or not valid_domain):
+            return False
+        _MAIN_DISCOVERY_ONLINE = True
+        return True
+    except (OSError, TimeoutError, ValueError, urllib.error.URLError):
+        return False
+
 def _agent(path: str, payload: dict, timeout: int = 5) -> dict:
     parsed = urlsplit(HOST_AGENT_URL)
     health_path = parsed.path.rstrip("/")
