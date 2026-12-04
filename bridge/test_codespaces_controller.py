@@ -37,7 +37,7 @@ def test_devcontainer_start_command_is_non_blocking_python_supervisor():
     config = json.loads(
         (ROOT / ".devcontainer/devcontainer.json").read_text(encoding="utf-8")
     )
-    assert config["postStartCommand"] == "bash deploy/codespaces/start-demo.sh --background"
+    assert config["postStartCommand"] == "bash codespaces/start-live-bridge.sh --background"
     adapter_path = ROOT / "scripts/host/destinedfx_trigger_host.py"
     adapter = adapter_path.read_text(encoding="utf-8")
     assert "host_controller.ensure_started()" in adapter
