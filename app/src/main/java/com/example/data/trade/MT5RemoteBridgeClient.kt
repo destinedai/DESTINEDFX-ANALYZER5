@@ -256,6 +256,16 @@ class MT5RemoteBridgeClient(
         .writeTimeout(5, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS)
         .addInterceptor(BridgeGateway.interceptor).build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+    @Volatile private var mainDiscoveryOnline: Boolean = false
+
+    data class BridgeDiscovery(
+        val status: String,
+        val mainBridgeUrl: String = "",
+        val lastHeartbeat: String = "",
+        val codespaceName: String = "",
+        val autoWakeStatus: String = "",
+        val message: String = ""
+    )
 
     data class Pairing(val pairingId: String, val code: String, val expiresAt: String)
     data class DemoAcceptance(
@@ -325,14 +335,70 @@ class MT5RemoteBridgeClient(
         val activeChartTimeframe: String = "M15"
     )
 
-    private fun configuredServiceUrl(): String = resolveServiceOrigin(
-        secrets.getManagedMT5ServiceUrl(),
-        com.example.BuildConfig.MT5_MANAGED_SERVICE_URL,
-        com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED,
-        com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY
-    )
+    // Saved origin is always the automatically discovered Codespaces Main URL.
+    // BuildConfig.MT5_MANAGED_SERVICE_URL is Render Support and is used only for discovery.
+    private fun configuredServiceUrl(): String =
+        validateBaseUrl(secrets.getManagedMT5ServiceUrl()).orEmpty()
     fun baseUrl(): String = configuredServiceUrl().trimEnd('/')
-    fun managedConfigured(): Boolean = validateBaseUrl(configuredServiceUrl()) != null
+    fun managedConfigured(): Boolean = mainDiscoveryOnline && validateBaseUrl(configuredServiceUrl()) != null
+
+    suspend fun refreshMainBridgeDiscovery(): BridgeDiscovery = withContext(Dispatchers.IO) {
+        val support = validServiceOrigin(com.example.BuildConfig.MT5_MANAGED_SERVICE_URL)
+            ?: run {
+                mainDiscoveryOnline = false
+                return@withContext BridgeDiscovery("OFFLINE", message = "Render Support origin is not configured in this build.")
+            }
+        try {
+            val discoveryRequest = Request.Builder().url("$support/bridge/discovery")
+                .header("Accept", "application/json").get().build()
+            val discoveryBody = http.newCall(discoveryRequest).execute().use { response ->
+                JSONObject(response.body?.string().orEmpty()).also {
+                    if (!response.isSuccessful) throw IllegalStateException("Render Support discovery returned HTTP ${response.code}.")
+                }
+            }
+            val status = discoveryBody.optString("status", "OFFLINE").uppercase()
+            val lastHeartbeat = discoveryBody.optString("last_heartbeat")
+            val codespaceName = discoveryBody.optString("codespace_name")
+            val autoWake = discoveryBody.optString("auto_wake_status")
+            val mainUrl = discoveryBody.optString("main_bridge_url")
+            if (status != "ONLINE" || mainUrl.isBlank() || codespaceName.isBlank()) {
+                mainDiscoveryOnline = false
+                return@withContext BridgeDiscovery(
+                    "OFFLINE", lastHeartbeat = lastHeartbeat, codespaceName = codespaceName,
+                    autoWakeStatus = autoWake,
+                    message = discoveryBody.optString("message", "Main Bridge OFFLINE - Auto-wake in progress")
+                )
+            }
+            val origin = validServiceOrigin(mainUrl)
+                ?: throw IllegalStateException("Render Support returned an invalid Main Bridge origin.")
+            val host = URI(origin).host.orEmpty()
+            require(isCodespacesForwardedBridgeOrigin(origin) &&
+                host.startsWith("$codespaceName-8000.", ignoreCase = true)) {
+                "Discovered Main URL does not match the registered Codespaces identity."
+            }
+            val healthRequest = Request.Builder().url("$origin/health")
+                .header("Accept", "application/json").apply { addOptionalAccessHeaders(this) }.get().build()
+            http.newCall(healthRequest).execute().use { response ->
+                val health = JSONObject(response.body?.string().orEmpty())
+                require(response.isSuccessful && health.optString("status") == "ok" &&
+                    health.optString("bridge_role") == "MAIN" &&
+                    health.optBoolean("live_execution_configured", false) &&
+                    health.optString("expected_forwarded_host").equals(host, ignoreCase = true)) {
+                    "Discovered Codespaces Main failed role and forwarded-host verification."
+                }
+            }
+            check(secrets.saveManagedMT5ServiceUrl(origin)) {
+                "Discovered Main URL could not be stored in encrypted Android settings."
+            }
+            mainDiscoveryOnline = true
+            BridgeDiscovery("ONLINE", origin, lastHeartbeat, codespaceName, autoWake,
+                "Main Bridge ONLINE via Codespaces")
+        } catch (error: Exception) {
+            mainDiscoveryOnline = false
+            BridgeDiscovery("OFFLINE", autoWakeStatus = "AUTO_WAKE_IN_PROGRESS",
+                message = "Main Bridge OFFLINE - Auto-wake in progress (${error.javaClass.simpleName}).")
+        }
+    }
     override fun hasPairing(): Boolean = secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()
     /** Pre-login configuration check. Unlike /health/ready, this does not require a paired terminal heartbeat. */
     suspend fun checkServiceConfiguration(): ServiceReadiness = withContext(Dispatchers.IO) {
@@ -1359,7 +1425,8 @@ class MT5RemoteBridgeClient(
     }
 
     private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true, appTokenOverride: String? = null, allowAutoPairRefresh: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
-        val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "CONFIGURATION_REQUIRED" else "Managed service URL is invalid; HTTPS is required.")
+        if (!mainDiscoveryOnline) throw IllegalStateException("MAIN_BRIDGE_OFFLINE: Render Support discovery has not verified the Codespaces Main Bridge.")
+        val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "MAIN_BRIDGE_OFFLINE" else "Managed Main Bridge URL is invalid; HTTPS is required.")
         val builder = Request.Builder().url(base.trimEnd('/') + path).header("Accept", "application/json")
         addOptionalAccessHeaders(builder)
         addOwnerBootstrapHeader(builder, method, path, ownerBootstrapCode)
