@@ -80,7 +80,7 @@ grep -Fq 'not_loopback_only' "$ROOT/deploy/codespaces/vnc-selfcheck.py" || fail 
 python3 -m pytest -q "$ROOT/deploy/codespaces/test_display_processes.py" || fail 'display process identity tests failed'
 python3 -m pytest -q "$ROOT/scripts/linux-host/test_check_slot_worker.py" || fail 'slot worker process identity tests failed'
 python3 -m pytest -q "$ROOT/scripts/host/test_destinedfx_trigger_host.py" || fail 'host trigger lifecycle tests failed'
-grep -Fq 'start-demo.sh --background' "$ROOT/.devcontainer/devcontainer.json" || fail 'postStart must invoke the single Codespaces DEMO start wrapper'
+grep -Fq 'codespaces/start-live-bridge.sh --background' "$ROOT/.devcontainer/devcontainer.json" || fail 'postStart must invoke the single Codespaces Main Bridge wrapper'
 grep -Fq 'destinedfx_trigger_host.py' "$ROOT/deploy/codespaces/start-demo.sh" || fail 'DEMO wrapper must reuse the shared host trigger adapter'
 grep -Fq 'public-endpoints.json' "$ROOT/deploy/codespaces/start-demo.sh" || fail 'DEMO wrapper must wait for the verified forwarded-port manifest'
 grep -Fq 'last-activity' "$ROOT/deploy/codespaces/start-demo.sh" || fail 'readiness polling must keep the startup activity timer current'
