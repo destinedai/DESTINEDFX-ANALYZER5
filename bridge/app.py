@@ -327,7 +327,7 @@ def _save_main_registration_state(value):
         with os.fdopen(fd,'w',encoding='utf-8') as stream:
             fd=-1
             json.dump(value,stream,separators=(',',':'),sort_keys=True,allow_nan=False)
-            stream.write('\\n')
+            stream.write('\n')
             stream.flush()
             os.fsync(stream.fileno())
     finally:
