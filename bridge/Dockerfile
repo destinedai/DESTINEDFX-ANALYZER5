@@ -8,7 +8,12 @@ COPY pairing_client.py .
 COPY mt5_server_catalog.py .
 COPY quantitative.py .
 COPY host_lifecycle.py .
-RUN useradd --system --uid 10001 bridge && mkdir -p /data && chown -R bridge:bridge /data /srv/bridge
-USER bridge
+RUN apt-get update && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 bridge \
+    && mkdir -p /data \
+    && chown -R bridge:bridge /data /srv/bridge
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 EXPOSE 8000
-CMD ["sh", "-c", "exec uvicorn app:app --host 0.0.0.0 --port \"${PORT:-8000}\" --proxy-headers --forwarded-allow-ips \"${TRUSTED_PROXY_IPS:-127.0.0.1}\""]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
