@@ -17,6 +17,7 @@ from worker import ProvisionError, discover_main_bridge_url
 LOG = logging.getLogger("destinedfx.main-bridge-proxy")
 DISCOVERY_TTL_SECONDS = 10
 MAX_BODY_BYTES = 1_048_576
+LOOPBACK_ADDRESS = ("127.0.0.1", 8000)
 ALLOWED_PREFIXES = ("/v1/", "/health", "/bridge/discovery")
 
 
@@ -132,14 +133,14 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    if args.host != "127.0.0.1" or args.port != 8000:
+    if args.host != LOOPBACK_ADDRESS[0] or args.port != LOOPBACK_ADDRESS[1]:
         raise SystemExit("Main Bridge proxy is restricted to 127.0.0.1:8000")
     # Validate Support origin before opening the local listener.
     from worker import validate_origin
     support = validate_origin(args.support_url)
     if support is None:
         raise SystemExit("Invalid Render Support origin")
-    server = ProxyServer((args.host, args.port), ProxyHandler, support)
+    server = ProxyServer(LOOPBACK_ADDRESS, ProxyHandler, support)
     LOG.info("loopback MT5 adapter listening on 127.0.0.1:8000; discovery follows Render Support")
     try:
         server.serve_forever(poll_interval=0.5)
