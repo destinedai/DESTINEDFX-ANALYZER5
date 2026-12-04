@@ -1019,7 +1019,6 @@ open class DestinedFXViewModel(
         if (!isPreview && app.secretsManager.getValidManagementAccessToken() != null) "Saved session" else ""
     )
     val managementServiceState = MutableStateFlow("")
-    val managementOwnerSetupToken = MutableStateFlow("")
     val quickHostHealth = MutableStateFlow("NOT READY")
     val quickHostError = MutableStateFlow("Management API /health has not been verified.")
 
@@ -1146,15 +1145,6 @@ open class DestinedFXViewModel(
         managementApiOrigin.value = verifiedOrigin
         managementServiceState.value = "GitHub Codespaces Management API verified: HTTPS, PostgreSQL readiness and EdDSA key passed."
         managementMessage.value = "Management API discovered automatically from your GitHub-owned Codespace."
-    }
-
-    fun fetchCodespacesOwnerSetupToken() = managementAction {
-        check(com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY) {
-            "GitHub Codespaces owner bootstrap is not enabled in this APK."
-        }
-        val lifecycle = com.example.data.codespaces.CodespacesLifecycleClient(app.secretsManager)
-        managementOwnerSetupToken.value = lifecycle.fetchCodespacesOwnerSetupToken(effectiveManagementApiOrigin())
-        managementMessage.value = "One-time owner registration token retrieved from your GitHub-verified Codespace and held in secure app memory."
     }
 
     /** Verify readiness and EdDSA public-key publication before persisting a runtime API origin. */
