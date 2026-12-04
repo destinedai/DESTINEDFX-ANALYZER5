@@ -1,197 +1,142 @@
-"""Safe, environment-driven smoke client for an existing DestinedFX Bridge pairing.
-
-This client never creates a pairing. POST /v1/pairings creates a new pairing and
-requires a signed Management identity. Existing app credentials are checked via
-GET /v1/app/state. The expires_at value applies to the one-time terminal claim
-code; the Bridge app token remains valid until it is revoked.
-"""
+"""Server-side permanent auto-pairing vault; never prints or logs credentials."""
 from __future__ import annotations
-
-import json
-import os
+import base64
+import hashlib
+import hmac
 import re
-import sys
-from dataclasses import dataclass
+import secrets
+import time
+import uuid
 from datetime import datetime, timezone
-from typing import Callable, Mapping
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from typing import Callable
+from cryptography.fernet import Fernet, InvalidToken
 
 
-@dataclass(frozen=True)
-class PairingConfig:
-    bridge_url: str
-    pairing_code: str
-    app_token: str
-    expires_at: str
+class PermanentPairingError(Exception):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
 
 
-class PairingClientError(ValueError):
-    pass
-
-
-def parse_expiry_ms(value: str) -> int:
-    raw = value.strip()
-    if not raw:
-        raise PairingClientError("DESTINEDFX_PAIRING_EXPIRES_AT is required.")
+def ensure_auto_pairing_vault(connection, fernet: Fernet, now: float | None = None) -> bytes:
+    """Create and verify one encrypted server-side seed, stable across Bridge restarts."""
+    timestamp = float(now if now is not None else time.time())
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS auto_pairing_vault (
+            vault_id TEXT PRIMARY KEY CHECK(vault_id='primary'),
+            seed_enc TEXT NOT NULL,
+            created REAL NOT NULL
+        )"""
+    )
+    row = connection.execute(
+        "SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'"
+    ).fetchone()
+    if row is None:
+        seed = secrets.token_bytes(32)
+        connection.execute(
+            "INSERT INTO auto_pairing_vault(vault_id,seed_enc,created) VALUES('primary',?,?)",
+            (fernet.encrypt(seed).decode("ascii"), timestamp),
+        )
+        return seed
     try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise PairingClientError("Pairing expires_at must be an ISO-8601 timestamp.") from exc
-    if parsed.tzinfo is None:
-        raise PairingClientError("Pairing expires_at must include a timezone.")
-    return int(parsed.astimezone(timezone.utc).timestamp() * 1000)
+        seed = fernet.decrypt(str(row["seed_enc"]).encode("ascii"))
+    except (InvalidToken, ValueError, TypeError, KeyError) as exc:
+        raise PermanentPairingError("AUTO_PAIR_VAULT_UNREADABLE") from exc
+    if len(seed) != 32:
+        raise PermanentPairingError("AUTO_PAIR_VAULT_INVALID")
+    return seed
 
 
-def config_from_env(env: Mapping[str, str] | None = None) -> PairingConfig:
-    values = os.environ if env is None else env
-    bridge_url = (
-        values.get("DESTINEDFX_BRIDGE_URL", "").strip()
-        or values.get("BRIDGE_BASE_URL", "").strip()
-        or values.get("RENDER_EXTERNAL_URL", "").strip()
-    ).rstrip("/")
-    code = values.get("DESTINEDFX_PAIRING_CODE", "").strip()
-    app_token = values.get("DESTINEDFX_APP_TOKEN", "").strip()
-    expires_at = values.get("DESTINEDFX_PAIRING_EXPIRES_AT", "").strip()
-
-    parsed = urlsplit(bridge_url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        raise PairingClientError("DESTINEDFX_BRIDGE_URL must be a trusted HTTPS origin.")
-    if not code or len(code) > 200 or not re.fullmatch(r"[A-Za-z0-9_-]+", code):
-        raise PairingClientError("DESTINEDFX_PAIRING_CODE is missing or malformed.")
-    if not app_token or len(app_token) < 32 or len(app_token) > 200 or not re.fullmatch(r"[A-Za-z0-9_-]+", app_token):
-        raise PairingClientError("DESTINEDFX_APP_TOKEN is missing or malformed.")
-    parse_expiry_ms(expires_at)
-    return PairingConfig(bridge_url, code, app_token, expires_at)
-
-
-def token_hint(app_token: str) -> str:
-    return app_token[:4] + "..."
-
-
-def check_pairing(
-    config: PairingConfig,
+def ensure_permanent_pairing(
+    connection,
+    fernet: Fernet,
     *,
-    opener: Callable = urlopen,
-    now_ms: int | None = None,
-    timeout_seconds: float = 8.0,
+    owner_subject: str,
+    owner_tenant: str,
+    device_id: str,
+    profile_key: str,
+    now: float | None = None,
+    token_factory: Callable[[int], str] = secrets.token_urlsafe,
 ) -> dict:
-    expires_ms = parse_expiry_ms(config.expires_at)
-    base = {
-        "expires_at": config.expires_at,
-        "app_token": token_hint(config.app_token),
-    }
-
-    def send(path: str, method: str, payload: dict | None = None) -> dict:
-        data = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        headers = {
-            "Accept": "application/json",
-            "Authorization": "Bearer " + config.app_token,
-        }
-        if data is not None:
-            headers["Content-Type"] = "application/json"
-        request = Request(config.bridge_url + path, data=data, headers=headers, method=method)
-        with opener(request, timeout=timeout_seconds) as response:
-            status = int(getattr(response, "status", response.getcode()))
-            body = json.loads(response.read(128_000).decode("utf-8"))
-            if status != 200 or not isinstance(body, dict):
-                raise PairingClientError("Bridge returned an invalid pairing verification response.")
-            return body
-
-    try:
-        verification = send(
-            "/v1/app/pairing/verify",
-            "POST",
-            {"pairing_code": config.pairing_code},
+    """Create/reuse one permanent pairing per signed owner, device and broker profile."""
+    timestamp = float(now if now is not None else time.time())
+    subject, tenant = str(owner_subject or "").strip(), str(owner_tenant or "").strip()
+    device, profile = str(device_id or "").strip().lower(), str(profile_key or "").strip().upper()
+    if not subject or len(subject) > 256 or not tenant or len(tenant) > 256 or subject != tenant:
+        raise PermanentPairingError("MANAGEMENT_IDENTITY_INVALID")
+    if not re.fullmatch(r"[a-f0-9-]{36}", device):
+        raise PermanentPairingError("DEVICE_ID_INVALID")
+    if not re.fullmatch(r"(?:FBS|EXNESS|HFM|DERIV)_(?:DEMO|LIVE)", profile):
+        raise PermanentPairingError("PROFILE_INVALID")
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS auto_pairings (
+            owner_subject TEXT NOT NULL, owner_tenant TEXT NOT NULL,
+            device_id TEXT NOT NULL, profile_key TEXT NOT NULL,
+            pairing_id TEXT NOT NULL UNIQUE REFERENCES pairings(id) ON DELETE CASCADE,
+            app_token_enc TEXT NOT NULL, pairing_code_enc TEXT NOT NULL,
+            created REAL NOT NULL, updated REAL NOT NULL,
+            PRIMARY KEY(owner_subject,owner_tenant,device_id,profile_key)
+        )"""
+    )
+    seed = ensure_auto_pairing_vault(connection, fernet, timestamp)
+    identity_key = "\x00".join((subject, tenant, device, profile)).encode("utf-8")
+    row = connection.execute(
+        """SELECT a.*,p.code_hash,p.app_hash,p.expires,p.consumed,p.revocation_pending
+           FROM auto_pairings a JOIN pairings p ON p.id=a.pairing_id
+           WHERE a.owner_subject=? AND a.owner_tenant=? AND a.device_id=? AND a.profile_key=?""",
+        (subject, tenant, device, profile),
+    ).fetchone()
+    if row is None:
+        app_token = base64.urlsafe_b64encode(
+            hmac.new(seed, b"destinedfx-auto-app-v1\x00" + identity_key, hashlib.sha256).digest()
+        ).decode("ascii").rstrip("=")
+        pairing_code = token_factory(12)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,200}", pairing_code):
+            raise PermanentPairingError("PAIRING_GENERATION_FAILED")
+        pairing_id, expires = str(uuid.uuid4()), timestamp + 600.0
+        connection.execute(
+            """INSERT INTO pairings(id,code_hash,app_hash,expires,created,owner_subject,owner_tenant)
+               VALUES(?,?,?,?,?,?,?)""",
+            (pairing_id, hashlib.sha256(pairing_code.encode()).hexdigest(),
+             hashlib.sha256(app_token.encode()).hexdigest(), expires, timestamp, subject, tenant),
         )
-        server_expiry = parse_expiry_ms(str(verification.get("expires_at", "")))
-        if server_expiry != expires_ms:
-            return {
-                **base,
-                "status": "PAIRING_DETAILS_MISMATCH",
-                "message": "The supplied expires_at does not match the code issued by Bridge.",
-                "http_status": 200,
-            }
-        code_status = str(verification.get("pairing_code_status", "")).upper()
-        if code_status not in {"AVAILABLE", "CLAIMED", "EXPIRED"} or not verification.get("app_token_authenticated"):
-            return {
-                **base,
-                "status": "PAIRING_VERIFICATION_INVALID",
-                "message": "Bridge did not confirm that the pairing code and app token belong together.",
-                "http_status": 200,
-            }
-
-        # Check normal app-token access separately: the one-time code expiry does not
-        # automatically expire an app token that has already been issued.
-        state = send("/v1/app/state", "GET")
-        state_expiry = expires_ms <= (
-            int(datetime.now(timezone.utc).timestamp() * 1000) if now_ms is None else int(now_ms)
+        connection.execute(
+            """INSERT INTO auto_pairings(
+                owner_subject,owner_tenant,device_id,profile_key,pairing_id,
+                app_token_enc,pairing_code_enc,created,updated
+            ) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (subject, tenant, device, profile, pairing_id,
+             fernet.encrypt(app_token.encode()).decode("ascii"),
+             fernet.encrypt(pairing_code.encode()).decode("ascii"), timestamp, timestamp),
         )
-        if code_status == "EXPIRED" or (code_status == "AVAILABLE" and state_expiry):
-            return {
-                **base,
-                "status": "PAIRING_CODE_EXPIRED",
-                "pairing_code_status": "EXPIRED",
-                "terminal_claimed": bool(verification.get("terminal_claimed", False)),
-                "message": "App token is accepted; the one-time terminal claim code has expired. A fresh pairing is required only if the terminal has not claimed it.",
-                "http_status": 200,
-                "terminal_connected": bool(state.get("terminal_connected", False)),
-            }
-        return {
-            **base,
-            "status": "AUTHENTICATED",
-            "pairing_code_status": code_status,
-            "terminal_claimed": bool(verification.get("terminal_claimed", False)),
-            "message": "Bridge confirmed that the pairing code and app token match.",
-            "http_status": 200,
-            "terminal_connected": bool(state.get("terminal_connected", False)),
-            "heartbeat_fresh": bool(state.get("heartbeat_fresh", False)),
-        }
-    except HTTPError as exc:
-        if exc.code == 401:
-            return {
-                **base,
-                "status": "PAIRING_EXPIRED_REPAIR_REQUIRED",
-                "message": "Pairing expired or was revoked; re-pair in DestinedFX Settings.",
-                "http_status": 401,
-            }
-        return {
-            **base,
-            "status": "BRIDGE_REQUEST_REJECTED",
-            "message": f"Bridge rejected the pairing check (HTTP {exc.code}).",
-            "http_status": exc.code,
-        }
-    except PairingClientError as exc:
-        return {
-            **base,
-            "status": "PAIRING_VERIFICATION_INVALID",
-            "message": str(exc),
-            "http_status": None,
-        }
-    except (URLError, TimeoutError, OSError):
-        return {
-            **base,
-            "status": "BRIDGE_UNREACHABLE",
-            "message": "Bridge is unreachable; pairing state was not verified.",
-            "http_status": None,
-        }
-
-
-def main() -> int:
+        return {"pairing_id": pairing_id, "app_token": app_token,
+                "pairing_code": pairing_code, "expires_epoch": expires, "reused": False}
+    if bool(row["revocation_pending"]):
+        raise PermanentPairingError("PAIRING_REVOKED")
     try:
-        config = config_from_env()
-        result = check_pairing(config)
-    except PairingClientError as exc:
-        print(json.dumps({"status": "CONFIGURATION_REQUIRED", "message": str(exc)}))
-        return 2
-    except Exception:
-        print(json.dumps({"status": "CHECK_FAILED", "message": "Pairing check failed without exposing credential data."}))
-        return 3
-    # The app-token field is deliberately only a 4-character hint plus ellipsis.
-    print(json.dumps(result, sort_keys=True))
-    return 0 if result["status"] in {"AUTHENTICATED", "PAIRING_CODE_EXPIRED"} else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+        app_token = fernet.decrypt(str(row["app_token_enc"]).encode("ascii")).decode("ascii")
+        pairing_code = fernet.decrypt(str(row["pairing_code_enc"]).encode("ascii")).decode("ascii")
+    except (InvalidToken, ValueError, UnicodeError, TypeError) as exc:
+        raise PermanentPairingError("AUTO_PAIR_CREDENTIALS_UNREADABLE") from exc
+    token_hash = hashlib.sha256(app_token.encode()).hexdigest()
+    if not hmac.compare_digest(token_hash, str(row["app_hash"])) or not re.fullmatch(r"[A-Za-z0-9_-]{32,200}", app_token):
+        raise PermanentPairingError("AUTO_PAIR_CREDENTIALS_MISMATCH")
+    expires, consumed = float(row["expires"]), bool(row["consumed"])
+    if not consumed and expires <= timestamp:
+        pairing_code = token_factory(12)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,200}", pairing_code):
+            raise PermanentPairingError("PAIRING_GENERATION_FAILED")
+        expires = timestamp + 600.0
+        connection.execute(
+            "UPDATE pairings SET code_hash=?,expires=? WHERE id=? AND consumed=0 AND revocation_pending=0",
+            (hashlib.sha256(pairing_code.encode()).hexdigest(), expires, row["pairing_id"]),
+        )
+        connection.execute(
+            """UPDATE auto_pairings SET pairing_code_enc=?,updated=?
+               WHERE owner_subject=? AND owner_tenant=? AND device_id=? AND profile_key=?""",
+            (fernet.encrypt(pairing_code.encode()).decode("ascii"), timestamp, subject, tenant, device, profile),
+        )
+    elif not consumed and not re.fullmatch(r"[A-Za-z0-9_-]{16,200}", pairing_code):
+        raise PermanentPairingError("AUTO_PAIR_CREDENTIALS_INVALID")
+    return {"pairing_id": str(row["pairing_id"]), "app_token": app_token,
+            "pairing_code": pairing_code, "expires_epoch": expires, "reused": True}
