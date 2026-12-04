@@ -648,22 +648,22 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     val supportedStrategy = selectedStrategyId in StrategyRegistry.managedStrategyIds
                     val validBridgeRisk = MT5RemoteBridgeClient.isValidRiskPercent(riskPercent)
                     if (selectedAccountMode == "LIVE") {
-                        val liveHostHealthy = bridgeServiceReadiness?.hostRuntimeReady == true &&
-                            bridgeServiceReadiness?.hostProfile.equals("PERSISTENT", ignoreCase = true) &&
-                            bridgeServiceReadiness?.perUserTerminalIsolation.equals("VERIFIED", ignoreCase = true) &&
-                            (bridgeServiceReadiness?.isolatedSlots ?: 0) >= 2 &&
+                        val liveMainBridgeReady = bridgeServiceReadiness?.hostRuntimeReady == true &&
+                            bridgeServiceReadiness?.bridgeRole == "MAIN" &&
+                            bridgeServiceReadiness?.liveExecutionConfigured == true &&
+                            bridgeServiceReadiness?.liveExecutionEnabled == true
+                        val liveIsolationReady = bridgeServiceReadiness?.perUserTerminalIsolation.equals("VERIFIED", ignoreCase = true) &&
                             (bridgeServiceReadiness?.maxIsolatedSlots ?: 0) >= 2 &&
-                            cardSnapshot?.hostProfile == com.example.data.broker.HostProfile.PERSISTENT
-                        val liveBackupVerified = bridgeServiceReadiness?.backupStatus.equals("PASS", ignoreCase = true)
+                            (bridgeServiceReadiness?.isolatedSlots ?: 0) >= 1
                         val liveBrokerVerified = bridgeIdentityFresh &&
                             cardSnapshot?.actualAccountMode == "LIVE" &&
                             cardSnapshot?.accessType.equals("MASTER", ignoreCase = true)
                         val liveRiskAccepted = cardSnapshot?.liveAuthorized == true
                         val liveChecklist = listOf(
-                            "Host Healthy" to liveHostHealthy,
-                            "Backup" to liveBackupVerified,
-                            "Broker" to liveBrokerVerified,
-                            "RISK" to liveRiskAccepted
+                            "Codespaces Main lease" to liveMainBridgeReady,
+                            "Separate DEMO/LIVE terminals" to liveIsolationReady,
+                            "Broker LIVE MASTER" to liveBrokerVerified,
+                            "RISK confirmation" to liveRiskAccepted
                         )
                         Column(
                             modifier = Modifier.fillMaxWidth()
@@ -678,14 +678,14 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     Text(if (passed) "✅ PASS" else "❌ BLOCKED", color = if (passed) ProfitGreen else LossRed, fontWeight = FontWeight.Black, fontSize = 10.sp)
                                 }
                             }
-                            Text("Isolated terminals active: ${bridgeServiceReadiness?.isolatedSlots ?: 0}/${bridgeServiceReadiness?.maxIsolatedSlots ?: 0} · two separate DEMO/LIVE slots required.",
-                                color = if ((bridgeServiceReadiness?.isolatedSlots ?: 0) >= 2) ProfitGreen else LossRed, fontSize = 9.sp)
-                            Text("Any red item blocks LIVE. Codespaces remains DEMO-only; the server rechecks every gate before issuing a 15-minute LIVE lease.",
+                            Text("Isolated terminals active: ${bridgeServiceReadiness?.isolatedSlots ?: 0}/${bridgeServiceReadiness?.maxIsolatedSlots ?: 0} · DEMO and LIVE must use separate per-account slots.",
+                                color = if (liveIsolationReady) ProfitGreen else LossRed, fontSize = 9.sp)
+                            Text("Any red item blocks LIVE. Codespaces Main must own the active 75-second lease; Render Support is never an execution host.",
                                 color = LossRed, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
-                        if (observedHostProfile != "PERSISTENT") {
+                        if (!liveMainBridgeReady || !liveIsolationReady) {
                             Text(
-                                "LIVE IS BLOCKED: host profile is $observedHostProfile. A persistent, independently verified host is required; an ephemeral Codespaces host remains DEMO-only. This is an active safety gate, not a missing button.",
+                                "LIVE IS BLOCKED: Codespaces Main lease or independently verified separate-account terminal isolation is not ready. Render Support cannot execute trades.",
                                 color = LossRed, fontSize = 10.sp, fontWeight = FontWeight.Bold
                             )
                         }
