@@ -34,6 +34,7 @@ from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
 from mt5_server_catalog import search_mt5_servers
+from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
@@ -252,6 +253,11 @@ async def _host_lifecycle_guard():
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
     global _HOST_LIFECYCLE_TASK
+    try:
+        auto_pair_on_boot()
+    except Exception:
+        # Never expose or log the vault key, generated credentials, or database row contents.
+        LIFECYCLE_LOG.error('Automatic pairing vault initialization failed; auto-pairing is disabled')
     if HOST_PROFILE == 'EPHEMERAL' and HOST_STARTED_AT_EPOCH_SECONDS > 0 and _HOST_LIFECYCLE_TASK is None:
         _HOST_LIFECYCLE_TASK=asyncio.create_task(_host_lifecycle_guard())
 
@@ -575,6 +581,22 @@ def tx(immediate=False):
     try: yield c; c.commit()
     except: c.rollback(); raise
     finally: c.close()
+
+def auto_pair_on_boot():
+    """Initialize the encrypted permanent-pairing vault only on durable storage."""
+    if os.getenv('AUTO_PAIR_ON_BOOT','true').strip().lower() not in ('1','true','yes','on'):
+        return False
+    require_durable_execution()
+    raw_key=secret_value('CREDENTIALS_FERNET_KEY')
+    if not raw_key:
+        raise RuntimeError('AUTO_PAIR_ENCRYPTION_KEY_REQUIRED')
+    try:
+        fernet=Fernet(raw_key.encode('ascii'))
+    except Exception as exc:
+        raise RuntimeError('AUTO_PAIR_ENCRYPTION_KEY_INVALID') from exc
+    with tx(True) as c:
+        ensure_auto_pairing_vault(c,fernet,time.time())
+    return True
 
 
 def _host_stop_prepared(connection):
@@ -2516,6 +2538,61 @@ def create_pair(request:Request, x_owner_bootstrap:str|None=Header(default=None)
         pairing_id=str(uuid.uuid4()); code=secrets.token_urlsafe(12); app_token=token(); exp=t+600
         c.execute('INSERT INTO pairings(id,code_hash,app_hash,expires,created,owner_subject,owner_tenant) VALUES(?,?,?,?,?,?,?)',(pairing_id,digest(code),digest(app_token),exp,t,identity['sub'] if identity else None,identity.get('tenant_id') if identity else None))
     return {'pairing_id':pairing_id,'pairing_code':code,'app_token':app_token,'expires_at':iso(datetime.fromtimestamp(exp,timezone.utc))}
+@app.post('/v1/app/auto-pair')
+def auto_pair_app(request:Request, body:dict,
+                  x_management_identity:str|None=Header(default=None)):
+    """Create/reuse a permanent app pairing for a signed owner device and account profile."""
+    require_durable_execution()
+    if not x_management_identity:
+        raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_REQUIRED',
+            'message':'A signed Management identity is required for automatic pairing'})
+    identity=_management_identity_claims(x_management_identity)
+    raw_key=secret_value('CREDENTIALS_FERNET_KEY')
+    if not raw_key:
+        raise HTTPException(503,detail={'code':'AUTO_PAIR_ENCRYPTION_KEY_REQUIRED',
+            'message':'Automatic pairing encryption is not configured'})
+    try:
+        fernet=Fernet(raw_key.encode('ascii'))
+    except Exception as exc:
+        raise HTTPException(503,detail={'code':'AUTO_PAIR_ENCRYPTION_KEY_INVALID',
+            'message':'Automatic pairing encryption is not configured'}) from exc
+    brand=str(body.get('broker_brand','')).strip().upper()
+    mode=str(body.get('account_mode','')).strip().upper()
+    device_id=str(body.get('device_id','')).strip().lower()
+    if brand not in ('FBS','EXNESS','HFM','DERIV') or mode not in ('DEMO','LIVE'):
+        raise HTTPException(422,detail={'code':'PROFILE_INVALID','message':'A supported broker and account mode are required'})
+    ip=client_ip(request)
+    timestamp=time.time()
+    with tx(True) as c:
+        rate=c.execute('SELECT window,count FROM rate WHERE ip=?',(ip,)).fetchone()
+        if rate and timestamp-float(rate['window'])<60 and int(rate['count'])>=PAIR_RATE:
+            raise HTTPException(429,detail={'code':'RATE_LIMITED','message':'Automatic pairing rate limit exceeded'})
+        if rate and timestamp-float(rate['window'])<60:
+            c.execute('UPDATE rate SET count=count+1 WHERE ip=?',(ip,))
+        else:
+            c.execute('INSERT OR REPLACE INTO rate(ip,window,count) VALUES(?,?,1)',(ip,timestamp))
+        try:
+            result=ensure_permanent_pairing(
+                c,fernet,
+                owner_subject=identity['sub'],
+                owner_tenant=identity['tenant_id'],
+                device_id=device_id,
+                profile_key=brand+'_'+mode,
+                now=timestamp,
+            )
+        except PermanentPairingError as exc:
+            status=409 if exc.code=='PAIRING_REVOKED' else 503 if 'UNREADABLE' in exc.code or 'VAULT' in exc.code else 422
+            raise HTTPException(status,detail={'code':exc.code,'message':'Automatic pairing could not be completed safely'}) from exc
+    return {
+        'pairing_id':result['pairing_id'],
+        'pairing_code':result['pairing_code'],
+        'app_token':result['app_token'],
+        'expires_at':iso(datetime.fromtimestamp(result['expires_epoch'],timezone.utc)),
+        'reused':result['reused'],
+        'permanent':True,
+    }
+
+
 @app.post('/v1/terminal/claim')
 def claim(x:Claim):
     require_durable_execution()
