@@ -241,6 +241,173 @@ ANALYSIS_SYMBOL_POLICY={
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0')
+BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','MAIN' if os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lower()=='true' else 'SUPPORT').strip().upper()
+if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
+    raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')
+LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lower()=='true'
+MAIN_BRIDGE_LEASE_FILE=os.getenv('MAIN_BRIDGE_LEASE_FILE','').strip()
+MAIN_BRIDGE_LEASE_TTL_SECONDS=75
+MAIN_REGISTRATION_TTL_SECONDS=75
+_MAIN_REGISTRATION_LOCK=threading.RLock()
+_MAIN_REGISTRATION_STATE={}
+RENDER_SUPPORT_URL=os.getenv('DESTINEDFX_RENDER_SUPPORT_URL','https://destinedfx-managed-bridge.onrender.com').strip().rstrip('/')
+
+
+def main_bridge_lease_status(now_epoch=None):
+    if BRIDGE_ROLE!='MAIN' or not LIVE_EXECUTION_CONFIGURED or not MAIN_BRIDGE_LEASE_FILE:
+        return {'active':False,'status':'DISABLED','expires_at':None,'last_heartbeat':None}
+    current=time.time() if now_epoch is None else float(now_epoch)
+    try:
+        raw=json.loads(Path(MAIN_BRIDGE_LEASE_FILE).read_text(encoding='utf-8'))
+        expires=float(raw.get('expires_at',0))
+        if expires<=current:
+            return {'active':False,'status':'EXPIRED','expires_at':expires,'last_heartbeat':raw.get('last_heartbeat')}
+        return {'active':True,'status':'ONLINE','expires_at':expires,'last_heartbeat':raw.get('last_heartbeat')}
+    except (OSError,ValueError,TypeError,AttributeError):
+        return {'active':False,'status':'NOT_REGISTERED','expires_at':None,'last_heartbeat':None}
+
+
+def live_execution_enabled():
+    return bool(BRIDGE_ROLE=='MAIN' and LIVE_EXECUTION_CONFIGURED and main_bridge_lease_status().get('active'))
+
+
+def require_main_live_execution():
+    if not live_execution_enabled():
+        raise HTTPException(503,detail={
+            'code':'MAIN_BRIDGE_LEASE_REQUIRED',
+            'message':'Codespaces Main Bridge is not registered as the active execution host; new LIVE entries are blocked',
+        })
+
+
+def validate_codespaces_bridge_url(raw, codespace_name):
+    try:
+        parsed=urlparse(str(raw or '').strip())
+        host=(parsed.hostname or '').lower().rstrip('.')
+        name=str(codespace_name or '').strip().lower()
+        allowed=re.fullmatch(r'([a-z0-9][a-z0-9-]{0,127})-8000\\.(app\\.github\\.dev|preview\\.app\\.github\\.dev|githubpreview\\.dev)',host)
+        if (parsed.scheme!='https' or not parsed.netloc or parsed.username or parsed.password
+                or parsed.port is not None or parsed.path not in ('','/') or parsed.query or parsed.fragment
+                or not allowed or allowed.group(1)!=name):
+            return None
+        return f'https://{host}'
+    except (TypeError,ValueError):
+        return None
+
+
+def main_registration_snapshot(now_epoch=None):
+    current=time.time() if now_epoch is None else float(now_epoch)
+    with _MAIN_REGISTRATION_LOCK:
+        row=dict(_MAIN_REGISTRATION_STATE)
+    last_seen=float(row.get('last_seen_epoch',0) or 0)
+    online=bool(row and last_seen>0 and current-last_seen<=MAIN_REGISTRATION_TTL_SECONDS)
+    return {
+        'main_bridge_url':row.get('codespace_url','') if online else '',
+        'status':'ONLINE' if online else 'OFFLINE',
+        'last_heartbeat':row.get('last_heartbeat','') if row else '',
+        'codespace_name':row.get('codespace_name','') if row else '',
+        'auto_wake_status':row.get('auto_wake_status','NOT_REPORTED') if online else 'AUTO_WAKE_REQUIRED',
+        'message':'Main Bridge ONLINE' if online else 'Main Bridge OFFLINE - Auto-wake in progress',
+        'heartbeat_age_seconds':max(0,int(current-last_seen)) if last_seen>0 else None,
+        'lease_seconds_remaining':max(0,int(MAIN_REGISTRATION_TTL_SECONDS-(current-last_seen))) if online else 0,
+    }
+
+
+def _verify_main_registration_assertion(assertion):
+    if not MANAGEMENT_STEP_UP_PUBLIC_KEY:
+        raise HTTPException(503,detail={'code':'MAIN_REGISTRATION_AUTH_UNAVAILABLE','message':'Main Bridge registration verification is not configured'})
+    try:
+        claims=jwt.decode(
+            assertion,MANAGEMENT_STEP_UP_PUBLIC_KEY,algorithms=['EdDSA'],
+            audience=MANAGEMENT_STEP_UP_AUDIENCE,issuer=MANAGEMENT_STEP_UP_ISSUER,
+            options={'require':['iss','aud','sub','iat','exp','purpose','codespace_name']},
+            leeway=10,
+        )
+    except Exception:
+        raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_AUTH_INVALID','message':'Codespaces Main registration assertion is invalid or expired'}) from None
+    if (claims.get('sub')!='codespaces-main' or claims.get('purpose')!='codespaces-main-registration'
+            or not isinstance(claims.get('codespace_name'),str)):
+        raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_AUTH_INVALID','message':'Codespaces Main registration assertion has the wrong purpose'})
+    return claims
+
+
+@app.middleware('http')
+async def render_support_execution_guard(request:Request,call_next):
+    if (BRIDGE_ROLE=='SUPPORT' and request.method in ('POST','PUT','PATCH','DELETE')
+            and request.url.path.startswith('/v1/')):
+        return JSONResponse(status_code=403,content={'detail':{
+            'code':'LIVE_EXECUTION_DISABLED_ON_RENDER',
+            'message':'Live execution disabled on Render - use Codespaces Main Bridge',
+        }})
+    return await call_next(request)
+
+
+@app.post('/bridge/register')
+async def register_main_bridge(request:Request,authorization:str|None=Header(default=None)):
+    if BRIDGE_ROLE!='SUPPORT':
+        raise HTTPException(409,detail={'code':'DISCOVERY_ENDPOINT_NOT_SUPPORT','message':'Register Codespaces Main with the Render Support service'})
+    if not authorization or not authorization.startswith('Bearer '):
+        raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_AUTH_REQUIRED','message':'A signed Codespaces Main registration assertion is required'})
+    claims=_verify_main_registration_assertion(authorization[7:].strip())
+    try:
+        payload=await request.json()
+    except Exception:
+        raise HTTPException(400,detail={'code':'MAIN_REGISTRATION_BODY_INVALID','message':'A JSON registration payload is required'}) from None
+    name=str(payload.get('codespace_name') or '').strip()
+    if name!=claims.get('codespace_name'):
+        raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_IDENTITY_MISMATCH','message':'Codespace name does not match the signed registration'})
+    bridge_url=validate_codespaces_bridge_url(payload.get('codespace_url'),name)
+    if not bridge_url:
+        raise HTTPException(422,detail={'code':'MAIN_BRIDGE_URL_INVALID','message':'Codespaces Main must register its verified GitHub forwarded port 8000 URL'})
+    try:
+        probe=urllib.request.Request(bridge_url+'/health',headers={'Accept':'application/json','X-Tunnel-Skip-AntiPhishing-Page':'true'})
+        with urllib.request.urlopen(probe,timeout=8) as response:
+            health_payload=json.loads(response.read(32768).decode('utf-8'))
+        if (not isinstance(health_payload,dict) or health_payload.get('status')!='ok'
+                or health_payload.get('bridge_role')!='MAIN'
+                or health_payload.get('live_execution_configured') is not True
+                or health_payload.get('expected_forwarded_host')!=urlparse(bridge_url).hostname):
+            raise ValueError('Main health identity mismatch')
+    except Exception:
+        raise HTTPException(503,detail={'code':'MAIN_BRIDGE_HEALTH_UNVERIFIED','message':'Codespaces Main did not pass public health and role verification'}) from None
+    current=time.time()
+    with _MAIN_REGISTRATION_LOCK:
+        existing=dict(_MAIN_REGISTRATION_STATE)
+        existing_age=current-float(existing.get('last_seen_epoch',0) or 0)
+        if existing and existing.get('codespace_name')!=name and existing_age<=MAIN_REGISTRATION_TTL_SECONDS:
+            raise HTTPException(409,detail={'code':'MAIN_BRIDGE_ALREADY_LEASED','message':'Another Codespaces Main currently owns the execution lease'})
+        _MAIN_REGISTRATION_STATE.clear()
+        _MAIN_REGISTRATION_STATE.update({
+            'codespace_url':bridge_url,'codespace_name':name,'last_seen_epoch':current,
+            'last_heartbeat':iso(),'auto_wake_status':str(payload.get('auto_wake_status') or 'ACTIVE')[:48],
+        })
+    return {'registered':True,'status':'ONLINE','codespace_name':name,'lease_seconds':MAIN_REGISTRATION_TTL_SECONDS,'last_heartbeat':iso()}
+
+
+@app.get('/bridge/discovery')
+def bridge_discovery():
+    if BRIDGE_ROLE=='SUPPORT':
+        return main_registration_snapshot()
+    try:
+        request=urllib.request.Request(RENDER_SUPPORT_URL+'/bridge/discovery',headers={'Accept':'application/json'})
+        with urllib.request.urlopen(request,timeout=5) as response:
+            payload=json.loads(response.read(32768).decode('utf-8'))
+        if not isinstance(payload,dict):
+            raise ValueError('invalid discovery response')
+        return payload
+    except Exception:
+        return {'main_bridge_url':'','status':'OFFLINE','last_heartbeat':'','codespace_name':os.getenv('CODESPACE_NAME',''),
+                'auto_wake_status':'AUTO_WAKE_IN_PROGRESS','message':'Main Bridge OFFLINE - Auto-wake in progress',
+                'heartbeat_age_seconds':None,'lease_seconds_remaining':0}
+
+
+@app.get('/health/main-summary')
+def main_health_summary():
+    lease=main_bridge_lease_status()
+    return {'bridge_role':BRIDGE_ROLE,'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
+            'live_execution_enabled':live_execution_enabled(),'main_lease_status':lease['status'],
+            'last_heartbeat':lease['last_heartbeat'],'codespace_name':os.getenv('CODESPACE_NAME',''),
+            'database':'ok' if Path(DB_PATH).exists() else 'initializing'}
+
 _HOST_LIFECYCLE_TASK=None
 
 # Analyzer data is a short-lived, read-only projection, separate from Bot pairings and commands.
@@ -2419,11 +2586,16 @@ def worker_job_status(job_id:str,worker_id:str=Query(min_length=1,max_length=128
 
 
 @app.get('/health/live')
-def live_health(): return {'status':'ok'}
+def live_health(): return {'status':'ok','bridge_role':BRIDGE_ROLE}
 @app.get('/health')
 def health():
+    lease=main_bridge_lease_status()
     return {
-        'status':'ok','host_profile':HOST_PROFILE,'public_exposure':PUBLIC_EXPOSURE,
+        'status':'ok','bridge_role':BRIDGE_ROLE,
+        'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
+        'live_execution_enabled':live_execution_enabled(),
+        'main_lease_status':lease['status'],'last_main_heartbeat':lease['last_heartbeat'],
+        'host_profile':HOST_PROFILE,'public_exposure':PUBLIC_EXPOSURE,
         # The mobile app compares this non-secret value with the URL host before saving it.
         'expected_forwarded_host':EXPECTED_PUBLIC_HOST if PUBLIC_EXPOSURE else '',
         'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
@@ -2433,7 +2605,8 @@ def health():
     }
 @app.get('/health/config')
 def configuration_health():
-    require_durable_execution()
+    # Render Support remains queryable on Free ephemeral storage; readiness and
+    # every execution write remain fail-closed until a durable Main is selected.
     managed_config()
     try:
         with tx(True) as c:
@@ -2471,6 +2644,8 @@ def configuration_health():
         'status': 'configured' if not pairing_blockers else 'incomplete',
         'database': 'ok',
         'managed_execution': 'configured',
+        'bridge_role':BRIDGE_ROLE,
+        'live_execution_enabled':live_execution_enabled(),
         'automatic_pairing_ready': not pairing_blockers,
         'automatic_pairing_blockers': pairing_blockers,
         'worker_bootstrap_configured': len(secret_value('WORKER_BOOTSTRAP_TOKEN')) >= 32,
@@ -3755,7 +3930,9 @@ def issue_market_order_command(x,p):
     require_durable_execution()
     managed,beat=destructive_context(p)
     if managed['account_mode']=='LIVE':
-        # LIVE can execute on an EPHEMERAL Codespaces slot after owner risk acceptance.
+        # LIVE can execute only on the registered Codespaces Main host with its
+        # root-attested per-account terminal slot and existing owner confirmation.
+        require_main_live_execution()
         require_live_host_isolation(minimum_active_slots=1)
     elif managed['account_mode']!='DEMO':
         raise HTTPException(409,detail={'code':'ACCOUNT_MODE_NOT_SUPPORTED','message':'Phone market orders require a verified DEMO profile or separately authorized LIVE profile'})
@@ -4025,6 +4202,7 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         m=c.execute('SELECT access_type,revoked,account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
     if x.action in ('START','RESUME'):
         if not m: raise HTTPException(409,'Managed account provisioning is required before trading can be enabled')
+        if m['account_mode']=='LIVE': require_main_live_execution()
         beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()
         account=beat.get('account',{}) if beat else {}
