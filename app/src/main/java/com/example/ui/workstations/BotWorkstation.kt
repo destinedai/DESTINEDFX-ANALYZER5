@@ -550,14 +550,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     // MT5RemoteBridgeClient accepts only the verified GitHub-forwarded host shape.
                     CodespacesHostControls(
                         secrets = bridgeSecrets,
-                        bridgeClient = bridgeClient,
-                        onBridgeOriginDiscovered = { _ ->
-                            coroutineScope.launch {
-                                mainBridgeDiscovery = bridgeClient.refreshMainBridgeDiscovery()
-                                bridgeSnapshot = null
-                                bridgeServiceReadiness = null
-                            }
-                        }
+                        bridgeClient = bridgeClient
                     )
                     if (showBridgeDetails) {
                     val news = bridgeSnapshot?.newsVerdict.takeIf { verifiedRemoteSnapshotForBot != null }
