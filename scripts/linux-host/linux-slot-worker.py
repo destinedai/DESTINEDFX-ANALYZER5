@@ -71,6 +71,10 @@ EA_SOURCE = Path(os.environ.get("DESTINEDFX_EA_SOURCE", str(ROOT / "mt5-ea" / "D
 WINE = os.environ.get("WINE_BIN", "wine")
 MAX_SLOT_CONFIG = max(1, min(8, int(os.environ.get("DESTINEDFX_SLOT_MAX_TERMINALS", "2"))))
 POLL_SECONDS = max(2, min(30, int(os.environ.get("DESTINEDFX_SLOT_POLL_SECONDS", "3"))))
+MAIN_DISCOVERY_REFRESH_SECONDS = 20.0
+MAIN_DISCOVERY_TIMEOUT_SECONDS = 5.0
+_MAIN_DISCOVERY_LAST_CHECK = 0.0
+_MAIN_DISCOVERY_ONLINE = False
 
 
 class SlotWorkerError(RuntimeError):
