@@ -1,43 +1,116 @@
 $ErrorActionPreference = "Stop"
-function TomlString([string]$Value) {
-    $escaped = $Value.Replace('\', '\\').Replace('"', '\"')
-    return '"' + $escaped + '"'
+function TomlString([string]$v) { '"' + $v.Replace('\','\\').Replace('"','\"') + '"' }
+function HttpStatus($e) { try { return [int]$e.Exception.Response.StatusCode } catch { return 0 } }
+function Hidden([string]$label) {
+    $s=Read-Host $label -AsSecureString
+    $p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
+    try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($p) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p); $s.Dispose() }
 }
-$root = $PSScriptRoot
-$workerPath = Join-Path $root "worker.py"
-$eaPath = Join-Path $root "DestinedFXTraderEA.mq5"
-if (!(Test-Path -LiteralPath $workerPath) -or !(Test-Path -LiteralPath $eaPath)) { throw "Worker kit is incomplete." }
-if (!(Get-Command py -ErrorAction SilentlyContinue)) { throw "Python 3.11+ is required. Install from https://www.python.org/downloads/windows/." }
-& py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3,11) else 1)"
-if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer was not found through py -3." }
-$inputUrl = (Read-Host "Public bridge URL (e.g. https://destinedfx-managed-bridge.onrender.com)").Trim().TrimEnd('/')
-try { $uri = [System.Uri]::new($inputUrl, [System.UriKind]::Absolute) } catch { throw "Bridge URL is invalid." }
-if ($uri.Scheme -ne "https" -or !$uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or ($uri.AbsolutePath -ne "/" -and $uri.AbsolutePath -ne "")) { throw "Use a public HTTPS origin only." }
-if ($uri.Host -match '(^localhost$|\.example$|\.invalid$|\.test$|^your-|^placeholder|example)') { throw "Placeholder bridge URL is not allowed." }
-$bridgeUrl = "$($uri.Scheme)://$($uri.Authority)"
-$mt5Install = (Read-Host "Folder of the genuine broker MT5 desktop installation").Trim().Trim('"')
-if (!(Test-Path -LiteralPath $mt5Install -PathType Container)) { throw "MT5 installation folder not found." }
-$terminal = Join-Path $mt5Install "terminal64.exe"
-$metaeditor = Join-Path $mt5Install "metaeditor64.exe"
-if (!(Test-Path -LiteralPath $terminal -PathType Leaf)) { throw "terminal64.exe not found." }
-if (!(Test-Path -LiteralPath $metaeditor -PathType Leaf)) { throw "metaeditor64.exe not found." }
-$workerId = (Read-Host "Stable unique worker ID (letters, digits, underscore, hyphen)").Trim()
-if ($workerId -notmatch '^[A-Za-z0-9_-]{1,128}$') { throw "Worker ID contains unsupported characters." }
-$defaultDataRoot = Join-Path $env:USERPROFILE "DestinedFX\accounts"
-$dataRootInput = Read-Host "Private terminal-data root [$defaultDataRoot]"
-if ([string]::IsNullOrWhiteSpace($dataRootInput)) { $dataRootInput = $defaultDataRoot }
-$dataRoot = [System.IO.Path]::GetFullPath($dataRootInput.Trim().Trim('"'))
-New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
-$secureToken = Read-Host "Paste the one-time per-worker credential provisioned for $workerId (input is hidden)" -AsSecureString
-$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
-try { $workerToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
-finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
-if ($workerToken.Length -lt 32 -or $workerToken.Length -gt 512) { throw "Per-worker credential length invalid; provision it through the operator worker-identity endpoint." }
-$configPath = Join-Path $root "worker.toml"
-$toml = @"
-control_plane_url = $(TomlString $bridgeUrl)
+function SaveCredential([string]$path,[string]$id,[string]$token) {
+    $json=@{worker_id=$id;worker_token=$token}|ConvertTo-Json -Compress
+    $secure=ConvertTo-SecureString $json -AsPlainText -Force
+    $cipher=ConvertFrom-SecureString $secure
+    $tmp="$path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp,$cipher,[Text.UTF8Encoding]::new($false))
+        $check=ConvertTo-SecureString ([IO.File]::ReadAllText($tmp))
+        $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($check)
+        try {
+            $decoded=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)|ConvertFrom-Json
+        } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr);$check.Dispose() }
+        if($decoded.worker_id -ne $id -or $decoded.worker_token -ne $token){throw "DPAPI credential verification failed."}
+        Move-Item -LiteralPath $tmp -Destination $path -Force
+    } catch { Remove-Item $tmp -Force -ErrorAction SilentlyContinue;throw }
+    finally { $secure.Dispose();$json=$null;$cipher=$null }
+}
+
+$workerPath=Join-Path $PSScriptRoot "worker.py"
+$journalPath=Join-Path $PSScriptRoot "mt5_journal.py"
+$eaPath=Join-Path $PSScriptRoot "DestinedFXTraderEA.mq5"
+if(-not(Test-Path $eaPath -PathType Leaf)){$eaPath=Join-Path (Split-Path $PSScriptRoot -Parent) "mt5-ea\DestinedFXTraderEA.mq5"}
+if(-not(Test-Path $workerPath -PathType Leaf) -or -not(Test-Path $journalPath -PathType Leaf) -or -not(Test-Path $eaPath -PathType Leaf)){throw "Worker kit missing worker.py, mt5_journal.py or the EA source."}
+$py=Get-Command py.exe -ErrorAction SilentlyContinue
+if(-not $py){throw "Install Python 3.11+ first."}
+& $py.Source -3 -c "import sys;raise SystemExit(0 if sys.version_info >= (3,11) else 1)"
+if($LASTEXITCODE -ne 0){throw "Python 3.11+ is required."}
+
+$raw=(Read-Host "Render Bridge HTTPS origin").Trim().TrimEnd('/')
+try{$uri=[uri]::new($raw,[UriKind]::Absolute)}catch{throw "Invalid Bridge URL."}
+if($uri.Scheme -ne "https" -or -not $uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -notin @("","/") -or $uri.Host -match 'example|localhost|\.test$|\.invalid$|placeholder'){throw "Use a real public HTTPS origin only."}
+$base="$($uri.Scheme)://$($uri.Authority)"
+try{$health=Invoke-RestMethod -Uri "$base/health/config" -TimeoutSec 15}catch{throw "Render /health/config unavailable."}
+if($health.database -ne "ok" -or $health.managed_execution -ne "configured" -or $health.automatic_pairing_ready -ne $true -or $health.worker_bootstrap_configured -ne $true -or $health.management_identity_configured -ne $true){
+    throw ("Bridge is not ready. Pairing blockers: "+(@($health.automatic_pairing_blockers) -join ", "))
+}
+
+$brand=(Read-Host "MT5 broker brand (FBS, EXNESS, HFM, DERIV)").Trim().ToUpperInvariant()
+if($brand -notin @("FBS","EXNESS","HFM","DERIV")){throw "Unsupported broker brand."}
+$install=(Read-Host "Genuine $brand MT5 installation folder").Trim().Trim('"')
+$terminal=Join-Path $install "terminal64.exe"
+$metaeditor=Join-Path $install "metaeditor64.exe"
+if(-not(Test-Path $terminal -PathType Leaf) -or -not(Test-Path $metaeditor -PathType Leaf)){throw "terminal64.exe and metaeditor64.exe are required."}
+
+$state=Join-Path $env:LOCALAPPDATA "DestinedFX\RenderWorker"
+New-Item -ItemType Directory -Force -Path $state|Out-Null
+$credentialFile=Join-Path $state "worker-credential.dpapi"
+$idFile=Join-Path $state "worker-id.txt"
+$config=Join-Path $PSScriptRoot "worker.toml"
+if(Test-Path $idFile){$workerId=[IO.File]::ReadAllText($idFile).Trim();Write-Host "Reusing saved worker identity $workerId"}else{
+    $workerId=(Read-Host "Stable worker ID (letters/digits/_/-)").Trim()
+    if($workerId -notmatch '^[A-Za-z0-9_-]{1,128}$'){throw "Invalid worker ID."}
+    [IO.File]::WriteAllText($idFile,$workerId,[Text.UTF8Encoding]::new($false))
+}
+$dataDefault=Join-Path $env:LOCALAPPDATA "DestinedFX\accounts"
+$dataRoot=Read-Host "Private terminal data folder [$dataDefault]"
+if([string]::IsNullOrWhiteSpace($dataRoot)){$dataRoot=$dataDefault}
+$dataRoot=[IO.Path]::GetFullPath($dataRoot.Trim().Trim('"'))
+New-Item -ItemType Directory -Force -Path $dataRoot|Out-Null
+
+$workerToken=""
+if(Test-Path $credentialFile){
+    try{
+        $savedSecure=ConvertTo-SecureString ([IO.File]::ReadAllText($credentialFile))
+        $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($savedSecure)
+        try{$saved=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)|ConvertFrom-Json}
+        finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr);$savedSecure.Dispose()}
+        if($saved.worker_id -ne $workerId){throw "Saved worker ID differs; preserve the DPAPI file and recover deliberately."}
+        try{
+            $identity=Invoke-RestMethod -Uri "$base/v1/worker/identity" -Headers @{Authorization="Bearer $($saved.worker_token)"} -TimeoutSec 12
+            $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            if($identity.worker_id -eq $workerId -and $identity.status -eq "ACTIVE" -and [double]$identity.expires_at -gt ($now+21600)){$workerToken=[string]$saved.worker_token}
+        }catch{}
+    }catch{throw "Could not read saved DPAPI worker credential. Do not delete it; recover using the same Windows user."}
+}
+if(-not $workerToken){
+    $bootstrap=Hidden "Render WORKER_BOOTSTRAP_TOKEN (hidden; used only to issue this named worker credential)"
+    if($bootstrap.Length -lt 32 -or $bootstrap.Length -gt 512){throw "Invalid Render worker bootstrap token."}
+    $operatorHeaders=@{Authorization="Bearer $bootstrap";Accept="application/json"}
+    $known=$null
+    try{$known=Invoke-RestMethod -Uri "$base/v1/operator/workers/$workerId" -Headers $operatorHeaders -TimeoutSec 12}catch{
+        if((HttpStatus $_) -ne 404){$bootstrap=$null;throw "Worker registry access failed; bootstrap token may be wrong."}
+    }
+    if($known -and $known.status -eq "REVOKED"){$bootstrap=$null;throw "Worker identity is revoked. Use a new stable ID or operator recovery."}
+    if($known){
+        $issued=Invoke-RestMethod -Method Post -Uri "$base/v1/operator/workers/$workerId/rotate" -Headers $operatorHeaders -ContentType "application/json" -Body '{"expires_in_seconds":86400}' -TimeoutSec 12
+    }else{
+        $body=@{worker_id=$workerId;expires_in_seconds=86400}|ConvertTo-Json -Compress
+        $issued=Invoke-RestMethod -Method Post -Uri "$base/v1/operator/workers" -Headers $operatorHeaders -ContentType "application/json" -Body $body -TimeoutSec 12
+    }
+    $bootstrap=$null
+    if(-not $issued.credential -or $issued.worker_id -ne $workerId){throw "Render did not issue a named worker credential."}
+    $workerToken=[string]$issued.credential
+    SaveCredential $credentialFile $workerId $workerToken
+    $verify=Invoke-RestMethod -Uri "$base/v1/worker/identity" -Headers @{Authorization="Bearer $workerToken"} -TimeoutSec 12
+    if($verify.worker_id -ne $workerId -or $verify.status -ne "ACTIVE"){throw "Named worker identity handshake failed."}
+}
+
+$toml=@"
+control_plane_url = $(TomlString $base)
 data_root = $(TomlString $dataRoot)
-mt5_install = $(TomlString $mt5Install)
+single_broker_brand = $(TomlString $brand)
+max_terminals = 1
+mt5_install = $(TomlString $install)
 terminal_exe = $(TomlString $terminal)
 metaeditor_exe = $(TomlString $metaeditor)
 ea_source = $(TomlString $eaPath)
@@ -48,22 +121,20 @@ auth_timeout_seconds = 300
 max_restart_retries = 3
 restart_backoff_seconds = 30
 "@
-[System.IO.File]::WriteAllText($configPath, $toml, [System.Text.UTF8Encoding]::new($false))
-Write-Host ""
-Write-Host "In the managed MT5 terminal, add this URL under Tools > Options > Expert Advisors > Allow WebRequest for listed URL:"
-Write-Host "  $bridgeUrl"
-Write-Host "Start with a dedicated DEMO account."
-$confirm = Read-Host "Type START WORKER to begin"
-if ($confirm -cne "START WORKER") { Write-Host "Cancelled; worker.toml was written without secrets."; exit 0 }
-$env:DESTINEDFX_WORKER_TOKEN = $workerToken
-$env:DESTINEDFX_WORKER_ID = $workerId
-try {
-    Write-Host "Worker running. Keep this PowerShell window open; Ctrl+C stops the worker."
-    & py -3 $workerPath --config $configPath
-    if ($LASTEXITCODE -ne 0) { throw "Worker exited with code $LASTEXITCODE; read the sanitized error above." }
-} finally {
+[IO.File]::WriteAllText($config,$toml,[Text.UTF8Encoding]::new($false))
+Write-Host "Render worker identity verified. Worker token is DPAPI-protected and is not stored in worker.toml."
+Write-Host "Add this origin to MT5 Tools > Options > Expert Advisors > Allow WebRequest for listed URL: $base"
+Write-Host "Start with a broker DEMO account. Android submits the broker login; the worker provisions the terminal; the EA reports the actual balance."
+if((Read-Host "Type START WORKER to connect this PC to the Render Bridge") -cne "START WORKER"){exit 0}
+
+$env:DESTINEDFX_WORKER_TOKEN=$workerToken
+$env:DESTINEDFX_WORKER_ID=$workerId
+try{
+    Write-Host "Render-connected worker is running. Keep this window open; Ctrl+C stops it."
+    & $py.Source -3 $workerPath --config $config
+    if($LASTEXITCODE -ne 0){throw "Worker exited with code $LASTEXITCODE."}
+}finally{
     Remove-Item Env:DESTINEDFX_WORKER_TOKEN -ErrorAction SilentlyContinue
     Remove-Item Env:DESTINEDFX_WORKER_ID -ErrorAction SilentlyContinue
-    $workerToken = $null
-    $secureToken.Dispose()
+    $workerToken=$null
 }
