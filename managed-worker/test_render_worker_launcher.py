@@ -1,10 +1,11 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAUNCHER = (ROOT / "launch-worker.ps1").read_text(encoding="utf-8")
-WORKER = (ROOT / "worker.py").read_text(encoding="utf-8")
-JOURNAL = ROOT / "mt5_journal.py"
-WORKFLOW = (ROOT.parent / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
+WORKER_DIR = ROOT / "managed-worker"
+LAUNCHER = (WORKER_DIR / "launch-worker.ps1").read_text(encoding="utf-8")
+WORKER = (WORKER_DIR / "worker.py").read_text(encoding="utf-8")
+JOURNAL = WORKER_DIR / "mt5_journal.py"
+WORKFLOW = (ROOT / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
 
 
 def test_render_launcher_validates_bridge_before_worker_enrolment():
