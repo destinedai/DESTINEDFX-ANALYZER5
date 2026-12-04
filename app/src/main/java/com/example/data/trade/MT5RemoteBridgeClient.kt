@@ -385,6 +385,7 @@ class MT5RemoteBridgeClient(
                 require(response.isSuccessful && health.optString("status") == "ok" &&
                     health.optString("bridge_role") == "MAIN" &&
                     health.optBoolean("live_execution_configured", false) &&
+                    health.optBoolean("live_execution_enabled", false) &&
                     health.optString("expected_forwarded_host").equals(host, ignoreCase = true)) {
                     "Discovered Codespaces Main failed role and forwarded-host verification."
                 }
