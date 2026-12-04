@@ -528,7 +528,7 @@ def journal_failure_code(settings: dict, connect_started_at: float | None = None
 
 
 def request_json(url: str, token: str, method: str, payload: dict | None = None, timeout: int = 20) -> dict:
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"}
     access_id = os.environ.get("CF_ACCESS_CLIENT_ID", "").strip()
     access_secret = os.environ.get("CF_ACCESS_CLIENT_SECRET", "").strip()
     if access_id and access_secret:
@@ -978,7 +978,7 @@ def discover_main_bridge_url(support_url: str) -> str:
     try:
         req = urllib.request.Request(
             support + "/bridge/discovery",
-            headers={"Accept": "application/json"},
+            headers={"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"},
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=10) as response:
@@ -1001,7 +1001,7 @@ def discover_main_bridge_url(support_url: str) -> str:
     ):
         raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
     try:
-        req = urllib.request.Request(main + "/health", headers={"Accept": "application/json"})
+        req = urllib.request.Request(main + "/health", headers={"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"})
         with urllib.request.urlopen(req, timeout=8) as response:
             health = json.loads(response.read(32768).decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
