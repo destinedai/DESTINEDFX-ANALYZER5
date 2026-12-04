@@ -43,8 +43,7 @@ import kotlinx.coroutines.launch
 fun CodespacesHostControls(
     secrets: SecretsManager,
     bridgeClient: MT5RemoteBridgeClient,
-    modifier: Modifier = Modifier,
-    onBridgeOriginDiscovered: (String) -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -199,74 +198,11 @@ fun CodespacesHostControls(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = !busy && authorized,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16834A)),
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        try {
-                            val result = github.startRepositoryCodespace()
-                            message = result.message + " Codespace: " + result.codespaceName + " · discovering the secured Bridge URL…"
-                            authorized = true
-                            val origin = github.discoverAndSaveBridge()
-                            val configuration = bridgeClient.checkServiceConfiguration()
-                            check(configuration.httpReachable && configuration.httpStatus == 200 &&
-                                codespacesBridgeConfigurationAllowsOriginSave(
-                                    configuration.serviceStatus,
-                                    configuration.database,
-                                    configuration.managedExecution,
-                                    configuration.perUserTerminalIsolation
-                                )) {
-                                "Bridge URL was discovered, but Android could not verify the Bridge configuration and isolation status."
-                            }
-                            onBridgeOriginDiscovered(origin)
-                            message = "Bridge URL automatically discovered, health-checked and connected to the Bot: $origin · ${codespacesBridgeIsolationNotice(configuration.perUserTerminalIsolation)} · host remains EPHEMERAL/DEMO; broker heartbeat and DEMO acceptance are separate checks."
-                        } catch (error: Exception) {
-                            message = error.message ?: "Codespaces START was not confirmed."
-                            authorized = secrets.getCodespacesGitHubAccessToken().isNotBlank()
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
-            ) {
-                Text("START HOST", fontSize = 10.sp)
-            }
-            OutlinedButton(
-                enabled = !busy && authorized && bridgeClient.managedConfigured(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
-                onClick = { showStopHostConfirmation = true }
-            ) { Text("STOP HOST", fontSize = 10.sp) }
-        }
         OutlinedButton(
-            enabled = !busy && authorized,
-            onClick = {
-                scope.launch {
-                    busy = true
-                    try {
-                        val origin = github.discoverAndSaveBridge()
-                        val configuration = bridgeClient.checkServiceConfiguration()
-                        check(configuration.httpReachable && configuration.httpStatus == 200 &&
-                            codespacesBridgeConfigurationAllowsOriginSave(
-                                configuration.serviceStatus,
-                                configuration.database,
-                                configuration.managedExecution,
-                                configuration.perUserTerminalIsolation
-                            )) {
-                            "Bridge health passed, but Android could not verify the Bridge configuration and isolation status."
-                        }
-                        onBridgeOriginDiscovered(origin)
-                        message = "Bridge URL discovered, health-checked and connected to the Bot: $origin · ${codespacesBridgeIsolationNotice(configuration.perUserTerminalIsolation)} · EPHEMERAL/DEMO only."
-                    } catch (error: Exception) {
-                        message = error.message ?: "Automatic Bridge URL discovery failed."
-                    } finally {
-                        busy = false
-                    }
-                }
-            }
-        ) { Text("DISCOVER BRIDGE URL", fontSize = 9.sp) }
+            enabled = !busy && authorized && bridgeClient.managedConfigured(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
+            onClick = { showStopHostConfirmation = true }
+        ) { Text("STOP HOST", fontSize = 10.sp) }
         OutlinedButton(
             enabled = !busy && authorized,
             onClick = {
