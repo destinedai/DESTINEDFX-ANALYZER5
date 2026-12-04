@@ -716,9 +716,13 @@ def _run_once_unlocked() -> str:
     if max_slots < 1:
         raise SlotWorkerError("INSUFFICIENT_MEMORY_FOR_MT5_SLOT")
     active_count = min(len(active_before), max_slots)
-    # Do not admit another terminal unless a fresh 3 GiB budget remains. The
-    # Bridge still accepts REVOKE jobs while provisioning is paused.
-    pause_provisioning = _memory_available_bytes() < 3 * 1024 ** 3
+    # Do not admit another terminal unless memory is safe and Render confirms
+    # that this exact Codespaces Main still owns the live discovery lease.
+    # The Bridge still accepts REVOKE jobs while provisioning is paused.
+    main_bridge_online = _refresh_main_discovery()
+    pause_provisioning = (
+        _memory_available_bytes() < 3 * 1024 ** 3 or not main_bridge_online
+    )
     payload = {
         "worker_id": WORKER_ID,
         "active_terminals": active_count,
