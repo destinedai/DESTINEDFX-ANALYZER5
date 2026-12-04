@@ -289,7 +289,7 @@ class WorkerTests(unittest.TestCase):
 
         with patch.object(worker.urllib.request, "urlopen", side_effect=fake_open):
             self.assertEqual(
-                worker.discover_main_bridge_url("https://support.example.org"),
+                worker.discover_main_bridge_url("https://support.destinedfx.com"),
                 "https://steady-celery-8000.app.github.dev",
             )
 
@@ -308,7 +308,7 @@ class WorkerTests(unittest.TestCase):
 
         with patch.object(worker.urllib.request, "urlopen", side_effect=fake_open):
             with self.assertRaises(worker.ProvisionError) as error:
-                worker.discover_main_bridge_url("https://support.example.org")
+                worker.discover_main_bridge_url("https://support.destinedfx.com")
         self.assertEqual(error.exception.code, "MAIN_BRIDGE_OFFLINE_AUTO_WAKE_IN_PROGRESS")
 
     def test_unverified_registration_does_not_pin_a_mode(self):
