@@ -635,8 +635,15 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         Button(enabled = !bridgeBusy && bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank(), onClick = { coroutineScope.launch { bridgeBusy = true; try { bridgeClient.revoke(); bridgeSecrets.clearMT5BridgeAccountPendingCommand(bridgeProfileKey); bridgeCommandPending = false; bridgePendingId = ""; bridgePendingAction = ""; bridgeExpectedState = ""; bridgeSnapshot = null; bridgeMode = false; bridgeCode = ""; bridgeMessage = "$selectedAccountMode pairing revoked" } catch (_: Exception) { bridgeMessage = "Revoke not confirmed" }; bridgeBusy = false } }) { Text("Revoke $selectedAccountMode") }
                     }
                     if (bridgeMessage.isNotBlank()) Text(bridgeMessage, color = WarningAmber, fontSize = 10.sp)
-                    val provisioningError = bridgeSnapshot?.raw?.optJSONObject("managed_execution")?.optString("error_message").orEmpty()
-                    if (provisioningError.isNotBlank()) Text("Provisioning error: $provisioningError", color = LossRed, fontSize = 10.sp)
+                    val provisioning = bridgeSnapshot?.raw?.optJSONObject("managed_execution")
+                    val provisioningErrorCode = provisioning?.optString("error_code").orEmpty()
+                    val provisioningError = provisioning?.optString("error_message").orEmpty()
+                    if (provisioningError.isNotBlank()) {
+                        Text(
+                            "MT5 login ${provisioningErrorCode.ifBlank { "FAILED" }}: $provisioningError",
+                            color = LossRed, fontSize = 10.sp
+                        )
+                    }
                     val bridgeReady = bridgeTerminalReady
                     val supportedStrategy = selectedStrategyId in StrategyRegistry.managedStrategyIds
                     val validBridgeRisk = MT5RemoteBridgeClient.isValidRiskPercent(riskPercent)
