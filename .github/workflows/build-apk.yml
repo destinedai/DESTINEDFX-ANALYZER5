@@ -1027,21 +1027,20 @@ jobs:
         run: |
           kit="dist/DestinedFX-Windows-Worker-Kit"
           mkdir -p "$kit/managed-worker" "$kit/managed-worker/windows" "$kit/bridge" "$kit/mt5-ea"
-          cp managed-worker/worker.py managed-worker/mt5_journal.py managed-worker/worker.example.toml managed-worker/README.md managed-worker/launch-worker.ps1 "$kit/managed-worker/"
+          cp managed-worker/worker.py managed-worker/mt5_journal.py managed-worker/main_bridge_proxy.py managed-worker/worker.example.toml managed-worker/README.md managed-worker/launch-worker.ps1 "$kit/managed-worker/"
           cp -R managed-worker/windows/. "$kit/managed-worker/windows/"
           cp bridge/app.py bridge/quantitative.py bridge/requirements.txt "$kit/bridge/"
           cp mt5-ea/DestinedFXTraderEA.mq5 "$kit/mt5-ea/"
           cat > dist/DestinedFX-Windows-Worker-Kit/START-HERE.txt <<'EOF'
-          DestinedFX Windows MT5 worker kit for the Render-hosted Bridge
-          1. Keep the Bridge on Render. This kit does not start a second/local Bridge.
-          2. Install Python 3.11+ and the genuine broker MT5 desktop terminal plus MetaEditor.
-          3. Extract the entire kit, preserving managed-worker/mt5_journal.py and mt5-ea/DestinedFXTraderEA.mq5.
-          4. Run managed-worker/launch-worker.ps1 in PowerShell. It checks Render /health/config, creates/rotates the named worker credential, and saves it using this Windows user's DPAPI.
-          5. On first run, enter the Render WORKER_BOOTSTRAP_TOKEN only at the hidden PowerShell prompt. Never enter it in MT5, Android, worker.toml, Git, or chat.
-          6. Select the exact broker installation. The launcher writes a single-broker worker.toml with paths only and starts the worker against the Render Bridge origin.
-          7. Add that exact HTTPS origin in MT5 Tools > Options > Expert Advisors > Allow WebRequest for listed URL.
-          8. Start with an authorized DEMO account. Android submits the broker login; the worker provisions the terminal; the EA must report a fresh identity-matched heartbeat and actual balance.
-          9. Keep this Windows PC powered on, awake, connected, and the worker PowerShell window open. LIVE account login/telemetry is separate from LIVE trading authorization; Windows LIVE trading remains blocked until process isolation is independently accepted.
+          DestinedFX Windows MT5 worker kit — Codespaces Main / Render Support
+          1. Codespaces is the only Main execution Bridge. Render is discovery/health support and rejects all /v1 writes.
+          2. Install Python 3.11+ and the genuine selected broker MT5 desktop terminal plus MetaEditor.
+          3. Extract the entire kit, preserving managed-worker/main_bridge_proxy.py, managed-worker/mt5_journal.py, and mt5-ea/DestinedFXTraderEA.mq5.
+          4. Run managed-worker/launch-worker.ps1. It uses the built-in Render Support origin, auto-discovers and verifies Codespaces Main, and never asks you to paste a Bridge URL.
+          5. If first-time worker enrollment is needed, enter the Codespaces Main WORKER_BOOTSTRAP_TOKEN at the hidden prompt only. The issued per-worker credential is DPAPI protected.
+          6. The worker rediscovers Main every poll. It starts a loopback-only adapter for the EA, so the EA has no external Bridge URL input.
+          7. Start with an authorized DEMO account; verify genuine terminal identity and fresh heartbeat before testing LIVE View. LIVE entries require the exclusive Codespaces Main lease and existing account confirmation.
+          8. Keep this Windows PC powered on and the worker PowerShell window open. No Render Bridge may place trades or provision terminals.
           EOF
       - uses: actions/upload-artifact@v4
         with:
