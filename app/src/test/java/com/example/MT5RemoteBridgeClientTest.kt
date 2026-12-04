@@ -118,15 +118,16 @@ class MT5RemoteBridgeClientTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val secrets = SecretsManager(context)
         if (!secrets.isSecureStorageAvailable) return
-        val token = "opaque-token_" + "x".repeat(40)
+        val token = java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
+        val code = java.util.UUID.randomUUID().toString().replace("-", "")
         val pastExpiry = System.currentTimeMillis() - 1L
-        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", "pair-code_1234", token, pastExpiry))
+        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, pastExpiry))
         val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
         assertTrue(client.hasPairing())
         assertTrue(client.pairingCodeExpired())
 
         val activeExpiry = System.currentTimeMillis() + 60_000L
-        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", "pair-code_1234", token, activeExpiry))
+        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, activeExpiry))
         assertFalse(client.pairingCodeExpired())
     }
 
