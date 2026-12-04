@@ -284,7 +284,7 @@ def validate_codespaces_bridge_url(raw, codespace_name):
         parsed=urlparse(str(raw or '').strip())
         host=(parsed.hostname or '').lower().rstrip('.')
         name=str(codespace_name or '').strip().lower()
-        allowed=re.fullmatch(r'([a-z0-9][a-z0-9-]{0,127})-8000\\.(app\\.github\\.dev|preview\\.app\\.github\\.dev|githubpreview\\.dev)',host)
+        allowed=re.fullmatch(r'([a-z0-9][a-z0-9-]{0,127})-8000\.(app\.github\.dev|preview\.app\.github\.dev|githubpreview\.dev)',host)
         if (parsed.scheme!='https' or not parsed.netloc or parsed.username or parsed.password
                 or parsed.port is not None or parsed.path not in ('','/') or parsed.query or parsed.fragment
                 or not allowed or allowed.group(1)!=name):
@@ -305,7 +305,7 @@ def main_registration_snapshot(now_epoch=None):
         'status':'ONLINE' if online else 'OFFLINE',
         'last_heartbeat':row.get('last_heartbeat','') if row else '',
         'codespace_name':row.get('codespace_name','') if row else '',
-        'auto_wake_status':row.get('auto_wake_status','NOT_REPORTED') if online else 'AUTO_WAKE_REQUIRED',
+        'auto_wake_status':row.get('auto_wake_status','ACTIVE') if online else 'AUTO_WAKE_IN_PROGRESS',
         'message':'Main Bridge ONLINE' if online else 'Main Bridge OFFLINE - Auto-wake in progress',
         'heartbeat_age_seconds':max(0,int(current-last_seen)) if last_seen>0 else None,
         'lease_seconds_remaining':max(0,int(MAIN_REGISTRATION_TTL_SECONDS-(current-last_seen))) if online else 0,
