@@ -1403,6 +1403,7 @@ class MT5RemoteBridgeClient(
             if (assertion == null) return
             require(method == "POST" && path in setOf(
                 "/v1/pairings",
+                "/v1/app/auto-pair",
                 "/v1/owner/bootstrap-code",
                 "/v1/app/managed-account",
                 "/v1/app/login",
