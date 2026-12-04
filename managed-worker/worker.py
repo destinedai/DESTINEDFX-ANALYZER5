@@ -17,6 +17,7 @@ import os
 import re
 import signal
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1152,6 +1153,40 @@ def load_worker_id(environment: dict[str, str] | None = None) -> str:
     return worker_id
 
 
+def start_loopback_main_proxy(support_url: str) -> subprocess.Popen:
+    """Start the local EA endpoint; EA has no external URL input."""
+    try:
+        with socket.create_connection(("127.0.0.1", 8000), timeout=0.5):
+            raise ProvisionError("LOCAL_MAIN_PROXY_PORT_IN_USE")
+    except OSError:
+        pass
+    proxy_path = Path(__file__).with_name("main_bridge_proxy.py")
+    if not proxy_path.is_file():
+        raise ProvisionError("MAIN_BRIDGE_PROXY_MISSING")
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        process = subprocess.Popen(
+            [sys.executable, str(proxy_path), "--support-url", support_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creation_flags,
+            close_fds=True,
+        )
+    except OSError:
+        raise ProvisionError("MAIN_BRIDGE_PROXY_START_FAILED") from None
+    for _ in range(40):
+        if process.poll() is not None:
+            raise ProvisionError("MAIN_BRIDGE_PROXY_EXITED")
+        try:
+            with socket.create_connection(("127.0.0.1", 8000), timeout=0.5):
+                return process
+        except OSError:
+            time.sleep(0.25)
+    process.terminate()
+    raise ProvisionError("MAIN_BRIDGE_PROXY_TIMEOUT")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=Path("worker.toml"))
@@ -1160,6 +1195,7 @@ def main() -> int:
     if os.name != "nt":
         LOG.error("Windows worker required")
         return 2
+    proxy_process = None
     try:
         config = load_settings(args.config)
         token = os.environ.get("DESTINEDFX_WORKER_TOKEN", "")
@@ -1167,6 +1203,8 @@ def main() -> int:
             raise ProvisionError("WORKER_TOKEN_MISSING")
         worker_id = load_worker_id()
         support_url = config.get("support_discovery_url", config["control_plane_url"])
+        proxy_process = start_loopback_main_proxy(support_url)
+        LOG.info("Local EA adapter ready at http://127.0.0.1:8000; Main URL is discovered automatically")
         while True:
             try:
                 # Re-discover before every poll; a restarted Codespace may have a new forwarded URL.
@@ -1183,6 +1221,13 @@ def main() -> int:
     except ProvisionError as exc:
         LOG.error("Worker startup failed (%s)", exc.code)
         return 2
+    finally:
+        if proxy_process is not None and proxy_process.poll() is None:
+            proxy_process.terminate()
+            try:
+                proxy_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proxy_process.kill()
 
 
 if __name__ == "__main__":
