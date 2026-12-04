@@ -3685,7 +3685,7 @@ def test_auto_pair_endpoint_creates_and_reuses_encrypted_permanent_identity(monk
 
 
 def test_auto_pair_endpoint_does_not_resurrect_revoked_identity(monkeypatch):
-    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',app.Fernet.generate_key().decode('ascii'))
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',AUTO_PAIR_TEST_FERNET_KEY)
     monkeypatch.setattr(app,'execution_storage_available',lambda:True)
     payload={'broker_brand':'EXNESS','account_mode':'DEMO','device_id':str(uuid.uuid4())}
     headers={'X-Management-Identity':management_identity_assertion()}
