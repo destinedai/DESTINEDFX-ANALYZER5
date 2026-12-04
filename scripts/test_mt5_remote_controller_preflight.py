@@ -50,6 +50,35 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertEqual("SOURCE_READY_RUNTIME_NOT_CHECKED", report["overall_status"])
         self.assertFalse(any(item["name"] == "management_backend" for item in report["checks"]))
 
+    def test_default_and_variant_build_config_use_the_resolved_bridge_origin(self):
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        resolved = 'buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\\"$mt5ManagedServiceUrlBuildValue\\"")'
+        self.assertGreaterEqual(gradle.count(resolved), 3)
+        self.assertNotIn(
+            'buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\\"__CONFIGURATION_REQUIRED__\\"")',
+            gradle,
+        )
+
+    def test_new_managed_account_registration_uses_permanent_auto_pairing(self):
+        client = (ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt").read_text(encoding="utf-8")
+        registration = client.split("suspend fun registerManagedAccount(", 1)[1].split(
+            "suspend fun pair(", 1
+        )[0]
+        self.assertIn("secrets.isMT5BridgeAutoPaired(profile)", registration)
+        self.assertIn("autoPairWithIdentity(deviceId, managementIdentityAssertion)", registration)
+        self.assertNotIn("pair(ownerBootstrapCode, managementIdentityAssertion)", registration)
+
+    def test_render_bridge_blueprint_has_durable_storage_and_worker_bootstrap(self):
+        render = (ROOT / "render.yaml").read_text(encoding="utf-8")
+        self.assertIn("plan: starter", render)
+        self.assertIn("mountPath: /data", render)
+        self.assertIn("value: /data/bridge.sqlite3", render)
+        self.assertIn('value: "true"', render)
+        self.assertIn("key: EXECUTION_STORAGE_DURABLE", render)
+        self.assertIn("key: WORKER_BOOTSTRAP_TOKEN", render)
+        self.assertIn("key: MANAGEMENT_STEP_UP_PUBLIC_KEY", render)
+        self.assertIn("key: AUTO_PAIR_ON_BOOT", render)
+
 
     def test_remote_preflight_requires_root_attested_persistent_linux_slots_and_real_pairing_evidence(self):
         management = "https://management.owner.ts.net"
