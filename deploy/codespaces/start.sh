@@ -297,10 +297,10 @@ start_main_registration() {
       rm -f "$MAIN_BRIDGE_LEASE_FILE"
       fail 'Render Support has not accepted the Main registration yet; LIVE entries remain blocked while auto-registration retries.'
     }
-  "$STATE/venv/bin/python" "$ROOT/scripts/host/register_main_bridge.py" --support-url "$support" --interval 30 \
+  "$STATE/venv/bin/python" "$ROOT/scripts/host/register_main_bridge.py" --support-url "$support" --interval 20 \
     >>"$RUNTIME/main-registration.log" 2>&1 &
   track_pid "$!" 'register_main_bridge.py'
-  pass 'Codespaces Main auto-registration heartbeat is running (30-second renewals).'
+  pass 'Codespaces Main auto-registration heartbeat is running (20-second renewals).'
 }
 track_pid() {
   local pid="$1" expected="$2" expected_uid="${3:-$EUID}"
