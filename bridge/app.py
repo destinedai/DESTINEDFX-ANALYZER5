@@ -241,7 +241,7 @@ ANALYSIS_SYMBOL_POLICY={
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0')
-BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','MAIN' if os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lower()=='true' else 'SUPPORT').strip().upper()
+BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','MAIN').strip().upper()
 if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
     raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')
 LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lower()=='true'
