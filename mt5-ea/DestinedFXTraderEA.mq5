@@ -106,7 +106,7 @@ string Esc(string s){ StringReplace(s,"\\","\\\\"); StringReplace(s,"\"","\\\"")
 string JStr(string j,string key,string def=""){ string k="\""+key+"\""; int p=StringFind(j,k); if(p<0)return def; p=StringFind(j,":",p+StringLen(k)); if(p<0)return def; p++; while(p<StringLen(j)&&(StringGetCharacter(j,p)==' '||StringGetCharacter(j,p)=='\t'))p++; if(StringGetCharacter(j,p)=='\"'){int e=p+1; while(e<StringLen(j)){if(StringGetCharacter(j,e)=='\"'&&StringGetCharacter(j,e-1)!='\\')break;e++;} return StringSubstr(j,p+1,e-p-1);} int e=p; while(e<StringLen(j)&&StringGetCharacter(j,e)!=','&&StringGetCharacter(j,e)!='}'&&StringGetCharacter(j,e)!=']')e++; return Trim(StringSubstr(j,p,e-p)); }
 double JNum(string j,string k,double d){string s=JStr(j,k,""); if(s=="")return d; return StringToDouble(s);}
 void RevokeSession(string reason){g_state="STOPPED";g_terminalToken="";g_lastAuthenticatedBridgeUtc=0;g_lastError=reason;g_lastReason="Bridge authorization revoked; fresh pairing code and EA reinitialization required";FileDelete("DestinedFX_terminal_token.txt");}
-string Api(string method,string path,string body="",bool auth=true){ string url=g_bridgeBaseURL+path; char data[],result[]; string headers="Content-Type: application/json\r\n"; if(auth&&g_terminalToken!="")headers+="Authorization: Bearer "+g_terminalToken+"\r\n"; if(InpCloudflareAccessClientId!=""&&InpCloudflareAccessClientSecret!="")headers+="Cf-Access-Client-Id: "+InpCloudflareAccessClientId+"\r\nCf-Access-Client-Secret: "+InpCloudflareAccessClientSecret+"\r\n"; if(body!=""){int n=StringToCharArray(body,data,0,WHOLE_ARRAY,CP_UTF8);if(n>0&&data[n-1]==0)ArrayResize(data,n-1);}else ArrayResize(data,0); string respHeaders; ResetLastError(); int code=WebRequest(method,url,headers,10000,data,result,respHeaders); if(auth&&(code==401||code==403)){RevokeSession(StringFormat("Authenticated bridge request returned HTTP %d; session revoked",code));return "";} if(code<200||code>=300){g_lastError=StringFormat("WebRequest %s %s returned %d, error %d",method,path,code,GetLastError()); return "";} if(auth)g_lastAuthenticatedBridgeUtc=TimeGMT(); return CharArrayToString(result,0,-1,CP_UTF8); }
+string Api(string method,string path,string body="",bool auth=true){ string url=g_bridgeBaseURL+path; char data[],result[]; string headers="Content-Type: application/json\r\n"; if(auth&&g_terminalToken!="")headers+="Authorization: Bearer "+g_terminalToken+"\r\n"; if(InpCloudflareAccessClientId!=""&&InpCloudflareAccessClientSecret!="")headers+="Cf-Access-Client-Id: "+InpCloudflareAccessClientId+"\r\nCf-Access-Client-Secret: "+InpCloudflareAccessClientSecret+"\r\n"; if(body!=""){int n=StringToCharArray(body,data,0,WHOLE_ARRAY,CP_UTF8);if(n>0&&data[n-1]==0)ArrayResize(data,n-1);}else ArrayResize(data,0); string respHeaders; ResetLastError(); int code=WebRequest(method,url,headers,3000,data,result,respHeaders); if(auth&&(code==401||code==403)){RevokeSession(StringFormat("Authenticated bridge request returned HTTP %d; session revoked",code));return "";} if(code<200||code>=300){g_lastError=StringFormat("WebRequest %s %s returned %d, error %d",method,path,code,GetLastError()); return "";} if(auth)g_lastAuthenticatedBridgeUtc=TimeGMT(); return CharArrayToString(result,0,-1,CP_UTF8); }
 bool RefreshMainDiscovery(){
    g_mainLeaseReady=false;
    g_mainDiscoveryStatus="OFFLINE";
@@ -145,7 +145,7 @@ bool RefreshMainDiscovery(){
 }
 bool MainExecutionLeaseReady(){
    datetime now=TimeGMT();
-   if(g_lastMainDiscoveryCheck==0||now-g_lastMainDiscoveryCheck>=15||!g_mainLeaseReady)
+   if(g_lastMainDiscoveryCheck==0||now-g_lastMainDiscoveryCheck>=20||!g_mainLeaseReady)
       RefreshMainDiscovery();
    return g_mainLeaseReady;
 }
@@ -1260,7 +1260,7 @@ bool StartupBrokerSnapshotReady(){
    return true;
 }
 void OnTimer(){
-   if(g_lastMainDiscoveryCheck==0||TimeGMT()-g_lastMainDiscoveryCheck>=15)RefreshMainDiscovery();
+   if(g_lastMainDiscoveryCheck==0||TimeGMT()-g_lastMainDiscoveryCheck>=20)RefreshMainDiscovery();
    if(!g_startupRecoveryReady)g_startupRecoveryReady=StartupBrokerSnapshotReady();
    RetryPendingStopCloseout();
    if(g_terminalToken==""){if(g_state!="STOPPED")Claim();return;}
