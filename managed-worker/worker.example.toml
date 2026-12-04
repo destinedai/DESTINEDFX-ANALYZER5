@@ -1,5 +1,7 @@
 # Copy to worker.toml on the dedicated Windows host. Never commit the real file or secrets.
-control_plane_url = "https://bridge.example.invalid"
+# Render Support is discovery/health only; worker.py resolves Codespaces Main on every poll.
+control_plane_url = "https://destinedfx-managed-bridge.onrender.com"
+support_discovery_url = "https://destinedfx-managed-bridge.onrender.com"
 data_root = "D:\\DestinedFX\\accounts"
 single_broker_brand = "FBS"
 max_terminals = 1
