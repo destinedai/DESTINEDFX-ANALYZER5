@@ -73,13 +73,13 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("PAIRING_MIGRATION_PENDING", registration)
         self.assertNotIn("revoke()", registration)
 
-    def test_render_bridge_blueprint_has_durable_storage_and_worker_bootstrap(self):
+    def test_render_bridge_blueprint_keeps_free_ephemeral_storage_explicit_and_worker_bootstrap(self):
         render = (ROOT / "render.yaml").read_text(encoding="utf-8")
-        self.assertIn("plan: 0.5c-512mb", render)
-        self.assertIn("mountPath: /data", render)
-        self.assertIn("value: /data/bridge.sqlite3", render)
-        self.assertIn('value: "true"', render)
-        self.assertIn("key: EXECUTION_STORAGE_DURABLE", render)
+        self.assertIn("plan: free", render)
+        self.assertNotIn("mountPath: /data", render)
+        self.assertIn("value: /tmp/bridge.sqlite3", render)
+        self.assertIn('key: EXECUTION_STORAGE_DURABLE\n        value: "false"', render)
+        self.assertIn("key: BRIDGE_HOST_PROFILE\n        value: EPHEMERAL", render)
         self.assertIn("key: WORKER_BOOTSTRAP_TOKEN", render)
         self.assertIn("key: MANAGEMENT_STEP_UP_PUBLIC_KEY", render)
         self.assertIn("key: AUTO_PAIR_ON_BOOT", render)
