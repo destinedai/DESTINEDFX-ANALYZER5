@@ -258,11 +258,6 @@ class MT5RemoteBridgeClient(
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
     data class Pairing(val pairingId: String, val code: String, val expiresAt: String)
-    data class ImportedPairing(
-        val snapshot: Snapshot,
-        val expiresAtMillis: Long,
-        val pairingCodeExpired: Boolean
-    )
     data class DemoAcceptance(
         val acceptanceId: String,
         val pairingId: String,
@@ -539,69 +534,52 @@ class MT5RemoteBridgeClient(
         return Pairing(pairingId, code, expiresAt)
     }
 
-    /**
-     * Import an already-created pairing. This deliberately calls GET /v1/app/state,
-     * never POST /v1/pairings (which would create a second pairing).
-     */
-    suspend fun importPairingCredentials(
-        pairingCode: String,
-        appToken: String,
-        expiresAt: String
-    ): ImportedPairing {
-        check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; pairing credentials were not saved." }
-        val code = pairingCode.trim()
-        val token = appToken.trim()
-        require(code.matches(Regex("[A-Za-z0-9_-]{8,200}"))) { "Pairing code is missing or malformed." }
-        require(token.matches(Regex("[A-Za-z0-9_-]{32,200}"))) { "App token is missing or malformed." }
-        val expiryMillis = parseServerTimeMillis(expiresAt)
-        require(expiryMillis > 0L) { "Pairing expires_at must be a timezone-aware ISO-8601 timestamp." }
-        // Prove that both pasted values belong to the same Bridge pairing before replacing
-        // any currently stored credentials for this broker/mode slot.
+    /** Obtain a permanent server-owned pairing through the saved signed Management session. */
+    suspend fun autoPair(deviceId: String): Pairing {
+        check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; automatic pairing was not attempted." }
+        val identity = managementIdentityAssertionProvider?.invoke().orEmpty()
+        require(identity.length in 100..8192) {
+            "MANAGEMENT_SIGN_IN_REQUIRED: an active saved Management session is required for secure automatic pairing."
+        }
+        return autoPairWithIdentity(deviceId, identity)
+    }
+
+    private suspend fun autoPairWithIdentity(deviceId: String, identity: String): Pairing {
+        require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) { "A secure device identity is unavailable." }
+        val body = request(
+            "POST", "/v1/app/auto-pair",
+            JSONObject().put("broker_brand", brokerBrand)
+                .put("account_mode", accountMode)
+                .put("device_id", deviceId.lowercase()),
+            managementIdentityAssertion = identity,
+            includeAppAuthorization = false,
+            allowAutoPairRefresh = false
+        )
+        val code = body.optString("pairing_code")
+        val appToken = body.optString("app_token")
+        val pairingId = body.optString("pairing_id")
+        val expiresAt = body.optString("expires_at")
+        val expiresAtMillis = parseServerTimeMillis(expiresAt)
+        require(body.optBoolean("permanent", false) && pairingId.isNotBlank() &&
+            code.matches(Regex("[A-Za-z0-9_-]{16,200}")) &&
+            appToken.matches(Regex("[A-Za-z0-9_-]{32,200}")) && expiresAtMillis > 0L) {
+            "Bridge returned an invalid automatic pairing response."
+        }
         val verification = request(
-            "POST",
-            "/v1/app/pairing/verify",
-            JSONObject().put("pairing_code", code),
-            includeAppAuthorization = true,
-            appTokenOverride = token
+            "POST", "/v1/app/pairing/verify", JSONObject().put("pairing_code", code),
+            includeAppAuthorization = true, appTokenOverride = appToken,
+            allowAutoPairRefresh = false
         )
-        val serverExpiry = parseServerTimeMillis(verification.optString("expires_at"))
-        require(serverExpiry == expiryMillis) {
-            "The supplied expires_at does not match the pairing code issued by Bridge."
+        require(verification.optString("pairing_id") == pairingId &&
+            verification.optString("pairing_code_status").uppercase() in setOf("AVAILABLE", "CLAIMED") &&
+            parseServerTimeMillis(verification.optString("expires_at")) == expiresAtMillis &&
+            verification.optBoolean("app_token_authenticated", false)) {
+            "Bridge automatic identity did not pass app/terminal pairing verification."
         }
-        val codeStatus = verification.optString("pairing_code_status").uppercase()
-        require(codeStatus in setOf("AVAILABLE", "CLAIMED", "EXPIRED")) {
-            "Bridge returned an unknown pairing-code status."
+        check(secrets.saveMT5BridgeAutoPairingCredentials(profile, code, appToken, expiresAtMillis)) {
+            "Automatic Bridge identity could not be saved in encrypted Android storage."
         }
-        check(verification.optBoolean("app_token_authenticated", false)) {
-            "Bridge did not authenticate the supplied app token."
-        }
-        check(secrets.saveMT5BridgePairingCredentials(profile, code, token, serverExpiry)) {
-            "Pairing credentials could not be saved in encrypted device storage."
-        }
-        // Verify ordinary authenticated app access separately. The claim code can expire
-        // while this app token remains valid.
-        val authenticatedSnapshot = state()
-        return ImportedPairing(
-            snapshot = authenticatedSnapshot,
-            expiresAtMillis = serverExpiry,
-            pairingCodeExpired = codeStatus == "EXPIRED"
-        )
-    }
-
-    fun pairingCodeExpired(): Boolean {
-        val expiry = secrets.getMT5BridgeAccountPairingExpiresAtMillis(profile)
-        return expiry > 0L && expiry <= System.currentTimeMillis()
-    }
-
-    /** Re-confirm the saved one-time claim code belongs to this profile's authenticated app token. */
-    suspend fun verifySavedPairing(): JSONObject {
-        val code = secrets.getMT5BridgeAccountPairingCode(profile)
-        require(code.isNotBlank()) { "No saved one-time pairing code exists for this profile." }
-        return request(
-            "POST",
-            "/v1/app/pairing/verify",
-            JSONObject().put("pairing_code", code)
-        )
+        return Pairing(pairingId, code, expiresAt)
     }
 
     override suspend fun state(): Snapshot {
@@ -1336,7 +1314,7 @@ class MT5RemoteBridgeClient(
         }
     }
 
-    private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true, appTokenOverride: String? = null): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true, appTokenOverride: String? = null, allowAutoPairRefresh: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
         val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "CONFIGURATION_REQUIRED" else "Managed service URL is invalid; HTTPS is required.")
         val builder = Request.Builder().url(base.trimEnd('/') + path).header("Accept", "application/json")
         addOptionalAccessHeaders(builder)
@@ -1350,6 +1328,19 @@ class MT5RemoteBridgeClient(
         http.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty().take(256 * 1024)
             if (!response.isSuccessful) {
+                if (response.code == 401 && includeAppAuthorization && appTokenOverride == null &&
+                    allowAutoPairRefresh && secrets.isMT5BridgeAutoPaired(profile) &&
+                    path !in setOf("/v1/app/auto-pair", "/v1/app/pairing/verify")) {
+                    val identity = managementIdentityAssertionProvider?.invoke().orEmpty()
+                    val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+                    if (identity.length in 100..8192 && deviceId.isNotBlank()) {
+                        autoPairWithIdentity(deviceId, identity)
+                        return@withContext request(
+                            method, path, body, ownerBootstrapCode, managementIdentityAssertion,
+                            includeAppAuthorization, appTokenOverride, allowAutoPairRefresh = false
+                        )
+                    }
+                }
                 val detail = runCatching {
                     val value = JSONObject(text).opt("detail")
                     if (value is JSONObject) value.optString("code", "") else value?.toString().orEmpty()
@@ -1622,7 +1613,7 @@ class MT5RemoteBridgeClient(
                     bridgeError.safeDescription == "OWNER_BOOTSTRAP_REQUIRED" ->
                         "Owner bootstrap authorization is required. No pairing or terminal connection is verified."
                     bridgeError.status == 401 ->
-                        "Pairing expired or was revoked; re-pair in DestinedFX Settings. Terminal state remains unverified."
+                        "Bridge identity could not be refreshed automatically; the saved Management session may need attention. Terminal state remains unverified."
                     bridgeError.status == 403 ->
                         "Bridge authorization was denied (HTTP 403). Verify the selected account pairing; terminal state remains unverified."
                     bridgeError.status == 429 ->
