@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ "main", "feat/self-hosted-linux-host-runtime" ]
+    branches: [ "main", "feat/self-hosted-linux-host-runtime", "feat/server-managed-auto-pairing" ]
     tags: [ "host-v*" ]
   pull_request:
     branches: [ "main" ]
