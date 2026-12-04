@@ -92,9 +92,9 @@ if(-not $workerToken){
     }
     if($known -and $known.status -eq "REVOKED"){$bootstrap=$null;throw "Worker identity is revoked. Use a new stable ID or operator recovery."}
     if($known){
-        $issued=Invoke-RestMethod -Method Post -Uri "$base/v1/operator/workers/$workerId/rotate" -Headers $operatorHeaders -ContentType "application/json" -Body '{"expires_in_seconds":86400}' -TimeoutSec 12
+        $issued=Invoke-RestMethod -Method Post -Uri "$base/v1/operator/workers/$workerId/rotate" -Headers $operatorHeaders -ContentType "application/json" -Body '{"expires_in_seconds":7776000}' -TimeoutSec 12
     }else{
-        $body=@{worker_id=$workerId;expires_in_seconds=86400}|ConvertTo-Json -Compress
+        $body=@{worker_id=$workerId;expires_in_seconds=7776000}|ConvertTo-Json -Compress
         $issued=Invoke-RestMethod -Method Post -Uri "$base/v1/operator/workers" -Headers $operatorHeaders -ContentType "application/json" -Body $body -TimeoutSec 12
     }
     $bootstrap=$null
