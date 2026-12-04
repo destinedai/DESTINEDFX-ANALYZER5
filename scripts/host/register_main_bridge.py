@@ -81,7 +81,7 @@ def discover_bridge(codespace_name: str) -> str:
 
 
 def request_json(url: str, *, method: str = "GET", payload: dict | None = None,
-                 bearer: str = "", timeout: int = 8) -> dict:
+                 bearer: str = "", timeout: int = 5) -> dict:
     headers = {"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"}
     body = None
     if payload is not None:
@@ -146,7 +146,7 @@ def renew_once(support_url: str) -> None:
         method="POST",
         payload=payload,
         bearer=sign_registration(codespace_name),
-        timeout=12,
+        timeout=5,
     )
     if response.get("registered") is not True or response.get("status") != "ONLINE":
         raise RuntimeError("Render Support did not accept the Main Bridge lease")
@@ -176,13 +176,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--support-url", default=os.environ.get("DESTINEDFX_RENDER_SUPPORT_URL", SUPPORT_URL_DEFAULT))
     parser.add_argument("--once", action="store_true")
-    parser.add_argument("--interval", type=int, default=30)
+    parser.add_argument("--interval", type=int, default=20)
     args = parser.parse_args()
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+", args.support_url):
         fail_closed("Render Support origin is not a bare HTTPS URL")
         return 2
-    if not 15 <= args.interval <= 60:
-        fail_closed("registration interval must be between 15 and 60 seconds")
+    if not 10 <= args.interval <= 60:
+        fail_closed("registration interval must be between 10 and 60 seconds")
         return 2
     while True:
         try:
