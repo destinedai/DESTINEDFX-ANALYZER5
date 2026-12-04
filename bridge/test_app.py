@@ -3696,7 +3696,8 @@ def test_auto_pair_endpoint_does_not_resurrect_revoked_identity(monkeypatch):
     assert revoked.json()['detail']['code']=='PAIRING_REVOKED'
 
 
-def test_auto_pair_endpoint_requires_signed_management_identity():
+def test_auto_pair_endpoint_requires_signed_management_identity(monkeypatch):
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
     response=client.post('/v1/app/auto-pair',json={
         'broker_brand':'FBS','account_mode':'DEMO','device_id':str(uuid.uuid4())
     })
