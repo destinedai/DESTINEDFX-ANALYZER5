@@ -490,6 +490,7 @@ def managed_env(monkeypatch):
         c.execute('DELETE FROM host_control')
     monkeypatch.setenv('CREDENTIALS_FERNET_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('WORKER_TOKEN', 'operator-secret-test-fixture-' + '2026-very-long')
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN', 'bootstrap-secret-for-worker-provisioning-2026')
     monkeypatch.setenv('ALLOW_LEGACY_WORKER_TOKEN', 'true')
     monkeypatch.setenv('BRIDGE_BASE_URL','https://bridge.destinedfx.internal')
     key=Ed25519PrivateKey.generate()
@@ -751,9 +752,26 @@ def test_configuration_health_reports_missing_or_invalid_step_up_key(monkeypatch
     response=client.get('/health/config')
     assert response.status_code == 200
     body=response.json()
+    assert body['status']=='incomplete'
+    assert body['automatic_pairing_ready'] is False
+    assert 'MANAGEMENT_STEP_UP_PUBLIC_KEY_REQUIRED' in body['automatic_pairing_blockers']
+    assert body['management_identity_configured'] is False
     assert body['management_step_up_key_fingerprint_sha256']==''
     assert body['management_step_up_issuer']==''
     assert body['management_step_up_audience']==''
+
+def test_configuration_health_and_readiness_require_worker_bootstrap_secret(monkeypatch):
+    managed_env(monkeypatch)
+    monkeypatch.delenv('WORKER_BOOTSTRAP_TOKEN', raising=False)
+    configured=client.get('/health/config')
+    assert configured.status_code == 200
+    body=configured.json()
+    assert body['status']=='incomplete'
+    assert body['automatic_pairing_ready'] is False
+    assert 'WORKER_BOOTSTRAP_TOKEN_REQUIRED' in body['automatic_pairing_blockers']
+    ready=client.get('/health/ready')
+    assert ready.status_code == 503
+    assert ready.json()['detail']['code']=='AUTO_PAIRING_CONFIGURATION_INCOMPLETE'
 
 def test_worker_attestation_is_signed_bound_and_single_use(monkeypatch):
     managed_env(monkeypatch)
