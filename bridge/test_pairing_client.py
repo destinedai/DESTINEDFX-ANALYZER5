@@ -14,6 +14,7 @@ def database():
         expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0,
         created REAL NOT NULL, owner_subject TEXT, owner_tenant TEXT,
         revocation_pending INTEGER NOT NULL DEFAULT 0)""")
+    connection.execute("CREATE TABLE managed_accounts(pairing_id TEXT PRIMARY KEY, revoked INTEGER NOT NULL DEFAULT 0)")
     return connection
 
 
