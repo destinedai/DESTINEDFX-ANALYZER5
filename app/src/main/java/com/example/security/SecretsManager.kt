@@ -1121,6 +1121,38 @@ class SecretsManager internal constructor(
             .commit()
     }
 
+    /** Persist server-issued automatic pairing credentials and mark their trusted refresh policy. */
+    fun saveMT5BridgeAutoPairingCredentials(
+        profileKey: String,
+        pairingCode: String,
+        appToken: String,
+        expiresAtMillis: Long
+    ): Boolean {
+        val code = pairingCode.trim()
+        val token = appToken.trim()
+        if (!isSecureStorageAvailable || !code.matches(Regex("[A-Za-z0-9_-]{8,200}")) ||
+            !token.matches(Regex("[A-Za-z0-9_-]{32,200}")) || expiresAtMillis <= 0L) return false
+        return prefs.edit()
+            .putString(mt5AccountKey("pairing_code", profileKey), code)
+            .putString(mt5AccountKey("bridge_token", profileKey), token)
+            .putLong(mt5AccountKey("pairing_code_expires_at", profileKey), expiresAtMillis)
+            .putBoolean(mt5AccountKey("auto_pairing", profileKey), true)
+            .commit()
+    }
+
+    fun isMT5BridgeAutoPaired(profileKey: String): Boolean =
+        isSecureStorageAvailable && prefs.getBoolean(mt5AccountKey("auto_pairing", profileKey), false)
+
+    /** Stable random installation identity; it is stored only inside encrypted preferences. */
+    fun getOrCreateMT5BridgeDeviceId(): String {
+        if (!isSecureStorageAvailable) return ""
+        val key = "mt5_bridge_device_identity"
+        val current = prefs.getString(key, "").orEmpty()
+        if (current.matches(Regex("[a-fA-F0-9-]{36}"))) return current.lowercase()
+        val generated = java.util.UUID.randomUUID().toString()
+        return generated.takeIf { prefs.edit().putString(key, it).commit() }.orEmpty()
+    }
+
     fun getMT5BridgeAccountPairingCode(profileKey: String): String =
         if (isSecureStorageAvailable) prefs.getString(mt5AccountKey("pairing_code", profileKey), "") ?: "" else ""
 
@@ -1139,6 +1171,7 @@ class SecretsManager internal constructor(
             .remove(mt5AccountKey("bridge_token", profileKey))
             .remove(mt5AccountKey("pairing_code", profileKey))
             .remove(mt5AccountKey("pairing_code_expires_at", profileKey))
+            .remove(mt5AccountKey("auto_pairing", profileKey))
             .commit()
 
     // GitHub Codespaces owner controls: a public GitHub App client ID plus
