@@ -2,26 +2,22 @@ services:
   - type: web
     name: destinedfx-managed-bridge
     runtime: docker
-    # Managed MT5 credentials, permanent pairings and heartbeat state must survive
-    # deploys/restarts. This Starter instance + disk is intentionally not Free.
-    plan: 0.5c-512mb
+    # Render Free storage is ephemeral. Managed account registration and
+    # execution remain fail-closed until durable storage is explicitly approved.
+    plan: free
     dockerfilePath: ./bridge/Dockerfile
     dockerContext: ./bridge
     healthCheckPath: /health
     autoDeploy: true
-    disk:
-      name: destinedfx-managed-bridge-data
-      mountPath: /data
-      sizeGB: 10
     envVars:
       - key: PORT
         value: "10000"
       - key: BRIDGE_DB_PATH
-        value: /data/bridge.sqlite3
+        value: /tmp/bridge.sqlite3
       - key: EXECUTION_STORAGE_DURABLE
-        value: "true"
+        value: "false"
       - key: BRIDGE_HOST_PROFILE
-        value: PERSISTENT
+        value: EPHEMERAL
       - key: AUTO_PAIR_ON_BOOT
         value: "true"
       - key: ALLOW_LOOPBACK_HTTP
@@ -30,8 +26,8 @@ services:
         generateValue: true
       - key: WORKER_BOOTSTRAP_TOKEN
         generateValue: true
-      # Required on the existing Render service: add this PEM from the Management
-      # API's verification-key endpoint in the Render Environment dashboard.
+      # Required before automatic pairing can be enabled on a future
+      # explicitly durable deployment; never use the Management private key.
       - key: MANAGEMENT_STEP_UP_PUBLIC_KEY
         sync: false
       - key: MANAGEMENT_STEP_UP_ISSUER
