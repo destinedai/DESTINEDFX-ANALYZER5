@@ -1118,6 +1118,7 @@ class SecretsManager internal constructor(
             .putString(mt5AccountKey("pairing_code", profileKey), code)
             .putString(mt5AccountKey("bridge_token", profileKey), token)
             .putLong(mt5AccountKey("pairing_code_expires_at", profileKey), expiresAtMillis)
+            .remove(mt5AccountKey("auto_pairing", profileKey))
             .commit()
     }
 
