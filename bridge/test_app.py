@@ -3794,3 +3794,48 @@ def test_main_live_execution_requires_fresh_exclusive_local_lease(monkeypatch,tm
     assert app.live_execution_enabled() is True
     lease.write_text(app.json.dumps({'expires_at':time.time()-1,'last_heartbeat':'2026-12-04T12:00:00Z'}))
     assert app.live_execution_enabled() is False
+
+
+def test_codespaces_discovery_url_is_bound_to_codespace_and_forwarded_port():
+    name='quiet-river-123'
+    good=f'https://{name}-8000.app.github.dev'
+    assert app.validate_codespaces_bridge_url(good,name)==good
+    assert app.validate_codespaces_bridge_url('https://other-8000.app.github.dev',name) is None
+    assert app.validate_codespaces_bridge_url(f'http://{name}-8000.app.github.dev',name) is None
+    assert app.validate_codespaces_bridge_url(f'https://{name}-8010.app.github.dev',name) is None
+
+
+def test_main_registration_file_restores_support_discovery_after_worker_restart(monkeypatch,tmp_path):
+    path=tmp_path/'main-registration.json'
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(path))
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_TTL_SECONDS',75)
+    row={'codespace_url':'https://quiet-river-123-8000.app.github.dev',
+         'codespace_name':'quiet-river-123','last_seen_epoch':1000.0,
+         'last_heartbeat':'2026-12-04T18:00:00Z','auto_wake_status':'ACTIVE'}
+    app._MAIN_REGISTRATION_STATE.clear()
+    app._save_main_registration_state(row)
+    restored=app.main_registration_snapshot(now_epoch=1010.0)
+    assert restored['status']=='ONLINE'
+    assert restored['main_bridge_url']==row['codespace_url']
+    assert restored['last_heartbeat']==row['last_heartbeat']
+    expired=app.main_registration_snapshot(now_epoch=1080.0)
+    assert expired['status']=='OFFLINE'
+    assert expired['main_bridge_url']==''
+
+
+def test_render_support_discovery_mode_has_no_v1_execution_routes(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    response=client.post('/v1/terminal/heartbeat',json={})
+    assert response.status_code==403
+    detail=response.json()['detail']
+    assert detail['code']=='LIVE_EXECUTION_DISABLED_ON_RENDER'
+    assert detail['message']=='Live execution disabled on Render - use Codespaces Main Bridge'
+
+
+def test_render_support_readiness_is_monitoring_only(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'durable_execution_enabled',lambda:False)
+    response=client.get('/health/ready')
+    assert response.status_code==200
+    assert response.json()['status']=='support-only'
+    assert response.json()['live_execution_enabled'] is False
