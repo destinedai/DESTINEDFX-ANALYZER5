@@ -403,7 +403,7 @@ def test_daily_risk_guard_is_account_equity_wide_persistent_and_closes_only_mana
 def test_daily_limit_blocks_start_resume_and_timer_keeps_exit_retrying():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     assert 'if(!RiskDayOK()){g_state="STOPPED";outcome="REJECTED";msg="DAILY RISK GUARD' in source
-    assert 'if(RiskDayOK()&&AccountIdentityMatches()' in source
+    assert 'else if((InpExpectedAccountMode!="LIVE"||MainExecutionLeaseReady())&&RiskDayOK()&&AccountIdentityMatches()' in source
     timer = source[source.index("void OnTimer()") : source.index("void OnTick()")]
     assert 'if(!RiskDayOK()){' in timer
     assert 'if(DailyRiskLocked())DailyEmergencyExit();' in timer
@@ -570,7 +570,7 @@ def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live
     assert 'Api("GET","/bridge/discovery","",false)' in source
     assert 'Api("GET","/health/main-summary","",false)' in source
     assert 'bool MainExecutionLeaseReady()' in source
-    assert 'now-g_lastMainDiscoveryCheck>=15' in source
+    assert 'now-g_lastMainDiscoveryCheck>=20' in source
     place = source[source.index("bool Place("):source.index("\\nvoid SetWait", source.index("bool Place("))]
     assert 'InpExpectedAccountMode=="LIVE"&&!MainExecutionLeaseReady()' in place
     phone = source.split("bool ExecutePhoneMarketOrder(", 1)[1].split("bool ExecutePhonePositionStopTighten(", 1)[0]
