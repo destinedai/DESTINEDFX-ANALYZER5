@@ -68,6 +68,11 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("autoPairWithIdentity(deviceId, managementIdentityAssertion)", registration)
         self.assertNotIn("pair(ownerBootstrapCode, managementIdentityAssertion)", registration)
 
+        self.assertIn('request("GET", "/v1/app/pairing/revocation-status")', registration)
+        self.assertIn('request("DELETE", "/v1/app/pairing")', registration)
+        self.assertIn("PAIRING_MIGRATION_PENDING", registration)
+        self.assertNotIn("revoke()", registration)
+
     def test_render_bridge_blueprint_has_durable_storage_and_worker_bootstrap(self):
         render = (ROOT / "render.yaml").read_text(encoding="utf-8")
         self.assertIn("plan: starter", render)
