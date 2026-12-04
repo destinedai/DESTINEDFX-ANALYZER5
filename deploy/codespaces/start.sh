@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+mkdir -p "$ROOT/data"
+export BRIDGE_DB_PATH="$ROOT/data/bridge.db"
+export BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true
 STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}"
 RUNTIME="$STATE/runtime"
+export MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json"
+export DESTINEDFX_RENDER_SUPPORT_URL="${DESTINEDFX_RENDER_SUPPORT_URL:-https://destinedfx-managed-bridge.onrender.com}"
 mkdir -p "$STATE" "$RUNTIME"
 chmod 700 "$STATE" "$RUNTIME"
 
@@ -277,6 +282,26 @@ sudo -n chown root:root "$HOST_AGENT_TOKEN_FILE"
 sudo -n chmod 0600 "$HOST_AGENT_TOKEN_FILE"
 
 PROCESS_IDENTITY="$ROOT/deploy/codespaces/process_identity.py"
+start_main_registration() {
+  local support="$DESTINEDFX_RENDER_SUPPORT_URL"
+  for identity in "$RUNTIME"/process-*.identity.json; do
+    [[ -f "$identity" ]] || continue
+    if grep -Fq 'register_main_bridge.py' "$identity" \
+       && python3 "$PROCESS_IDENTITY" verify --record "$identity" >/dev/null 2>&1; then
+      pass 'Codespaces Main registration heartbeat is already supervised.'
+      return 0
+    fi
+  done
+  "$STATE/venv/bin/python" "$ROOT/scripts/host/register_main_bridge.py" --support-url "$support" --once \
+    >>"$RUNTIME/main-registration.log" 2>&1 || {
+      rm -f "$MAIN_BRIDGE_LEASE_FILE"
+      fail 'Render Support has not accepted the Main registration yet; LIVE entries remain blocked while auto-registration retries.'
+    }
+  "$STATE/venv/bin/python" "$ROOT/scripts/host/register_main_bridge.py" --support-url "$support" --interval 30 \
+    >>"$RUNTIME/main-registration.log" 2>&1 &
+  track_pid "$!" 'register_main_bridge.py'
+  pass 'Codespaces Main auto-registration heartbeat is running (30-second renewals).'
+}
 track_pid() {
   local pid="$1" expected="$2" expected_uid="${3:-$EUID}"
   local record="$RUNTIME/process-$pid.identity.json"
@@ -335,6 +360,7 @@ PY
         fail 'Host services are healthy, but public phone connectivity was not enabled.'
         exit 1
       fi
+      start_main_registration
       python3 "$ROOT/scripts/linux-host/mt5_diagnostics.py" || true
       exit 0
     fi
@@ -404,9 +430,9 @@ printf '%s|%s\n' "$HOST_AGENT_PID" "${HOST_AGENT_IDENTITY##*/}" >>"$RUNTIME/pids
 chmod 600 "$RUNTIME/pids"
 HOST_STARTED_AT_EPOCH_SECONDS="$(date +%s)"
 export HOST_AGENT_TOKEN HOST_AGENT_URL=http://127.0.0.1:8787/health/ready
-export BRIDGE_DB_PATH="$STATE/bridge.sqlite3" BRIDGE_BASE_URL=http://127.0.0.1:8000 ALLOW_LOOPBACK_HTTP=true BRIDGE_HOST_MODE=linux-host
+export BRIDGE_DB_PATH="$ROOT/data/bridge.db" BRIDGE_BASE_URL=http://127.0.0.1:8000 ALLOW_LOOPBACK_HTTP=true BRIDGE_HOST_MODE=linux-host
 if [[ "$PUBLIC_READY" == true ]]; then export BRIDGE_PUBLIC_EXPOSURE=true EXPECTED_FORWARDED_HOST="$PUBLIC_HOST"; fi
-export BRIDGE_HOST_PROFILE=EPHEMERAL EXECUTION_STORAGE_DURABLE=true HOST_GENERATION HOST_IDLE_TIMEOUT_SECONDS="$((IDLE_TIMEOUT_MINUTES * 60))" HOST_STARTED_AT_EPOCH_SECONDS HOST_MAX_LIFETIME_SECONDS=43200 HOST_WARNING_SECONDS=3600 HOST_EMERGENCY_STOP_LEAD_SECONDS=600
+export BRIDGE_HOST_PROFILE=EPHEMERAL EXECUTION_STORAGE_DURABLE=true BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json" DESTINEDFX_RENDER_SUPPORT_URL HOST_GENERATION HOST_IDLE_TIMEOUT_SECONDS="$((IDLE_TIMEOUT_MINUTES * 60))" HOST_STARTED_AT_EPOCH_SECONDS HOST_MAX_LIFETIME_SECONDS=43200 HOST_WARNING_SECONDS=3600 HOST_EMERGENCY_STOP_LEAD_SECONDS=600
 (
   cd "$ROOT/bridge"
   "$STATE/venv/bin/python" -m uvicorn app:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
@@ -441,7 +467,7 @@ unset WORKER_BOOTSTRAP_TOKEN
   export DESTINEDFX_ALLOW_LOOPBACK_CONTROL_PLANE=true
   export DESTINEDFX_CONTROL_PLANE_URL=http://127.0.0.1:8000
   export HOST_AGENT_TOKEN HOST_AGENT_URL
-  export BRIDGE_DB_PATH="$STATE/bridge.sqlite3"
+  export BRIDGE_DB_PATH="$ROOT/data/bridge.db"
   exec python3 "$ROOT/scripts/linux-host/linux-slot-worker.py" --loop --interval 3
 ) >>"$RUNTIME/linux-slot-worker.log" 2>&1 &
 track_pid "$!" "linux-slot-worker.py --loop"
@@ -467,7 +493,17 @@ PY
   owner_code="$(cd "$ROOT/bridge" && "$STATE/venv/bin/python" owner_ctl.py issue-code)"
   printf 'BRIDGE URL:   %s\n' "${verified_endpoints[0]}"
   printf 'PAIRING CODE: %s\n' "$owner_code"
-  printf 'The phone app discovers both URLs automatically after GitHub host authorization; do not paste URLs into locked APK settings.\n'
+  printf 'The phone app and EA discover Main through Render Support; no URL is manually pasted.\n'
+  start_main_registration
 fi
+LEASE_ACTIVE="$(python3 - "$MAIN_BRIDGE_LEASE_FILE" <<'PY'
+import json,sys,time
+try:
+    print("true" if float(json.load(open(sys.argv[1],encoding="utf-8")).get("expires_at",0))>time.time() else "false")
+except Exception:
+    print("false")
+PY
+)"
+printf 'LIVE_TRADING_ENABLED=%s\n' "$LEASE_ACTIVE"
 pass 'Foreground service processes are tracked in private Codespaces state.'
 wait
