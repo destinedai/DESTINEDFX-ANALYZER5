@@ -30,6 +30,7 @@ def _metadata(*, source=ROOT_SHA, signer="a" * 64, package="com.aistudio.destine
         "certificate_sha256": signer,
         "verified_signature_schemes": ["v2 scheme (APK Signature Scheme v2)"],
         "debug_only": True,
+        "production_signed": False,
     }
 
 
@@ -78,6 +79,13 @@ def test_wrong_source_sha_is_rejected():
     metadata = _three()
     metadata["codespaces-bootstrap"]["source_sha"] = "1" * 40
     with pytest.raises(checker.VerificationError, match="source SHA"):
+        checker.build_report(metadata, ROOT_SHA, stable_signing_required=False)
+
+
+def test_debug_artifact_set_rejects_production_signed_metadata():
+    metadata = _three()
+    metadata["codespaces-bootstrap"]["production_signed"] = True
+    with pytest.raises(checker.VerificationError, match="incorrectly marked production-signed"):
         checker.build_report(metadata, ROOT_SHA, stable_signing_required=False)
 
 
