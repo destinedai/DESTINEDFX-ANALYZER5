@@ -3745,3 +3745,52 @@ def test_auto_pair_on_boot_creates_and_reuses_encrypted_vault(monkeypatch):
     with app.tx() as connection:
         second=connection.execute("SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'").fetchone()
     assert first['seed_enc']==second['seed_enc']
+
+
+def test_codespaces_forwarded_url_validation_is_bound_to_exact_codespace():
+    expected='https://steady-celery-8000.app.github.dev'
+    assert app.validate_codespaces_bridge_url(expected,'steady-celery')==expected
+    assert app.validate_codespaces_bridge_url(expected,'other-codespace') is None
+    assert app.validate_codespaces_bridge_url('http://steady-celery-8000.app.github.dev','steady-celery') is None
+    assert app.validate_codespaces_bridge_url('https://evil.example/steady-celery-8000.app.github.dev','steady-celery') is None
+    assert app.validate_codespaces_bridge_url('https://steady-celery-8000.app.github.dev/path','steady-celery') is None
+
+
+def test_render_support_discovery_and_all_v1_writes_are_fail_closed(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',False)
+    with app._MAIN_REGISTRATION_LOCK:
+        app._MAIN_REGISTRATION_STATE.clear()
+    health=client.get('/health')
+    assert health.status_code==200
+    assert health.json()['bridge_role']=='SUPPORT'
+    assert health.json()['live_execution_enabled'] is False
+    discovery=client.get('/bridge/discovery')
+    assert discovery.status_code==200
+    body=discovery.json()
+    assert body['status']=='OFFLINE'
+    assert body['main_bridge_url']==''
+    assert body['auto_wake_status']=='AUTO_WAKE_IN_PROGRESS'
+    assert body['message']=='Main Bridge OFFLINE - Auto-wake in progress'
+    for method,path,payload in (
+        ('post','/v1/app/commands',{}),
+        ('post','/v1/worker/jobs/claim',{}),
+        ('post','/v1/terminal/claim',{}),
+        ('delete','/v1/app/pairing',None),
+    ):
+        response=getattr(client,method)(path,json=payload) if payload is not None else getattr(client,method)(path)
+        assert response.status_code==403
+        assert response.json()['detail']['code']=='LIVE_EXECUTION_DISABLED_ON_RENDER'
+        assert response.json()['detail']['message']=='Live execution disabled on Render - use Codespaces Main Bridge'
+
+
+def test_main_live_execution_requires_fresh_exclusive_local_lease(monkeypatch,tmp_path):
+    lease=tmp_path/'main-bridge-lease.json'
+    monkeypatch.setattr(app,'BRIDGE_ROLE','MAIN')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',True)
+    monkeypatch.setattr(app,'MAIN_BRIDGE_LEASE_FILE',str(lease))
+    assert app.live_execution_enabled() is False
+    lease.write_text(app.json.dumps({'expires_at':time.time()+60,'last_heartbeat':'2026-12-04T12:00:00Z'}))
+    assert app.live_execution_enabled() is True
+    lease.write_text(app.json.dumps({'expires_at':time.time()-1,'last_heartbeat':'2026-12-04T12:00:00Z'}))
+    assert app.live_execution_enabled() is False
