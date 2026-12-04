@@ -696,6 +696,8 @@ class MT5RemoteBridgeClient(
         return expiry > 0L && expiry <= System.currentTimeMillis()
     }
 
+    suspend fun liveAccount(): JSONObject = request("GET", "/account/live")
+
     override suspend fun state(): Snapshot {
         val obj = request("GET", "/v1/app/state")
         val account = obj.optJSONObject("account")
