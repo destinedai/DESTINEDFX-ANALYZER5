@@ -512,10 +512,12 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     CodespacesHostControls(
                         secrets = bridgeSecrets,
                         bridgeClient = bridgeClient,
-                        onBridgeOriginDiscovered = { origin ->
-                            managedBridgeUrlInput = origin
-                            bridgeSnapshot = null
-                            bridgeServiceReadiness = null
+                        onBridgeOriginDiscovered = { _ ->
+                            coroutineScope.launch {
+                                mainBridgeDiscovery = bridgeClient.refreshMainBridgeDiscovery()
+                                bridgeSnapshot = null
+                                bridgeServiceReadiness = null
+                            }
                         }
                     )
                     if (showBridgeDetails) {
@@ -526,7 +528,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     Text(reportStatus, color = TextSecondary, fontSize = 10.sp)
                     Text("Selected profile: $selectedAccountMode · Verified terminal: ${if (bridgeIdentityFresh) bridgeSnapshot?.account?.ifBlank { "not verified" } ?: "not verified" else "STALE / UNVERIFIED"} · Actual mode: ${if (bridgeIdentityFresh) bridgeSnapshot?.actualAccountMode?.ifBlank { "UNVERIFIED" } ?: "UNVERIFIED" else "UNVERIFIED"}", color = TextSecondary, fontSize = 10.sp)
                     Text("Main: ${if (mainBridgeDiscovery.status == "ONLINE") "ONLINE via Codespaces" else "OFFLINE"}", color = if (mainBridgeDiscovery.status == "ONLINE") ProfitGreen else WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("Support: ONLINE via Render · Auto-wake: ON", color = TextSecondary, fontSize = 10.sp)
+                    Text("Support: ${if (mainBridgeDiscovery.supportOnline) "ONLINE via Render" else "UNREACHABLE"} · Auto-wake: ON", color = if (mainBridgeDiscovery.supportOnline) TextSecondary else WarningAmber, fontSize = 10.sp)
                     Text("Main heartbeat: ${mainBridgeDiscovery.lastHeartbeat.ifBlank { "waiting" }} · ${mainBridgeWakeMessage}", color = TextSecondary, fontSize = 9.sp)
                     if (mainBridgeDiscovery.status != "ONLINE") {
                         OutlinedButton(enabled = !bridgeBusy, onClick = {
