@@ -206,6 +206,23 @@ def management_step_up_key_fingerprint():
         return hashlib.sha256(der).hexdigest()
     except Exception:
         return ''
+
+def automatic_pairing_configuration_blockers():
+    """Return safe, actionable codes for settings required by auto-pair and worker provisioning."""
+    blockers=[]
+    if len(secret_value('WORKER_BOOTSTRAP_TOKEN')) < 32:
+        blockers.append('WORKER_BOOTSTRAP_TOKEN_REQUIRED')
+    if not management_step_up_key_fingerprint():
+        blockers.append('MANAGEMENT_STEP_UP_PUBLIC_KEY_REQUIRED')
+    raw_key=secret_value('CREDENTIALS_FERNET_KEY')
+    try:
+        if not raw_key:
+            raise ValueError('missing')
+        Fernet(raw_key.encode('ascii'))
+    except Exception:
+        blockers.append('CREDENTIALS_FERNET_KEY_INVALID')
+    return blockers
+
 LINUX_HOST_MODE=os.getenv('BRIDGE_HOST_MODE','').strip().lower()=='linux-host'
 HOST_AGENT_URL=os.getenv('HOST_AGENT_URL','http://127.0.0.1:8787/health/ready').strip()
 ANALYSIS_CLOCK_SKEW_MS=max(0,int(os.getenv('ANALYSIS_CLOCK_SKEW_SECONDS','120')))*1000
@@ -2448,19 +2465,25 @@ def configuration_health():
         else 'BLOCKED' if LINUX_HOST_MODE
         else 'WORKER_ATTESTATION_REQUIRED'
     )
+    pairing_blockers=automatic_pairing_configuration_blockers()
+    key_fingerprint=management_step_up_key_fingerprint()
     return {
-        'status': 'configured',
+        'status': 'configured' if not pairing_blockers else 'incomplete',
         'database': 'ok',
         'managed_execution': 'configured',
+        'automatic_pairing_ready': not pairing_blockers,
+        'automatic_pairing_blockers': pairing_blockers,
+        'worker_bootstrap_configured': len(secret_value('WORKER_BOOTSTRAP_TOKEN')) >= 32,
+        'management_identity_configured': bool(key_fingerprint),
         'host_profile': HOST_PROFILE,
         # Render supplies these non-secret deployment identifiers automatically.
         'render_service_name': os.getenv('RENDER_SERVICE_NAME',''),
         'render_git_repo_slug': os.getenv('RENDER_GIT_REPO_SLUG',''),
         'render_git_branch': os.getenv('RENDER_GIT_BRANCH',''),
         'render_git_commit': os.getenv('RENDER_GIT_COMMIT',''),
-        'management_step_up_key_fingerprint_sha256': management_step_up_key_fingerprint(),
-        'management_step_up_issuer': MANAGEMENT_STEP_UP_ISSUER if management_step_up_key_fingerprint() else '',
-        'management_step_up_audience': MANAGEMENT_STEP_UP_AUDIENCE if management_step_up_key_fingerprint() else '',
+        'management_step_up_key_fingerprint_sha256': key_fingerprint,
+        'management_step_up_issuer': MANAGEMENT_STEP_UP_ISSUER if key_fingerprint else '',
+        'management_step_up_audience': MANAGEMENT_STEP_UP_AUDIENCE if key_fingerprint else '',
         'news_provider_configured': news_provider_configuration()['configured'],
         'news_provider_kind': news_provider_configuration()['kind'],
         'per_user_terminal_isolation': isolation_status,
@@ -2478,6 +2501,13 @@ def readiness():
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Execution readiness is disabled because this deployment uses ephemeral storage'})
     try:
         managed_config()
+        pairing_blockers=automatic_pairing_configuration_blockers()
+        if pairing_blockers:
+            raise HTTPException(503,detail={
+                'code':'AUTO_PAIRING_CONFIGURATION_INCOMPLETE',
+                'message':'Automatic pairing and worker provisioning are not fully configured',
+                'blockers':pairing_blockers,
+            })
         with tx() as c: c.execute('SELECT 1').fetchone()
         host=linux_host_report()
     except HTTPException:
