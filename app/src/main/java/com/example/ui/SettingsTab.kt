@@ -35,23 +35,10 @@ fun SettingsTab(viewModel: DestinedFXViewModel) {
     val managementEmail by viewModel.managementEmail.collectAsStateWithLifecycle()
     val managementServiceState by viewModel.managementServiceState.collectAsStateWithLifecycle()
     val managementApiOrigin by viewModel.managementApiOrigin.collectAsStateWithLifecycle()
-    val managementOwnerSetupToken by viewModel.managementOwnerSetupToken.collectAsStateWithLifecycle()
     var accountEmail by remember { mutableStateOf("") }
     var accountPassword by remember { mutableStateOf("") }
-    var ownerSetupToken by remember { mutableStateOf("") }
-    var pairingBroker by remember { mutableStateOf(viewModel.selectedMt5BrokerBrand.value) }
-    var pairingMode by remember { mutableStateOf(viewModel.selectedMt5Mode.value) }
-    var pairingCode by remember { mutableStateOf("") }
-    var pairingAppToken by remember { mutableStateOf("") }
-    var pairingExpiresAt by remember { mutableStateOf("") }
-    val pairingStartupStatus by viewModel.bridgePairingStartupStatus.collectAsStateWithLifecycle()
-    val pairingImportBusy by viewModel.bridgePairingImportBusy.collectAsStateWithLifecycle()
-    val pairingImportMessage by viewModel.bridgePairingImportMessage.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         viewModel.refreshManagementApiOriginFromSecureStorage()
-    }
-    LaunchedEffect(managementOwnerSetupToken) {
-        if (managementOwnerSetupToken.isNotBlank()) ownerSetupToken = managementOwnerSetupToken
     }
 
     LazyColumn(
@@ -128,11 +115,6 @@ fun SettingsTab(viewModel: DestinedFXViewModel) {
                                 enabled = !managementBusy,
                                 modifier = Modifier.weight(1f)
                             ) { Text("DISCOVER MANAGEMENT API", fontSize = 9.sp) }
-                            OutlinedButton(
-                                onClick = { viewModel.fetchCodespacesOwnerSetupToken() },
-                                enabled = !managementBusy && managementApiOrigin.isNotBlank(),
-                                modifier = Modifier.weight(1f)
-                            ) { Text("GET OWNER TOKEN", fontSize = 9.sp) }
                         }
                     }
                     if (managementEmail == "Saved session") Text("Encrypted session is saved; account identity has not been refreshed yet.", fontSize = 10.sp, color = TextSecondary)
@@ -142,18 +124,11 @@ fun SettingsTab(viewModel: DestinedFXViewModel) {
                     OutlinedTextField(value = accountPassword, onValueChange = { accountPassword = it },
                         label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth().testTag("management_password"))
-                    OutlinedTextField(value = ownerSetupToken, onValueChange = { ownerSetupToken = it },
-                        label = { Text("Owner setup token (first administrator only)") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth().testTag("management_owner_setup_token"))
-                    Text("The initial administrator must enter the one-time token created on the self-hosted host. Other users leave this field empty.",
-                        fontSize = 9.sp, color = TextMuted)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(enabled = !managementBusy && accountEmail.isNotBlank() && accountPassword.isNotEmpty(),
                             onClick = {
-                                viewModel.managementRegister(accountEmail, accountPassword, ownerSetupToken)
+                                viewModel.managementRegister(accountEmail, accountPassword)
                                 accountPassword = ""
-                                ownerSetupToken = ""
                             }, modifier = Modifier.weight(1f)) { Text("Register", fontSize = 10.sp) }
                         OutlinedButton(enabled = !managementBusy && accountEmail.isNotBlank() && accountPassword.isNotEmpty(),
                             onClick = { viewModel.managementLogin(accountEmail, accountPassword); accountPassword = "" }, modifier = Modifier.weight(1f)) { Text("Sign in", fontSize = 10.sp) }
@@ -167,83 +142,6 @@ fun SettingsTab(viewModel: DestinedFXViewModel) {
                     if (managementServiceState.isNotBlank()) Text(managementServiceState, fontSize = 9.sp, color = TextSecondary)
                     if (managementMessage.isNotBlank()) Text(managementMessage, fontSize = 9.sp, color = TextSecondary)
                     Text("Theme is saved locally first; account sync requires sign-in. Offline changes stay on this device.", fontSize = 9.sp, color = TextMuted)
-                    HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 4.dp))
-                    Text("EXISTING BRIDGE PAIRING", fontSize = 9.sp, color = ElectricCyan,
-                        fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
-                    Text(
-                        "Import the pairing returned by POST /v1/pairings. The code is for the terminal's one-time claim; the app token authenticates this phone. The expiry is the code expiry, not an automatic app-token expiry.",
-                        fontSize = 9.sp, color = TextMuted
-                    )
-                    Text("BROKER PROFILE", fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
-                            FilterChip(
-                                selected = pairingBroker == brand,
-                                onClick = { pairingBroker = brand },
-                                modifier = Modifier.weight(1f).testTag("pairing_broker_$brand"),
-                                label = { Text(brand, fontSize = 8.sp, maxLines = 1) }
-                            )
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("DEMO", "LIVE").forEach { mode ->
-                            FilterChip(
-                                selected = pairingMode == mode,
-                                onClick = { pairingMode = mode },
-                                modifier = Modifier.weight(1f).testTag("pairing_mode_$mode"),
-                                label = { Text(mode, fontSize = 9.sp) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = pairingCode, onValueChange = { pairingCode = it },
-                        label = { Text("Pairing code") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth().testTag("bridge_pairing_code")
-                    )
-                    OutlinedTextField(
-                        value = pairingAppToken, onValueChange = { pairingAppToken = it },
-                        label = { Text("App token") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth().testTag("bridge_pairing_app_token")
-                    )
-                    OutlinedTextField(
-                        value = pairingExpiresAt, onValueChange = { pairingExpiresAt = it },
-                        label = { Text("expires_at (ISO-8601, including Z)") }, singleLine = true,
-                        placeholder = { Text("2026-12-04T12:00:00.000Z") },
-                        modifier = Modifier.fillMaxWidth().testTag("bridge_pairing_expires_at")
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Button(
-                            enabled = !pairingImportBusy && secureStorageAvailable &&
-                                pairingCode.isNotBlank() && pairingAppToken.isNotBlank() && pairingExpiresAt.isNotBlank(),
-                            onClick = {
-                                viewModel.importBridgePairingCredentials(
-                                    pairingBroker, pairingMode, pairingCode, pairingAppToken, pairingExpiresAt
-                                )
-                                pairingCode = ""
-                                pairingAppToken = ""
-                            },
-                            modifier = Modifier.weight(1f).testTag("bridge_pairing_save")
-                        ) { Text("SAVE & VERIFY", fontSize = 9.sp) }
-                        if (pairingImportBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    }
-                    Text(
-                        pairingStartupStatus,
-                        fontSize = 9.sp,
-                        color = if (pairingStartupStatus.contains("expired", ignoreCase = true) ||
-                            pairingStartupStatus.contains("re-pair", ignoreCase = true)) WarningAmber else TextSecondary,
-                        modifier = Modifier.testTag("bridge_pairing_startup_status")
-                    )
-                    if (pairingImportMessage.isNotBlank()) {
-                        Text(pairingImportMessage, fontSize = 9.sp, color = TextSecondary,
-                            modifier = Modifier.testTag("bridge_pairing_import_message"))
-                    }
-                    Text(
-                        "Credentials are stored only in this phone's encrypted storage. They are not sent to GitHub or added to the APK build.",
-                        fontSize = 9.sp, color = TextMuted
-                    )
                     HorizontalDivider(color = CardBorder, modifier = Modifier.padding(vertical = 4.dp))
 
                     val scanningActive by viewModel.isBackgroundScanningActive.collectAsStateWithLifecycle()

@@ -23,6 +23,8 @@ app.MANAGEMENT_STEP_UP_PUBLIC_KEY=app.TEST_STEP_UP_PRIVATE_KEY.public_key().publ
 app.MANAGEMENT_STEP_UP_ISSUER='destinedfx-management'
 app.MANAGEMENT_STEP_UP_AUDIENCE='destinedfx-bridge'
 ACCOUNT={'login':'123456','server':'Demo-Server','company':'Demo Broker','currency':'USD','account_mode':'DEMO'}
+# Ephemeral process-only encryption key shared by tests using the same isolated test DB.
+AUTO_PAIR_TEST_FERNET_KEY=app.Fernet.generate_key().decode('ascii')
 
 def management_identity_assertion(subject='fixture-user',tenant='fixture-user'):
     now=int(time.time())
@@ -3652,3 +3654,68 @@ def test_issuer_mismatch_exposes_exact_unicode_codepoints_and_lengths():
     assert detail['received_issuer_codepoints'][-1] == 'U+200B'
     assert detail['expected_issuer_codepoints'][-1] == 'U+0074'
     assert r'\u200b' in detail['received_issuer_ascii_repr']
+
+
+def test_auto_pair_endpoint_creates_and_reuses_encrypted_permanent_identity(monkeypatch):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',AUTO_PAIR_TEST_FERNET_KEY)
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    device_id=str(uuid.uuid4())
+    headers={'X-Management-Identity':management_identity_assertion()}
+    payload={'broker_brand':'FBS','account_mode':'DEMO','device_id':device_id}
+    first=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert first.status_code==200, first.text
+    first_body=first.json()
+    assert first_body['permanent'] is True
+    assert first_body['reused'] is False
+    second=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert second.status_code==200, second.text
+    second_body=second.json()
+    assert second_body['reused'] is True
+    assert second_body['pairing_id']==first_body['pairing_id']
+    assert second_body['app_token']==first_body['app_token']
+    assert second_body['pairing_code']==first_body['pairing_code']
+    with app.tx() as connection:
+        stored=connection.execute(
+            'SELECT app_token_enc,pairing_code_enc FROM auto_pairings WHERE pairing_id=?',
+            (first_body['pairing_id'],)
+        ).fetchone()
+    assert stored is not None
+    assert first_body['app_token'] not in stored['app_token_enc']
+    assert first_body['pairing_code'] not in stored['pairing_code_enc']
+
+
+def test_auto_pair_endpoint_does_not_resurrect_revoked_identity(monkeypatch):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',AUTO_PAIR_TEST_FERNET_KEY)
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    payload={'broker_brand':'EXNESS','account_mode':'DEMO','device_id':str(uuid.uuid4())}
+    headers={'X-Management-Identity':management_identity_assertion()}
+    first=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert first.status_code==200, first.text
+    with app.tx(True) as connection:
+        connection.execute('UPDATE pairings SET revocation_pending=1 WHERE id=?',(first.json()['pairing_id'],))
+    revoked=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert revoked.status_code==409
+    assert revoked.json()['detail']['code']=='PAIRING_REVOKED'
+
+
+def test_auto_pair_endpoint_requires_signed_management_identity(monkeypatch):
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    response=client.post('/v1/app/auto-pair',json={
+        'broker_brand':'FBS','account_mode':'DEMO','device_id':str(uuid.uuid4())
+    })
+    assert response.status_code==401
+    assert response.json()['detail']['code']=='MANAGEMENT_IDENTITY_REQUIRED'
+
+
+def test_auto_pair_on_boot_creates_and_reuses_encrypted_vault(monkeypatch):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',AUTO_PAIR_TEST_FERNET_KEY)
+    monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    assert app.auto_pair_on_boot() is True
+    with app.tx() as connection:
+        first=connection.execute("SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'").fetchone()
+    assert first is not None
+    assert app.auto_pair_on_boot() is True
+    with app.tx() as connection:
+        second=connection.execute("SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'").fetchone()
+    assert first['seed_enc']==second['seed_enc']

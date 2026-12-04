@@ -144,64 +144,84 @@ class MyApplication : Application() {
     }
 
     /**
-     * On app startup, authenticate every locally saved MT5 app token with GET /v1/app/state.
-     * Never call POST /v1/pairings here: that endpoint creates a new pairing.
+     * On startup, silently reuse saved Bridge identities or obtain the selected profile's
+     * permanent identity through the signed Management session. No pairing UI is involved.
      */
     private fun validateSavedBridgePairingsOnStartup(secrets: SecretsManager) {
         if (!secrets.isSecureStorageAvailable) {
-            bridgePairingStartupStatus.value = "Encrypted storage is unavailable; saved pairings cannot be checked."
+            bridgePairingStartupStatus.value = "Encrypted storage is unavailable."
             return
         }
         bridgePairingStartupScope.launch {
-            val profiles = secrets.getConfiguredMT5AccountProfileKeys()
-            if (profiles.isEmpty()) {
-                bridgePairingStartupStatus.value = "No saved Bridge pairings."
-                return@launch
-            }
-            val results = mutableListOf<String>()
-            for (profile in profiles) {
-                val pieces = profile.split("_")
-                val mode = pieces.lastOrNull().orEmpty()
-                val brand = pieces.dropLast(1).joinToString("_")
-                if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV") || mode !in setOf("DEMO", "LIVE")) {
-                    continue
+            try {
+                val managementOrigin = com.example.data.management.ManagementApiClient.resolveConfiguredOrigin(
+                    secrets.getManagementApiOrigin(),
+                    com.example.BuildConfig.MANAGEMENT_API_ORIGIN,
+                    com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED,
+                    com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY
+                )
+                check(com.example.data.management.ManagementApiClient.validatedOrigin(managementOrigin) != null) {
+                    "Management API is not configured for secure automatic pairing."
                 }
-                val client = runCatching {
-                    com.example.data.trade.MT5RemoteBridgeClient(
-                        secrets, profile, accountMode = mode, brokerBrand = brand
-                    )
-                }.getOrNull() ?: continue
-                if (!client.managedConfigured()) {
-                    results += "$brand $mode: Bridge URL is not configured."
-                    continue
-                }
-                try {
-                    val savedCode = secrets.getMT5BridgeAccountPairingCode(profile)
-                    val pairingVerification = if (savedCode.isNotBlank()) client.verifySavedPairing() else null
-                    val snapshot = client.state()
-                    val serverPairingStatus = pairingVerification?.optString("pairing_code_status")
-                        ?.uppercase().orEmpty()
-                    results += when (serverPairingStatus) {
-                        "AVAILABLE" ->
-                            "$brand $mode: app token authenticated; terminal claim code is still available."
-                        "CLAIMED" ->
-                            "$brand $mode: app token authenticated; terminal claim code has already been consumed."
-                        "EXPIRED" ->
-                            "$brand $mode: app token authenticated; terminal claim code expired before it was claimed. Create a fresh pairing to claim a terminal."
-                        else -> when (snapshot.raw.optString("pairing_status").uppercase()) {
-                            "PAIRED" -> "$brand $mode: legacy app token authenticated; terminal claim already completed."
-                            else -> "$brand $mode: app token authenticated."
-                        }
+                val managementClient = com.example.data.management.ManagementApiClient(
+                    { managementOrigin },
+                    com.example.data.management.SecretsManagerAccessTokenStore(secrets)
+                )
+                val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+                check(deviceId.isNotBlank()) { "Encrypted device identity could not be created." }
+                val selectedProfile = "${secrets.getSelectedMT5BrokerBrand()}_${secrets.getSelectedMT5Mode()}"
+                val profiles = (secrets.getConfiguredMT5AccountProfileKeys() + selectedProfile).distinct()
+                val results = mutableListOf<String>()
+                for (profile in profiles) {
+                    val pieces = profile.split("_")
+                    val mode = pieces.lastOrNull().orEmpty()
+                    val brand = pieces.dropLast(1).joinToString("_")
+                    if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV") || mode !in setOf("DEMO", "LIVE")) continue
+                    val client = runCatching {
+                        com.example.data.trade.MT5RemoteBridgeClient(
+                            secrets, profile, accountMode = mode, brokerBrand = brand,
+                            managementIdentityAssertionProvider = { managementClient.bridgeIdentityAssertion() }
+                        )
+                    }.getOrNull() ?: continue
+                    if (!client.managedConfigured()) {
+                        results += "$brand $mode: Bridge service is not configured."
+                        continue
                     }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    results += "$brand $mode: " +
-                        com.example.data.trade.MT5RemoteBridgeClient.connectionFailureMessage(failure)
+                    try {
+                        if (!client.hasPairing()) {
+                            client.autoPair(deviceId)
+                        }
+                        val snapshot = try {
+                            client.state()
+                        } catch (failure: com.example.data.trade.MT5RemoteBridgeClient.BridgeHttpException) {
+                            if (failure.status != 401 || !secrets.isMT5BridgeAutoPaired(profile)) throw failure
+                            // One silent recovery attempt; Bridge refuses to resurrect a revoked identity.
+                            client.autoPair(deviceId)
+                            client.state()
+                        }
+                        results += if (snapshot.connected) {
+                            "$brand $mode: CONNECTED"
+                        } else {
+                            "$brand $mode: paired; waiting for a fresh MT5 terminal heartbeat."
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        results += "$brand $mode: " +
+                            com.example.data.trade.MT5RemoteBridgeClient.connectionFailureMessage(failure)
+                    }
+                }
+                bridgePairingStartupStatus.value = results.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                    ?: "Automatic Bridge pairing is not configured."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                bridgePairingStartupStatus.value = when {
+                    failure.message.orEmpty().contains("AUTH_EXPIRED", true) ->
+                        "Management owner session is unavailable; automatic pairing remains securely locked."
+                    else -> "Automatic Bridge pairing is unavailable; encrypted owner authentication is required."
                 }
             }
-            bridgePairingStartupStatus.value = results.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-                ?: "No valid saved Bridge pairing profiles were found."
         }
     }
 

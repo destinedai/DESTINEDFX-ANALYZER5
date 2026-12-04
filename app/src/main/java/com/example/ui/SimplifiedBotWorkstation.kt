@@ -462,6 +462,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             delay(10_000L)
         }
     }
+    val autoPairStartupStatus by viewModel.bridgePairingStartupStatus.collectAsStateWithLifecycle()
     val bridge = remember(mt5Profile, selectedMt5Broker, mt5Mode) {
         if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
             mt5Client(mt5Profile, mt5Mode, selectedMt5Broker)
@@ -677,7 +678,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         else -> "NOT READY"
     }
 
-    LaunchedEffect(broker, mt5Profile, mt5Mode) {
+    LaunchedEffect(broker, mt5Profile, mt5Mode, autoPairStartupStatus) {
         if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
             login = secrets.getManagedMT5AccountLogin(mt5Profile)
             server = secrets.getManagedMT5AccountServer(mt5Profile)

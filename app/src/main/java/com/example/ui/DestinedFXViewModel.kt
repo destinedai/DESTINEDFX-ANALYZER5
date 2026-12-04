@@ -1019,7 +1019,6 @@ open class DestinedFXViewModel(
         if (!isPreview && app.secretsManager.getValidManagementAccessToken() != null) "Saved session" else ""
     )
     val managementServiceState = MutableStateFlow("")
-    val managementOwnerSetupToken = MutableStateFlow("")
     val quickHostHealth = MutableStateFlow("NOT READY")
     val quickHostError = MutableStateFlow("Management API /health has not been verified.")
 
@@ -1148,15 +1147,6 @@ open class DestinedFXViewModel(
         managementMessage.value = "Management API discovered automatically from your GitHub-owned Codespace."
     }
 
-    fun fetchCodespacesOwnerSetupToken() = managementAction {
-        check(com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY) {
-            "GitHub Codespaces owner bootstrap is not enabled in this APK."
-        }
-        val lifecycle = com.example.data.codespaces.CodespacesLifecycleClient(app.secretsManager)
-        managementOwnerSetupToken.value = lifecycle.fetchCodespacesOwnerSetupToken(effectiveManagementApiOrigin())
-        managementMessage.value = "One-time owner registration token retrieved from your GitHub-verified Codespace and held in secure app memory."
-    }
-
     /** Verify readiness and EdDSA public-key publication before persisting a runtime API origin. */
     fun verifyAndSaveManagementApiOrigin(rawOrigin: String) = managementAction {
         check(!com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED) {
@@ -1249,72 +1239,6 @@ open class DestinedFXViewModel(
 
     suspend fun issueBridgeIdentityAssertion(): String = withContext(Dispatchers.IO) {
         managementClient.bridgeIdentityAssertion()
-    }
-
-    val bridgePairingImportBusy = MutableStateFlow(false)
-    val bridgePairingImportMessage = MutableStateFlow("")
-
-    /** Save an existing pairing to the encrypted broker/mode profile and immediately verify its app token. */
-    fun importBridgePairingCredentials(
-        brokerBrand: String,
-        accountMode: String,
-        pairingCode: String,
-        appToken: String,
-        expiresAt: String
-    ) {
-        if (isPreview || bridgePairingImportBusy.value) return
-        val brand = brokerBrand.trim().uppercase()
-        val mode = accountMode.trim().uppercase()
-        if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV") || mode !in setOf("DEMO", "LIVE")) {
-            bridgePairingImportMessage.value = "Select a supported broker and account mode."
-            return
-        }
-        viewModelScope.launch {
-            bridgePairingImportBusy.value = true
-            bridgePairingImportMessage.value = "Saving pairing securely and checking the Bridge…"
-            try {
-                check(app.secretsManager.isSecureStorageAvailable) {
-                    "Encrypted storage is unavailable; pairing credentials were not saved."
-                }
-                val profile = "${brand}_${mode}"
-                val bridgeClient = MT5RemoteBridgeClient(
-                    app.secretsManager,
-                    profile,
-                    accountMode = mode,
-                    brokerBrand = brand
-                )
-                val imported = withContext(Dispatchers.IO) {
-                    bridgeClient.importPairingCredentials(pairingCode, appToken, expiresAt)
-                }
-                val terminal = if (imported.snapshot.connected) {
-                    "A fresh terminal heartbeat is verified."
-                } else {
-                    "The app token is accepted; terminal heartbeat is not yet verified."
-                }
-                bridgePairingImportMessage.value = if (imported.pairingCodeExpired) {
-                    "Saved securely for $profile. The 10-minute terminal claim code has expired; create a fresh pairing if the terminal has not claimed it. $terminal"
-                } else {
-                    "Saved securely for $profile. Bridge app-token authentication passed. $terminal"
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: MT5RemoteBridgeClient.BridgeHttpException) {
-                bridgePairingImportMessage.value = when {
-                    failure.safeDescription == "PAIRING_CODE_MISMATCH" ->
-                        "Pairing code and app token do not match. Paste both values from the same Bridge pairing response."
-                    failure.status == 401 ->
-                        "Pairing expired or was revoked; re-pair in DestinedFX Settings."
-                    else ->
-                        "Bridge rejected the pairing check (HTTP ${failure.status}). Verify the selected Bridge service."
-                }
-            } catch (failure: Exception) {
-                bridgePairingImportMessage.value = failure.message
-                    ?.takeIf { it.isNotBlank() && it.length <= 240 }
-                    ?: "Pairing could not be saved or verified. Check the profile, expiry and Bridge connection."
-            } finally {
-                bridgePairingImportBusy.value = false
-            }
-        }
     }
 
     private fun managementAction(action: suspend () -> Unit) {

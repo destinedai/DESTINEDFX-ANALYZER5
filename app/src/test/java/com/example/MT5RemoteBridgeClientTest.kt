@@ -118,15 +118,16 @@ class MT5RemoteBridgeClientTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val secrets = SecretsManager(context)
         if (!secrets.isSecureStorageAvailable) return
-        val token = "opaque-token_" + "x".repeat(40)
+        val token = java.util.UUID.randomUUID().toString().replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")
+        val code = java.util.UUID.randomUUID().toString().replace("-", "")
         val pastExpiry = System.currentTimeMillis() - 1L
-        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", "pair-code_1234", token, pastExpiry))
+        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, pastExpiry))
         val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
         assertTrue(client.hasPairing())
         assertTrue(client.pairingCodeExpired())
 
         val activeExpiry = System.currentTimeMillis() + 60_000L
-        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", "pair-code_1234", token, activeExpiry))
+        assertTrue(secrets.saveMT5BridgePairingCredentials("FBS_DEMO", code, token, activeExpiry))
         assertFalse(client.pairingCodeExpired())
     }
 
@@ -151,6 +152,11 @@ class MT5RemoteBridgeClientTest {
             builder, "POST", "/v1/pairings", validAssertion
         )
         assertEquals(validAssertion, builder.build().header("X-Management-Identity"))
+        val autoPairBuilder = Request.Builder().url("https://bridge.example.com")
+        MT5RemoteBridgeClient.addManagementIdentityHeader(
+            autoPairBuilder, "POST", "/v1/app/auto-pair", validAssertion
+        )
+        assertEquals(validAssertion, autoPairBuilder.build().header("X-Management-Identity"))
         val loginBuilder = Request.Builder().url("https://bridge.example.com")
         MT5RemoteBridgeClient.addManagementIdentityHeader(loginBuilder, "POST", "/v1/app/login", validAssertion)
         assertEquals(validAssertion, loginBuilder.build().header("X-Management-Identity"))
@@ -398,7 +404,7 @@ class MT5RemoteBridgeClientTest {
         val unknownHost = java.net.UnknownHostException("private host details")
         val untrusted = IllegalStateException("raw body contains private data")
 
-        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unauthorized).contains("Pairing expired or was revoked"))
+        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unauthorized).contains("Bridge identity could not be refreshed automatically"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(forbidden).contains("HTTP 403"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(rateLimited).contains("HTTP 429"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(signIn).contains("Management API sign-in"))
