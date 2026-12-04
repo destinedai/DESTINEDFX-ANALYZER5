@@ -3839,3 +3839,82 @@ def test_render_support_readiness_is_monitoring_only(monkeypatch):
     assert response.status_code==200
     assert response.json()['status']=='support-only'
     assert response.json()['live_execution_enabled'] is False
+
+
+
+def test_account_live_returns_only_fresh_verified_mt5_heartbeat_metrics(monkeypatch):
+    managed_env(monkeypatch)
+    p, ah = managed_pair(subject='live-account-owner', tenant='live-account-owner')
+    registered = client.post('/v1/app/login', headers=ah, json={
+        'login': '99881', 'server': 'FBS-Demo', 'password': 'fixture-secret',
+        'access_type': 'MASTER', 'account_mode': 'DEMO', 'broker_brand': 'FBS', 'consent': True,
+    })
+    assert registered.status_code == 202, registered.text
+
+    worker_headers = {'Authorization': 'Bearer operator-secret-test-fixture-2026-very-long'}
+    job = client.post('/v1/worker/jobs/claim', headers=worker_headers,
+                      json={'worker_id': 'account-live-worker'})
+    assert job.status_code == 200, job.text
+    job_body = job.json()
+    terminal_account = fbs_terminal_account(login='99881', server='FBS-Demo')
+    claimed_terminal = client.post('/v1/terminal/claim', json={
+        'pairing_code': job_body['pairing_code'],
+        'terminal_instance_id': 'account-live-terminal',
+        'account': terminal_account,
+    })
+    assert claimed_terminal.status_code == 200, claimed_terminal.text
+    terminal_headers = {'Authorization': 'Bearer ' + claimed_terminal.json()['terminal_token']}
+
+    positions = [{
+        'ticket': '5001', 'position_id': '5001', 'symbol': 'EURUSD',
+        'direction': 'BUY', 'volume': 0.01, 'open_price': 1.1,
+        'stop_loss': 1.09, 'take_profit': 1.12, 'floating_profit': 1.25,
+    }]
+    orders = [{
+        'ticket': '5002', 'symbol': 'EURUSD', 'direction': 'SELL',
+        'volume': 0.01, 'price': 1.11, 'remaining_volume': 0.01,
+    }]
+    heartbeat = heartbeat_data(
+        account={
+            **terminal_account, 'balance': 12345.67, 'equity': 12340.12,
+            'margin': 100.0, 'free_margin': 12240.12,
+            'margin_level': 12340.12, 'leverage': 100,
+        },
+        open_positions=positions,
+        active_orders=orders,
+    )
+    accepted = client.post('/v1/terminal/heartbeat', headers=terminal_headers, json=heartbeat)
+    assert accepted.status_code == 200, accepted.text
+
+    response = client.get('/account/live', headers=ah)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['success'] is True
+    assert body['source'] == 'authenticated_mt5_ea_heartbeat'
+    assert body['fresh'] is True
+    assert body['login'] == '99881' and body['server'] == 'FBS-Demo'
+    assert body['account_mode'] == 'DEMO'
+    assert body['balance'] == 12345.67
+    assert body['equity'] == 12340.12
+    assert body['margin'] == 100.0 and body['free_margin'] == 12240.12
+    assert body['open_positions'] == positions and body['active_orders'] == orders
+    assert body['open_position_count'] == 1 and body['active_order_count'] == 1
+    assert response.headers['cache-control'] == 'no-store'
+
+    with app.tx(True) as connection:
+        connection.execute(
+            'UPDATE pairings SET heartbeat=? WHERE id=?',
+            (app.json.dumps({**heartbeat, 'timestamp': '2000-01-01T00:00:00Z'}), p['pairing_id']),
+        )
+    stale = client.get('/account/live', headers=ah)
+    assert stale.status_code == 503
+    assert stale.json()['detail']['code'] == 'MT5_HEARTBEAT_STALE'
+
+
+def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeypatch):
+    managed_env(monkeypatch)
+    assert client.get('/account/live').status_code == 401
+    monkeypatch.setattr(app, 'BRIDGE_ROLE', 'SUPPORT')
+    response = client.get('/account/live', headers={'Authorization': 'Bearer not-used'})
+    assert response.status_code == 403
+    assert response.json()['detail']['code'] == 'LIVE_EXECUTION_DISABLED_ON_RENDER'
