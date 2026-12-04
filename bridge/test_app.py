@@ -1992,6 +1992,10 @@ def test_documented_health_paths_are_implemented(monkeypatch):
     assert client.get('/health').status_code==200
     monkeypatch.setenv('CREDENTIALS_FERNET_KEY', app.Fernet.generate_key().decode())
     monkeypatch.setenv('WORKER_TOKEN','unit-test-worker-token-not-live-0001')
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN','unit-test-worker-bootstrap-token-2026')
+    step_up_key=Ed25519PrivateKey.generate()
+    monkeypatch.setattr(app,'MANAGEMENT_STEP_UP_PUBLIC_KEY',step_up_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode())
     monkeypatch.setenv('BRIDGE_BASE_URL','https://bridge.realcop.com')
     assert client.get('/health/ready').status_code==503
     assert client.get('/health/ready').json()['detail']['code']=='NO_VERIFIED_TERMINAL_PAIRING'
@@ -2243,6 +2247,10 @@ def test_render_external_url_fallback_can_make_bridge_ready(monkeypatch):
     monkeypatch.setenv('RENDER_EXTERNAL_URL','https://destinedfx-managed-bridge.onrender.com')
     monkeypatch.setenv('CREDENTIALS_FERNET_KEY', app.Fernet.generate_key().decode())
     monkeypatch.setenv('WORKER_TOKEN','render-worker-token-test-fixture-at-least-32-chars')
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN','render-worker-bootstrap-test-fixture-2026')
+    step_up_key=Ed25519PrivateKey.generate()
+    monkeypatch.setattr(app,'MANAGEMENT_STEP_UP_PUBLIC_KEY',step_up_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode())
     assert client.get('/health/ready').status_code==503
     assert client.get('/health/ready').json()['detail']['code']=='NO_VERIFIED_TERMINAL_PAIRING'
 
