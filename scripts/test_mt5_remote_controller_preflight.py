@@ -96,6 +96,9 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("delay(20_000L)", bot)
         self.assertNotIn("managed_bridge_url", bot)
         self.assertNotIn("SAVE BRIDGE URL", bot)
+        self.assertNotIn("START HOST", (ROOT / "app/src/main/java/com/example/ui/workstations/CodespacesHostControls.kt").read_text(encoding="utf-8"))
+        self.assertNotIn("DISCOVER BRIDGE URL", (ROOT / "app/src/main/java/com/example/ui/workstations/CodespacesHostControls.kt").read_text(encoding="utf-8"))
+        self.assertIn("WAKE MAIN BRIDGE", bot)
 
         ea = (ROOT / "mt5-ea/DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
         self.assertIn('string g_bridgeBaseURL="http://127.0.0.1:8000";', ea)
