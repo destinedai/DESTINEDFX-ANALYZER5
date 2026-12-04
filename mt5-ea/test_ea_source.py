@@ -560,3 +560,19 @@ def test_stop_and_emergency_stop_have_identical_verified_closeout_semantics():
     assert "existing positions are not liquidated" not in workstation
     assert "EA-side liquidation of every DestinedFX-owned open position and pending order" in protocol
     assert "retries any remaining exposure on subsequent timer cycles" in protocol
+
+
+def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live_entries():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    assert 'input string InpBridgeBaseURL' not in source
+    assert 'string g_bridgeBaseURL="http://127.0.0.1:8000";' in source
+    assert 'bool RefreshMainDiscovery()' in source
+    assert 'Api("GET","/bridge/discovery","",false)' in source
+    assert 'Api("GET","/health/main-summary","",false)' in source
+    assert 'bool MainExecutionLeaseReady()' in source
+    assert 'now-g_lastMainDiscoveryCheck>=15' in source
+    place = source[source.index("bool Place("):source.index("\\nvoid SetWait", source.index("bool Place("))]
+    assert 'InpExpectedAccountMode=="LIVE"&&!MainExecutionLeaseReady()' in place
+    phone = source.split("bool ExecutePhoneMarketOrder(", 1)[1].split("bool ExecutePhonePositionStopTighten(", 1)[0]
+    assert 'mode=="LIVE"&&!MainExecutionLeaseReady()' in phone
+    assert 'MainExecutionLeaseReady()' in source.split("void OnTimer()",1)[1].split("void OnDeinit",1)[0]
