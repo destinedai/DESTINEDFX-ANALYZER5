@@ -461,14 +461,45 @@ class MT5RemoteBridgeClient(
         if (previousLogin.isNotBlank() && previousLogin != login.trim()) {
             modeArmingPolicy?.onAccountSwitch(modePath, brokerBrand, login.trim())
         }
-        if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()) {
-            val existing = state()
-            if (!existing.raw.optBoolean("management_identity_bound", false) ||
-                !secrets.isMT5BridgeAutoPaired(profile)) {
-                // Retire any legacy/temporary pairing before moving this profile to
-                // the permanent owner+device+broker-profile identity. This path never
-                // asks the user for a code or exposes pairing material in the UI.
-                revoke()
+        if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank() &&
+            !secrets.isMT5BridgeAutoPaired(profile)) {
+            // Migrate older temporary/manual pairings without holding the login
+            // screen open while an offline worker is being restarted. Queue cleanup
+            // once, and permit auto-pair only after the Bridge confirms process death.
+            val revocation = request("GET", "/v1/app/pairing/revocation-status")
+            val status = revocation.optString("status", "UNKNOWN").uppercase()
+            when (status) {
+                "REVOKED" -> {
+                    require(revocation.optBoolean("terminal_stopped", false)) {
+                        "PAIRING_MIGRATION_UNVERIFIED: previous MT5 terminal shutdown was not confirmed."
+                    }
+                    secrets.clearMT5BridgeAccountAppToken(profile)
+                    secrets.clearMT5BridgeAccountPendingCommand(profile)
+                    secrets.clearMT5BridgeAccountSafetyStop(profile)
+                }
+                "NOT_REQUESTED" -> {
+                    val queued = request("DELETE", "/v1/app/pairing")
+                    require(queued.optString("job_id").isNotBlank() && queued.optBoolean("deprovision_queued")) {
+                        "PAIRING_MIGRATION_FAILED: the previous MT5 terminal shutdown could not be queued."
+                    }
+                    throw IllegalStateException(
+                        "PAIRING_MIGRATION_PENDING: the previous MT5 terminal is being safely logged out. " +
+                            "Connect again after the worker confirms it is stopped; no pairing code is required."
+                    )
+                }
+                "QUEUED", "LEASED", "PROVISIONING", "AUTHENTICATING" ->
+                    throw IllegalStateException(
+                        "PAIRING_MIGRATION_PENDING: the previous MT5 terminal is still shutting down. " +
+                            "Connect again when cleanup finishes; no pairing code is required."
+                    )
+                "FAILED" ->
+                    throw IllegalStateException(
+                        "PAIRING_MIGRATION_FAILED: the previous MT5 terminal could not be safely stopped. " +
+                            "Do not connect another account until worker cleanup is verified."
+                    )
+                else -> throw IllegalStateException(
+                    "PAIRING_MIGRATION_STATUS_UNKNOWN: the previous MT5 terminal shutdown could not be verified."
+                )
             }
         }
         if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) {
