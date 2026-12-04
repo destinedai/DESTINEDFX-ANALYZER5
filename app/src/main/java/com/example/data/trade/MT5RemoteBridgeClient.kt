@@ -463,12 +463,20 @@ class MT5RemoteBridgeClient(
         }
         if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()) {
             val existing = state()
-            if (!existing.raw.optBoolean("management_identity_bound", false)) {
+            if (!existing.raw.optBoolean("management_identity_bound", false) ||
+                !secrets.isMT5BridgeAutoPaired(profile)) {
+                // Retire any legacy/temporary pairing before moving this profile to
+                // the permanent owner+device+broker-profile identity. This path never
+                // asks the user for a code or exposes pairing material in the UI.
                 revoke()
             }
         }
         if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) {
-            pair(ownerBootstrapCode, managementIdentityAssertion)
+            val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+            require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) {
+                "A secure device identity is unavailable; automatic Bridge pairing was not attempted."
+            }
+            autoPairWithIdentity(deviceId, managementIdentityAssertion)
         }
         val payload = JSONObject().put("login", login.trim()).put("server", exactServer).put("password", password)
             .put("access_type", accessType).put("broker_brand", brokerBrand).put("consent", consent)
