@@ -2702,6 +2702,7 @@ def configuration_health():
         'database': 'ok',
         'managed_execution': 'configured',
         'bridge_role':BRIDGE_ROLE,
+        'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),
         'automatic_pairing_ready': not pairing_blockers,
         'automatic_pairing_blockers': pairing_blockers,
