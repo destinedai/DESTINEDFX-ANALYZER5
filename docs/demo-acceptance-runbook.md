@@ -114,6 +114,12 @@ Still unavailable in this repository environment are Windows MetaEditor compilat
 
 Follow [`deriv-acceptance-runbook.md`](deriv-acceptance-runbook.md) for the direct Deriv path. It covers the exact authenticated account/session, fresh balance and portfolio, unresolved-execution gate, the 60-minute process-memory REAL lease, pre-purchase revalidation, and DEMO-only broker acceptance. Do not infer Deriv acceptance from the MT5 checks in this file.
 
-## Free Render safety gate
+## Render durable Bridge deployment and LIVE safety boundary
 
-The repository Render blueprint is intentionally a free, sleeping, ephemeral-storage configuration for smoke testing only. Its `EXECUTION_STORAGE_DURABLE=false` setting must make `/health/ready` return `503 NON_DURABLE_STORAGE`; do not pair a broker, submit credentials, or call the service execution-ready. DEMO acceptance requires the separately operated durable HTTPS bridge with backups, restrictive access, and verified readiness described in the operator setup. A successful `/health` response, a running worker, or a queued command is not execution evidence.
+The Render Blueprint on this branch changes the Bridge to a paid Starter service with a 10 GB persistent disk at /data, sets EXECUTION_STORAGE_DURABLE=true, provisions WORKER_BOOTSTRAP_TOKEN, and enables the automatic-pairing vault. Syncing this Blueprint or attaching the disk can incur recurring Render charges. It does not run the Windows worker, MT5 terminal, or MetaEditor. The service is not durable until the Render dashboard shows the disk attached and the deployed process reports /health/config with automatic_pairing_ready=true.
+
+The existing Render service must also receive MANAGEMENT_STEP_UP_PUBLIC_KEY from the Management API's matching Ed25519 verification-key endpoint. On an existing Render service, a newly introduced sync:false variable is not automatically populated by Blueprint sync; add it in the service's Environment dashboard. The Android APK must be built with the public Bridge origin in GitHub Actions variable MT5_MANAGED_SERVICE_URL and the matching Management origin in MANAGEMENT_API_ORIGIN.
+
+The owner-operated Windows worker and genuine MT5 terminal are still required for both DEMO and LIVE account login and actual account telemetry. This Windows worker can provision and report a LIVE account snapshot, but Windows process isolation has not been independently verified for LIVE order authorization; do not interpret LIVE login/balance visibility as permission to place real orders. LIVE arming and trading remain fail-closed until the required host isolation evidence is implemented and accepted.
+
+A successful /health response, a Render Live badge, a queued job, or a terminal process launch is not account acceptance. Require a fresh authenticated heartbeat with matching login, server, company, currency and account mode, then compare the balance shown in the app with the same account in the genuine MT5 terminal.
