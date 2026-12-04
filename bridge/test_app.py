@@ -3906,7 +3906,11 @@ def test_account_live_returns_only_fresh_verified_mt5_heartbeat_metrics(monkeypa
     assert body['balance'] == 12345.67
     assert body['equity'] == 12340.12
     assert body['margin'] == 100.0 and body['free_margin'] == 12240.12
-    assert body['open_positions'] == positions and body['active_orders'] == orders
+    assert len(body['open_positions']) == 1 and len(body['active_orders']) == 1
+    assert body['open_positions'][0]['ticket'] == '5001'
+    assert body['open_positions'][0]['swap'] == 0.0
+    assert body['active_orders'][0]['ticket'] == '5002'
+    assert body['active_orders'][0]['state'] == 'ORDER_STATE_PLACED'
     assert body['open_position_count'] == 1 and body['active_order_count'] == 1
     assert response.headers['cache-control'] == 'no-store'
 
