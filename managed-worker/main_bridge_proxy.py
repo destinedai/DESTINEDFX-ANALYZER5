@@ -18,7 +18,7 @@ LOG = logging.getLogger("destinedfx.main-bridge-proxy")
 DISCOVERY_TTL_SECONDS = 10
 MAX_BODY_BYTES = 1_048_576
 LOOPBACK_ADDRESS = ("127.0.0.1", 8000)
-ALLOWED_PREFIXES = ("/v1/", "/health", "/bridge/discovery")
+ALLOWED_PREFIXES = ("/v1/", "/health", "/bridge/discovery", "/account/live")
 
 
 class MainOrigin:
