@@ -420,7 +420,7 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
         raise HTTPException(503,detail={'code':'MAIN_BRIDGE_HEALTH_UNVERIFIED','message':'Codespaces Main did not pass public health and forwarded-host verification within 5 seconds'}) from None
     current=time.time()
     with _MAIN_REGISTRATION_LOCK:
-        existing=dict(_MAIN_REGISTRATION_STATE)
+        existing=dict(_MAIN_REGISTRATION_STATE) or _load_main_registration_state()
         existing_age=current-float(existing.get('last_seen_epoch',0) or 0)
         if existing and existing.get('codespace_name')!=name and existing_age<=MAIN_REGISTRATION_TTL_SECONDS:
             raise HTTPException(409,detail={'code':'MAIN_BRIDGE_ALREADY_LEASED','message':'Another Codespaces Main currently owns the execution lease'})
