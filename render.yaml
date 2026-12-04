@@ -4,7 +4,7 @@ services:
     runtime: docker
     # Managed MT5 credentials, permanent pairings and heartbeat state must survive
     # deploys/restarts. This Starter instance + disk is intentionally not Free.
-    plan: starter
+    plan: 0.5c-512mb
     dockerfilePath: ./bridge/Dockerfile
     dockerContext: ./bridge
     healthCheckPath: /health
