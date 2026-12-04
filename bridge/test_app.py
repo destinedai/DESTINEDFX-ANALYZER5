@@ -3869,10 +3869,13 @@ def test_account_live_returns_only_fresh_verified_mt5_heartbeat_metrics(monkeypa
         'ticket': '5001', 'position_id': '5001', 'symbol': 'EURUSD',
         'direction': 'BUY', 'volume': 0.01, 'open_price': 1.1,
         'stop_loss': 1.09, 'take_profit': 1.12, 'floating_profit': 1.25,
+        'swap': 0.0,
     }]
     orders = [{
-        'ticket': '5002', 'symbol': 'EURUSD', 'direction': 'SELL',
-        'volume': 0.01, 'price': 1.11, 'remaining_volume': 0.01,
+        'ticket': '5002', 'position_id': '0', 'symbol': 'EURUSD',
+        'direction': 'SELL', 'state': 'ORDER_STATE_PLACED',
+        'volume': 0.01, 'remaining_volume': 0.01, 'open_price': 1.11,
+        'stop_loss': 0.0, 'take_profit': 0.0,
     }]
     heartbeat = heartbeat_data(
         account={
