@@ -981,7 +981,7 @@ def discover_main_bridge_url(support_url: str) -> str:
             headers={"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"},
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=10) as response:
+        with urllib.request.urlopen(req, timeout=5) as response:
             payload = json.loads(response.read(32768).decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise ProvisionError("MAIN_BRIDGE_DISCOVERY_UNAVAILABLE") from None
@@ -1002,7 +1002,7 @@ def discover_main_bridge_url(support_url: str) -> str:
         raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
     try:
         req = urllib.request.Request(main + "/health", headers={"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"})
-        with urllib.request.urlopen(req, timeout=8) as response:
+        with urllib.request.urlopen(req, timeout=5) as response:
             health = json.loads(response.read(32768).decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise ProvisionError("MAIN_BRIDGE_HEALTH_UNAVAILABLE") from None
