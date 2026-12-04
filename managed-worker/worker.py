@@ -767,7 +767,9 @@ def make_set_file(bridge_url: str, pairing_code: str, account: dict) -> str:
     if mode not in ("DEMO", "LIVE", "UNVERIFIED", ""):
         raise ProvisionError("INVALID_ACCOUNT_MODE")
     expected_mode = mode if mode in ("DEMO", "LIVE") else ""
-    return (f"InpBridgeBaseURL={bridge_url}\nInpPairingCode={pairing_code}\n"
+    # Codespaces Main is exposed to every managed terminal through the fixed loopback adapter.
+    # Keep bridge_url in the helper signature for compatibility, but never write a URL into EA inputs.
+    return (f"InpPairingCode={pairing_code}\n"
             f"InpExpectedLogin={account['login']}\nInpExpectedServer={account['server']}\n"
             f"InpExpectedAccountMode={expected_mode}\n"
             "InpSymbols=EURUSD\nInpTimeframes=M5\nInpRiskPercent=0.25\n"
@@ -967,8 +969,60 @@ def provision(job: dict, settings: dict, *, launch: bool = True) -> Path:
         raise
 
 
-def run_once(settings: dict, operator_token: str, worker_id: str) -> None:
-    base = settings["control_plane_url"].rstrip("/")
+def discover_main_bridge_url(support_url: str) -> str:
+    """Resolve and verify the current Codespaces Main URL through Render Support."""
+    support = validate_origin(support_url)
+    if support is None:
+        raise ProvisionError("SUPPORT_DISCOVERY_URL_INVALID")
+    try:
+        req = urllib.request.Request(
+            support + "/bridge/discovery",
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            payload = json.loads(response.read(32768).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_UNAVAILABLE") from None
+    if not isinstance(payload, dict) or payload.get("status") != "ONLINE":
+        raise ProvisionError("MAIN_BRIDGE_OFFLINE_AUTO_WAKE_IN_PROGRESS")
+    name = payload.get("codespace_name")
+    candidate = payload.get("main_bridge_url")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}", name):
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
+    main = validate_origin(candidate) if isinstance(candidate, str) else None
+    if main is None:
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
+    host = urllib.parse.urlparse(main).hostname or ""
+    if not re.fullmatch(
+        re.escape(name.lower()) + r"-8000\.(app\.github\.dev|preview\.app\.github\.dev|githubpreview\.dev)",
+        host.lower(),
+    ):
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
+    try:
+        req = urllib.request.Request(main + "/health", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=8) as response:
+            health = json.loads(response.read(32768).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        raise ProvisionError("MAIN_BRIDGE_HEALTH_UNAVAILABLE") from None
+    if (
+        not isinstance(health, dict)
+        or health.get("status") != "ok"
+        or health.get("bridge_role") != "MAIN"
+        or health.get("live_execution_configured") is not True
+        or health.get("expected_forwarded_host") != host
+    ):
+        raise ProvisionError("MAIN_BRIDGE_IDENTITY_MISMATCH")
+    return main
+
+
+def run_once(
+    settings: dict,
+    operator_token: str,
+    worker_id: str,
+    main_url: str | None = None,
+) -> None:
+    base = (main_url or settings["control_plane_url"]).rstrip("/")
     occupied = active_terminal_count(settings)
     capacity = int(settings.get("max_terminals", 1))
     job = request_json(f"{base}/v1/worker/jobs/claim", operator_token, "POST", {
@@ -1112,10 +1166,15 @@ def main() -> int:
         if not token:
             raise ProvisionError("WORKER_TOKEN_MISSING")
         worker_id = load_worker_id()
+        support_url = config.get("support_discovery_url", config["control_plane_url"])
         while True:
             try:
-                supervise_terminals(config, config["control_plane_url"], token, worker_id)
-                run_once(config, token, worker_id)
+                # Re-discover before every poll; a restarted Codespace may have a new forwarded URL.
+                main_url = discover_main_bridge_url(support_url)
+                active_config = dict(config)
+                active_config["control_plane_url"] = main_url
+                supervise_terminals(active_config, main_url, token, worker_id)
+                run_once(active_config, token, worker_id, main_url=main_url)
             except ProvisionError as exc:
                 LOG.error("Worker cycle failed (%s)", exc.code)
             if args.once:
