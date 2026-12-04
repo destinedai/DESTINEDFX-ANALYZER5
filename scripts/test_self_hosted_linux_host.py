@@ -239,7 +239,7 @@ def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_non_blo
     assert "needs: []" in jvm_job
     assert "testDebugUnitTest" in jvm_job
     assert "JVM acceptance is NOT PASSED" in jvm_job
-    assert "\\n    continue-on-error:" not in jvm_job
+    assert "\n    continue-on-error:" not in jvm_job
 
     assert "needs: [android-jvm-tests]" in apk_job
     assert "assembleDebug" in apk_job
@@ -250,7 +250,7 @@ def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_non_blo
     assert "needs: [python-tests, android-jvm-tests]" in emulator_job
     assert "continue-on-error: true" in emulator_job
     assert "if-no-files-found: warn" in emulator_job
-    assert "\\n    if: always()" not in emulator_job
+    assert "\n    if: always()" not in emulator_job
 
 def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded_hosts():
     gradle = (ROOT / "app" / "build.gradle.kts").read_text()
