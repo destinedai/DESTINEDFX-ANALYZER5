@@ -582,6 +582,11 @@ class MT5RemoteBridgeClient(
         return Pairing(pairingId, code, expiresAt)
     }
 
+    fun pairingCodeExpired(): Boolean {
+        val expiry = secrets.getMT5BridgeAccountPairingExpiresAtMillis(profile)
+        return expiry > 0L && expiry <= System.currentTimeMillis()
+    }
+
     override suspend fun state(): Snapshot {
         val obj = request("GET", "/v1/app/state")
         val account = obj.optJSONObject("account")
