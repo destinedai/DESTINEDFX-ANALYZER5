@@ -239,22 +239,44 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "the EA owns new Buy/Sell submissions and checks identity, heartbeat, risk and its journal.",
     )
 
+    main_registrar = read_text(root, "scripts/host/register_main_bridge.py")
+    render_blueprint = read_text(root, "render.yaml")
+    main_ea = ea
     bridge_discovery_ok = (
-        "discoverAndSaveBridge" in codespaces
-        and "codespacesBridgeOriginCandidates" in codespaces
-        and "isCodespacesForwardedBridgeOrigin(candidate)" in codespaces
-        and '"/health/live"' in codespaces
-        and '"/health/config"' in codespaces
-        and "expected_forwarded_host" in codespaces
-        and "saveManagedMT5ServiceUrl(candidate)" in codespaces
-        and "DISCOVER BRIDGE URL" in codespaces_ui
+        "@app.post('/bridge/register')" in bridge
+        and "async def register_main_bridge" in bridge
+        and "@app.get('/bridge/discovery')" in bridge
+        and "async def bridge_discovery" in bridge
+        and "httpx.Timeout(5.0,connect=3.0)" in bridge
+        and "MAIN_REGISTRATION_FILE" in bridge
+        and "scripts/host/register_main_bridge.py" in codespaces_start
+        and "start_main_registration" in codespaces_start
+        and "--interval 20" in codespaces_start
+        and "MAIN_BRIDGE_REGISTERED" in main_registrar
+        and "default=20" in main_registrar
+        and "timeout=5" in main_registrar
+        and "suspend fun refreshMainBridgeDiscovery()" in bridge_client
+        and "$support/bridge/discovery" in bridge_client
+        and "delay(20_000L)" in bot_ui
+        and "startRepositoryCodespace()" in bot_ui
+        and "WAKE MAIN BRIDGE" in bot_ui
+        and "managed_bridge_url" not in bot_ui
+        and "SAVE BRIDGE URL" not in bot_ui
+        and "START HOST" not in codespaces_ui
+        and "DISCOVER BRIDGE URL" not in codespaces_ui
+        and "MainExecutionLeaseReady()" in main_ea
+        and "g_lastMainDiscoveryCheck>=20" in main_ea
+        and "CONTROL_URL + \"/bridge/discovery\"" in linux_slots
+        and "MAIN_DISCOVERY_REFRESH_SECONDS = 20.0" in linux_slots
+        and "LIVE_EXECUTION_ENABLED" in render_blueprint
+        and "BRIDGE_ROLE" in render_blueprint
         and "expected_forwarded_host" in bridge
     )
     add_check(
         checks,
-        "automatic Codespaces Bridge discovery",
+        "automatic Codespaces Main discovery and Render Support registration",
         bridge_discovery_ok,
-        "The phone tries the allow-listed GitHub forwarding domains, verifies Bridge liveness/configuration and exact public host, then saves only the validated HTTPS Codespaces origin.",
+        "Codespaces registers its verified port-8000 URL to Render every 20 seconds; the app, EA and Linux worker re-discover through the bounded Render endpoint, and no Bridge URL entry control is exposed.",
     )
     add_check(
         checks,
