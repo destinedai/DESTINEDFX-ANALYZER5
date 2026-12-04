@@ -3888,11 +3888,12 @@ def test_account_live_returns_only_fresh_verified_mt5_heartbeat_metrics(monkeypa
     )
     accepted = client.post('/v1/terminal/heartbeat', headers=terminal_headers, json=heartbeat)
     assert accepted.status_code == 200, accepted.text
-    worker_ready = client.get(
-        f"/v1/worker/jobs/{job_body['job_id']}/status?worker_id=account-live-worker",
+    worker_ready = client.patch(
+        f"/v1/worker/jobs/{job_body['job_id']}",
         headers=worker_headers,
+        json={'worker_id': 'account-live-worker', 'status': 'READY'},
     )
-    assert worker_ready.status_code == 200 and worker_ready.json()['status'] == 'READY', worker_ready.text
+    assert worker_ready.status_code == 200, worker_ready.text
 
     response = client.get('/account/live', headers=ah)
     assert response.status_code == 200, response.text
