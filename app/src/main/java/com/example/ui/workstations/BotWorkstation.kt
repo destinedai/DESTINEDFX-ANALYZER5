@@ -86,6 +86,8 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     var ownerBootstrapCodeInput by remember(bridgeProfileKey) { mutableStateOf("") }
     var bridgeMessage by remember(bridgeProfileKey) { mutableStateOf(bridgeSecrets.getMT5BridgeAccountPendingCommandId(bridgeProfileKey).let { id -> if (id.isBlank()) "SETUP REQUIRED" else "Unresolved saved request $id; checking its acknowledgement. Do not resend." }) }
     var bridgeSnapshot by remember(bridgeProfileKey) { mutableStateOf<MT5RemoteBridgeClient.Snapshot?>(null) }
+    var liveAccountSnapshot by remember(bridgeProfileKey) { mutableStateOf<JSONObject?>(null) }
+    var liveAccountStatus by remember(bridgeProfileKey) { mutableStateOf("Waiting for authenticated MT5 account snapshot") }
     var bridgeServiceReadiness by remember(bridgeProfileKey) { mutableStateOf<MT5RemoteBridgeClient.ServiceReadiness?>(null) }
     var bridgeProbeInProgress by remember(bridgeProfileKey) { mutableStateOf(false) }
     var bridgeBusy by remember { mutableStateOf(false) }
@@ -281,14 +283,35 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     val fresh = runCatching { viewModel.refreshManagedMt5Bridge(bridgeClient) }.getOrNull()
                     if (fresh == null) {
                         bridgeSnapshot = null
-                        delay(1_000)
+                        liveAccountSnapshot = null
+                        liveAccountStatus = "Reconnecting automatically..."
+                        delay(5_000)
                         continue
                     }
                     bridgeSnapshot = fresh
+                    val liveAccount = runCatching { bridgeClient.liveAccount() }.getOrNull()
+                    val expectedLiveLogin = bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey)
+                    val expectedLiveServer = bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey)
+                    val liveBalance = liveAccount?.optDouble("balance", Double.NaN) ?: Double.NaN
+                    val liveEquity = liveAccount?.optDouble("equity", Double.NaN) ?: Double.NaN
+                    val liveIdentityMatches = liveAccount?.optBoolean("success", false) == true &&
+                        liveAccount.optBoolean("fresh", false) &&
+                        liveAccount.optString("login") == expectedLiveLogin &&
+                        liveAccount.optString("server") == expectedLiveServer &&
+                        liveAccount.optString("account_mode").equals(selectedAccountMode, ignoreCase = true) &&
+                        liveBalance.isFinite() && liveBalance > 0.0 &&
+                        liveEquity.isFinite() && liveEquity > 0.0
+                    if (liveIdentityMatches) {
+                        liveAccountSnapshot = liveAccount
+                        liveAccountStatus = "Live MT5 account verified · heartbeat ${liveAccount?.optInt("heartbeat_age_seconds", -1)}s"
+                    } else {
+                        liveAccountSnapshot = null
+                        liveAccountStatus = "Reconnecting automatically... waiting for a fresh matching MT5 account heartbeat."
+                    }
                     val sessionSnapshotKey = fresh.raw.optString("last_heartbeat_at", "") + ":" +
                         (fresh.raw.optJSONObject("last_command")?.toString() ?: "")
                     if (sessionSnapshotKey.isBlank() || sessionSnapshotKey == lastProcessedSessionSnapshot) {
-                        delay(1_000)
+                        delay(5_000)
                         continue
                     }
                     lastProcessedSessionSnapshot = sessionSnapshotKey
@@ -458,8 +481,13 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                     }
                 }
-                catch (_: Exception) { bridgeSnapshot = null; bridgeMessage = if (bridgeCommandPending) "UNKNOWN request $bridgePendingId: bridge unreachable or authorization required. Do not resend; reconcile or revoke pairing." else "Bridge unreachable or authorization required" }
-                delay(2000)
+                catch (_: Exception) {
+                    bridgeSnapshot = null
+                    liveAccountSnapshot = null
+                    liveAccountStatus = "Reconnecting automatically..."
+                    bridgeMessage = if (bridgeCommandPending) "UNKNOWN request $bridgePendingId: bridge unreachable or authorization required. Do not resend; reconcile or revoke pairing." else "Bridge unreachable or authorization required"
+                }
+                delay(5_000)
             }
         }
     }
@@ -491,6 +519,17 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         color = TextPrimary, fontSize = 11.sp, modifier = Modifier.testTag("mt5_bridge_health_state"))
                     Text("Authenticated pairing: $authenticatedPairingLabel · MT5 heartbeat: $terminalHeartbeatLabel · EA: ${if (bridgeIdentityFresh) cardSnapshot?.state ?: "UNKNOWN" else "UNVERIFIED"}",
                         color = TextPrimary, fontSize = 11.sp, modifier = Modifier.testTag("mt5_pairing_terminal_state"))
+                    val liveBalanceCard = liveAccountSnapshot
+                    if (liveBalanceCard != null) {
+                        Text(
+                            "REAL MT5 TELEMETRY · Balance ${String.format(java.util.Locale.US, "%.2f", liveBalanceCard.optDouble("balance"))} ${liveBalanceCard.optString("currency")} · Equity ${String.format(java.util.Locale.US, "%.2f", liveBalanceCard.optDouble("equity"))} · Open positions ${liveBalanceCard.optInt("open_position_count")} · Active orders ${liveBalanceCard.optInt("active_order_count")}",
+                            color = ProfitGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("mt5_live_account_snapshot")
+                        )
+                    } else {
+                        Text(liveAccountStatus, color = WarningAmber, fontSize = 10.sp,
+                            modifier = Modifier.testTag("mt5_live_account_snapshot"))
+                    }
                     if (cardSnapshot != null && !cardSnapshot.connected) {
                         Text(cardSnapshot.connectionWarning, color = LossRed, fontSize = 11.sp,
                             fontWeight = FontWeight.Black, modifier = Modifier.testTag("mt5_not_connected_warning"))
