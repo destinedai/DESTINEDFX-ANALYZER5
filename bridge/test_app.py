@@ -3969,6 +3969,17 @@ def test_account_live_returns_only_fresh_verified_mt5_heartbeat_metrics(monkeypa
     assert stale.status_code == 503
     assert stale.json()['detail']['code'] == 'MT5_HEARTBEAT_STALE'
 
+    with app.tx(True) as connection:
+        connection.execute(
+            "UPDATE worker_jobs SET status='FAILED',error_code='NO_CONNECTION',error_message='No connection to broker' WHERE pairing_id=?",
+            (p['pairing_id'],),
+        )
+    failed = client.get('/account/live', headers=ah)
+    assert failed.status_code == 409
+    assert failed.json()['detail']['code'] == 'NO_CONNECTION'
+    assert failed.json()['detail']['message'] == 'No connection to broker'
+    assert failed.json()['detail']['retryable'] is True
+
 
 def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeypatch):
     managed_env(monkeypatch)
