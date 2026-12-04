@@ -3702,3 +3702,18 @@ def test_auto_pair_endpoint_requires_signed_management_identity():
     })
     assert response.status_code==401
     assert response.json()['detail']['code']=='MANAGEMENT_IDENTITY_REQUIRED'
+
+
+def test_auto_pair_on_boot_creates_and_reuses_encrypted_vault(monkeypatch):
+    key=app.Fernet.generate_key().decode('ascii')
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',key)
+    monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    assert app.auto_pair_on_boot() is True
+    with app.tx() as connection:
+        first=connection.execute("SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'").fetchone()
+    assert first is not None
+    assert app.auto_pair_on_boot() is True
+    with app.tx() as connection:
+        second=connection.execute("SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'").fetchone()
+    assert first['seed_enc']==second['seed_enc']
