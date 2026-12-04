@@ -53,6 +53,7 @@ import com.destinedfx.core.strategy.StrategyRegistry
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import com.example.data.trade.MT5RemoteBridgeClient
+import com.example.data.codespaces.CodespacesLifecycleClient
 import com.example.util.TradeReportManager
 import com.example.service.DerivDemoBotService
 import com.example.data.deriv.DerivMultiplierRules
@@ -76,7 +77,10 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
             managementIdentityAssertionProvider = { viewModel.issueBridgeIdentityAssertion() }
         )
     }
+    val codespacesLifecycleClient = remember(bridgeSecrets) { CodespacesLifecycleClient(bridgeSecrets) }
     val reportContext = LocalContext.current
+    var mainBridgeDiscovery by remember { mutableStateOf(MT5RemoteBridgeClient.BridgeDiscovery("OFFLINE")) }
+    var mainBridgeWakeMessage by remember { mutableStateOf("Auto-wake: ON") }
     var bridgeMode by remember(bridgeProfileKey) { mutableStateOf(bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank()) }
     var bridgeCode by remember(bridgeProfileKey) { mutableStateOf("") }
     var ownerBootstrapCodeInput by remember(bridgeProfileKey) { mutableStateOf("") }
@@ -84,14 +88,6 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     var bridgeSnapshot by remember(bridgeProfileKey) { mutableStateOf<MT5RemoteBridgeClient.Snapshot?>(null) }
     var bridgeServiceReadiness by remember(bridgeProfileKey) { mutableStateOf<MT5RemoteBridgeClient.ServiceReadiness?>(null) }
     var bridgeProbeInProgress by remember(bridgeProfileKey) { mutableStateOf(false) }
-    var managedBridgeUrlInput by remember {
-        mutableStateOf(MT5RemoteBridgeClient.initialServiceUrl(
-            bridgeSecrets.getManagedMT5ServiceUrl(),
-            com.example.BuildConfig.MT5_MANAGED_SERVICE_URL,
-            com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED,
-            com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY
-        ))
-    }
     var bridgeBusy by remember { mutableStateOf(false) }
     var bridgePendingId by remember(bridgeProfileKey) { mutableStateOf(bridgeSecrets.getMT5BridgeAccountPendingCommandId(bridgeProfileKey)) }
     var bridgePendingAction by remember(bridgeProfileKey) { mutableStateOf(bridgeSecrets.getMT5BridgeAccountPendingCommandAction(bridgeProfileKey)) }
@@ -255,7 +251,28 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
         isConnectingBroker = false
     }
 
-    LaunchedEffect(bridgeMode, bridgeToken, bridgeProfileKey, selectedAccountMode, bridgeClient.baseUrl()) {
+    // Render Support is the only discovery origin. Main URL changes are persisted
+    // into encrypted app storage automatically; every client request uses Main only.
+    LaunchedEffect(bridgeClient, codespacesLifecycleClient) {
+        var lastWakeAttempt = 0L
+        while (true) {
+            mainBridgeDiscovery = bridgeClient.refreshMainBridgeDiscovery()
+            if (mainBridgeDiscovery.status == "ONLINE") {
+                mainBridgeWakeMessage = "Auto-wake: ON"
+            } else {
+                mainBridgeWakeMessage = mainBridgeDiscovery.message.ifBlank { "Main Bridge OFFLINE - Auto-wake in progress" }
+                val now = System.currentTimeMillis()
+                if (now - lastWakeAttempt >= 60_000L) {
+                    lastWakeAttempt = now
+                    runCatching { codespacesLifecycleClient.startRepositoryCodespace() }
+                        .onFailure { mainBridgeWakeMessage = "Auto-wake needs GitHub authorization: ${it.message.orEmpty()}" }
+                }
+            }
+            delay(15_000L)
+        }
+    }
+
+    LaunchedEffect(bridgeMode, bridgeToken, bridgeProfileKey, selectedAccountMode, bridgeClient.baseUrl(), mainBridgeDiscovery.status) {
         if (bridgeMode && bridgeClient.baseUrl().isNotBlank() && bridgeToken.isNotBlank()) {
             runCatching { MT5AccountSessionService.start(reportContext) }
             var lastProcessedSessionSnapshot = ""
@@ -508,28 +525,18 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     Text("News: ${news?.optString("detail", "Authenticated news verdict unavailable") ?: "Authenticated news verdict unavailable"} · retrieved ${news?.optString("retrieved_at_ms", "unavailable") ?: "unavailable"} · event ${news?.optString("event_time_ms", "unavailable") ?: "unavailable"}", color = TextSecondary, fontSize = 10.sp)
                     Text(reportStatus, color = TextSecondary, fontSize = 10.sp)
                     Text("Selected profile: $selectedAccountMode · Verified terminal: ${if (bridgeIdentityFresh) bridgeSnapshot?.account?.ifBlank { "not verified" } ?: "not verified" else "STALE / UNVERIFIED"} · Actual mode: ${if (bridgeIdentityFresh) bridgeSnapshot?.actualAccountMode?.ifBlank { "UNVERIFIED" } ?: "UNVERIFIED" else "UNVERIFIED"}", color = TextSecondary, fontSize = 10.sp)
-                    Text("Managed service: ${if (bridgeClient.managedConfigured()) "configured" else "CONFIGURATION_REQUIRED"}", color = TextSecondary, fontSize = 10.sp)
-                    if (com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED) {
-                        Text(
-                            "Managed MT5 Bridge (verified): ${bridgeClient.baseUrl().ifBlank { "NOT CONFIGURED IN THIS BUILD" }}",
-                            color = if (bridgeClient.managedConfigured()) TextSecondary else WarningAmber,
-                            fontSize = 10.sp,
-                            modifier = Modifier.fillMaxWidth().testTag("managed_bridge_url")
-                        )
-                        Text("No manual URL entry is available. Self-hosted deployments use the APK's embedded origin; GitHub Codespaces hosts are discovered through GitHub authorization and accepted only after Bridge health and forwarded-host checks.",
-                            color = TextMuted, fontSize = 9.sp)
-                    } else {
-                        OutlinedTextField(
-                            value = managedBridgeUrlInput,
-                            onValueChange = { managedBridgeUrlInput = it },
-                            modifier = Modifier.fillMaxWidth().testTag("managed_bridge_url"),
-                            enabled = !bridgeBusy,
-                            label = { Text("Managed bridge HTTPS URL") },
-                            placeholder = { Text("https://your-service.onrender.com") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            supportingText = { Text("Enter the public service origin only. Never enter a token or password here.") }
-                        )
+                    Text("Main: ${if (mainBridgeDiscovery.status == "ONLINE") "ONLINE via Codespaces" else "OFFLINE"}", color = if (mainBridgeDiscovery.status == "ONLINE") ProfitGreen else WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("Support: ONLINE via Render · Auto-wake: ON", color = TextSecondary, fontSize = 10.sp)
+                    Text("Main heartbeat: ${mainBridgeDiscovery.lastHeartbeat.ifBlank { "waiting" }} · ${mainBridgeWakeMessage}", color = TextSecondary, fontSize = 9.sp)
+                    if (mainBridgeDiscovery.status != "ONLINE") {
+                        OutlinedButton(enabled = !bridgeBusy, onClick = {
+                            coroutineScope.launch {
+                                mainBridgeWakeMessage = runCatching {
+                                    val result = codespacesLifecycleClient.startRepositoryCodespace()
+                                    result.message
+                                }.getOrElse { "GitHub authorization needed: ${it.message.orEmpty()}" }
+                            }
+                        }, modifier = Modifier.testTag("wake_main_bridge")) { Text("WAKE MAIN BRIDGE") }
                     }
                     if (bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isBlank()) {
                         OutlinedTextField(
@@ -546,32 +553,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             }
                         )
                     }
-                    if (!com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED && managedBridgeUrlInput.contains(".trycloudflare.com", ignoreCase = true)) {
-                        Text(
-                            "DEMO / DEVELOPMENT ONLY — Cloudflare Quick Tunnel URLs are temporary and are not a production endpoint.",
-                            color = WarningAmber,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED) {
-                        Button(enabled = !bridgeBusy, onClick = {
-                            val origin = MT5RemoteBridgeClient.validServiceOrigin(managedBridgeUrlInput)
-                            when {
-                                origin == null -> bridgeMessage = "Invalid bridge URL. Use a real public HTTPS origin without a path."
-                                !bridgeSecrets.isSecureStorageAvailable -> bridgeMessage = "Secure storage is unavailable; URL was not saved."
-                                !bridgeSecrets.saveManagedMT5ServiceUrl(origin) -> bridgeMessage = "Bridge URL could not be saved."
-                                else -> {
-                                    managedBridgeUrlInput = origin
-                                    bridgeSnapshot = null
-                                    bridgeServiceReadiness = null
-                                    bridgeMode = false
-                                    bridgeMessage = "Bridge URL saved. Tap CHECK CONNECTION."
-                                }
-                            }
-                        }) { Text("SAVE BRIDGE URL") }
-                        }
                         OutlinedButton(enabled = !bridgeBusy && bridgeClient.managedConfigured(), onClick = {
                             coroutineScope.launch {
                                 bridgeBusy = true
