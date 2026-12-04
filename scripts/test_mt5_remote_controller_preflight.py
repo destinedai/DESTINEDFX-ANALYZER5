@@ -111,6 +111,31 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("MAIN_DISCOVERY_TIMEOUT_SECONDS = 5.0", worker)
         self.assertIn('CONTROL_URL + "/bridge/discovery"', worker)
         self.assertIn("or not main_bridge_online", worker)
+    def test_codespaces_main_owns_live_login_balance_and_isolated_terminal_gate(self):
+        bridge = (ROOT / "bridge/app.py").read_text(encoding="utf-8")
+        live_account = bridge.split("@app.get('/account/live')", 1)[1].split("def _require_pairing_owner", 1)[0]
+        self.assertIn("require_main_live_execution()", live_account)
+        self.assertIn("if job and job['status']=='FAILED'", live_account)
+        self.assertIn("error_code", live_account)
+        self.assertIn("'authenticated_mt5_ea_heartbeat'", live_account)
+        self.assertIn("'live_execution_configured':LIVE_EXECUTION_CONFIGURED", bridge)
+        self.assertIn("LIVE_EXECUTION_DISABLED_ON_RENDER", bridge)
+
+        client = (ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt").read_text(encoding="utf-8")
+        self.assertIn("suspend fun liveAccount(): JSONObject = request(\"GET\", \"/account/live\")", client)
+        self.assertIn("val bridgeRole: String = \"UNKNOWN\"", client)
+        self.assertIn("liveExecutionConfigured = body.optBoolean(\"live_execution_configured\", false)", client)
+        self.assertIn("liveExecutionEnabled = body.optBoolean(\"live_execution_enabled\", false)", client)
+
+        bot = (ROOT / "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt").read_text(encoding="utf-8")
+        self.assertIn("delay(5_000)", bot)
+        self.assertIn("bridgeRole == \"MAIN\"", bot)
+        self.assertIn("liveExecutionEnabled == true", bot)
+        self.assertIn("Separate DEMO/LIVE terminals", bot)
+        self.assertNotIn("Codespaces remains DEMO-only", bot)
+        self.assertNotIn("hostProfile.equals(\"PERSISTENT\"", bot)
+        self.assertNotIn("liveBackupVerified", bot)
+        self.assertIn("provisioningErrorCode", bot)
     def test_render_bridge_blueprint_keeps_free_ephemeral_storage_explicit_and_worker_bootstrap(self):
         render = (ROOT / "render.yaml").read_text(encoding="utf-8")
         self.assertIn("plan: free", render)
