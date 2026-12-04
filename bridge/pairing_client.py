@@ -81,8 +81,10 @@ def ensure_permanent_pairing(
     seed = ensure_auto_pairing_vault(connection, fernet, timestamp)
     identity_key = "\x00".join((subject, tenant, device, profile)).encode("utf-8")
     row = connection.execute(
-        """SELECT a.*,p.code_hash,p.app_hash,p.expires,p.consumed,p.revocation_pending
+        """SELECT a.*,p.code_hash,p.app_hash,p.expires,p.consumed,p.revocation_pending,
+                  COALESCE(m.revoked,0) AS managed_revoked
            FROM auto_pairings a JOIN pairings p ON p.id=a.pairing_id
+           LEFT JOIN managed_accounts m ON m.pairing_id=p.id
            WHERE a.owner_subject=? AND a.owner_tenant=? AND a.device_id=? AND a.profile_key=?""",
         (subject, tenant, device, profile),
     ).fetchone()
@@ -111,7 +113,7 @@ def ensure_permanent_pairing(
         )
         return {"pairing_id": pairing_id, "app_token": app_token,
                 "pairing_code": pairing_code, "expires_epoch": expires, "reused": False}
-    if bool(row["revocation_pending"]):
+    if bool(row["revocation_pending"]) or bool(row["managed_revoked"]):
         raise PermanentPairingError("PAIRING_REVOKED")
     try:
         app_token = fernet.decrypt(str(row["app_token_enc"]).encode("ascii")).decode("ascii")
