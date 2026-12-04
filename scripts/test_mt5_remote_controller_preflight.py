@@ -75,7 +75,7 @@ class RemoteControllerPreflightTests(unittest.TestCase):
 
     def test_render_bridge_blueprint_has_durable_storage_and_worker_bootstrap(self):
         render = (ROOT / "render.yaml").read_text(encoding="utf-8")
-        self.assertIn("plan: starter", render)
+        self.assertIn("plan: 0.5c-512mb", render)
         self.assertIn("mountPath: /data", render)
         self.assertIn("value: /data/bridge.sqlite3", render)
         self.assertIn('value: "true"', render)
