@@ -575,4 +575,6 @@ def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live
     assert 'InpExpectedAccountMode=="LIVE"&&!MainExecutionLeaseReady()' in place
     phone = source.split("bool ExecutePhoneMarketOrder(", 1)[1].split("bool ExecutePhonePositionStopTighten(", 1)[0]
     assert 'mode=="LIVE"&&!MainExecutionLeaseReady()' in phone
-    assert 'MainExecutionLeaseReady()' in source.split("void OnTimer()",1)[1].split("void OnDeinit",1)[0]
+    timer = source.split("void OnTimer()",1)[1].split("void OnTick()",1)[0]
+    assert 'RefreshMainDiscovery()' in timer
+    assert 'MainExecutionLeaseReady()' in place and 'MainExecutionLeaseReady()' in phone
