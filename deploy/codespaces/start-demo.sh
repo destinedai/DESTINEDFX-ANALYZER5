@@ -3,6 +3,11 @@
 # Public visibility is controlled only by deploy/codespaces/start.sh after K3 checks.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+mkdir -p "$ROOT/data"
+export BRIDGE_DB_PATH="$ROOT/data/bridge.db"
+export BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true
+export MAIN_BRIDGE_LEASE_FILE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}/runtime/main-bridge-lease.json"
+export DESTINEDFX_RENDER_SUPPORT_URL="${DESTINEDFX_RENDER_SUPPORT_URL:-https://destinedfx-managed-bridge.onrender.com}"
 STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}"
 RUNTIME="$STATE/runtime"
 MODE="${1:-wait}"
