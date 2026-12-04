@@ -38,7 +38,7 @@ async def lifespan(_app: FastAPI):
     engine.dispose()
 
 
-app = FastAPI(title="App Management API", version="1.0.0", docs_url=None, redoc_url=None, lifespan=lifespan)
+app = FastAPI(title="App Management API", version="1.0.0", docs_url=None, redoc_url=None, lifespan=lifespan, telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False})
 rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 
 
