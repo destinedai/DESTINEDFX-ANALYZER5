@@ -23,6 +23,8 @@ app.MANAGEMENT_STEP_UP_PUBLIC_KEY=app.TEST_STEP_UP_PRIVATE_KEY.public_key().publ
 app.MANAGEMENT_STEP_UP_ISSUER='destinedfx-management'
 app.MANAGEMENT_STEP_UP_AUDIENCE='destinedfx-bridge'
 ACCOUNT={'login':'123456','server':'Demo-Server','company':'Demo Broker','currency':'USD','account_mode':'DEMO'}
+# Ephemeral process-only encryption key shared by tests using the same isolated test DB.
+AUTO_PAIR_TEST_FERNET_KEY=app.Fernet.generate_key().decode('ascii')
 
 def management_identity_assertion(subject='fixture-user',tenant='fixture-user'):
     now=int(time.time())
@@ -3655,7 +3657,7 @@ def test_issuer_mismatch_exposes_exact_unicode_codepoints_and_lengths():
 
 
 def test_auto_pair_endpoint_creates_and_reuses_encrypted_permanent_identity(monkeypatch):
-    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',app.Fernet.generate_key().decode('ascii'))
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',AUTO_PAIR_TEST_FERNET_KEY)
     monkeypatch.setattr(app,'execution_storage_available',lambda:True)
     device_id=str(uuid.uuid4())
     headers={'X-Management-Identity':management_identity_assertion()}
@@ -3706,8 +3708,7 @@ def test_auto_pair_endpoint_requires_signed_management_identity(monkeypatch):
 
 
 def test_auto_pair_on_boot_creates_and_reuses_encrypted_vault(monkeypatch):
-    key=app.Fernet.generate_key().decode('ascii')
-    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',key)
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',AUTO_PAIR_TEST_FERNET_KEY)
     monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')
     monkeypatch.setattr(app,'execution_storage_available',lambda:True)
     assert app.auto_pair_on_boot() is True
