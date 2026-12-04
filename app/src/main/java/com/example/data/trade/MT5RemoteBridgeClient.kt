@@ -264,7 +264,8 @@ class MT5RemoteBridgeClient(
         val lastHeartbeat: String = "",
         val codespaceName: String = "",
         val autoWakeStatus: String = "",
-        val message: String = ""
+        val message: String = "",
+        val supportOnline: Boolean = false
     )
 
     data class Pairing(val pairingId: String, val code: String, val expiresAt: String)
@@ -366,7 +367,8 @@ class MT5RemoteBridgeClient(
                 return@withContext BridgeDiscovery(
                     "OFFLINE", lastHeartbeat = lastHeartbeat, codespaceName = codespaceName,
                     autoWakeStatus = autoWake,
-                    message = discoveryBody.optString("message", "Main Bridge OFFLINE - Auto-wake in progress")
+                    message = discoveryBody.optString("message", "Main Bridge OFFLINE - Auto-wake in progress"),
+                    supportOnline = true
                 )
             }
             val origin = validServiceOrigin(mainUrl)
@@ -392,11 +394,12 @@ class MT5RemoteBridgeClient(
             }
             mainDiscoveryOnline = true
             BridgeDiscovery("ONLINE", origin, lastHeartbeat, codespaceName, autoWake,
-                "Main Bridge ONLINE via Codespaces")
+                "Main Bridge ONLINE via Codespaces", supportOnline = true)
         } catch (error: Exception) {
             mainDiscoveryOnline = false
             BridgeDiscovery("OFFLINE", autoWakeStatus = "AUTO_WAKE_IN_PROGRESS",
-                message = "Main Bridge OFFLINE - Auto-wake in progress (${error.javaClass.simpleName}).")
+                message = "Main Bridge OFFLINE - Auto-wake in progress (${error.javaClass.simpleName}).",
+                supportOnline = false)
         }
     }
     override fun hasPairing(): Boolean = secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()
