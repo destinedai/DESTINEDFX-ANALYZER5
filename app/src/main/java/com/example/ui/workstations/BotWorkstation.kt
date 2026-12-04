@@ -261,7 +261,24 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
             mainBridgeDiscovery = bridgeClient.refreshMainBridgeDiscovery()
             if (mainBridgeDiscovery.status == "ONLINE") {
                 mainBridgeWakeMessage = "Auto-wake: ON"
+                val configuration = runCatching { bridgeClient.checkServiceConfiguration() }.getOrNull()
+                val readiness = runCatching { bridgeClient.checkServiceReadiness() }.getOrNull()
+                if (configuration != null && readiness != null) {
+                    bridgeServiceReadiness = readiness.copy(
+                        perUserTerminalIsolation = configuration.perUserTerminalIsolation,
+                        hostProfile = configuration.hostProfile,
+                        backupStatus = configuration.backupStatus,
+                        isolatedSlots = configuration.isolatedSlots,
+                        maxIsolatedSlots = configuration.maxIsolatedSlots,
+                        bridgeRole = configuration.bridgeRole,
+                        liveExecutionConfigured = configuration.liveExecutionConfigured,
+                        liveExecutionEnabled = configuration.liveExecutionEnabled
+                    )
+                } else {
+                    bridgeServiceReadiness = null
+                }
             } else {
+                bridgeServiceReadiness = null
                 mainBridgeWakeMessage = mainBridgeDiscovery.message.ifBlank { "Main Bridge OFFLINE - Auto-wake in progress" }
                 val now = System.currentTimeMillis()
                 if (now - lastWakeAttempt >= 60_000L) {
@@ -600,7 +617,10 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         hostProfile = configuration.hostProfile,
                                         backupStatus = configuration.backupStatus,
                                         isolatedSlots = configuration.isolatedSlots,
-                                        maxIsolatedSlots = configuration.maxIsolatedSlots
+                                        maxIsolatedSlots = configuration.maxIsolatedSlots,
+                                        bridgeRole = configuration.bridgeRole,
+                                        liveExecutionConfigured = configuration.liveExecutionConfigured,
+                                        liveExecutionEnabled = configuration.liveExecutionEnabled
                                     )
                                     if (!readiness.httpReachable) {
                                         bridgeSnapshot = null
