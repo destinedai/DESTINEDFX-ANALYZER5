@@ -241,7 +241,7 @@ ANALYSIS_SYMBOL_POLICY={
 }
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
 _NEWS_CACHE={}
-app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0')
+app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0', telemetry={'tracing':False,'metrics':False,'logs':False,'operation_spans':False})
 BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','MAIN').strip().upper()
 if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
     raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')
