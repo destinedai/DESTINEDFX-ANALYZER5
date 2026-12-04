@@ -1,26 +1,21 @@
-# DestinedFX Bridge pairing smoke client
+# Automatic Bridge pairing
 
-`pairing_client.py` checks an existing pairing without creating another one.
+The Bridge initializes an encrypted auto-pairing vault at startup when durable storage and
+`CREDENTIALS_FERNET_KEY` are available. The first authenticated Android startup requests
+an owner/device/broker-profile pairing using the signed Management identity already stored
+in Android Keystore-backed encrypted preferences. The Bridge creates the pairing once,
+stores the app token and terminal-claim code encrypted in its database, and returns them
+only over HTTPS to that authenticated owner session. Later starts reuse the same app token.
+An expired, unclaimed terminal-claim code is renewed without rotating the app identity.
+Revoked identities are never silently recreated.
 
-It reads these environment variables:
+There is no pairing-code entry screen and no pairing secret in GitHub, the APK, CI
+fixtures, or process arguments. The app retains its returned credentials only in encrypted
+Android storage. The signed Management session is the bootstrap trust anchor: a clean
+installation without an existing authenticated Management session cannot silently claim
+an owner identity, so the Bridge fails closed instead of exposing a public token-minting
+endpoint.
 
-| Variable | Required | Purpose |
-|---|---:|---|
-| `DESTINEDFX_BRIDGE_URL` | No | Bridge HTTPS origin. If omitted, the script uses `BRIDGE_BASE_URL` or Render's `RENDER_EXTERNAL_URL`. |
-| `DESTINEDFX_PAIRING_CODE` | Yes | One-time code returned by `POST /v1/pairings`. |
-| `DESTINEDFX_APP_TOKEN` | Yes | App bearer token returned by the same pairing response. |
-| `DESTINEDFX_PAIRING_EXPIRES_AT` | Yes | Exact `expires_at` timestamp returned by the same response, including its timezone. |
-
-Do not put real values in Git, `.env.example`, APK build variables, logs or issue comments. Set the credential and expiry variables as secret environment variables in Render only when you deliberately want to run this smoke client from the Bridge container. They are not needed by the Android Settings import; the Android app saves its own copy in Keystore-backed encrypted storage.
-
-Run it from the Bridge container shell:
-
-```sh
-python pairing_client.py
-```
-
-The client first calls `POST /v1/app/pairing/verify` with the supplied code and app token, proving both values belong to the same pairing. It then calls `GET /v1/app/state` with the same app token. It deliberately does not call `POST /v1/pairings` because that endpoint creates a new pairing and requires a signed Management identity.
-
-The Bridge's `expires_at` is the 10-minute expiry for the one-time terminal-claim code. The `app_token` is looked up independently and remains accepted by Bridge until the pairing is revoked. Therefore, an expired code can be reported alongside a successfully authenticated app token. A `401` from the authenticated state endpoint is reported as “Pairing expired or was revoked; re-pair”.
-
-Output includes only the first four app-token characters followed by `...`; it never prints the full token, pairing code or raw Bridge state.
+Permanent state requires a genuinely persistent Bridge database (Render disk mounted at
+`/data`, durable execution enabled) and the same server-side `CREDENTIALS_FERNET_KEY`
+across restarts. Loss of either makes the service fail closed.
