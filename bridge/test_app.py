@@ -3652,3 +3652,53 @@ def test_issuer_mismatch_exposes_exact_unicode_codepoints_and_lengths():
     assert detail['received_issuer_codepoints'][-1] == 'U+200B'
     assert detail['expected_issuer_codepoints'][-1] == 'U+0074'
     assert r'\u200b' in detail['received_issuer_ascii_repr']
+
+
+def test_auto_pair_endpoint_creates_and_reuses_encrypted_permanent_identity(monkeypatch):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',app.Fernet.generate_key().decode('ascii'))
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    device_id=str(uuid.uuid4())
+    headers={'X-Management-Identity':management_identity_assertion()}
+    payload={'broker_brand':'FBS','account_mode':'DEMO','device_id':device_id}
+    first=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert first.status_code==200, first.text
+    first_body=first.json()
+    assert first_body['permanent'] is True
+    assert first_body['reused'] is False
+    second=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert second.status_code==200, second.text
+    second_body=second.json()
+    assert second_body['reused'] is True
+    assert second_body['pairing_id']==first_body['pairing_id']
+    assert second_body['app_token']==first_body['app_token']
+    assert second_body['pairing_code']==first_body['pairing_code']
+    with app.tx() as connection:
+        stored=connection.execute(
+            'SELECT app_token_enc,pairing_code_enc FROM auto_pairings WHERE pairing_id=?',
+            (first_body['pairing_id'],)
+        ).fetchone()
+    assert stored is not None
+    assert first_body['app_token'] not in stored['app_token_enc']
+    assert first_body['pairing_code'] not in stored['pairing_code_enc']
+
+
+def test_auto_pair_endpoint_does_not_resurrect_revoked_identity(monkeypatch):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY',app.Fernet.generate_key().decode('ascii'))
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    payload={'broker_brand':'EXNESS','account_mode':'DEMO','device_id':str(uuid.uuid4())}
+    headers={'X-Management-Identity':management_identity_assertion()}
+    first=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert first.status_code==200, first.text
+    with app.tx(True) as connection:
+        connection.execute('UPDATE pairings SET revocation_pending=1 WHERE id=?',(first.json()['pairing_id'],))
+    revoked=client.post('/v1/app/auto-pair',json=payload,headers=headers)
+    assert revoked.status_code==409
+    assert revoked.json()['detail']['code']=='PAIRING_REVOKED'
+
+
+def test_auto_pair_endpoint_requires_signed_management_identity():
+    response=client.post('/v1/app/auto-pair',json={
+        'broker_brand':'FBS','account_mode':'DEMO','device_id':str(uuid.uuid4())
+    })
+    assert response.status_code==401
+    assert response.json()['detail']['code']=='MANAGEMENT_IDENTITY_REQUIRED'
