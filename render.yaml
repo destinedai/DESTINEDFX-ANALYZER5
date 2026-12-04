@@ -2,27 +2,42 @@ services:
   - type: web
     name: destinedfx-managed-bridge
     runtime: docker
-    # Free is intentionally non-durable and may sleep. It is not execution-ready;
-    # use the operator-owned durable HTTPS bridge described in the docs.
-    plan: free
+    # Managed MT5 credentials, permanent pairings and heartbeat state must survive
+    # deploys/restarts. This Starter instance + disk is intentionally not Free.
+    plan: starter
     dockerfilePath: ./bridge/Dockerfile
     dockerContext: ./bridge
-    # Free hosting is liveness-only; execution readiness remains /health/ready.
     healthCheckPath: /health
     autoDeploy: true
+    disk:
+      name: destinedfx-managed-bridge-data
+      mountPath: /data
+      sizeGB: 10
     envVars:
       - key: PORT
         value: "10000"
       - key: BRIDGE_DB_PATH
-        value: /tmp/bridge.sqlite3
+        value: /data/bridge.sqlite3
       - key: EXECUTION_STORAGE_DURABLE
-        value: "false"
+        value: "true"
+      - key: BRIDGE_HOST_PROFILE
+        value: PERSISTENT
+      - key: AUTO_PAIR_ON_BOOT
+        value: "true"
       - key: ALLOW_LOOPBACK_HTTP
         value: "false"
       - key: CREDENTIALS_FERNET_KEY
         generateValue: true
-      - key: WORKER_TOKEN
+      - key: WORKER_BOOTSTRAP_TOKEN
         generateValue: true
+      # Required on the existing Render service: add this PEM from the Management
+      # API's verification-key endpoint in the Render Environment dashboard.
+      - key: MANAGEMENT_STEP_UP_PUBLIC_KEY
+        sync: false
+      - key: MANAGEMENT_STEP_UP_ISSUER
+        value: destinedfx-management
+      - key: MANAGEMENT_STEP_UP_AUDIENCE
+        value: destinedfx-bridge
       - key: NEWS_PROVIDER_URL
         value: https://showmytrades.com/api/public/calendar/v1
       - key: NEWS_BLACKOUT_BEFORE_SECONDS
