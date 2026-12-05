@@ -70,15 +70,37 @@ for attempt in $(seq 1 120); do
   if [ "$attempt" -eq 120 ]; then echo "Emulator did not complete boot within 120 checks." >&2; exit 1; fi
   sleep 5
 done
-for attempt in $(seq 1 30); do
-  if adb shell pm path android >/dev/null 2>&1; then break; fi
-  if [ "$attempt" -eq 30 ]; then echo "Package manager did not become ready." >&2; exit 1; fi
-  sleep 2
-done
+wait_for_package_service() {
+  for attempt in $(seq 1 90); do
+    if adb shell service check package 2>/dev/null | grep -q ": found" \
+      && adb shell pm path android >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Package manager service did not become ready." >&2
+  return 1
+}
+wait_for_package_service
 adb devices -l
 adb shell getprop ro.build.version.sdk
 adb shell df -h /data
-./gradlew :app:connectedDebugAndroidTest --stacktrace
+# Retry only the infrastructure install failure caused by a restarting
+# system_server; any real test failure fails immediately.
+instrumentation_log="$(mktemp)"
+for run in 1 2 3; do
+  wait_for_package_service
+  if ./gradlew :app:connectedDebugAndroidTest --stacktrace 2>&1 | tee "$instrumentation_log"; then
+    break
+  fi
+  if [ "$run" -lt 3 ] && grep -q "Can't find service: package" "$instrumentation_log"; then
+    echo "Package service unavailable during install (attempt $run); waiting for system_server and retrying." >&2
+    adb wait-for-device
+    sleep 20
+    continue
+  fi
+  exit 1
+done
 collect_lifecycle_evidence
 python scripts/validate-bot-lifecycle-evidence.py \
   --evidence app/build/reports/bot-lifecycle/bot-lifecycle-evidence.json \

@@ -977,6 +977,11 @@ jobs:
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
+      # Compile app + test APKs before the TCG emulator boots so Gradle and the
+      # software CPU emulator never compete; that contention restarted
+      # system_server and produced "Can't find service: package" on install.
+      - name: Pre-build debug and androidTest APKs (no emulator running)
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
       - name: Run Android Python runtime instrumentation on clean API 34 emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
