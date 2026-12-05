@@ -260,10 +260,7 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
                                     message = result.fold(
                                         onSuccess = { info -> "Deriv returned the active ${info.mode.uppercase()} account ${info.loginId}. Connection is separate from live arming and bot state." },
                                         onFailure = { error ->
-                                            val safe = (error.message ?: "Deriv verification failed")
-                                                .replace(token, "[redacted]")
-                                                .take(240)
-                                            "${selectedMode.uppercase()} verification failed: $safe"
+                                            "${selectedMode.uppercase()} verification could not be confirmed. Check the token, selected account and internet connection."
                                         }
                                     )
                                 }

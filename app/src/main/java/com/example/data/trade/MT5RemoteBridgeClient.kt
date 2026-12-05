@@ -1404,7 +1404,7 @@ class MT5RemoteBridgeClient(
                     return
                 }
                 "FAILED" -> throw IllegalStateException(
-                    "MT5 terminal logout could not be verified (${current.optString("error_code", "REVOKE_FAILED")}). Keep the old profile selected; do not sign in to another account."
+                    "MT5 terminal logout could not be verified. Keep the old profile selected; do not sign in to another account."
                 )
             }
             delay(1_000L)
@@ -1739,22 +1739,30 @@ class MT5RemoteBridgeClient(
                     bridgeError.status == 401 ->
                         "Bridge identity could not be refreshed automatically; the saved Management session may need attention. Terminal state remains unverified."
                     bridgeError.status == 403 ->
-                        "Bridge authorization was denied (HTTP 403). Verify the selected account pairing; terminal state remains unverified."
+                        "The selected account is not authorized. Verify the account pairing; terminal state remains unverified."
                     bridgeError.status == 429 ->
-                        "Bridge rate limit reached (HTTP 429). Retry later; account and terminal state remain unverified."
+                        "Bridge is busy. DestinedFX will retry the connection check automatically."
                     bridgeError.status in 400..499 ->
-                        "Bridge rejected the connection check (HTTP ${bridgeError.status}). Pairing and terminal state remain unverified."
+                        "Bridge could not verify this account connection. Pairing and terminal state remain unverified."
                     else ->
                         "Bridge service returned an error. Pairing and terminal state remain unverified."
                 }
             }
+            if (error is BridgeGatewayException) {
+                return when (error.failure) {
+                    BridgeGatewayFailure.BRIDGE_URL_CHANGED ->
+                        "Codespaces Main address changed. DestinedFX is rediscovering it automatically."
+                    BridgeGatewayFailure.BRIDGE_NEEDS_BROWSER_APPROVAL ->
+                        "Open the Main Bridge once in your phone browser to approve access, then return to DestinedFX."
+                }
+            }
             return when (error) {
                 is SocketTimeoutException, is InterruptedIOException ->
-                    "Bridge connection check timed out. No authenticated pairing or terminal connection is confirmed."
+                    "Bridge is taking longer to respond. DestinedFX will retry; no account connection is confirmed."
                 is UnknownHostException ->
-                    "Bridge hostname could not be resolved. Check the configured HTTPS origin; connection state remains unverified."
+                    "Codespaces Main could not be reached. DestinedFX will rediscover its address and retry."
                 is ConnectException ->
-                    "Bridge host could not be reached. Connection and terminal state remain unverified."
+                    "Codespaces Main is reconnecting. Connection and terminal state remain unverified."
                 else ->
                     "Bridge connection check failed. Pairing and terminal state remain unverified."
             }

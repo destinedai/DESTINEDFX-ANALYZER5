@@ -649,7 +649,7 @@ open class DestinedFXViewModel(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    Log.e("DestinedFXViewModel", "refreshDataCorrespondence error: ${e.message}")
+                    Log.e("DestinedFXViewModel", "Refresh data correspondence failed; the next refresh will retry.")
                 }
                 delay(5000L)
             }
@@ -874,15 +874,14 @@ open class DestinedFXViewModel(
                     app.secretsManager.saveTelegramNotificationsEnabled(false)
                     telegramStatus.value = "Connection failed"
                     telegramNotificationsEnabled.value = false
-                    telegramTestMessageResult.value = delivery.detail
+                    telegramTestMessageResult.value = UiErrorMessages.safeDetail(delivery.detail, "Telegram could not deliver the test message. Check the bot token, chat ID and internet connection.")
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 telegramStatus.value = "Connection failed"
                 telegramNotificationsEnabled.value = false
                 val secret = botToken.trim().removePrefix("bot").trim()
-                telegramTestMessageResult.value =
-                    "Telegram test failed: ${com.example.data.redactSecrets(e.message, secret).ifBlank { e.javaClass.simpleName }}"
+                telegramTestMessageResult.value = "Telegram could not verify the connection. Check the bot token, chat ID and internet connection."
             } finally {
                 isTelegramLoading.value = false
             }
@@ -906,7 +905,7 @@ open class DestinedFXViewModel(
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                telegramTestMessageResult.value = "Detection failed: ${com.example.data.redactSecrets(e.message, botToken)}"
+                telegramTestMessageResult.value = "Telegram chat ID could not be detected. Check the bot token and internet connection."
                 onResult(null)
             } finally {
                 isTelegramLoading.value = false
@@ -1039,7 +1038,7 @@ open class DestinedFXViewModel(
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             quickHostHealth.value = "NOT READY"
-            quickHostError.value = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            quickHostError.value = "Management service is reconnecting. DestinedFX will check again automatically."
             managementServiceState.value = "NOT READY · ${quickHostError.value}"
             throw e
         }
@@ -1093,7 +1092,7 @@ open class DestinedFXViewModel(
                     withContext(Dispatchers.IO) { bridge.hostLifecycle() }
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    bridgeFailure = error.message.orEmpty().take(180)
+                    bridgeFailure = "Codespaces Main is reconnecting."
                     null
                 }
                 if (existingHost != null) {
@@ -1122,9 +1121,8 @@ open class DestinedFXViewModel(
                 onResult("GREEN READY · Codespace ${started.codespaceName}; Bridge /health passed at $bridgeUrl; Management API /health passed at $managementUrl. EPHEMERAL is DEMO-only; LIVE remains locked.")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val safe = (error.message ?: error.javaClass.simpleName)
-                    .replace(Regex("(?i)(?:token|password|secret|authorization)\\s*[:=]\\s*[^\\s,]+"), "[REDACTED]")
-                    .take(220)
+                val safe = "Codespaces is reconnecting. DestinedFX will retry host discovery automatically."
+                quickHostHealth.value = "NOT READY"
                 quickHostHealth.value = "NOT READY"
                 quickHostError.value = safe
                 managementServiceState.value = "NOT READY · $safe"
@@ -1333,7 +1331,7 @@ open class DestinedFXViewModel(
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            android.util.Log.e("DestinedFXViewModel", "Biometric check error: ${e.message}")
+            android.util.Log.e("DestinedFXViewModel", "Biometric check could not complete.")
             canUseBiometrics.value = false
             biometricStatus.value = "Biometric security unavailable."
         }
@@ -1406,7 +1404,7 @@ open class DestinedFXViewModel(
                     currentDynamicAnalysis.value = null
                     currentTradeSignal.value = null
                 }
-                Log.e("DestinedFXViewModel", "Signal scan failed: " + (e.message ?: e.javaClass.simpleName))
+                Log.e("DestinedFXViewModel", "Signal scan could not complete; the next scheduled scan will retry.")
             } finally {
                 if (generation == signalScanGeneration) {
                     isSignalScanning.value = false
@@ -1566,7 +1564,7 @@ open class DestinedFXViewModel(
                 }
             } catch (e: Exception) {
                 backtestState.value = "ERROR"
-                actionAlertMessage.value = "Backtest error: ${e.message}"
+                actionAlertMessage.value = "Backtest could not complete. Check market-data availability and strategy settings."
             }
         }
     }
@@ -1721,7 +1719,7 @@ open class DestinedFXViewModel(
             try {
                 lastCrashText.value = app.secretsManager.getLastCrashLog()
             } catch (e: Throwable) {
-                Log.w("DestinedFXViewModel", "readLastCrash failed: ${e.message}")
+                Log.w("DestinedFXViewModel", "Previous crash details could not be read.")
             }
             startMultiPairScanning()
 
@@ -1963,7 +1961,7 @@ open class DestinedFXViewModel(
                 _botActive.value = active
                 onResult?.invoke(true, null)
             } catch (e: Exception) {
-                onResult?.invoke(false, e.message ?: "Automation engine error")
+                onResult?.invoke(false, "Automation could not start. Check the selected account and try again after reconnection.")
             }
         }
     }
@@ -2018,14 +2016,14 @@ open class DestinedFXViewModel(
                                 }
                             }
                         } catch (e: Exception) {
-                            Log.w("DestinedFXViewModel", "Surveillance error for $symbol: ${e.message}")
+                            Log.w("DestinedFXViewModel", "Surveillance refresh for $symbol will retry.")
                         }
                         delay(3000L)
                     }
                     
                     backgroundScanStatus.value = "App-session scan cycle complete; monitoring continues while this process is active."
                 } catch (e: Exception) {
-                    Log.e("DestinedFXViewModel", "Background scanner error: ${e.message}")
+                    Log.e("DestinedFXViewModel", "Background scanner will retry on its next cycle.")
                     backgroundScanStatus.value = "Surveillance Error: Retrying..."
                 }
                 delay(300_000L)
@@ -2150,10 +2148,14 @@ open class DestinedFXViewModel(
 
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    val error = e.message ?: "Unknown execution error"
-                    speakText("Trade request failed or needs manual outcome reconciliation: $error")
-                    actionAlertMessage.value = "Trade request failed or outcome is unknown: $error"
+                    speakText("Trade request outcome is not confirmed. Check broker order history before another attempt.")
+                    actionAlertMessage.value = "The trade request outcome is not confirmed. Check broker order history before sending another request."
                 }
+            }
+        }
+    }
+
+    fun sendTestNotification()                }
             }
         }
     }

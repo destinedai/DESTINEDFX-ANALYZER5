@@ -311,7 +311,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                 bridgeMessage = "$profile selected. Previous pairing logged out; authenticate the selected profile again."
                 bridgeSecrets.saveManagedMT5SelectedProfile(profile)
             } catch (error: Exception) {
-                bridgeMessage = "Mode switch blocked: ${error.message ?: error.javaClass.simpleName}. Current profile remains selected."
+                bridgeMessage = "Mode switch is blocked. The current profile remains selected until logout and status are verified."
             } finally {
                 bridgeBusy = false
             }
@@ -763,9 +763,9 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     val provisioning = bridgeSnapshot?.raw?.optJSONObject("managed_execution")
                     val provisioningErrorCode = provisioning?.optString("error_code").orEmpty()
                     val provisioningError = provisioning?.optString("error_message").orEmpty()
-                    if (provisioningError.isNotBlank()) {
+                    if (provisioningErrorCode.isNotBlank() || provisioningError.isNotBlank()) {
                         Text(
-                            "MT5 login ${provisioningErrorCode.ifBlank { "FAILED" }}: $provisioningError",
+                            com.example.ui.UiErrorMessages.brokerLogin(provisioningErrorCode, provisioningError),
                             color = LossRed, fontSize = 10.sp
                         )
                     }
@@ -1155,7 +1155,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                                 { bridgeMessage = it }
                                             )
                                         } catch (e: Exception) {
-                                            bridgeMessage = e.message ?: "Position stop edit was blocked; existing SL/TP were not changed."
+                                            bridgeMessage = "Position stop edit was not sent. Existing stop-loss and take-profit values remain unchanged."
                                             bridgeBusy = false
                                         }
                                     }
@@ -1207,7 +1207,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                                 balanceBefore = { balance -> bridgeBalanceBeforeAction = balance; bridgeBalanceAfterAction = null }
                                             )
                                         } catch (e: Exception) {
-                                            bridgeMessage = e.message ?: "MT5 market order was blocked; no broker execution is claimed."
+                                            bridgeMessage = "MT5 order request could not be confirmed. Check broker order history before sending another request."
                                             bridgeBusy = false
                                         }
                                     }
@@ -1239,7 +1239,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                             val config = MT5RemoteBridgeClient.actionConfig(fresh, "CANCEL_PENDING_SELECTED", listOf(orderTicket))
                                             sendBridgeTradeCommand(bridgeClient, "CANCEL_PENDING_SELECTED", config, listOf(orderTicket), bridgeSecrets, bridgeProfileKey,
                                                 { bridgeBusy = it }, { bridgeCommandPending = it }, { bridgePendingId = it }, { bridgePendingAction = it }, { bridgePendingServerId = it }, { bridgeTradePendingTickets = it }, { bridgeMessage = it })
-                                        } catch (e: Exception) { bridgeMessage = e.message ?: "Order cancellation was not sent; snapshot is unverified."; bridgeBusy = false }
+                                        } catch (_: Exception) { bridgeMessage = "Order cancellation is not confirmed. Refresh the broker snapshot before another action."; bridgeBusy = false }
                                     }
                                 }) { Text("CANCEL", fontSize = 9.sp) }
                             }
@@ -1262,7 +1262,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         val config = MT5RemoteBridgeClient.actionConfig(fresh, "CANCEL_EA_PENDING")
                                         sendBridgeTradeCommand(bridgeClient, "CANCEL_EA_PENDING", config, tickets, bridgeSecrets, bridgeProfileKey,
                                             { bridgeBusy = it }, { bridgeCommandPending = it }, { bridgePendingId = it }, { bridgePendingAction = it }, { bridgePendingServerId = it }, { bridgeTradePendingTickets = it }, { bridgeMessage = it })
-                                    } catch (e: Exception) { bridgeMessage = e.message ?: "EA pending-order cancellation was not sent."; bridgeBusy = false }
+                                    } catch (_: Exception) { bridgeMessage = "EA pending-order cancellation is not confirmed. Refresh the broker snapshot before another action."; bridgeBusy = false }
                                 }
                             }
                         ) {
@@ -1299,7 +1299,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                             val config = MT5RemoteBridgeClient.actionConfig(fresh, "CLOSE_POSITION_SELECTED", listOf(positionId))
                                             sendBridgeTradeCommand(bridgeClient, "CLOSE_POSITION_SELECTED", config, listOf(positionId), bridgeSecrets, bridgeProfileKey,
                                                 { bridgeBusy = it }, { bridgeCommandPending = it }, { bridgePendingId = it }, { bridgePendingAction = it }, { bridgePendingServerId = it }, { bridgeTradePendingTickets = it }, { bridgeMessage = it })
-                                        } catch (e: Exception) { bridgeMessage = e.message ?: "Position close was not sent; snapshot is unverified."; bridgeBusy = false }
+                                        } catch (_: Exception) { bridgeMessage = "Position close is not confirmed. Check the broker snapshot before another action."; bridgeBusy = false }
                                     }
                                 }) { Text("CLOSE", fontSize = 9.sp) }
                             }
@@ -1431,7 +1431,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    bridgeMessage = e.message ?: "Close-out is unresolved. Keep the Bridge online; do not retry."
+                                    bridgeMessage = "Close-out is unresolved. Keep Codespaces online and verify each ticket before another close request."
                                 } finally {
                                     closeoutInProgress = false
                                     bridgeBusy = false
@@ -1702,7 +1702,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
 
                     if (botSummary.lastError != null) {
                         Text(
-                            text = "ERROR: ${botSummary.lastError}",
+                            text = "Bot action needs attention. Check the account status and broker history before another action.",
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             color = LossRed
@@ -3693,7 +3693,9 @@ private fun BridgeTelemetry(
         "Last signal: $signalState · requested ${lastSignal?.optString("requested_volume", unavailable) ?: unavailable} · executed ${lastSignal?.optString("executed_volume", unavailable) ?: unavailable} · order ${lastSignal?.optString("order", unavailable) ?: unavailable} · deal ${lastSignal?.optString("deal", unavailable) ?: unavailable}",
         color = TextSecondary, fontSize = 10.sp
     )
-    current?.raw?.optString("last_error")?.takeIf { it.isNotBlank() }?.let { Text("EA ERROR: $it", color = LossRed, fontSize = 10.sp) }
+    current?.raw?.optString("last_error")?.takeIf { it.isNotBlank() }?.let {
+        Text("MT5 reported a terminal issue. The next heartbeat will refresh this status.", color = LossRed, fontSize = 10.sp)
+    }
 }
 
 private suspend fun sendBridgeCommand(

@@ -1,0 +1,39 @@
+package com.example.ui
+
+/** User-visible error text must be actionable prose, never a transport/runtime diagnostic. */
+object UiErrorMessages {
+    private val diagnosticText = Regex(
+        "(?i)\\b(?:error|exception|null(?:pointer)?|timeout|timed out|stack trace|traceback)\\b" +
+            "|\\bHTTP\\s*\\d{3}\\b" +
+            "|\\b(?:400|401|403|404|408|409|429|500|502|503|504)\\b" +
+            "|\\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\\b"
+    )
+
+    fun safeDetail(candidate: String?, fallback: String): String {
+        val value = candidate?.trim().orEmpty()
+        if (value.isBlank() || value.any { it == '\\n' || it == '\\r' } ||
+            diagnosticText.containsMatchIn(value)) return fallback
+        return value.take(180)
+    }
+
+    fun brokerLogin(code: String?, detail: String? = null): String = when (code.orEmpty().trim().uppercase()) {
+        "WRONG_CREDENTIALS", "INVALID_LOGIN", "LOGIN_FAILED", "LOGIN_FAILED_UNCLASSIFIED" ->
+            "The broker could not verify this login. Check the account login and password."
+        "SERVER_NOT_FOUND", "INVALID_SERVER" ->
+            "The broker server name was not found. Check the exact DEMO or REAL server name."
+        "NO_CONNECTION", "MT5_CONNECTION_FAILED" ->
+            "No internet or broker connection. Check your connection; DestinedFX will reconnect automatically."
+        "HOST_WAKE_FAILED", "HOST_NOT_READY" ->
+            "Codespaces is still waking. DestinedFX will check host readiness automatically."
+        "CONFIGURATION_REQUIRED" ->
+            "The Main Bridge setup is incomplete. Codespaces Main must be ready before broker login."
+        "MANAGEMENT_SIGN_IN_REQUIRED" ->
+            "Sign in to your DestinedFX management account before connecting this broker."
+        "PER_USER_TERMINAL_ISOLATION_REQUIRED" ->
+            "The private MT5 terminal is not ready yet. Broker credentials were not submitted."
+        else -> safeDetail(
+            detail,
+            "MT5 login could not be verified. Check the broker login, password, server and internet connection."
+        )
+    }
+}

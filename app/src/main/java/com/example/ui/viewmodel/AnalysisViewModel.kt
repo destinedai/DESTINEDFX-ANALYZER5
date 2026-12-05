@@ -87,7 +87,7 @@ class AnalysisViewModel(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            _s.value = _s.value.copy(isLoading = false, error = "Analysis failed: ${e.message}")
+            _s.value = _s.value.copy(isLoading = false, error = "Analysis could not complete. Market data will refresh automatically; check instrument and timeframe.")
         }
     }
 

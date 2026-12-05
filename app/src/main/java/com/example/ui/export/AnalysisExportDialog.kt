@@ -513,7 +513,7 @@ fun AnalysisExportResultDialog(
                     }
                 } else {
                     Text(
-                        text = result.errorMessage ?: "An unexpected error occurred during file generation.",
+                        text = com.example.ui.UiErrorMessages.safeDetail(result.errorMessage, "The report could not be created. Check storage permission and try again."),
                         fontSize = 10.sp,
                         color = RedAccent,
                         textAlign = TextAlign.Center

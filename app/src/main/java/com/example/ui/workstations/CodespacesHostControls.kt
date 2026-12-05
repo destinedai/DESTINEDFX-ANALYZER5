@@ -95,7 +95,7 @@ fun CodespacesHostControls(
                 throw cancelled
             } catch (error: Exception) {
                 device = null
-                message = error.message ?: "GitHub device authorization failed."
+                message = "GitHub authorization could not be verified. Check the one-time device approval and reconnect."
                 return@LaunchedEffect
             }
         }
@@ -161,7 +161,7 @@ fun CodespacesHostControls(
                             device = result
                             message = "Approve the one-time device code in GitHub. This app requests Codespaces access and refresh-token access, checks authorization automatically, and saves the token securely."
                         } catch (error: Exception) {
-                            message = error.message ?: "GitHub device authorization could not start."
+                            message = "GitHub authorization could not start. Check the connection and try again."
                         } finally {
                             busy = false
                         }
@@ -236,7 +236,7 @@ fun CodespacesHostControls(
                             " · lifecycle: " + status.optString("host_lifecycle_status", "UNKNOWN") +
                             " · shutdown prepared: " + status.optBoolean("shutdown_prepared", false)
                     } catch (error: Exception) {
-                        message = error.message ?: "Host status is unavailable."
+                        message = "Host status is unavailable. DestinedFX will retry the status check."
                     } finally {
                         busy = false
                     }
@@ -260,7 +260,7 @@ fun CodespacesHostControls(
                         bridgeClient.cancelHostStop()
                         message = "Shutdown preparation cancelled. GitHub confirms the Codespace is Available and the Bridge command gate is cleared."
                     } catch (error: Exception) {
-                        message = error.message ?: "Shutdown preparation could not be cancelled safely."
+                        message = "Shutdown preparation could not be cancelled safely. The host remains locked until status is verified."
                     } finally {
                         busy = false
                     }
@@ -330,7 +330,7 @@ fun CodespacesHostControls(
                                         " · verified backup: " + preflight.optString("backup_name") +
                                         " · stop.sh preflight: " + preflight.optString("stop_script_status")
                                 } catch (error: Exception) {
-                                    val detail = error.message ?: "STOP HOST failed; the Codespace was not reported as stopped."
+                                    val detail = "STOP HOST could not be confirmed. The Codespace remains in its last verified state."
                                     message = if (shutdownPrepared) {
                                         "$detail The result may be uncertain; the Bridge safety lock remains closed. Check GitHub host status before cancelling preparation."
                                     } else {
@@ -384,7 +384,7 @@ fun CodespacesHostControls(
                                         "GitHub confirmed grant revocation, but local token clearing failed. This phone cannot use the revoked grant; clear residual device tokens in app storage."
                                     }
                                 } catch (error: Exception) {
-                                    message = error.message ?: "GitHub App grant revocation was not confirmed; saved tokens were retained."
+                                    message = "GitHub App revocation was not confirmed. Saved tokens were retained and the previous grant remains selected."
                                 } finally {
                                     busy = false
                                 }
