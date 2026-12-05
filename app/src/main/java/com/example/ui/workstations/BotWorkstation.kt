@@ -358,7 +358,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                 if (now - lastWakeAttempt >= 60_000L) {
                     lastWakeAttempt = now
                     runCatching { codespacesLifecycleClient.startRepositoryCodespace() }
-                        .onFailure { mainBridgeWakeMessage = "Auto-wake needs GitHub authorization: ${it.message.orEmpty()}" }
+                        .onFailure { mainBridgeWakeMessage = "GitHub authorization is needed before Codespaces can be started. DestinedFX will keep the existing broker connection unchanged." }
                 }
             }
             delay(5_000L)
@@ -656,7 +656,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             modifier = Modifier.testTag("mt5_live_account_snapshot"))
                     }
                     if (cardSnapshot != null && !cardSnapshot.connected) {
-                        Text(cardSnapshot.connectionWarning, color = LossRed, fontSize = 11.sp,
+                        Text(com.example.ui.UiErrorMessages.safeDetail(cardSnapshot.connectionWarning, "MT5 is reconnecting. Waiting for a fresh authenticated account snapshot."), color = LossRed, fontSize = 11.sp,
                             fontWeight = FontWeight.Black, modifier = Modifier.testTag("mt5_not_connected_warning"))
                     }
                     val observedHostProfile = cardSnapshot?.hostProfile?.name ?: "UNKNOWN"
@@ -693,7 +693,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                 mainBridgeWakeMessage = runCatching {
                                     val result = codespacesLifecycleClient.startRepositoryCodespace()
                                     result.message
-                                }.getOrElse { "GitHub authorization needed: ${it.message.orEmpty()}" }
+                                }.getOrElse { "GitHub authorization could not be verified. Check the one-time device approval and reconnect." }
                             }
                         }, modifier = Modifier.testTag("wake_main_bridge")) { Text("WAKE MAIN BRIDGE") }
                     }
@@ -1374,10 +1374,10 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                                     val config = MT5RemoteBridgeClient.actionConfig(initial, "CANCEL_PENDING_SELECTED", listOf(ticket))
                                                     val result = bridgeClient.command(java.util.UUID.randomUUID().toString(), "CANCEL_PENDING_SELECTED", config)
                                                     if (result.queued) null else "$ticket: cancellation was not accepted by the Bridge"
-                                                }.getOrElse { "$ticket: ${it.message ?: it.javaClass.simpleName}" }
+                                                }.getOrElse { "$ticket: close or cancellation was not confirmed" }
                                             } }.awaitAll()
                                         }.filterNotNull().toMutableList()
-                                        if (!stopAccepted) ticketFailures.add("STOP: ${stopResult?.detail?.ifBlank { "request rejected" } ?: "request outcome unknown"}")
+                                        if (!stopAccepted) ticketFailures.add("STOP: command was not accepted or a fresh STOPPED heartbeat was not confirmed")
                                         var closeAccepted = positionCount == 0
                                         if (positionCount > 0) {
                                             val fresh = bridgeClient.state()
@@ -3614,7 +3614,7 @@ private fun BridgeTelemetry(
     val current = snapshot.takeIf { verified }
     val unavailable = when {
         snapshot == null -> "Unavailable"
-        !snapshot.connected -> snapshot.connectionWarning
+        !snapshot.connected -> "MT5 is reconnecting. Account details remain unverified until the next authenticated heartbeat."
         else -> "STALE / UNVERIFIED"
     }
     val currency = current?.currency?.ifBlank { unavailable } ?: unavailable
@@ -3734,7 +3734,7 @@ private suspend fun sendBridgeCommand(
             secrets.clearMT5BridgeAccountPendingCommand(profile)
             pending(false); requestId(""); pendingAction("")
         }
-        message("Bridge rejected $action: $detail. No broker execution is claimed.")
+        message("Bridge did not accept $action. No broker execution is claimed; refresh account status before retrying.")
     }
 
     try {
@@ -3766,8 +3766,7 @@ private fun ManagedMt5AccountMetrics(snapshot: MT5RemoteBridgeClient.Snapshot?, 
             it.balance != null && it.balance > 0.0 && it.equity != null && it.equity > 0.0 && it.margin != null && it.freeMargin != null
     }
     if (metrics == null) {
-        val warning = snapshot?.connectionWarning?.takeIf { it.isNotBlank() }
-            ?: "NOT CONNECTED - Stale / Zero Balance, Check Server"
+        val warning = "MT5 is reconnecting. Balance and account figures remain unavailable until a fresh authenticated snapshot arrives."
         Text(warning, color = LossRed, fontSize = 11.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.fillMaxWidth().testTag("mt5_${surface}_metrics_disconnected"))
         return

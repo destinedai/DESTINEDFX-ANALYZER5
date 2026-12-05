@@ -210,7 +210,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
                                     append(" · Heartbeat: ").append(if (age != Long.MAX_VALUE) "${age}s" else "MISSING")
                                     append(" · ").append(permission)
                                     if (tested.connectionErrorCode.isNotBlank()) append(" · ").append(UiErrorMessages.brokerLogin(tested.connectionErrorCode))
-                                    if (!loginReady && tested.connectionWarning.isNotBlank()) append(" · ").append(tested.connectionWarning)
+                                    if (!loginReady && tested.connectionWarning.isNotBlank()) append(" · ").append(UiErrorMessages.safeDetail(tested.connectionWarning, "Waiting for a fresh authenticated MT5 heartbeat."))
                                 }
                             } catch (error: Exception) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error
