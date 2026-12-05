@@ -83,13 +83,16 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     val reportContext = LocalContext.current
     var mainBridgeDiscovery by remember { mutableStateOf(MT5RemoteBridgeClient.BridgeDiscovery("OFFLINE")) }
     var mainBridgeWakeMessage by remember { mutableStateOf("Auto-wake: ON") }
-    var bridgeMode by remember(bridgeProfileKey) { mutableStateOf(bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank()) }
+    var bridgeMode by remember(bridgeProfileKey) {
+        mutableStateOf(bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank() &&
+            !bridgeSecrets.isMT5ProfileReauthenticationRequired(bridgeProfileKey))
+    }
     var bridgeCode by remember(bridgeProfileKey) { mutableStateOf("") }
     var ownerBootstrapCodeInput by remember(bridgeProfileKey) { mutableStateOf("") }
     var bridgeMessage by remember(bridgeProfileKey) { mutableStateOf(bridgeSecrets.getMT5BridgeAccountPendingCommandId(bridgeProfileKey).let { id -> if (id.isBlank()) "SETUP REQUIRED" else "Unresolved saved request $id; checking its acknowledgement. Do not resend." }) }
     var bridgeSnapshot by remember(bridgeProfileKey) { mutableStateOf<MT5RemoteBridgeClient.Snapshot?>(null) }
     var liveAccountSnapshot by remember(bridgeProfileKey) { mutableStateOf<JSONObject?>(null) }
-    var liveAccountStatus by remember(bridgeProfileKey) { mutableStateOf("Waiting for authenticated MT5 account snapshot") }
+    var liveAccountStatus by remember(bridgeProfileKey) { mutableStateOf("Waiting for authenticated $selectedAccountMode MT5 account snapshot") }
     var bridgeServiceReadiness by remember(bridgeProfileKey) { mutableStateOf<MT5RemoteBridgeClient.ServiceReadiness?>(null) }
     var bridgeProbeInProgress by remember(bridgeProfileKey) { mutableStateOf(false) }
     var bridgeBusy by remember { mutableStateOf(false) }
@@ -98,6 +101,10 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     var bridgeCommandPending by remember(bridgeProfileKey) { mutableStateOf(bridgePendingId.isNotBlank() && bridgePendingAction.isNotBlank()) }
     var bridgePendingServerId by remember(bridgeProfileKey) { mutableStateOf("") }
     var bridgeTradePendingTickets by remember(bridgeProfileKey) { mutableStateOf(emptyList<String>()) }
+    var closeoutPendingHeartbeat by remember(bridgeProfileKey) {
+        mutableStateOf(bridgeSecrets.getMT5BridgeCloseoutPendingHeartbeat(bridgeProfileKey))
+    }
+    var closeoutInProgress by remember(bridgeProfileKey) { mutableStateOf(false) }
     var reportStatus by remember(bridgeProfileKey) { mutableStateOf("Trade reports: waiting for authenticated broker ledger") }
     var bridgeBalanceBeforeAction by remember(bridgeProfileKey) { mutableStateOf<Double?>(null) }
     var bridgeBalanceAfterAction by remember(bridgeProfileKey) { mutableStateOf<Double?>(null) }
@@ -168,10 +175,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
         MT5RemoteBridgeClient.canManageSnapshot(selectedAccountMode, bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey),
             bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey), snapshot)
     } == true
-    fun selectBridgeProfile(profile: String) {
-        selectedAccountMode = profile
-        bridgeSecrets.saveManagedMT5SelectedProfile(profile)
-    }
+
     val displaySnapshot = bridgeSnapshot
     val bridgeDisplayState = when {
         !bridgeClient.managedConfigured() -> "CONFIGURATION_REQUIRED"
@@ -249,6 +253,50 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
         ?.trim()?.takeIf { it.isNotEmpty() } ?: activeSymbol.replace("/", "").replace(" ", "")
     val coroutineScope = rememberCoroutineScope()
 
+    fun selectBridgeProfile(profile: String) {
+        if (profile !in setOf("DEMO", "LIVE") || profile == selectedAccountMode) return
+        if (bridgeBusy || isConnectingBroker || bridgeCommandPending ||
+            closeoutPendingHeartbeat.isNotBlank() || closeoutInProgress) return
+        val targetProfile = "${selectedBrokerBrand}_$profile"
+        if (bridgeSecrets.getMT5BridgeCloseoutPendingHeartbeat(targetProfile).isNotBlank()) {
+            bridgeMessage = "The $profile profile has an unresolved close-out. Reconcile its broker heartbeat before switching."
+            return
+        }
+        bridgeMessage = "Verifying the current account is STOPPED and empty before logout and mode switch."
+        bridgeBusy = true
+        coroutineScope.launch {
+            try {
+                if (bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank()) {
+                    val current = bridgeClient.state()
+                    require(current.snapshotsValid && current.heartbeatFresh &&
+                        current.actualAccountMode == selectedAccountMode &&
+                        current.actualLogin == bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey) &&
+                        current.actualServer == bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey) &&
+                        current.state == "STOPPED" && current.positions?.isEmpty() == true &&
+                        current.activeOrders?.isEmpty() == true) {
+                        "Mode switch blocked: stop the current Bot and close every position and pending order first."
+                    }
+                    if (selectedAccountMode == "LIVE") bridgeClient.clearLiveAuthorization()
+                    bridgeClient.revoke()
+                }
+                check(bridgeSecrets.setMT5ProfileReauthenticationRequired(targetProfile, true)) {
+                    "Secure storage could not require a fresh $profile login; mode switch was refused."
+                }
+                selectedAccountMode = profile
+                bridgeMode = false
+                bridgeSnapshot = null
+                liveAccountSnapshot = null
+                liveAccountStatus = "Re-login required for $profile; previous account telemetry was cleared."
+                bridgeMessage = "$profile selected. Previous pairing logged out; authenticate the selected profile again."
+                bridgeSecrets.saveManagedMT5SelectedProfile(profile)
+            } catch (error: Exception) {
+                bridgeMessage = "Mode switch blocked: ${error.message ?: error.javaClass.simpleName}. Current profile remains selected."
+            } finally {
+                bridgeBusy = false
+            }
+        }
+    }
+
     LaunchedEffect(activeBrokerType) {
         brokerConnectionMessage = null
         statusMessage = null
@@ -308,6 +356,21 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         continue
                     }
                     bridgeSnapshot = fresh
+                    val savedCloseoutHeartbeat = bridgeSecrets.getMT5BridgeCloseoutPendingHeartbeat(bridgeProfileKey)
+                    val latestHeartbeat = fresh.raw.optString("last_heartbeat_at", "")
+                    val closeoutIdentityMatches =
+                        fresh.actualAccountMode == selectedAccountMode &&
+                            fresh.actualLogin == bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey) &&
+                            fresh.actualServer == bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey)
+                    if (savedCloseoutHeartbeat.isNotBlank() && latestHeartbeat.isNotBlank() &&
+                        latestHeartbeat != savedCloseoutHeartbeat && fresh.heartbeatFresh && fresh.snapshotsValid &&
+                        closeoutIdentityMatches && fresh.state == "STOPPED" &&
+                        fresh.positions?.isEmpty() == true && fresh.activeOrders?.isEmpty() == true) {
+                        if (bridgeSecrets.clearMT5BridgeCloseoutPending(bridgeProfileKey)) {
+                            closeoutPendingHeartbeat = ""
+                            bridgeMessage = "Close-out reconciled: newer authenticated MT5 heartbeat confirms zero positions and zero pending orders."
+                        }
+                    }
                     val liveAccount = runCatching { bridgeClient.liveAccount() }.getOrNull()
                     val expectedLiveLogin = bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey)
                     val expectedLiveServer = bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey)
@@ -322,7 +385,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         liveEquity.isFinite() && liveEquity > 0.0
                     if (liveIdentityMatches) {
                         liveAccountSnapshot = liveAccount
-                        liveAccountStatus = "Live MT5 account verified · heartbeat ${liveAccount?.optInt("heartbeat_age_seconds", -1)}s"
+                        liveAccountStatus = "$selectedAccountMode MT5 account verified · heartbeat ${liveAccount?.optInt("heartbeat_age_seconds", -1)}s"
                     } else {
                         liveAccountSnapshot = null
                         liveAccountStatus = "Reconnecting automatically... waiting for a fresh matching MT5 account heartbeat."
@@ -515,6 +578,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
             .fillMaxSize()
             .background(DarkBackground)
             .padding(16.dp)
+            .imePadding()
             .testTag("bot_workstation_root"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -527,9 +591,27 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("DEMO", "LIVE").forEach { mode ->
-                            OutlinedButton(onClick = { selectBridgeProfile(mode) }, modifier = Modifier.weight(1f), enabled = !bridgeBusy) {
+                            OutlinedButton(onClick = { selectBridgeProfile(mode) }, modifier = Modifier.weight(1f), enabled = !bridgeBusy && !bridgeCommandPending && !isConnectingBroker &&
+                                    closeoutPendingHeartbeat.isBlank() && !closeoutInProgress) {
                                 Text(if (mode == selectedAccountMode) "$mode PROFILE · SELECTED" else "$mode PROFILE", fontSize = 9.sp, color = if (mode == selectedAccountMode) ElectricCyan else TextSecondary)
                             }
+                        }
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor =
+                            if (selectedAccountMode == "DEMO") Color(0xFFFFD54F) else Color(0xFFB71C1C)),
+                        border = BorderStroke(2.dp,
+                            if (selectedAccountMode == "DEMO") Color(0xFFFFA000) else Color(0xFFFF5252)),
+                        modifier = Modifier.fillMaxWidth().testTag("mt5_account_mode_banner")
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(if (selectedAccountMode == "DEMO") "DEMO ACCOUNT · SIMULATED FUNDS" else "LIVE ACCOUNT · REAL MONEY",
+                                color = if (selectedAccountMode == "DEMO") Color(0xFF3E2723) else Color.White,
+                                fontSize = 16.sp, fontWeight = FontWeight.Black)
+                            Text(if (selectedAccountMode == "DEMO") "DEMO only. Confirm the connected broker terminal also reports DEMO."
+                                else "REAL-MONEY trading. Verify exact broker login, server, and LIVE terminal identity before trading.",
+                                color = if (selectedAccountMode == "DEMO") Color(0xFF3E2723) else Color.White,
+                                fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Text("DEMO is the default. LIVE requires a persistent host and verified backups; Codespaces is DEMO-only.", color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("live_host_rule"))
@@ -541,7 +623,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     val liveBalanceCard = liveAccountSnapshot
                     if (liveBalanceCard != null) {
                         Text(
-                            "REAL MT5 TELEMETRY · Balance ${String.format(java.util.Locale.US, "%.2f", liveBalanceCard.optDouble("balance"))} ${liveBalanceCard.optString("currency")} · Equity ${String.format(java.util.Locale.US, "%.2f", liveBalanceCard.optDouble("equity"))} · Open positions ${liveBalanceCard.optInt("open_position_count")} · Active orders ${liveBalanceCard.optInt("active_order_count")}",
+                            "$selectedAccountMode MT5 TELEMETRY · Balance ${String.format(java.util.Locale.US, "%.2f", liveBalanceCard.optDouble("balance"))} ${liveBalanceCard.optString("currency")} · Equity ${String.format(java.util.Locale.US, "%.2f", liveBalanceCard.optDouble("equity"))} · Open positions ${liveBalanceCard.optInt("open_position_count")} · Active orders ${liveBalanceCard.optInt("active_order_count")}",
                             color = ProfitGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.testTag("mt5_live_account_snapshot")
                         )
@@ -666,7 +748,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             color = LossRed, fontSize = 10.sp
                         )
                     }
-                    val bridgeReady = bridgeTerminalReady
+                    val bridgeReady = bridgeTerminalReady && closeoutPendingHeartbeat.isBlank() && !closeoutInProgress
                     val supportedStrategy = selectedStrategyId in StrategyRegistry.managedStrategyIds
                     val validBridgeRisk = MT5RemoteBridgeClient.isValidRiskPercent(riskPercent)
                     if (selectedAccountMode == "LIVE") {
@@ -749,7 +831,8 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         )
                     }
                     val actionSnapshotVerified = verifiedActionSnapshot != null
-                    val actionsReady = bridgeMode && bridgeCanManagePositions && actionSnapshotVerified && !bridgeBusy && !bridgeCommandPending
+                    val actionsReady = bridgeMode && bridgeCanManagePositions && actionSnapshotVerified &&
+                        !bridgeBusy && !bridgeCommandPending && closeoutPendingHeartbeat.isBlank() && !closeoutInProgress
                     Text("SNAPSHOT-BOUND MANAGEMENT · $selectedAccountMode", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_snapshot_management_header"))
                     val currentBrokerSnapshot = bridgeSnapshot
                     val allTerminalQuotes = currentBrokerSnapshot?.brokerQuotes.orEmpty()
@@ -1201,12 +1284,20 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             }
                         }
                         val currentPositionIds = MT5RemoteBridgeClient.positionIdList(verifiedActionSnapshot)
+                        val currentOrderTickets = MT5RemoteBridgeClient.orderTicketList(verifiedActionSnapshot)
+                        val accountHasExposure = currentPositionIds?.isNotEmpty() == true || currentOrderTickets?.isNotEmpty() == true
                         Button(
-                            enabled = actionsReady && currentPositionIds != null && verifiedActionSnapshot.activeOrders != null && !bridgeBusy && !bridgeCommandPending,
+                            enabled = actionsReady && currentPositionIds != null && currentOrderTickets != null &&
+                                accountHasExposure && closeoutPendingHeartbeat.isBlank() && !closeoutInProgress && !bridgeBusy && !bridgeCommandPending,
                             onClick = { if (actionsReady && currentPositionIds != null && verifiedActionSnapshot.activeOrders != null) showCloseAllDialog = true },
                             modifier = Modifier.fillMaxWidth().testTag("mt5_stop_all_close_all")
                         ) {
-                            Text("STOP ALL + CLOSE ALL", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            if (closeoutInProgress || closeoutPendingHeartbeat.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text("CLOSE-OUT PENDING · VERIFYING — DO NOT RETRY", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            } else Text("STOP ALL + CLOSE ALL", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Text("PENDING ORDERS · UNAVAILABLE", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_pending_orders_section"))
@@ -1220,60 +1311,94 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         onDismissRequest = { if (!bridgeBusy) showCloseAllDialog = false },
                         title = { Text("STOP ALL + CLOSE ALL?") },
                         text = { Text("Account ${actionSnapshot?.actualLogin?.takeIf { it.isNotBlank() } ?: "unverified"} @ ${actionSnapshot?.actualServer?.takeIf { it.isNotBlank() } ?: "unverified"} · profile $selectedAccountMode · positions ${actionSnapshot?.positions?.size ?: "unavailable"} · pending orders ${actionSnapshot?.activeOrders?.size ?: "unavailable"}. This blocks new Bot entries, cancels every pending order and closes every open position, including profitable and losing positions. Irreversible. No success is shown until a fresh MT5 heartbeat confirms zero positions and zero pending orders.") },
-                        confirmButton = { TextButton(enabled = !bridgeBusy && !bridgeCommandPending, onClick = {
+                        confirmButton = { TextButton(enabled = !bridgeBusy && !bridgeCommandPending &&
+                            closeoutPendingHeartbeat.isBlank() && !closeoutInProgress, onClick = {
                             showCloseAllDialog = false
-                            if (bridgeBusy || bridgeCommandPending) return@TextButton
+                            if (bridgeBusy || bridgeCommandPending || closeoutPendingHeartbeat.isNotBlank() || closeoutInProgress) return@TextButton
                             bridgeBusy = true
+                            closeoutInProgress = true
                             coroutineScope.launch {
                                 val startedAt = android.os.SystemClock.elapsedRealtime()
                                 try {
-                                    kotlinx.coroutines.withTimeout(5_000L) {
+                                    kotlinx.coroutines.withTimeout(15_000L) {
                                         val initial = bridgeClient.state()
-                                        require(initial.snapshotsValid && initial.positions != null && initial.activeOrders != null) {
+                                        require(initial.snapshotsValid && initial.heartbeatFresh &&
+                                            initial.positions != null && initial.activeOrders != null) {
                                             "Complete fresh MT5 positions and pending-order snapshots are required."
                                         }
+                                        val initialHeartbeat = initial.raw.optString("last_heartbeat_at", "")
+                                        require(initialHeartbeat.isNotBlank()) { "Starting MT5 heartbeat missing; no close commands were sent." }
                                         val orderTickets = MT5RemoteBridgeClient.orderTicketList(initial)
-                                            ?: error("Pending-order tickets are incomplete or ambiguous.")
+                                            ?: error("Pending-order ticket snapshot is incomplete or ambiguous.")
                                         val positionCount = initial.positions.size
-                                        val stop = bridgeClient.command(java.util.UUID.randomUUID().toString(), "STOP", JSONObject())
-                                        require(stop.queued) { stop.detail.ifBlank { "STOP was not accepted by the Bridge." } }
-                                        val cancelResults = kotlinx.coroutines.coroutineScope {
+                                        check(bridgeSecrets.saveMT5BridgeCloseoutPending(bridgeProfileKey, initialHeartbeat)) {
+                                            "Secure close-out latch could not be saved; no close commands were sent."
+                                        }
+                                        closeoutPendingHeartbeat = initialHeartbeat
+                                        val stopResult = runCatching {
+                                            bridgeClient.command(java.util.UUID.randomUUID().toString(), "STOP", JSONObject())
+                                        }.getOrNull()
+                                        val stopAccepted = stopResult?.queued == true
+                                        val ticketFailures = kotlinx.coroutines.supervisorScope {
                                             orderTickets.map { ticket -> async {
-                                                val config = MT5RemoteBridgeClient.actionConfig(initial, "CANCEL_PENDING_SELECTED", listOf(ticket))
-                                                bridgeClient.command(java.util.UUID.randomUUID().toString(), "CANCEL_PENDING_SELECTED", config)
+                                                runCatching {
+                                                    val config = MT5RemoteBridgeClient.actionConfig(initial, "CANCEL_PENDING_SELECTED", listOf(ticket))
+                                                    val result = bridgeClient.command(java.util.UUID.randomUUID().toString(), "CANCEL_PENDING_SELECTED", config)
+                                                    if (result.queued) null else "$ticket: ${result.detail.ifBlank { "cancellation rejected" }}"
+                                                }.getOrElse { "$ticket: ${it.message ?: it.javaClass.simpleName}" }
                                             } }.awaitAll()
-                                        }
-                                        require(cancelResults.all { it.queued }) {
-                                            cancelResults.firstOrNull { !it.queued }?.detail?.ifBlank { "A pending-order cancellation was not accepted." }
-                                                ?: "A pending-order cancellation was not accepted."
-                                        }
+                                        }.filterNotNull().toMutableList()
+                                        if (!stopAccepted) ticketFailures.add("STOP: ${stopResult?.detail?.ifBlank { "request rejected" } ?: "request outcome unknown"}")
+                                        var closeAccepted = positionCount == 0
                                         if (positionCount > 0) {
-                                            val confirmation = bridgeClient.requestCloseAllConfirmation()
-                                            val fresh = bridgeClient.state(); bridgeSnapshot = fresh
-                                            val config = MT5RemoteBridgeClient.actionConfig(fresh, "CLOSE_ALL", confirmation.tickets, confirmation.token)
-                                            val close = bridgeClient.command(java.util.UUID.randomUUID().toString(), "CLOSE_ALL", config)
-                                            require(close.queued) { close.detail.ifBlank { "CLOSE_ALL was not accepted by the Bridge." } }
+                                            val fresh = bridgeClient.state()
+                                            bridgeSnapshot = fresh
+                                            require(fresh.snapshotsValid && fresh.heartbeatFresh && fresh.positions != null) {
+                                                "Fresh MT5 position snapshot is unavailable after pending-order cancellation."
+                                            }
+                                            if (fresh.positions.isNotEmpty()) {
+                                                val closeResult = runCatching {
+                                                    val confirmation = bridgeClient.requestCloseAllConfirmation()
+                                                    val config = MT5RemoteBridgeClient.actionConfig(fresh, "CLOSE_ALL", confirmation.tickets, confirmation.token)
+                                                    bridgeClient.command(java.util.UUID.randomUUID().toString(), "CLOSE_ALL", config)
+                                                }.getOrNull()
+                                                closeAccepted = closeResult?.queued == true
+                                                if (!closeAccepted) ticketFailures.add("CLOSE_ALL: ${closeResult?.detail?.ifBlank { "request rejected" } ?: "request outcome unknown"}")
+                                            } else closeAccepted = true
                                         }
                                         var confirmed = false
-                                        while (android.os.SystemClock.elapsedRealtime() - startedAt < 4_800L) {
+                                        while (android.os.SystemClock.elapsedRealtime() - startedAt < 14_500L) {
                                             val observed = bridgeClient.state()
                                             bridgeSnapshot = observed
-                                            if (observed.heartbeatFresh && observed.state == "STOPPED" &&
-                                                observed.positions?.isEmpty() == true && observed.activeOrders?.isEmpty() == true) {
+                                            val heartbeat = observed.raw.optString("last_heartbeat_at", "")
+                                            val identityMatches =
+                                                observed.actualAccountMode == selectedAccountMode &&
+                                                observed.actualLogin == bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey) &&
+                                                observed.actualServer == bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey)
+                                            if (heartbeat.isNotBlank() && heartbeat != initialHeartbeat &&
+                                                observed.heartbeatFresh && observed.snapshotsValid && identityMatches &&
+                                                observed.state == "STOPPED" && observed.positions?.isEmpty() == true &&
+                                                observed.activeOrders?.isEmpty() == true && stopAccepted && closeAccepted &&
+                                                ticketFailures.isEmpty()) {
                                                 confirmed = true
                                                 val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                                                check(bridgeSecrets.clearMT5BridgeCloseoutPending(bridgeProfileKey)) {
+                                                    "Broker confirms empty STOPPED account but the secure latch could not be cleared. Do not retry."
+                                                }
+                                                closeoutPendingHeartbeat = ""
                                                 bridgeMessage = "All Closed - $positionCount trades closed in ${elapsed}ms; ${orderTickets.size} pending orders cancelled."
                                                 break
                                             }
-                                            delay(100L)
+                                            delay(150L)
                                         }
                                         check(confirmed) {
-                                            "Close-out is still awaiting broker confirmation. Keep the Bridge online; do not resend."
+                                            "Close-out unresolved: ${ticketFailures.joinToString("; ").ifBlank { "broker confirmation is pending" }}. Keep the Bridge online; do not retry."
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    bridgeMessage = e.message ?: "STOP ALL + CLOSE ALL was not confirmed. Keep the Bridge online and reconcile the current MT5 snapshot."
+                                    bridgeMessage = e.message ?: "Close-out is unresolved. Keep the Bridge online; do not retry."
                                 } finally {
+                                    closeoutInProgress = false
                                     bridgeBusy = false
                                 }
                             }
@@ -1414,7 +1539,8 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
             val isRunning = if (bridgeMode) bridgeDisplayState in setOf("RUNNING", "PAUSED") else if (activeBrokerType == BrokerType.DERIV) derivServiceActive else botSummary.isRunning || botActive
             val bridgeFresh = bridgeTerminalFresh
             val bridgeReady = bridgeTerminalReady
-            val bridgeCanStart = bridgeReady && (bridgeSnapshot?.state == "READY" || bridgeSnapshot?.state == "STOPPED")
+            val bridgeCanStart = bridgeReady && closeoutPendingHeartbeat.isBlank() && !closeoutInProgress &&
+                (bridgeSnapshot?.state == "READY" || bridgeSnapshot?.state == "STOPPED")
             val supportedStrategy = selectedStrategyId in StrategyRegistry.managedStrategyIds
             val validBridgeRisk = MT5RemoteBridgeClient.isValidRiskPercent(riskPercent)
             val derivExecutionMode = activeBrokerType == BrokerType.DERIV
@@ -2075,7 +2201,9 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
             val currentSessionStatus = viewModel.app.secretsManager.getMT5SessionStatus()
             val hasSavedLogin = bridgeSecrets.getManagedMT5AccountLogin(bridgeProfileKey).isNotBlank() && bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey).isNotBlank()
             val isSessionExpired = currentSessionStatus == "SESSION_EXPIRED"
-            var isEditingCredentials by remember(bridgeProfileKey) { mutableStateOf(!hasSavedLogin) }
+            var isEditingCredentials by remember(bridgeProfileKey) {
+                mutableStateOf(!hasSavedLogin || bridgeSecrets.isMT5ProfileReauthenticationRequired(bridgeProfileKey))
+            }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
@@ -2419,10 +2547,12 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         // Mode Selector: DEMO vs REAL
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
+                                enabled = !isConnectingBroker && !bridgeBusy && !bridgeCommandPending &&
+                                    closeoutPendingHeartbeat.isBlank() && !closeoutInProgress,
                                 onClick = { selectBridgeProfile("DEMO") },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (selectedAccountMode == "DEMO") ElectricCyan else DarkSurfaceVariant,
-                                    contentColor = if (selectedAccountMode == "DEMO") DarkBackground else TextSecondary
+                                    containerColor = if (selectedAccountMode == "DEMO") Color(0xFFFFD54F) else DarkSurfaceVariant,
+                                    contentColor = if (selectedAccountMode == "DEMO") Color(0xFF3E2723) else TextSecondary
                                 ),
                                 shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier.weight(1f).height(38.dp)
@@ -2430,10 +2560,12 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                 Text("DEMO ACCOUNT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             Button(
+                                enabled = !isConnectingBroker && !bridgeBusy && !bridgeCommandPending &&
+                                    closeoutPendingHeartbeat.isBlank() && !closeoutInProgress,
                                 onClick = { selectBridgeProfile("LIVE") },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (selectedAccountMode == "LIVE") ProfitGreen else DarkSurfaceVariant,
-                                    contentColor = if (selectedAccountMode == "LIVE") DarkBackground else TextSecondary
+                                    containerColor = if (selectedAccountMode == "LIVE") Color(0xFFD32F2F) else DarkSurfaceVariant,
+                                    contentColor = if (selectedAccountMode == "LIVE") Color.White else TextSecondary
                                 ),
                                 shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier.weight(1f).height(38.dp)
@@ -2448,6 +2580,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             label = { Text("Trade account / Client ID") },
                             placeholder = { Text("e.g. 50123456") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            enabled = !isConnectingBroker,
                             singleLine = true, modifier = Modifier.fillMaxWidth().testTag("bot_mt5_login")
                         )
 
@@ -2467,6 +2600,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             visualTransformation = if (showMt5Password) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true,
+                            enabled = !isConnectingBroker,
                             modifier = Modifier.fillMaxWidth().testTag("bot_mt5_password"),
                             trailingIcon = {
                                 IconButton(onClick = { showMt5Password = !showMt5Password }) {
@@ -2603,6 +2737,8 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         // Prominent MT5 Blue Login Button (#2196F3)
                         Button(
                             onClick = {
+                                if (isConnectingBroker || bridgeBusy || bridgeCommandPending ||
+                                    closeoutPendingHeartbeat.isNotBlank()) return@Button
                                 if (mt5LoginInput.isBlank()) {
                                     brokerConnectionMessage = "Please enter your Trade Account / Login ID."
                                     return@Button
@@ -2651,9 +2787,9 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     brokerConnectionMessage = "Authentication is unavailable; sensitive action denied."
                                     return@Button
                                 }
+                                isConnectingBroker = true
                                 activity.requestSensitiveAuthentication(
                                     onSuccess = {
-                                        isConnectingBroker = true
                                         brokerConnectionMessage = null
                                         coroutineScope.launch {
                                     val secret = selectedTerminalPassword
@@ -2667,6 +2803,9 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                                 savePasswordChecked, selectedCostModel, selectedCommission, selectedCostEvidence,
                                                 ownerBootstrapCodeInput.trim()
                                             )
+                                            check(bridgeSecrets.setMT5ProfileReauthenticationRequired(bridgeProfileKey, false)) {
+                                                "Secure profile reauthentication state could not be cleared; trading remains disabled."
+                                            }
                                             bridgeMode = true
                                             runCatching { MT5AccountSessionService.start(reportContext) }
                                             bridgeSnapshot = snapshot
@@ -2675,10 +2814,21 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                             isEditingCredentials = false
                                         }
                                     } catch (e: Exception) {
-                                        brokerConnectionMessage = e.message?.takeIf {
-                                            it == "CONFIGURATION_REQUIRED" || it.contains("Secure storage") ||
-                                                it.contains("encrypted storage")
-                                        } ?: "Managed registration failed; check service availability and credentials."
+                                        val bridgeFailure = e as? MT5RemoteBridgeClient.BridgeHttpException
+                                        val code = bridgeFailure?.safeDescription
+                                            ?: e.message?.takeIf { Regex("[A-Z0-9_]{2,64}").matches(it) }
+                                        brokerConnectionMessage = when (code) {
+                                            "INVALID_LOGIN", "LOGIN_FAILED", "LOGIN_FAILED_UNCLASSIFIED" ->
+                                                "MT5 login failed ($code). Check the login, password, and exact broker server; no authenticated session was verified."
+                                            "NO_CONNECTION", "SERVER_NOT_FOUND", "MT5_CONNECTION_FAILED" ->
+                                                "MT5 server connection failed ($code). Verify the exact broker server and network; no authenticated session was verified."
+                                            "CONFIGURATION_REQUIRED" -> "Bridge configuration is missing. Broker credentials were not submitted."
+                                            "MANAGEMENT_SIGN_IN_REQUIRED" -> "DestinedFX management sign-in is required before submitting broker credentials."
+                                            "PER_USER_TERMINAL_ISOLATION_REQUIRED" -> "Managed terminal isolation is not verified. Broker credentials were not submitted."
+                                            else -> if (bridgeFailure != null)
+                                                "Bridge rejected MT5 login (HTTP ${bridgeFailure.status}): ${bridgeFailure.safeDescription}. No authenticated session was verified."
+                                            else "Managed MT5 registration failed (${e.javaClass.simpleName}). No authenticated session was verified."
+                                        }
                                     } finally {
                                         ownerBootstrapCodeInput = ""
                                         mt5PasswordInput = ""
@@ -2694,7 +2844,8 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     }
                                 )
                             },
-                            enabled = !isConnectingBroker,
+                            enabled = !isConnectingBroker && !bridgeBusy && !bridgeCommandPending &&
+                                closeoutPendingHeartbeat.isBlank() && !closeoutInProgress,
                             modifier = Modifier.fillMaxWidth().height(50.dp).testTag("bot_connect_mt5"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF2196F3),

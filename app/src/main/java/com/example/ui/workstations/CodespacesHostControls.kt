@@ -59,6 +59,18 @@ fun CodespacesHostControls(
     var authorized by remember { mutableStateOf(secrets.getCodespacesGitHubAccessToken().isNotBlank()) }
     var showStopHostConfirmation by remember { mutableStateOf(false) }
     var showRevokeGitHubConfirmation by remember { mutableStateOf(false) }
+    var observedHostStatus by remember { mutableStateOf<org.json.JSONObject?>(null) }
+
+    LaunchedEffect(authorized, bridgeClient) {
+        if (!authorized || !bridgeClient.hasPairing()) {
+            observedHostStatus = null
+        } else {
+            while (true) {
+                observedHostStatus = runCatching { bridgeClient.hostStatus() }.getOrNull()
+                kotlinx.coroutines.delay(5_000L)
+            }
+        }
+    }
 
     // GitHub Device Flow is polled automatically. The user still approves the device code
     // in GitHub's own page; the app never simulates or skips that owner consent.
@@ -198,6 +210,16 @@ fun CodespacesHostControls(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold
         )
+        val hostShutdownPrepared = observedHostStatus?.optBoolean("shutdown_prepared", false) == true
+        if (hostShutdownPrepared) {
+            Text(
+                "MAIN GOING TO SLEEP — shutdown is prepared. Keep the Bridge online until pre-sleep close-out and a fresh MT5 snapshot confirm zero positions and zero pending orders.",
+                color = Color(0xFFFFB74D), fontWeight = FontWeight.Black, fontSize = 10.sp
+            )
+        } else if (observedHostStatus == null && authorized && bridgeClient.hasPairing()) {
+            Text("Main host shutdown status is unverified; do not assume the host is safe to stop.",
+                color = Color(0xFFFFB74D), fontSize = 10.sp)
+        }
         OutlinedButton(
             enabled = !busy && authorized && bridgeClient.managedConfigured(),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),

@@ -1321,6 +1321,25 @@ class SecretsManager internal constructor(
         return slots
     }
 
+    fun setMT5ProfileReauthenticationRequired(profileKey: String, required: Boolean): Boolean =
+        isSecureStorageAvailable && prefs.edit()
+            .putBoolean(mt5AccountKey("reauth_required", profileKey), required).commit()
+
+    fun isMT5ProfileReauthenticationRequired(profileKey: String): Boolean =
+        isSecureStorageAvailable && prefs.getBoolean(mt5AccountKey("reauth_required", profileKey), false)
+
+    fun saveMT5BridgeCloseoutPending(profileKey: String, heartbeat: String): Boolean {
+        if (!isSecureStorageAvailable || heartbeat.isBlank() || heartbeat.length > 128 ||
+            heartbeat.any { it.code < 32 || it.code == 127 }) return false
+        return prefs.edit().putString(mt5AccountKey("closeout_pending_heartbeat", profileKey), heartbeat).commit()
+    }
+
+    fun getMT5BridgeCloseoutPendingHeartbeat(profileKey: String): String =
+        mt5AccountValue("closeout_pending_heartbeat", profileKey)
+
+    fun clearMT5BridgeCloseoutPending(profileKey: String): Boolean =
+        isSecureStorageAvailable && prefs.edit().remove(mt5AccountKey("closeout_pending_heartbeat", profileKey)).commit()
+
     fun saveMT5BridgeAccountPendingCommand(requestId: String, action: String, profileKey: String): Boolean {
         if (!isSecureStorageAvailable || requestId.isBlank() || action.isBlank()) return false
         val prefix = mt5AccountKey("pending", profileKey).removeSuffix("_pending")
