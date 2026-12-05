@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="72dp"
-        android:height="72dp"
-        android:drawable="@drawable/golden_d_emblem"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#00C389" android:pathData="M34,56h2v24h-2z" />
+    <path android:fillColor="#00C389" android:pathData="M30,60h10v16h-10z" />
+    <path android:fillColor="#C9A227" android:pathData="M53,42h2v30h-2z" />
+    <path android:fillColor="#C9A227" android:pathData="M49,46h10v20h-10z" />
+    <path android:fillColor="#00C389" android:pathData="M72,26h2v36h-2z" />
+    <path android:fillColor="#00C389" android:pathData="M68,30h10v26h-10z" />
+    <path android:fillColor="#C9A227" android:pathData="M28,82h52v3h-52z" />
+</vector>

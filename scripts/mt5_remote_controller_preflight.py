@@ -81,15 +81,18 @@ def source_checks(root: Path) -> list[dict[str, str]]:
             "Android serializes the current verified terminal quote and profile into the Bridge command.",
         ),
         (
-            "phone_remote_order_panel_and_reconciliation",
-            all(token in workstation for token in (
+            "phone_has_no_manual_order_buttons_and_reconciles_auto_bot",
+            all(token not in workstation for token in (
                 "mt5_phone_market_order_card",
                 "mt5_phone_market_order_review",
                 'bridgeClient, "PLACE_MARKET_ORDER", config, emptyList()',
+                "BUY BY MARKET",
+                "SELL BY MARKET",
+            )) and all(token in workstation for token in (
                 "signal_key",
                 "MANUAL-$bridgePendingId",
             )),
-            "Phone reviews BUY/SELL, SL/TP and risk, stores the request ID securely and reconciles the EA heartbeat.",
+            "Phone exposes no manual BUY/SELL order buttons; it only reconciles EA heartbeat state for Auto Bot commands.",
         ),
         (
             "mt5_ea_is_only_broker_executor",

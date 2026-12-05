@@ -375,7 +375,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and 'action=="PLACE_MARKET_ORDER"' in ea
         and '"MANUAL-"+requestId' in ea
         and "signal_key" in ea
-        and 'mt5_phone_market_order_card' in bot_ui
+        and 'mt5_phone_market_order_card' not in bot_ui
+        and 'BUY BY MARKET' not in bot_ui
+        and 'SELL BY MARKET' not in bot_ui
         and 'TIGHTEN_POSITION_SL' in bridge
         and 'issue_position_stop_command' in bridge
         and 'positionStopTightenConfig' in bridge_client

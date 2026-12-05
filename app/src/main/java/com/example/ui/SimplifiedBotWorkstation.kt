@@ -2814,17 +2814,20 @@ private fun ConnectedBotDashboard(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onStart, enabled = canStart && !running && !commandPending,
-                modifier = Modifier.weight(1.2f).height(54.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground)) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Text("START", fontWeight = FontWeight.Black)
-            }
-            Button(onClick = onStop, enabled = !commandPending && (broker.usesManagedMt5Terminal || running || botPositions.isNotEmpty() || botOrders.isNotEmpty()),
-                modifier = Modifier.weight(1.2f).height(54.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White)) {
-                Icon(Icons.Default.Stop, contentDescription = null)
-                Text("STOP", fontWeight = FontWeight.Black)
+            if (running) {
+                Button(onClick = onStop, enabled = !commandPending,
+                    modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_stop_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White)) {
+                    Icon(Icons.Default.Stop, contentDescription = null)
+                    Text("STOP AUTO BOT", fontWeight = FontWeight.Black)
+                }
+            } else {
+                Button(onClick = onStart, enabled = canStart && !commandPending,
+                    modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_start_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground)) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Text("START AUTO BOT", fontWeight = FontWeight.Black)
+                }
             }
             OutlinedButton(onClick = onVerify, enabled = !commandPending,
                 modifier = Modifier.weight(1f).height(54.dp)) {

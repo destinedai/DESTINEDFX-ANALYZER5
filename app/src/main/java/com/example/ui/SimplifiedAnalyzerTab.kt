@@ -277,18 +277,6 @@ fun SimplifiedAnalyzerTab(
             )
         }
 
-        Mt5TradePanel(
-            viewModel = viewModel,
-            symbol = selectedSymbol,
-            quote = quote.takeIf { priceAvailable },
-            digits = displayDigits,
-            tradable = quoteLive && !marketClosed,
-            suggestedStop = insight.stopLoss.takeIf { levelsValid },
-            suggestedTake = insight.takeProfit.takeIf { levelsValid },
-            suggestedSide = signalLabel,
-            onOpenLogin = onOpenLogin
-        )
-
         EconomicCalendarCard(selectedSymbol)
     }
 }
