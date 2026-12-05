@@ -1,4 +1,4 @@
-import asyncio, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
+import asyncio, signal, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
 import httpx
 import re
 import threading
@@ -379,7 +379,10 @@ async def render_support_execution_guard(request:Request,call_next):
             'code':'LIVE_EXECUTION_DISABLED_ON_RENDER',
             'message':'Live execution disabled on Render - use Codespaces Main Bridge',
         }})
-    return await call_next(request)
+    try:
+        return await asyncio.wait_for(call_next(request), timeout=5.0)
+    except asyncio.TimeoutError:
+        return JSONResponse(status_code=504,content={'ok':False,'error':'ROUTE_TIMEOUT'})
 
 
 @app.post('/bridge/register')
@@ -397,10 +400,16 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
         raise HTTPException(400,detail={'code':'MAIN_REGISTRATION_BODY_INVALID','message':'A JSON registration payload is required'}) from None
     if not isinstance(payload,dict):
         raise HTTPException(400,detail={'code':'MAIN_REGISTRATION_BODY_INVALID','message':'A JSON object is required'})
-    name=str(payload.get('codespace_name') or '').strip()
-    if name!=claims.get('codespace_name'):
+    name=str(claims.get('codespace_name') or '').strip()
+    supplied_name=str(payload.get('codespace_name') or name).strip()
+    if supplied_name!=name:
         raise HTTPException(401,detail={'code':'MAIN_REGISTRATION_IDENTITY_MISMATCH','message':'Codespace name does not match the signed registration'})
-    bridge_url=validate_codespaces_bridge_url(payload.get('codespace_url'),name)
+    if str(payload.get('status','ONLINE')).strip().upper()!='ONLINE':
+        raise HTTPException(409,detail={'code':'MAIN_BRIDGE_NOT_ONLINE','message':'Only an online Codespaces Main Bridge may register'})
+    heartbeat_ts=payload.get('ts',time.time())
+    if isinstance(heartbeat_ts,bool) or not isinstance(heartbeat_ts,(int,float)) or abs(time.time()-float(heartbeat_ts))>90:
+        raise HTTPException(422,detail={'code':'MAIN_HEARTBEAT_TIMESTAMP_INVALID','message':'Main Bridge heartbeat timestamp is missing, invalid, or stale'})
+    bridge_url=validate_codespaces_bridge_url(payload.get('url') or payload.get('codespace_url'),name)
     if not bridge_url:
         raise HTTPException(422,detail={'code':'MAIN_BRIDGE_URL_INVALID','message':'Codespaces Main must register its verified GitHub forwarded port 8000 URL'})
     try:
@@ -436,7 +445,7 @@ async def register_main_bridge(request:Request,authorization:str|None=Header(def
         except OSError:
             _MAIN_REGISTRATION_STATE.clear()
             raise HTTPException(503,detail={'code':'MAIN_REGISTRATION_STORAGE_UNAVAILABLE','message':'Render Support could not safely store the Main Bridge lease'}) from None
-    return {'registered':True,'status':'ONLINE','codespace_name':name,'lease_seconds':MAIN_REGISTRATION_TTL_SECONDS,'last_heartbeat':iso()}
+    return {'ok':True,'registered':True,'status':'ONLINE','codespace_name':name,'lease_seconds':MAIN_REGISTRATION_TTL_SECONDS,'last_heartbeat':iso()}
 
 
 @app.get('/bridge/discovery')
@@ -483,7 +492,7 @@ async def _host_lifecycle_guard():
     """Queue an idempotent safety stop before an EPHEMERAL host reaches its hard limit."""
     while True:
         try:
-            queued=await asyncio.to_thread(queue_host_expiry_safety_stops)
+            queued=await asyncio.wait_for(asyncio.to_thread(queue_host_expiry_safety_stops),timeout=5.0)
             if queued:
                 LIFECYCLE_LOG.warning("Host-expiry safety stop queued for %s managed pairing(s)",queued)
         except Exception:
