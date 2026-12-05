@@ -495,7 +495,10 @@ class BrokerLoginModelTest {
         ))
         val passwordOutcome = useCase(passwordFailure).connect(mt5, goodForm) as ConnectOutcome.Failed
         assertEquals("WRONG_CREDENTIALS", passwordOutcome.code)
-        assertEquals(ConnectFailures.sentence("WRONG_CREDENTIALS"), passwordOutcome.sentence)
+        assertEquals(
+            ConnectFailures.sentence("WRONG_CREDENTIALS") + " (Broker reply: Invalid password)",
+            passwordOutcome.sentence,
+        )
 
         val serverFailure = FakeBackend(listOf(
             ConnectObservation(
@@ -505,7 +508,10 @@ class BrokerLoginModelTest {
             ),
         ))
         val serverOutcome = useCase(serverFailure).connect(mt5, goodForm) as ConnectOutcome.Failed
-        assertEquals(ConnectFailures.sentence("SERVER_NOT_FOUND"), serverOutcome.sentence)
+        assertEquals(
+            ConnectFailures.sentence("SERVER_NOT_FOUND") + " (Broker reply: Server not found)",
+            serverOutcome.sentence,
+        )
     }
 
     @Test fun hostFailureCodeBecomesOnePlainSentence() = runBlocking {
