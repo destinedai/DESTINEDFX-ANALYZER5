@@ -1498,7 +1498,11 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("BOT STATE", fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
-                            Text(if (bridgeMode) bridgeDisplayState else botSummary.state.name.replace('_', ' '), fontSize = 12.sp, color = statusColor,
+                            Text(
+                            if (bridgeMode) bridgeDisplayState
+                            else if (botSummary.state == BotLifecycleState.ERROR) "NEEDS ATTENTION"
+                            else botSummary.state.name.replace('_', ' '),
+                            fontSize = 12.sp, color = statusColor,
                                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -1619,7 +1623,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     .background(statusColor)
                             )
                             Text(
-                                text = "BOT STATUS: ${if (bridgeMode) bridgeDisplayState else if (activeBrokerType == BrokerType.DERIV) derivServiceState else botSummary.state.name}",
+                                text = "BOT STATUS: ${if (bridgeMode) bridgeDisplayState else if (activeBrokerType == BrokerType.DERIV) derivServiceStateLabel(derivServiceState) else if (botSummary.state == BotLifecycleState.ERROR) "NEEDS ATTENTION" else botSummary.state.name.replace('_', ' ')}",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
@@ -1688,7 +1692,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     HorizontalDivider(color = TabBorder)
                     if (derivExecutionMode) {
                         Text(
-                            "DERIV MULTIPLIER: $derivServiceState · supports only MULTUP/MULTDOWN on a verified DEMO or explicitly armed REAL synthetic account. Forex/CFD plans and MT5 execution remain blocked.",
+                            "DERIV MULTIPLIER: ${derivServiceStateLabel(derivServiceState)} · supports only MULTUP/MULTDOWN on a verified DEMO or explicitly armed REAL synthetic account. Forex/CFD plans and MT5 execution remain blocked.",
                             color = WarningAmber,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp
@@ -3587,6 +3591,10 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     }
 }
 
+
+private fun derivServiceStateLabel(state: String): String =
+    if (state.equals("ERROR", ignoreCase = true) || state.equals("FAILED", ignoreCase = true)) "NEEDS ATTENTION"
+    else state.replace('_', ' ')
 
 private fun isUsableMt5Snapshot(
     snapshot: MT5RemoteBridgeClient.Snapshot?,
