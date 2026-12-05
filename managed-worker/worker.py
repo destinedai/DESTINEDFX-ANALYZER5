@@ -258,7 +258,7 @@ def supervise_terminals(settings: dict, base: str | None = None, token: str | No
     authenticated, account-matched EA heartbeat before the owning job becomes READY.
     """
     root = Path(settings["data_root"]).resolve()
-    max_retries = max(0, min(10, int(settings.get("max_restart_retries", 3))))
+    max_retries = max(0, min(3, int(settings.get("max_restart_retries", 3))))
     results = []
     for marker, record in terminal_records(root):
         terminal_home = marker.parent
