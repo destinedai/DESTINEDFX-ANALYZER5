@@ -11,7 +11,10 @@ def _epoch(value):
     try: return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
     except (TypeError, ValueError): return 0.0
 def _freeze_live(app):
-    path = Path(app.MAIN_BRIDGE_LEASE_FILE)
+    configured = str(app.MAIN_BRIDGE_LEASE_FILE or "").strip()
+    if not configured or not Path(configured).is_file():
+        return
+    path = Path(configured)
     try:
         lease = json.loads(path.read_text(encoding="utf-8"))
         lease["expires_at"] = 0
