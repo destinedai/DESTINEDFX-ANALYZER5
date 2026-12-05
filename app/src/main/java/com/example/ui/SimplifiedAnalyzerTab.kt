@@ -44,9 +44,7 @@ import android.webkit.WebViewClient
 import com.destinedfx.core.broker.DerivInstrumentResolver
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.trade.MT5AnalyzerMarketFeedClient
-import com.example.data.trade.MT5RemoteBridgeClient
-import com.example.data.trade.VerifiedBrokerCandle
+import com.example.data.market.BiquoteService
 import com.example.ui.AnalyzerBar
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkSurface
@@ -59,6 +57,7 @@ import com.example.ui.theme.WarningAmber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
@@ -69,293 +68,145 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-private object AnalyzerMarketSnapshotCache {
-    private val snapshots = java.util.concurrent.ConcurrentHashMap<String, MT5AnalyzerMarketFeedClient.Snapshot>()
-    fun get(key: String): MT5AnalyzerMarketFeedClient.Snapshot? = snapshots[key]
-    fun put(key: String, value: MT5AnalyzerMarketFeedClient.Snapshot) { snapshots[key] = value }
-}
-
-private object AnalyzerPublicCandleCache {
-    private val candles = java.util.concurrent.ConcurrentHashMap<String, List<AnalyzerBar>>()
-    fun get(key: String): List<AnalyzerBar> = candles[key].orEmpty()
-    fun put(key: String, value: List<AnalyzerBar>) { if (value.isNotEmpty()) candles[key] = value }
-}
-
-private fun analyzerGranularitySeconds(timeframe: String): Int = when (timeframe.uppercase(Locale.ROOT)) {
-    "M1" -> 60
-    "M5" -> 300
-    "M15" -> 900
-    "M30" -> 1_800
-    "H1" -> 3_600
-    "H4" -> 14_400
-    "D1" -> 86_400
-    "W1" -> 604_800
-    else -> 900
-}
-
 private fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
     "M1" -> "M5"
     "M5" -> "M15"
     "M15" -> "H1"
-    "M30" -> "H4"
     "H1" -> "H4"
+    "M30" -> "H4"
     "H4" -> "D1"
-    "D1" -> "W1"
-    else -> "W1"
+    else -> "H1"
 }
 
-private object AnalyzerTradingViewPool {
-    private var parked: WebView? = null
+private fun analyzerDigits(symbol: String): Int = when {
+    symbol.contains("JPY", true) -> 3
+    symbol.startsWith("XAU", true) -> 2
+    symbol.startsWith("BTC", true) || symbol.startsWith("ETH", true) -> 2
+    symbol in setOf("US30", "US100", "DE30") -> 1
+    else -> 5
+}
 
-    fun acquire(context: android.content.Context, html: String): WebView {
-        val web = synchronized(this) {
-            val existing = parked
-            parked = null
-            existing ?: WebView(context.applicationContext).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                setBackgroundColor(android.graphics.Color.rgb(16, 21, 29))
-                overScrollMode = android.view.View.OVER_SCROLL_NEVER
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                webViewClient = WebViewClient()
-            }
-        }
-        if (web.tag != html) {
-            web.tag = html
-            web.loadDataWithBaseURL("https://www.tradingview.com/", html, "text/html", "UTF-8", null)
-        }
-        return web
-    }
+private fun analyzerPipSize(symbol: String): Double = when {
+    symbol.contains("JPY", true) -> 0.01
+    symbol.startsWith("XAU", true) -> 0.1
+    symbol.startsWith("XAG", true) -> 0.01
+    symbol in setOf("US30", "US100", "DE30") -> 1.0
+    symbol.startsWith("BTC", true) || symbol.startsWith("ETH", true) -> 1.0
+    else -> 0.0001
+}
 
-    fun release(web: WebView) {
-        synchronized(this) {
-            (web.parent as? ViewGroup)?.removeView(web)
-            if (parked !== web) {
-                parked?.let { previous ->
-                    previous.stopLoading()
-                    previous.destroy()
-                }
-                parked = web
-            }
-        }
-    }
+private fun analyzerInterval(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
+    "M1" -> "1m"
+    "M5" -> "5m"
+    "M15" -> "15m"
+    "M30" -> "30m"
+    "H1" -> "1h"
+    "H4" -> "4h"
+    "D1" -> "1d"
+    else -> "15m"
 }
 
 @Composable
 fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> Unit = {}) {
     val secrets = viewModel.app.secretsManager
-    val publicGateway = viewModel.app.derivMarketDataGateway
-    val publicQuotes by publicGateway.latestQuotes.collectAsStateWithLifecycle()
-    var publicInstrumentCodes by remember(publicGateway) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(publicGateway) {
-        val active = withContext(Dispatchers.IO) { publicGateway.fetchActiveSymbols() }
-        val canonical = listOf("EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "USD/CAD", "NZD/USD", "EUR/GBP", "EUR/JPY", "GBP/JPY", "XAU/USD", "XAG/USD", "BTC/USD")
-        publicInstrumentCodes = canonical.mapNotNull { name ->
-            val resolved = DerivInstrumentResolver.resolve(name) ?: return@mapNotNull null
-            active.firstOrNull { it.symbol.equals(resolved, ignoreCase = true) }?.let { name to it.symbol }
-        }.toMap()
+    // The configured Bridge origin is used only as an anonymous data proxy; no MT5 account
+    // profile, credentials, login state, balance, or execution snapshot is read here.
+    val bridgeOrigin = remember(secrets) {
+        secrets.getManagedMT5ServiceUrl().trim().ifBlank {
+            com.example.BuildConfig.MT5_MANAGED_SERVICE_URL
+                .takeUnless { it.isBlank() || it == "__CONFIGURATION_REQUIRED__" }.orEmpty()
+        }
     }
-    val selectedMt5Mode by viewModel.selectedAnalyzerMt5Mode.collectAsStateWithLifecycle()
-    val selectedMt5BrokerBrand by viewModel.selectedAnalyzerMt5BrokerBrand.collectAsStateWithLifecycle()
-    val selectedMt5Profile = "${selectedMt5BrokerBrand}_${selectedMt5Mode}"
-    val expectedAccountLogin = secrets.getManagedMT5AccountLogin(selectedMt5Profile)
-    val expectedAccountServer = secrets.getManagedMT5AccountServer(selectedMt5Profile)
-    val serviceOrigin = remember(secrets) {
-        MT5RemoteBridgeClient.initialServiceUrl(
-            secrets.getManagedMT5ServiceUrl(),
-            com.example.BuildConfig.MT5_MANAGED_SERVICE_URL,
-            com.example.BuildConfig.DESTINEDFX_ENDPOINTS_LOCKED,
-            com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY
-        )
-    }
-    val accessId = remember(secrets) { secrets.getCloudflareAccessClientId() }
-    val accessSecret = remember(secrets) { secrets.getCloudflareAccessClientSecret() }
-    val feedClient = remember(serviceOrigin, accessId, accessSecret, expectedAccountLogin, expectedAccountServer, selectedMt5Mode) {
-        if (serviceOrigin.isBlank()) null else runCatching {
-            MT5AnalyzerMarketFeedClient(
-                serviceOrigin, accessId, accessSecret,
-                expectedAccountLogin, expectedAccountServer, selectedMt5Mode
-            )
-        }.getOrNull()
-    }
-    val snapshotCacheKey = "${serviceOrigin}|${expectedAccountLogin}|${expectedAccountServer}|${selectedMt5Mode}"
-    var snapshot by remember(feedClient, snapshotCacheKey) {
-        mutableStateOf(feedClient?.let { AnalyzerMarketSnapshotCache.get(snapshotCacheKey) })
-    }
-    var connectionError by remember(feedClient) {
-        mutableStateOf(if (feedClient == null) "MT5 not connected" else "")
-    }
-    var selectedSymbol by remember(feedClient) { mutableStateOf("") }
-    var selectedTimeframe by remember(feedClient) { mutableStateOf("M15") }
+    val biquote = remember(bridgeOrigin) { com.example.data.market.BiquoteService(bridgeOrigin) }
+    val tickUiScope = androidx.compose.runtime.rememberCoroutineScope()
+    val symbols = remember { com.example.data.market.BiquoteService.DEFAULT_SYMBOLS }
+    var selectedSymbol by remember { mutableStateOf("XAUUSD") }
+    var selectedTimeframe by remember { mutableStateOf("M15") }
     var symbolMenuExpanded by remember { mutableStateOf(false) }
     var timeframeMenuExpanded by remember { mutableStateOf(false) }
+    var quotes by remember { mutableStateOf<Map<String, com.example.data.market.BiquoteTick>>(emptyMap()) }
+    var candles by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
+    var clockNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var analyzing by remember { mutableStateOf(false) }
+    var analysisRevision by remember { mutableStateOf(0L) }
 
-    // The standalone Analyzer feed is read-only and does not start or inspect Bot pairing.
-    LaunchedEffect(feedClient) {
-        if (feedClient == null) {
-            snapshot = null
-            connectionError = "MT5 not connected"
-            return@LaunchedEffect
+    LaunchedEffect(biquote, symbols) {
+        val stream = biquote.connectTickHub(symbols) { tick ->
+            tickUiScope.launch {
+                quotes = quotes + (tick.symbol to tick)
+                analysisRevision += 1L
+            }
         }
+        try {
+            stream.join()
+        } finally {
+            stream.cancel()
+        }
+    }
+
+    LaunchedEffect(biquote, selectedSymbol, selectedTimeframe) {
+        val higher = analyzerHigherTimeframe(selectedTimeframe)
         while (true) {
+            analyzing = true
             try {
-                val fresh = feedClient.state(
-                    expectedAccountLogin = secrets.getManagedMT5AccountLogin(selectedMt5Profile),
-                    expectedAccountServer = secrets.getManagedMT5AccountServer(selectedMt5Profile),
-                    expectedAccountMode = selectedMt5Mode
-                )
-                snapshot = fresh
-                AnalyzerMarketSnapshotCache.put(snapshotCacheKey, fresh)
-                connectionError = fresh.errorMessage
+                val lowerRows = biquote.getCandles(selectedSymbol, analyzerInterval(selectedTimeframe), 300)
+                    .filter { it.complete }
+                    .map { AnalyzerBar(selectedTimeframe, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
+                val higherRows = if (higher == selectedTimeframe) emptyList() else {
+                    biquote.getCandles(selectedSymbol, analyzerInterval(higher), 300)
+                        .filter { it.complete }
+                        .map { AnalyzerBar(higher, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
+                }
+                val rows = (lowerRows + higherRows).sortedBy { it.timestampMs }
+                if (rows.isNotEmpty()) candles = rows
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Keep the last verified snapshot for instant display; freshness checks below
-                // ensure an expired quote is never represented as live.
-                connectionError = "MT5 not connected"
+                // Keep the last complete candle series; the quote stream continues independently.
+            } finally {
+                analyzing = false
             }
-            delay(1_000L)
+            delay(5_000L)
         }
     }
 
-    val connected = snapshot?.connected == true && snapshot?.heartbeatFresh == true
-    val publicSymbols = publicInstrumentCodes.keys.sortedBy { it.uppercase(Locale.ROOT) }
-    val symbols = (publicSymbols + if (connected) snapshot?.symbols.orEmpty() else emptyList()).distinct()
-    val symbol = selectedSymbol.takeIf { it.isNotBlank() && it in symbols }
-        ?: snapshot?.activeChartSymbol?.takeIf { it in symbols }
-        ?: publicSymbols.firstOrNull()
-        ?: symbols.firstOrNull()
-        ?: "EUR/USD"
-    val timeframe = selectedTimeframe
-    val normalizedSymbol = symbol.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit)
-    val publicMapping = publicInstrumentCodes.entries.firstOrNull { (canonical, _) ->
-        normalizedSymbol.contains(canonical.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit))
-    }
-    val publicCode = publicInstrumentCodes[symbol] ?: publicMapping?.value
-    val publicSeriesKey = "$publicCode|$timeframe"
-    var publicAnalysisCandles by remember(publicSeriesKey) {
-        mutableStateOf(AnalyzerPublicCandleCache.get(publicSeriesKey))
-    }
-
-    LaunchedEffect(publicGateway, publicCode, timeframe, publicSeriesKey) {
-        val code = publicCode
-        if (code.isNullOrBlank()) {
-            publicAnalysisCandles = emptyList()
-            return@LaunchedEffect
-        }
-        val higherTimeframe = analyzerHigherTimeframe(timeframe)
-        try {
-            // Exclude the latest forming candle; signal math uses completed OHLC bars only.
-            val lowerRows = publicGateway.fetchCandles(code, analyzerGranularitySeconds(timeframe), 300)
-                .sortedBy { it.timestamp }.dropLast(1)
-            val higherRows = if (higherTimeframe == timeframe) lowerRows else {
-                publicGateway.fetchCandles(code, analyzerGranularitySeconds(higherTimeframe), 300)
-                    .sortedBy { it.timestamp }.dropLast(1)
-            }
-            val bars = lowerRows.map { row ->
-                AnalyzerBar(timeframe, row.timestamp, row.open, row.high, row.low, row.close, row.complete)
-            } + higherRows.map { row ->
-                AnalyzerBar(higherTimeframe, row.timestamp, row.open, row.high, row.low, row.close, row.complete)
-            }
-            if (bars.isNotEmpty()) {
-                AnalyzerPublicCandleCache.put(publicSeriesKey, bars)
-                publicAnalysisCandles = bars
-            } else {
-                publicAnalysisCandles = AnalyzerPublicCandleCache.get(publicSeriesKey)
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            publicAnalysisCandles = AnalyzerPublicCandleCache.get(publicSeriesKey)
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockNowMs = System.currentTimeMillis()
+            delay(500L)
         }
     }
 
-    LaunchedEffect(feedClient, connected, symbol, timeframe) {
-        if (feedClient != null && connected && symbol.isNotBlank()) {
-            runCatching { feedClient.select(symbol, timeframe) }
-        }
+    val quote = quotes[selectedSymbol]
+    val priceAvailable = quote != null && quote.bid > 0.0 && quote.ask > 0.0 && quote.mid > 0.0
+    val quoteLive = quote?.isLive(clockNowMs) == true
+    val marketClosed = quote?.marketState.equals("closed", true)
+    val displayDigits = analyzerDigits(selectedSymbol)
+    val displayedPrice = quote?.mid?.takeIf { priceAvailable }
+    val spreadPips = quote?.spread?.takeIf { it.isFinite() && it >= 0.0 }
+        ?.div(analyzerPipSize(selectedSymbol))
+    val higherTimeframe = analyzerHigherTimeframe(selectedTimeframe)
+    val availableCandles = candles.filter { it.complete && it.timestampMs > 0L }
+    val signalPrice = quote?.mid?.takeIf { quoteLive && !marketClosed }
+    val insight = remember(signalPrice, availableCandles, selectedTimeframe, analysisRevision, quote?.marketState) {
+        if (marketClosed) MT5AnalyzerInsight(reason = "Market session closed · last available price shown.")
+        else MT5AnalyzerMath.analyze(signalPrice, availableCandles, selectedTimeframe)
     }
-
-    val quote = if (connected && symbol.isNotBlank()) {
-        snapshot?.brokerQuotes?.singleOrNull { it.symbol.equals(symbol, true) }
-    } else null
-    val allSymbolCandles = if (connected && symbol.isNotBlank()) {
-        snapshot?.brokerCandles.orEmpty().filter {
-            it.symbol.equals(symbol, true) && it.source == "MT5_TERMINAL" && it.complete
-        }
-    } else emptyList()
-    val candles = allSymbolCandles.filter { it.timeframe.equals(timeframe, true) }
-        .sortedBy { it.timestampMs }
-    val price = quote?.bid?.takeIf { it.isFinite() && it > 0.0 }
-    val priceQuoteFresh = connected && quote != null && quote.ageMs in 0L..15_000L &&
-        quote.timestampMs > 0L
-    DisposableEffect(publicGateway, publicCode) {
-        if (!publicCode.isNullOrBlank()) publicGateway.subscribeTicks(publicCode) { }
-        onDispose {
-            if (!publicCode.isNullOrBlank()) publicGateway.unsubscribeTicks(publicCode)
-        }
+    val levelsValid = signalPrice != null &&
+        insight.support?.let { it.isFinite() && it > 0.0 } == true &&
+        insight.resistance?.let { it.isFinite() && it >= (insight.support ?: Double.POSITIVE_INFINITY) } == true &&
+        insight.stopLoss?.let { it.isFinite() && it > 0.0 } == true &&
+        insight.takeProfit?.let { it.isFinite() && it > 0.0 } == true
+    val statusText = when {
+        marketClosed -> "Market Closed"
+        quoteLive -> "Live"
+        else -> "Reconnecting..."
     }
-    val publicQuote = publicCode?.let { publicQuotes[it] }
-    val publicPrice = (publicQuote?.mid ?: publicQuote?.last)?.takeIf { it.isFinite() && it > 0.0 }
-    val publicQuoteAgeMs = publicQuote?.receivedAtMs?.let { System.currentTimeMillis() - it }
-    val publicQuoteFresh = publicPrice != null && publicQuoteAgeMs != null && publicQuoteAgeMs in 0L..15_000L
-    val displayPrice = if (priceQuoteFresh) price else publicPrice.takeIf { publicQuoteFresh }
-    val displayPriceFresh = priceQuoteFresh || publicQuoteFresh
-    val displayPriceDigits = quote?.digits ?: when {
-        symbol.contains("JPY", ignoreCase = true) -> 3
-        symbol.contains("XAU", ignoreCase = true) -> 2
-        symbol.contains("XAG", ignoreCase = true) -> 3
-        else -> 5
+    val statusColor = when {
+        marketClosed -> Color.Gray
+        quoteLive -> ProfitGreen
+        else -> WarningAmber
     }
-    val publicLowerCount = publicAnalysisCandles.count { it.timeframe.equals(timeframe, true) && it.complete }
-    val publicHigherTimeframe = analyzerHigherTimeframe(timeframe)
-    val publicHigherCount = publicAnalysisCandles.count { it.timeframe.equals(publicHigherTimeframe, true) && it.complete }
-    val publicBarsReady = publicLowerCount >= 21 && publicHigherCount >= 21
-    val terminalAnalysisCandles = allSymbolCandles.map {
-        AnalyzerBar(it.timeframe, it.timestampMs, it.open, it.high, it.low, it.close, it.complete)
-    }
-    val terminalLowerCount = terminalAnalysisCandles.count { it.timeframe.equals(timeframe, true) }
-    val terminalHigherCount = terminalAnalysisCandles.count { it.timeframe.equals(publicHigherTimeframe, true) }
-    val terminalBarsReady = terminalLowerCount >= 21 && terminalHigherCount >= 21
-    val usePublicAnalysis = publicQuoteFresh && publicBarsReady
-    val useTerminalFallback = !usePublicAnalysis && priceQuoteFresh && terminalBarsReady
-    val analysisPrice = when {
-        usePublicAnalysis -> publicPrice
-        useTerminalFallback -> price
-        else -> null
-    }
-    val analysisCandles = when {
-        usePublicAnalysis -> publicAnalysisCandles
-        useTerminalFallback -> terminalAnalysisCandles
-        else -> publicAnalysisCandles
-    }
-    val insight = remember(analysisPrice, analysisCandles, timeframe) {
-        MT5AnalyzerMath.analyze(analysisPrice, analysisCandles, timeframe)
-    }
-    val support = insight.support
-    val resistance = insight.resistance
-    val stopLoss = insight.stopLoss
-    val takeProfit = insight.takeProfit
-    val trendValidated = when (insight.trend) {
-        "BUY" -> insight.reason.startsWith("Price above MA20")
-        "SELL" -> insight.reason.startsWith("Price below MA20")
-        else -> false
-    }
-    val levelsValidated = support?.let { it.isFinite() && it > 0.0 } == true &&
-        resistance?.let { it.isFinite() && it >= (support ?: Double.POSITIVE_INFINITY) } == true &&
-        stopLoss?.let { it.isFinite() && it > 0.0 } == true &&
-        takeProfit?.let { it.isFinite() && it > 0.0 } == true &&
-        when (insight.trend) {
-            "BUY" -> stopLoss!! < (analysisPrice ?: 0.0) && takeProfit!! > (analysisPrice ?: 0.0)
-            "SELL" -> stopLoss!! > (analysisPrice ?: 0.0) && takeProfit!! < (analysisPrice ?: 0.0)
-            else -> false
-        }
-    val analysisValidated = trendValidated && levelsValidated
-    val showPrice = displayPriceFresh
 
     Column(
         Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
@@ -364,10 +215,10 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
     ) {
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box {
-                        Text(symbol.ifBlank { "Select pair" }, color = TextPrimary, fontSize = 21.sp,
+                        Text(selectedSymbol, color = TextPrimary, fontSize = 21.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
                             modifier = Modifier.clickable { symbolMenuExpanded = true })
                         DropdownMenu(expanded = symbolMenuExpanded, onDismissRequest = { symbolMenuExpanded = false }) {
@@ -379,10 +230,10 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                             }
                         }
                     }
-                    Text(timeframe, color = ElectricCyan, fontSize = 13.sp,
+                    Text(selectedTimeframe, color = ElectricCyan, fontSize = 13.sp,
                         modifier = Modifier.clickable { timeframeMenuExpanded = true })
                     DropdownMenu(expanded = timeframeMenuExpanded, onDismissRequest = { timeframeMenuExpanded = false }) {
-                        listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1").forEach { option ->
+                        listOf("M1", "M5", "M15", "H1", "H4").forEach { option ->
                             DropdownMenuItem(text = { Text(option) }, onClick = {
                                 selectedTimeframe = option
                                 timeframeMenuExpanded = false
@@ -390,108 +241,100 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Box(Modifier.size(9.dp).background(if (showPrice) ProfitGreen else Color.Gray, CircleShape))
+                    Box(Modifier.size(9.dp).background(statusColor, CircleShape))
+                    Text(statusText, color = statusColor, fontSize = 10.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                 }
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (priceQuoteFresh) "BROKER BID" else "LIVE PRICE", color = TextSecondary, fontSize = 9.sp)
-                        Text(
-                            displayPrice?.let { formatAnalyzerTerminalPrice(it, displayPriceDigits) } ?: "CONNECTING",
-                            color = TextPrimary, fontSize = 27.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black
-                        )
+                        Text("LIVE PRICE", color = TextSecondary, fontSize = 9.sp)
+                        Text(displayedPrice?.let { formatAnalyzerTerminalPrice(it, displayDigits) } ?: "—",
+                            color = if (marketClosed) Color.Gray else TextPrimary, fontSize = 27.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(if (priceQuoteFresh) "BROKER ASK" else "PUBLIC BID / ASK", color = TextSecondary, fontSize = 9.sp)
+                        Text("BID / ASK", color = TextSecondary, fontSize = 9.sp)
                         Text(
-                            if (priceQuoteFresh && quote != null) formatAnalyzerTerminalPrice(quote.ask, quote.digits)
-                            else if (publicQuoteFresh && publicQuote?.bid != null && publicQuote.ask != null)
-                                formatAnalyzerTerminalPrice(publicQuote.bid!!, displayPriceDigits) + " / " + formatAnalyzerTerminalPrice(publicQuote.ask!!, displayPriceDigits)
-                            else "Not supplied",
-                            color = TextPrimary, fontSize = 15.sp,
+                            if (priceAvailable && quote != null)
+                                "${formatAnalyzerTerminalPrice(quote.bid, displayDigits)} / ${formatAnalyzerTerminalPrice(quote.ask, displayDigits)}"
+                            else "—",
+                            color = if (marketClosed) Color.Gray else TextPrimary, fontSize = 13.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                         )
                     }
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Spread  ${spreadPips?.let { String.format(Locale.US, "%.1f pips", it) } ?: "—"}",
+                        color = TextSecondary, fontSize = 10.sp)
+                    Text("Change  ${quote?.dayDiffPercent?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—"}",
+                        color = TextSecondary, fontSize = 10.sp)
+                }
                 Text(
-                    when {
-                        priceQuoteFresh -> "${selectedMt5BrokerBrand} MT5 ${selectedMt5Mode} · exact account identity verified"
-                        publicQuoteFresh -> "Deriv public live market data · analysis only, not a broker execution quote"
-                        else -> "Connecting to independent public market data"
-                    },
-                    color = if (priceQuoteFresh || publicQuoteFresh) ProfitGreen else WarningAmber,
-                    fontSize = 10.sp
+                    "Time  ${quote?.timestampMs?.takeIf { it > 0L }?.let {
+                        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it))
+                    } ?: "—"}",
+                    color = TextSecondary, fontSize = 10.sp
                 )
-                if (!connected) {
-                    Text("MT5 account not connected · independent Analyzer feed remains active", color = TextSecondary, fontSize = 10.sp)
-                }
-                if (!showPrice) {
-                    Text(
-                        connectionError.ifBlank { "Waiting for a fresh public or selected-account quote" },
-                        color = TextSecondary, fontSize = 10.sp
-                    )
-                }
+                if (analyzing) Text("Analyzing...", color = ElectricCyan, fontSize = 10.sp)
             }
         }
 
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
             Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("TRADINGVIEW LIVE CHART", color = ElectricCyan, fontSize = 10.sp,
+                Text("CHART", color = ElectricCyan, fontSize = 10.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                AnalyzerTradingViewWidget(symbol, timeframe, Modifier.fillMaxWidth().height(340.dp))
+                AnalyzerBrokerCandlestickChart(availableCandles, selectedSymbol, selectedTimeframe,
+                    Modifier.fillMaxWidth().height(270.dp))
             }
         }
-        if (connected && candles.size >= 2) {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("SELECTED MT5 ACCOUNT CANDLES", color = ProfitGreen, fontSize = 10.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                    AnalyzerBrokerCandlestickChart(candles, symbol, timeframe, Modifier.fillMaxWidth().height(220.dp))
+
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("SIGNAL", color = ElectricCyan, fontSize = 11.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        when {
+                            !quoteLive || marketClosed -> "WAIT"
+                            insight.trend == "NEUTRAL" -> "WAIT"
+                            else -> insight.trend
+                        },
+                        color = when {
+                            !quoteLive || marketClosed -> WarningAmber
+                            insight.trend == "BUY" -> ProfitGreen
+                            insight.trend == "SELL" -> LossRed
+                            else -> WarningAmber
+                        },
+                        fontSize = 27.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
+                    Spacer(Modifier.weight(1f))
+                    Text("${if (quoteLive && !marketClosed) insight.confidence else 0}%",
+                        color = TextPrimary, fontSize = 21.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                }
+                Text(
+                    when {
+                        marketClosed -> "Market session closed · last available price retained"
+                        !quoteLive -> "Waiting for a fresh price update"
+                        else -> insight.reason
+                    },
+                    color = TextSecondary, fontSize = 12.sp)
+                Text("${insight.higherTimeframe}  ·  ${insight.lowerTimeframe}",
+                    color = TextPrimary, fontSize = 11.sp)
+                Text("${insight.structure}  ·  ${insight.marketState}",
+                    color = TextSecondary, fontSize = 11.sp)
+                if (levelsValid && quoteLive && !marketClosed) {
+                    Divider(color = Color(0xFF30394A))
+                    AnalyzerLevelValue("Support", insight.support, selectedSymbol)
+                    AnalyzerLevelValue("Resistance", insight.resistance, selectedSymbol)
+                    AnalyzerLevelValue("SL", insight.stopLoss, selectedSymbol)
+                    AnalyzerLevelValue("TP", insight.takeProfit, selectedSymbol)
                 }
             }
         }
 
-        if (showPrice) {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("SIGNAL", color = ElectricCyan, fontSize = 11.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(insight.trend,
-                            color = when (insight.trend) { "BUY" -> ProfitGreen; "SELL" -> LossRed; else -> WarningAmber },
-                            fontSize = 27.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                        Spacer(Modifier.weight(1f))
-                        Text("${insight.confidence}%", color = TextPrimary, fontSize = 21.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    }
-                    Text(insight.reason, color = TextSecondary, fontSize = 12.sp)
-                    Text("${insight.higherTimeframe}  ·  ${insight.lowerTimeframe}",
-                        color = TextPrimary, fontSize = 11.sp)
-                    Text("${insight.structure}  ·  ${insight.marketState}",
-                        color = TextSecondary, fontSize = 11.sp)
-                }
-            }
-            if (analysisValidated) {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = DarkSurface)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text("LEVELS", color = ElectricCyan, fontSize = 11.sp,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
-                        AnalyzerLevelValue("Support", support, symbol)
-                        AnalyzerLevelValue("Resistance", resistance, symbol)
-                        AnalyzerLevelValue("Swing low", insight.swingLow, symbol)
-                        AnalyzerLevelValue("Swing high", insight.swingHigh, symbol)
-                        AnalyzerLevelValue("SL suggestion", stopLoss, symbol)
-                        AnalyzerLevelValue("TP suggestion", takeProfit, symbol)
-                    }
-                }
-            }
-        }
-
-        if (symbol.isNotBlank()) EconomicCalendarCard(symbol)
+        EconomicCalendarCard(selectedSymbol)
     }
 }
 
@@ -579,19 +422,19 @@ private fun AnalyzerTradingViewWidget(
 
 @Composable
 private fun AnalyzerBrokerCandlestickChart(
-    candles: List<VerifiedBrokerCandle>,
+    candles: List<AnalyzerBar>,
     symbol: String,
     timeframe: String,
     modifier: Modifier = Modifier
 ) {
     val visible = remember(candles, symbol, timeframe) {
-        candles.filter { it.symbol.equals(symbol, true) && it.timeframe.equals(timeframe, true) && it.source == "MT5_TERMINAL" && it.complete }
+        candles.filter { it.timeframe.equals(timeframe, true) && it.complete }
             .sortedBy { it.timestampMs }
             .takeLast(60)
     }
     Box(modifier.background(Color(0xFF171B27)), contentAlignment = Alignment.Center) {
         if (visible.size < 2) {
-            Text("Waiting for broker candles", color = TextSecondary, fontSize = 12.sp)
+            Text("Loading chart...", color = TextSecondary, fontSize = 12.sp)
         } else {
             Canvas(Modifier.fillMaxSize().padding(12.dp)) {
                 val rawLow = visible.minOf { it.low }

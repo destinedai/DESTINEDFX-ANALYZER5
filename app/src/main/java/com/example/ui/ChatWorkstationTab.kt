@@ -88,10 +88,10 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
                 "Hello. I can provide deterministic help from the app's current analysis and explain its controls. Current market: $symbol on $timeframe (quote: $priceStr; verify freshness in Analyzer). What would you like to know?"
 
             q.contains("how are you") || q.contains("how're you") ->
-                "I'm ready to help. Market-feed status depends on the selected source and its latest verified timestamp; the embedded TradingView chart is for visualization and is not treated as an OHLC API. How can I help with your trading today?"
+                "I'm ready to help. Market-feed status depends on the selected source and its latest verified timestamp; the embedded Charts are visual aids, while analysis uses completed market candles. How can I help with your trading today?"
 
             q.contains("who are you") || q.contains("what are you") || q.contains("what can you do") ->
-                "I am DestinedFX's deterministic, on-device app-help chat. No conversational AI service is connected, and keyword matches are not AI-generated answers. I can explain the currently visible Analyzer state and app controls; for market data, check the reported source and freshness."
+                "I am DestinedFX's deterministic, on-device app-help chat. No conversational AI service is connected, and keyword matches are not AI-generated answers. I can explain the currently visible Analyzer state and app controls; for market data, check the displayed price and timestamp."
 
             q.contains("thank") || q.contains("great") || q.contains("cool") || q.contains("awesome") ->
                 "You're welcome. I can help with supported app controls and currently visible, source-labelled analysis."
@@ -101,9 +101,9 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
                 if (freshPrice != null) {
                     val bias = ticker?.bias ?: "NEUTRAL"
                     val change = ticker?.takeIf { it.hasVerifiedChange }?.changePercent?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "not supplied"
-                    "Latest available price for $symbol is $priceStr (daily change: $change). Source: ${ticker?.source?.ifBlank { "unavailable" } ?: "unavailable"}; status: ${if (ticker?.isLive == true) "reported live by feed" else "not verified live"}. Feed bias: $bias. Check Analyzer's quote timestamp/status before relying on it."
+                    "Latest available price for $symbol is $priceStr (daily change: $change). Status: ${if (ticker?.isLive == true) "Live" else "Reconnecting"}. Market bias: $bias. Check the displayed quote timestamp before relying on it."
                 } else {
-                    "A current verified quote for $symbol is unavailable. Switch to the Analyzer tab or tap REFRESH to request the selected market feed; do not treat the embedded TradingView chart as an OHLC API."
+                    "A current verified quote for $symbol is unavailable. Open Analyzer and check the live price status before relying on a market update."
                 }
             }
 
@@ -155,7 +155,7 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
 
             // BTC / Crypto queries
             listOf("btc", "bitcoin", "crypto", "ethereum", "eth", "solana", "sol", "xrp").any(q::contains) ->
-                "This chat does not monitor crypto markets continuously. Select a supported instrument in Analyzer and verify the separate feed's source, timestamp and status before relying on its analysis."
+                "This chat does not monitor crypto markets continuously. Select a supported instrument in Analyzer and check its quote timestamp and status before relying on its analysis."
 
             // SMC Liquidity & Stop Hunts Strategy queries
             listOf("liquidity", "stop hunt", "hunt", "sweep", "eqh", "eql", "trendline", "pool", "raid").any(q::contains) ->
@@ -163,16 +163,16 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
 
             // Balance & MT5 Account queries
             listOf("balance", "capital", "equity", "dollar", "$", "deposit", "funds", "3k", "100k").any(q::contains) ->
-                "Chat cannot verify broker balances. Review the displayed account source and sizing assumptions in the Risk workspace. Bot and execution features are outside this non-Bot scope."
+                "Chat cannot verify broker balances. Review the displayed account values and sizing assumptions in the Risk workspace. Bot and execution features are outside this non-Bot scope."
 
             // How to use the Analyzer
-            listOf("analyzer", "chart", "tradingview", "timeframe", "pairs", "markets").any(q::contains) ->
+            listOf("analyzer", "chart", "timeframe", "pairs", "markets").any(q::contains) ->
                 "Using the DestinedFX Analyzer:\n" +
                 "1. Select your market category (Forex Majors, Forex Minors, Crypto, Commodities, Indices).\n" +
                 "2. Pick your symbol and timeframe (M1, M5, M15, M30, H1, H4, D1, W1).\n" +
-                "3. TradingView is an interactive chart embed; it is not the Analyzer OHLC API. Check the independent candle feed's source and freshness.\n" +
+                "3. Review the live price and completed candles with their displayed timestamps.\n" +
                 "4. Run analysis and review its state, evidence and blockers; incomplete levels are not a trade plan.\n" +
-                "5. Export only after reviewing the data source, status, blockers and actual price levels."
+                "5. Export only after reviewing the quote time, status, blockers and actual price levels."
 
             // General Knowledge & Trivia & Non-trade questions
             q.contains("joke") || q.contains("funny") ->

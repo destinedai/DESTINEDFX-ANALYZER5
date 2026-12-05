@@ -95,6 +95,46 @@ class MarketDataRepositoryImpl(
         private const val TAG = "MarketDataRepo"
     }
 
+    private val biquoteService = com.example.data.market.BiquoteService(
+        bridgeBaseUrl = runCatching {
+            secrets.getManagedMT5ServiceUrl().trim().ifBlank {
+                com.example.BuildConfig.MT5_MANAGED_SERVICE_URL
+                    .takeUnless { it.isBlank() || it == "__CONFIGURATION_REQUIRED__" }.orEmpty()
+            }
+        }.getOrDefault("")
+    )
+
+    private fun canonicalBiquoteSymbol(symbol: String): String {
+        val code = runCatching { com.example.data.market.BiquoteService.normalizeSymbol(symbol) }.getOrDefault(symbol)
+        return SymbolRegistry.getBackgroundSymbols().firstOrNull {
+            runCatching { com.example.data.market.BiquoteService.normalizeSymbol(it) }.getOrNull() == code
+        } ?: symbol
+    }
+
+    private fun toBiquoteTicker(requestedSymbol: String, quote: com.example.data.market.BiquoteTick): MarketTicker {
+        val closed = quote.marketState.equals("closed", true)
+        val receivedAt = clock()
+        return MarketTicker(
+            symbol = canonicalBiquoteSymbol(requestedSymbol),
+            price = quote.mid,
+            changePercent = if (closed) 0.0 else quote.dayDiffPercent ?: 0.0,
+            high = quote.high ?: quote.mid,
+            low = quote.low ?: quote.mid,
+            spread = quote.spread,
+            bias = quote.direction,
+            confidence = 0,
+            lastUpdateMillis = if (closed) receivedAt else quote.timestampMs,
+            isLive = quote.isLive(receivedAt),
+            source = "BIQUOTE",
+            bid = quote.bid,
+            ask = quote.ask,
+            hasRealSpread = true,
+            kind = when { closed -> "POLLED_LAST"; quote.stale -> "STALE"; else -> "STREAM" },
+            hasVerifiedChange = quote.dayDiffPercent != null && !closed,
+            marketState = quote.marketState
+        )
+    }
+
 
 
 
@@ -123,7 +163,7 @@ class MarketDataRepositoryImpl(
     override val quoteDiagnostics: StateFlow<Map<String, String>> = _quoteDiagnostics.asStateFlow()
     @Volatile private var bridgeSnapshotFailure: String = "MT5_BRIDGE_ACCOUNT_SNAPSHOT_UNAVAILABLE"
 
-    override val selectedApiSource = MutableStateFlow("DERIV_PUBLIC")
+    override val selectedApiSource = MutableStateFlow("BIQUOTE")
 
     private val activeSource = ConcurrentHashMap<String, String>()
     private val lastSourceLog = ConcurrentHashMap<String, Long>()
@@ -428,28 +468,16 @@ class MarketDataRepositoryImpl(
         return ticker
     }
 
-    private suspend fun fetchLiveQuoteForSymbol(sym: String): MarketTicker? {
-        val preferred = selectedApiSource.value
-        if (preferred == "MT5_BRIDGE") return fetchMt5BridgeQuote(sym)
-        if (isExplicitDerivPublicSource(preferred) && derivMarketDataGateway != null) {
-            derivTickerForSymbol(sym, 15_000L, waitForFreshQuote = true)?.let { return it }
-        }
-        if (preferred == "OANDA" && secrets.getOandaApiKey().isNotBlank()) {
-            withTimeoutOrNull(3_000L) { oandaProvider.getLiveQuote(sym)?.copy(source = "OANDA") }?.let { return it }
-        }
-        return null
-    }
+    private suspend fun fetchLiveQuoteForSymbol(sym: String): MarketTicker? = fetchBiquoteTicker(sym)
 
-    private suspend fun fetchBackgroundQuoteForSymbol(sym: String): MarketTicker? {
-        val preferred = selectedApiSource.value
-        if (preferred == "MT5_BRIDGE") return fetchMt5BridgeQuote(sym)
-        if (isExplicitDerivPublicSource(preferred) && derivMarketDataGateway != null) {
-            derivTickerForSymbol(sym, 20_000L, waitForFreshQuote = false)?.let { return it }
-        }
-        if (preferred == "OANDA" && secrets.getOandaApiKey().isNotBlank()) {
-            withTimeoutOrNull(2_000L) { oandaProvider.getLiveQuote(sym)?.copy(source = "OANDA") }?.let { return it }
-        }
-        return null
+    private suspend fun fetchBackgroundQuoteForSymbol(sym: String): MarketTicker? = fetchBiquoteTicker(sym)
+
+    private suspend fun fetchBiquoteTicker(sym: String): MarketTicker? {
+        val normalized = runCatching { com.example.data.market.BiquoteService.normalizeSymbol(sym) }.getOrNull()
+            ?: return null
+        val quote = biquoteService.getLatest(normalized) ?: return null
+        if (quote.bid <= 0.0 || quote.ask <= 0.0 || quote.mid <= 0.0) return null
+        return toBiquoteTicker(sym, quote)
     }
 
     private fun toQuoteView(t: MarketTicker) = com.destinedfx.core.marketdata.QuoteView(
@@ -513,111 +541,39 @@ class MarketDataRepositoryImpl(
     private val lastSourceUpdate = ConcurrentHashMap<String, Long>()
 
     private fun startLiveStreams() {
-        // OANDA remains optional; Analyzer defaults to the unauthenticated Deriv public WebSocket feed.
+        // Read-only stream for market prices; no MT5 terminal session is queried.
         scope.launch {
-            val oandaSymbols = listOf(
-                "EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "USD/CAD", "NZD/USD",
-                "EUR/GBP", "EUR/JPY", "GBP/JPY", "XAU/USD", "XAG/USD", "SPX500", "NAS100", "DJ30"
-            )
-            val backoff = ExponentialBackoff()
-            while (true) {
-                val apiKey = secrets.getOandaApiKey().trim()
-                val accountId = secrets.getOandaAccountId().trim()
-                if (selectedApiSource.value == "OANDA" && apiKey.isNotBlank() && accountId.isNotBlank()) {
-                    try {
-                        val isPractice = !accountId.startsWith("001-")
-                        val stream = OandaPricingStream(
-                            accountId = accountId,
-                            tokenProvider = { secrets.getOandaApiKey() },
-                            practice = isPractice
-                        )
-                        stream.run(
-                            symbols = oandaSymbols,
-                            onQuote = { q ->
-                                val ticker = MarketTicker(
-                                    symbol = q.symbol,
-                                    price = q.mid ?: 0.0,
-                                    changePercent = 0.0,
-                                    high = 0.0,
-                                    low = 0.0,
-                                    spread = q.spread ?: 0.0,
-                                    bias = "NEUTRAL",
-                                    confidence = 0,
-                                    lastUpdateMillis = q.receivedAtMs,
-                                    isLive = true,
-                                    source = q.source,
-                                    bid = q.bid,
-                                    ask = q.ask,
-                                    hasRealSpread = q.spread != null,
-                                    kind = "STREAM"
-                                )
-                                if (ticker.price > 0.0 && shouldUpdateTicker(q.symbol, ticker)) {
-                                    _tickers.update { current -> current + (q.symbol to ticker) }
-                                    _quoteDiagnostics.update { current -> current - q.symbol }
-                                }
-                            },
-                            onHeartbeat = {}
-                        )
-                        backoff.reset()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.w(TAG, "OANDA stream reconnecting: ${e.javaClass.simpleName}")
-                    }
+            biquoteService.connectTickHub(com.example.data.market.BiquoteService.DEFAULT_SYMBOLS) { quote ->
+                val symbol = canonicalBiquoteSymbol(quote.symbol)
+                val ticker = toBiquoteTicker(symbol, quote)
+                if (ticker.price > 0.0 && shouldUpdateTicker(symbol, ticker)) {
+                    _tickers.update { current -> current + (symbol to ticker) }
+                    _quoteDiagnostics.update { current -> current - symbol }
                 }
-                delay(backoff.nextDelayMs())
-            }
+            }.join()
         }
-
-        // Legacy Deriv quotes and candles are subscribed on demand only when an explicit legacy source is selected.
-        // instrument codes are confirmed against active_symbols. They are not broker execution prices.
     }
 
     private suspend fun pollAllSymbolsParallel() {
-        val symbols = SymbolRegistry.getBackgroundSymbols()
-        val now = clock()
-        // Refresh stale entries too: caching the first accepted quote must not freeze a watchlist.
-        val needingRefresh = symbols.filter { symbol ->
-            classifyQuoteFreshness(_tickers.value[symbol], now) != QuoteFreshness.LIVE
-        }
-        if (needingRefresh.isNotEmpty()) {
-            processPollingItemsIndependently(
-                items = needingRefresh,
-                parallelism = 4,
-                onError = { sym, error -> Log.w(TAG, "Quote poll failed symbol=$sym error=" + error.javaClass.simpleName) }
-            ) { sym ->
-                val ticker = fetchBackgroundQuoteForSymbol(sym)
-                if (ticker != null && shouldUpdateTicker(sym, ticker)) {
-                    _tickers.update { current -> current + (sym to ticker) }
-                    _quoteDiagnostics.update { current -> current - sym }
-                } else if (_tickers.value[sym] == null) {
-                    _quoteDiagnostics.update { current -> current + (sym to "No fresh provider quote is currently available") }
-                }
+        // One repeated-symbol batch request, never one HTTP request per watchlist symbol.
+        val requested = com.example.data.market.BiquoteService.DEFAULT_SYMBOLS
+        val rows = biquoteService.getLatest(requested)
+        rows.forEach { quote ->
+            val symbol = canonicalBiquoteSymbol(quote.symbol)
+            val ticker = toBiquoteTicker(symbol, quote)
+            if (ticker.price > 0.0 && shouldUpdateTicker(symbol, ticker)) {
+                _tickers.update { current -> current + (symbol to ticker) }
+                _quoteDiagnostics.update { current -> current - symbol }
             }
         }
     }
 
     override suspend fun refreshSymbol(symbol: String): MarketTicker? {
-        if (selectedApiSource.value == "MT5_BRIDGE") {
-            val ticker = fetchMt5BridgeQuote(symbol)
-            if (ticker != null && shouldUpdateTicker(symbol, ticker)) {
-                _tickers.update { current -> current + (symbol to ticker) }
-                _quoteDiagnostics.update { current -> current - symbol }
-                return ticker
-            }
-            return null
-        }
-        val ticker = fetchLiveQuoteForSymbol(symbol)
-        val accepted = ticker != null && shouldUpdateTicker(symbol, ticker)
-        if (accepted && ticker != null) {
-            _tickers.update { current ->
-                current + (symbol to ticker)
-            }
+        val ticker = fetchBiquoteTicker(symbol) ?: return _tickers.value[symbol]
+        val accepted = ticker.price > 0.0 && shouldUpdateTicker(symbol, ticker)
+        if (accepted) {
+            _tickers.update { current -> current + (symbol to ticker) }
             _quoteDiagnostics.update { current -> current - symbol }
-        } else if (ticker == null && _quoteDiagnostics.value[symbol].isNullOrBlank()) {
-            _quoteDiagnostics.update { current ->
-                current + (symbol to "NO FRESH QUOTE • no supported provider returned a current valid price")
-            }
         }
         return canonicalTickerAfterRefresh(_tickers.value[symbol], ticker, accepted)
     }
@@ -625,7 +581,7 @@ class MarketDataRepositoryImpl(
     private fun startLivePolling() {
         scope.launch {
             resilientPollingLoop(
-                intervalMs = 2_500L,
+                intervalMs = 1_000L,
                 onError = { error -> Log.w(TAG, "Live polling pass failed: ${error.javaClass.simpleName}") },
                 poll = { pollAllSymbolsParallel() }
             )
@@ -668,143 +624,35 @@ class MarketDataRepositoryImpl(
 
     override suspend fun getCandles(symbol: String, timeframe: String, count: Int): List<Candle> = withContext(Dispatchers.IO) {
         val key = candleSourceKey(symbol, timeframe)
-        val now = clock()
-        if (selectedApiSource.value == "MT5_BRIDGE") {
-            val snapshot = verifiedMt5Snapshot()
-            val quote = snapshot?.let { resolveMt5TerminalQuote(it, symbol) }
-            val terminalSymbol = quote?.symbol
-            val rows = if (terminalSymbol == null) emptyList() else snapshot?.brokerCandles.orEmpty()
-                .filter { it.symbol.equals(terminalSymbol, ignoreCase = true) &&
-                    it.timeframe.equals(timeframe.trim(), ignoreCase = true) && it.complete }
-                .sortedBy { it.timestampMs }
-            val bridgeCandles = rows.map {
-                Candle(it.timestampMs, it.open, it.high, it.low, it.close, it.volume, complete = true)
-            }.takeLast(count.coerceAtLeast(0))
-            if (snapshot != null && terminalSymbol != null && bridgeCandles.isNotEmpty()) {
-                val brand = secrets.getSelectedMT5BrokerBrand().trim().uppercase()
-                val brokerName = com.example.data.broker.BrokerDirectory.byBrandId(brand)?.name ?: brand
-                val source = "${brokerName} MT5 Bridge"
-                val retrievedAt = clock()
-                dataSourceMap[key] = source
-                _candleSources[key] = source
-                _candleRetrievedAtMs[key] = retrievedAt
-                candleCache[key] = CachedCandles(bridgeCandles, retrievedAt)
-                _candleFetchErrors.update { it - key }
-                return@withContext bridgeCandles
-            }
-            val detail = when {
-                snapshot == null -> bridgeSnapshotFailure.ifBlank {
-                    "MT5_BRIDGE_ACCOUNT_SNAPSHOT_UNAVAILABLE: no verified terminal state; no alternate feed will be used."
-                }
-                terminalSymbol == null -> "MT5_TERMINAL_SYMBOL_QUOTE_UNAVAILABLE: no unique broker quote resolved for $symbol."
-                else -> "MT5_TERMINAL_CLOSED_OHLC_UNAVAILABLE: no validated closed candles for $symbol $timeframe from the same broker symbol."
-            }
-            _candleFetchErrors.update { it + (key to detail) }
-            dataSourceMap.remove(key)
-            _candleSources.remove(key)
-            _candleRetrievedAtMs.remove(key)
-            candleCache.remove(key)
-            return@withContext emptyList()
-        }
-        val cached = candleCache[key]
-        val ttl = getTtlForTimeframe(timeframe)
+        val candles = try {
+            biquoteService.getCandles(symbol, timeframe, count)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }.map { row ->
+            Candle(
+                row.openTimeMs, row.open, row.high, row.low, row.close,
+                row.volume, complete = row.complete
+            )
+        }.takeLast(count.coerceAtLeast(0))
 
-        // P4: Cache TTL capping and open time rollover check
-        val tf = com.destinedfx.core.marketdata.Timeframe.parse(timeframe)
-        val isExpired = if (cached != null && tf != null && cached.candles.isNotEmpty()) {
-            val lastCandleTime = cached.candles.last().timestamp
-            val currentCandleOpen = currentCandleOpenFor(now, tf)
-            (now - cached.timestamp) >= ttl || currentCandleOpen > lastCandleTime
-        } else true
-
-        if (cached != null && !isExpired &&
-            shouldReuseCandleCache(cached.candles.size, count)) {
-            return@withContext cached.candles.takeLast(count)
-        }
-
-        var candles = emptyList<Candle>()
-        var sourceUsed = ""
-        var derivSymbol: String? = null
-
-        val preferred = selectedApiSource.value
-
-        // Only provider-returned OHLC bars may feed analysis. A live quote snapshot is
-        // never expanded into fabricated historical candles.
-        if (preferred == "OANDA" && secrets.getOandaApiKey().isNotBlank()) {
-            candles = withTimeoutOrNull(4_000L) { oandaProvider.getCandles(symbol, timeframe, count) } ?: emptyList()
-            if (candles.isNotEmpty()) sourceUsed = "OANDA"
-        }
-
-        // Public Deriv OHLC candles are used only after the exact code is found in active_symbols.
-        if (candles.isEmpty() && isExplicitDerivPublicSource(preferred) && derivMarketDataGateway != null) {
-            derivSymbol = withTimeoutOrNull(DERIV_SYMBOL_RESOLUTION_TIMEOUT_MS) { resolveDerivSymbol(symbol) }
-            if (derivSymbol != null) {
-                val weekly = tf == com.destinedfx.core.marketdata.Timeframe.W1
-                val granSec = if (weekly) 86_400 else (tf?.minutes ?: 60) * 60
-                val requestCount = if (weekly) (count * 7 + 14).coerceAtMost(1_800) else count
-                val fetched = withTimeoutOrNull(DERIV_CANDLE_HISTORY_TIMEOUT_MS) {
-                    derivMarketDataGateway.fetchCandles(derivSymbol, granSec, requestCount)
-                } ?: emptyList()
-                candles = if (weekly) aggregateDailyCandlesToWeekly(fetched).takeLast(count) else fetched
-                if (candles.isNotEmpty()) {
-                    sourceUsed = if (weekly) "Deriv public daily candles aggregated into UTC weeks" else "Deriv public OHLC"
-                }
-            }
-        }
-
-        val snapshotRetrievedAtMs = clock()
-        candles = sanitizeOhlcCandles(candles, now)
         if (candles.isNotEmpty()) {
-            val finalSource = sourceUsed
-            
-            val currentCandleOpen = tf?.let { currentCandleOpenFor(now, it) } ?: candles.last().timestamp
-            candles = candles.map { c ->
-                if (c.timestamp == currentCandleOpen) c.copy(complete = false)
-                else if (c.timestamp < currentCandleOpen) c.copy(complete = true)
-                else c
-            }
-
-            // Update the forming bar only with a quote from the same provider. Never mix
-            // a quote from another venue into historical OHLC data.
-            val ticker = _tickers.value[symbol]
-            val canMergeQuote = ticker != null && canMergeQuoteIntoCandle(finalSource, ticker.source)
-            val processedCandles = if (canMergeQuote && ticker != null && ticker.price > 0 && candles.isNotEmpty()) {
-                val last = candles.last()
-                if (last.timestamp == currentCandleOpen && !last.complete) {
-                    val updatedLast = last.copy(
-                        close = ticker.price,
-                        high = maxOf(last.high, ticker.price),
-                        low = minOf(last.low, ticker.price),
-                        complete = false
-                    )
-                    candles.dropLast(1) + updatedLast
-                } else candles
-            } else candles
-
-            dataSourceMap[key] = finalSource
-            _candleSources[key] = finalSource
-            _candleRetrievedAtMs[key] = snapshotRetrievedAtMs
-            candleCache[key] = CachedCandles(processedCandles, snapshotRetrievedAtMs)
+            val retrievedAt = clock()
+            candleCache[key] = CachedCandles(candles, retrievedAt)
+            dataSourceMap[key] = "BIQUOTE"
+            _candleSources[key] = "BIQUOTE"
+            _candleRetrievedAtMs[key] = retrievedAt
             _candleFetchErrors.update { it - key }
-            return@withContext processedCandles.takeLast(count)
-        } else {
-            val providerError = if (preferred == "DERIV_PUBLIC") {
-                derivMarketDataGateway?.getLastCandleError(derivSymbol ?: symbol)
-            } else null
-            val errorMsg = when {
-                !providerError.isNullOrBlank() -> "Deriv public feed could not verify or fetch " + symbol + " " + timeframe + ". Provider detail: " + providerError.take(240)
-                derivSymbol == null && preferred == "DERIV_PUBLIC" ->
-                    "The current provider directory has not verified an instrument for " + symbol + ". No substitute price series was used."
-                preferred == "OANDA" && secrets.getOandaApiKey().isBlank() ->
-                    "An OANDA market-data credential is not configured for " + symbol + "."
-                else -> "No fresh OHLC history was returned for " + symbol + " " + timeframe + ". No substitute candles were generated."
-            }
-            _candleFetchErrors.update { it + (key to errorMsg) }
-            dataSourceMap.remove(key)
-            _candleSources.remove(key)
-            _candleRetrievedAtMs.remove(key)
-            return@withContext emptyList()
+            return@withContext candles
         }
+
+        val cached = candleCache[key]
+        if (cached != null && cached.candles.isNotEmpty()) {
+            return@withContext cached.candles.takeLast(count.coerceAtLeast(0))
+        }
+        _candleFetchErrors.update { it + (key to "No candle history is available right now.") }
+        emptyList()
     }
 
     override suspend fun getLatestTick(symbol: String): Tick? = withContext(Dispatchers.IO) {

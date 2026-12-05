@@ -65,6 +65,7 @@ import org.json.JSONObject
 @Composable
 fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     val bridgeSecrets = viewModel.app.secretsManager
+    val marketTickers by viewModel.tickers.collectAsStateWithLifecycle()
     var selectedAccountMode by remember { mutableStateOf(bridgeSecrets.getManagedMT5SelectedProfile()) }
     var selectedBrokerBrand by remember { mutableStateOf(bridgeSecrets.getSelectedMT5BrokerBrand()) }
     val bridgeProfileKey = "${selectedBrokerBrand}_${selectedAccountMode}"
@@ -859,88 +860,97 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         !bridgeBusy && !bridgeCommandPending && closeoutPendingHeartbeat.isBlank() && !closeoutInProgress
                     Text("SNAPSHOT-BOUND MANAGEMENT · $selectedAccountMode", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_snapshot_management_header"))
                     val currentBrokerSnapshot = bridgeSnapshot
-                    val allTerminalQuotes = currentBrokerSnapshot?.brokerQuotes.orEmpty()
-                    val terminalQuotes = allTerminalQuotes.filter { it.symbol.contains(brokerQuoteSearch.trim(), ignoreCase = true) }
-                    val brokerQuotesReady = currentBrokerSnapshot?.let {
-                        it.connected && it.heartbeatFresh && it.brokerIdentityVerified
-                    } == true && allTerminalQuotes.isNotEmpty()
-                    Text("QUOTES · SELECTED MT5 BROKER", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_broker_quotes_header"))
-                    ManagedMt5AccountMetrics(currentBrokerSnapshot, "quotes")
+                    val marketRows = marketTickers.values
+                        .filter { brokerQuoteSearch.isBlank() || it.symbol.contains(brokerQuoteSearch.trim(), ignoreCase = true) }
+                        .sortedBy { it.symbol }
+                    Text("LIVE MARKET PRICES", color = ElectricCyan, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.testTag("market_quotes_header"))
+                    ManagedMt5AccountMetrics(currentBrokerSnapshot, "account")
                     Text(
                         if (selectedAccountMode == "DEMO") "DEMO ACCOUNT · CONFIRM EACH ORDER BEFORE SEND"
                         else "LIVE ACCOUNT · REAL-MONEY WARNING · CONFIRM EACH ORDER",
                         color = if (selectedAccountMode == "DEMO") ElectricCyan else LossRed,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("mt5_account_mode_warning")
                     )
                     OutlinedTextField(
                         value = brokerQuoteSearch,
                         onValueChange = { brokerQuoteSearch = it },
                         modifier = Modifier.fillMaxWidth().testTag("mt5_broker_quote_search"),
-                        label = { Text("Search broker symbols") },
+                        label = { Text("Search market symbols") },
                         singleLine = true
                     )
-                    if (brokerQuotesReady && terminalQuotes.isEmpty()) {
-                        Text("No configured MT5 symbol matches this search.", color = TextSecondary, fontSize = 9.sp)
-                    } else if (brokerQuotesReady) {
-                        terminalQuotes.forEach { quote ->
-                            val priceFormat = "%.${quote.digits}f"
+                    if (marketRows.isEmpty()) {
+                        Text("Market prices reconnecting...", color = WarningAmber, fontSize = 9.sp,
+                            modifier = Modifier.testTag("market_quotes_status"))
+                    } else {
+                        marketRows.forEach { ticker ->
+                            val bid = ticker.bid?.takeIf { it.isFinite() && it > 0.0 }
+                            val ask = ticker.ask?.takeIf { it.isFinite() && it > 0.0 }
+                            val live = com.example.data.market.classifyQuoteFreshness(
+                                ticker, System.currentTimeMillis()
+                            ) == com.example.data.market.QuoteFreshness.LIVE
                             Row(
-                                modifier = Modifier.fillMaxWidth()
-                                    .clickable {
-                                        viewModel.selectBotTicker(quote.symbol)
-                                        viewModel.selectScreen(com.example.ui.DestinedFXScreen.Bot)
-                                    }
-                                    .testTag("mt5_broker_quote_${quote.symbol}"),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    viewModel.selectTicker(ticker.symbol)
+                                    viewModel.selectScreen(com.example.ui.DestinedFXScreen.Analyzer)
+                                }.testTag("market_quote_${ticker.symbol}"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(quote.symbol, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                                    val spread = quote.ask - quote.bid
-                                    Text("BID ${String.format(java.util.Locale.US, priceFormat, quote.bid)}  ·  ASK ${String.format(java.util.Locale.US, priceFormat, quote.ask)}  ·  SPREAD ${String.format(java.util.Locale.US, priceFormat, spread)}",
-                                        color = ProfitGreen, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                    Text("LAST UPDATE ${quote.ageMs / 1_000L}s ago · source MT5 TERMINAL",
-                                        color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                                    val quoteMid = (quote.bid + quote.ask) / 2.0
-                                    Text("MID ${String.format(java.util.Locale.US, priceFormat, quoteMid)}  ·  same MT5 Bridge midpoint used by the chart",
-                                        color = ElectricCyan, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                                    val dailyClose = currentBrokerSnapshot?.brokerCandles.orEmpty()
-                                        .filter { it.symbol.equals(quote.symbol, ignoreCase = true) && it.timeframe == "D1" && it.complete }
-                                        .maxByOrNull { it.timestampMs }?.close
-                                    val change = dailyClose?.takeIf { it.isFinite() && it > 0.0 }
-                                        ?.let { ((quote.bid + quote.ask) / 2.0 - it) / it * 100.0 }
-                                        ?.takeIf { it.isFinite() }
+                                    Text(ticker.symbol, color = TextPrimary, fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                                     Text(
-                                        "SPREAD ${String.format(java.util.Locale.US, priceFormat, spread)}  ·  CHANGE ${change?.let { String.format(java.util.Locale.US, "%+.2f%%", it) } ?: "—"}",
-                                        color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                                        "BID ${bid?.let { formatPrice(it, ticker.symbol) } ?: "—"} · ASK ${ask?.let { formatPrice(it, ticker.symbol) } ?: "—"}",
+                                        color = if (ticker.marketState.equals("closed", true)) Color.Gray else ProfitGreen,
+                                        fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        if (ticker.marketState.equals("closed", true)) "Market Closed"
+                                        else if (live) "Live" else "Reconnecting...",
+                                        color = if (ticker.marketState.equals("closed", true)) Color.Gray
+                                            else if (live) ProfitGreen else WarningAmber,
+                                        fontSize = 9.sp
                                     )
                                 }
-                                Text("${quote.ageMs} ms · ${quote.source}", color = TextSecondary, fontSize = 8.sp)
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(formatPrice(ticker.price, ticker.symbol), color = TextPrimary,
+                                        fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    val pip = when {
+                                        ticker.symbol.contains("JPY", true) -> 0.01
+                                        ticker.symbol.startsWith("XAU", true) -> 0.1
+                                        ticker.symbol.startsWith("XAG", true) -> 0.01
+                                        ticker.symbol in setOf("US30", "US100", "NAS100", "DE30", "DJ30", "SPX500") -> 1.0
+                                        ticker.symbol.startsWith("BTC", true) || ticker.symbol.startsWith("ETH", true) -> 1.0
+                                        else -> 0.0001
+                                    }
+                                    Text("SPREAD ${String.format(java.util.Locale.US, "%.1f", ticker.spread / pip)} pips",
+                                        color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                    Text(
+                                        ticker.lastUpdateMillis.takeIf { it > 0L }?.let {
+                                            "${((System.currentTimeMillis() - it).coerceAtLeast(0L) / 1_000L)}s ago"
+                                        } ?: "—",
+                                        color = TextSecondary, fontSize = 8.sp
+                                    )
+                                }
                             }
                         }
-                    } else {
-                        Text(
-                            text = when {
-                                currentBrokerSnapshot == null -> "Broker prices unavailable · waiting for a verified terminal snapshot."
-                                currentBrokerSnapshot?.brokerIdentityVerified != true -> "Broker prices withheld · account company/server identity is not verified."
-                                currentBrokerSnapshot?.heartbeatFresh != true -> "Broker prices withheld · MT5 terminal heartbeat is stale."
-                                terminalQuotes.isEmpty() -> "No fresh MT5 bid/ask ticks received for the configured broker symbols."
-                                else -> "Broker prices unavailable."
-                            },
-                            color = WarningAmber,
-                            fontSize = 9.sp,
-                            modifier = Modifier.testTag("mt5_broker_quotes_status")
-                        )
                     }
-                    Text("These bid/ask and OHLC values come from the same authenticated MT5 terminal snapshot used by Analyzer. Change is shown only when a broker D1 reference close is available.",
-                        color = TextSecondary, fontSize = 9.sp)
 
                     if (bridgeMode) {
                         val configuredSymbols = currentBrokerSnapshot?.raw?.optJSONObject("configuration")?.optJSONArray("symbols")
                         val phoneOrderSymbol = configuredSymbols?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
-                        val phoneOrderQuote = currentBrokerSnapshot?.brokerQuotes?.singleOrNull { it.symbol == phoneOrderSymbol }
+                        val phoneOrderQuote = marketTickers.values.firstOrNull {
+                            runCatching { com.example.data.market.BiquoteService.normalizeSymbol(it.symbol) }.getOrNull() ==
+                                runCatching { com.example.data.market.BiquoteService.normalizeSymbol(phoneOrderSymbol) }.getOrNull()
+                        }
+                        val phoneBid = phoneOrderQuote?.bid?.takeIf { it.isFinite() && it > 0.0 }
+                        val phoneAsk = phoneOrderQuote?.ask?.takeIf { it.isFinite() && it > 0.0 }
+                        val phoneOrderQuoteFresh = phoneOrderQuote != null &&
+                            com.example.data.market.classifyQuoteFreshness(phoneOrderQuote, System.currentTimeMillis()) ==
+                                com.example.data.market.QuoteFreshness.LIVE &&
+                            !phoneOrderQuote.marketState.equals("closed", true) && phoneBid != null && phoneAsk != null
                         val phoneRiskCap = currentBrokerSnapshot?.raw?.optJSONObject("risk_controls")?.optDouble("risk_percent", Double.NaN) ?: Double.NaN
                         val phoneVolumeMax = currentBrokerSnapshot?.raw?.optJSONObject("configuration")
                             ?.optDouble("effective_max_volume", Double.NaN) ?: Double.NaN
@@ -952,11 +962,11 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("PHONE → MT5 MARKET ORDER", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    if (phoneOrderQuote != null)
-                                        "${phoneOrderSymbol} · BID ${String.format(java.util.Locale.US, "%.${phoneOrderQuote.digits}f", phoneOrderQuote.bid)} · ASK ${String.format(java.util.Locale.US, "%.${phoneOrderQuote.digits}f", phoneOrderQuote.ask)} · SPREAD ${String.format(java.util.Locale.US, "%.${phoneOrderQuote.digits}f", phoneOrderQuote.ask - phoneOrderQuote.bid)} · LAST UPDATE ${phoneOrderQuote.ageMs / 1_000L}s ago"
+                                    if (phoneOrderQuoteFresh && phoneBid != null && phoneAsk != null)
+                                        "${phoneOrderSymbol} · BID ${formatPrice(phoneBid, phoneOrderSymbol)} · ASK ${formatPrice(phoneAsk, phoneOrderSymbol)} · SPREAD ${formatPrice(phoneAsk - phoneBid, phoneOrderSymbol)} · LAST UPDATE ${((System.currentTimeMillis() - phoneOrderQuote!!.lastUpdateMillis).coerceAtLeast(0L) / 1_000L)}s ago"
                                     else
-                                        "Waiting for a fresh quote for the first EA-configured symbol (${phoneOrderSymbol}).",
-                                    color = if (phoneOrderQuote != null) ProfitGreen else WarningAmber,
+                                        "Waiting for a fresh market quote for ${phoneOrderSymbol}.",
+                                    color = if (phoneOrderQuoteFresh) ProfitGreen else WarningAmber,
                                     fontSize = 9.sp,
                                     fontFamily = FontFamily.Monospace
                                 )
@@ -1016,15 +1026,15 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                 val requestedRisk = manualOrderRiskPercent.toDoubleOrNull()
                                 val requestedSl = manualOrderStopLoss.toDoubleOrNull()
                                 val requestedTp = manualOrderTakeProfit.toDoubleOrNull()
-                                val orderInputValid = phoneOrderQuote != null &&
+                                val orderInputValid = phoneOrderQuoteFresh && phoneBid != null && phoneAsk != null &&
                                     requestedVolume != null && requestedVolume.isFinite() && requestedVolume >= 0.01 &&
                                     phoneVolumeMax.isFinite() && phoneVolumeMax >= 0.01 &&
                                     requestedVolume <= phoneVolumeMax + 1e-9 &&
                                     requestedRisk != null && requestedRisk.isFinite() && requestedRisk > 0.0 &&
                                     requestedSl != null && requestedSl.isFinite() && requestedSl > 0.0 &&
                                     requestedTp != null && requestedTp.isFinite() && requestedTp > 0.0 &&
-                                    if (manualOrderSide == "BUY") requestedSl < phoneOrderQuote.ask && requestedTp > phoneOrderQuote.ask
-                                    else requestedTp < phoneOrderQuote.bid && requestedSl > phoneOrderQuote.bid
+                                    if (manualOrderSide == "BUY") requestedSl < phoneAsk!! && requestedTp > phoneAsk!!
+                                    else requestedTp < phoneBid!! && requestedSl > phoneBid!!
                                 Button(
                                     enabled = actionsReady && orderInputValid && !bridgeCommandPending &&
                                         (selectedAccountMode != "LIVE" || verifiedRemoteSnapshotForBot?.liveAuthorized == true),
@@ -1044,20 +1054,26 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     .mapNotNull { stopEditPositions?.optJSONObject(it) }
                                     .singleOrNull { it.optString("ticket") == positionStopTicket }
                                 val selectedStopQuote = selectedStopPosition?.let { position ->
-                                    currentBrokerSnapshot?.brokerQuotes?.singleOrNull { it.symbol == position.optString("symbol") }
+                                    val wanted = runCatching { com.example.data.market.BiquoteService.normalizeSymbol(position.optString("symbol")) }.getOrNull()
+                                    marketTickers.values.firstOrNull { ticker ->
+                                        runCatching { com.example.data.market.BiquoteService.normalizeSymbol(ticker.symbol) }.getOrNull() == wanted
+                                    }
                                 }
                                 val proposedStopLoss = positionStopDraft.toDoubleOrNull()
                                 val currentStopLoss = selectedStopPosition?.optDouble("stop_loss", Double.NaN) ?: Double.NaN
                                 val selectedStopSide = selectedStopPosition?.optString("direction")?.uppercase().orEmpty()
-                                val stopSideValid = selectedStopQuote != null &&
-                                    selectedStopQuote.ageMs in 0..15_000L &&
+                                val stopQuoteFresh = selectedStopQuote != null &&
+                                    com.example.data.market.classifyQuoteFreshness(selectedStopQuote, System.currentTimeMillis()) ==
+                                        com.example.data.market.QuoteFreshness.LIVE &&
+                                    !selectedStopQuote.marketState.equals("closed", true)
+                                val stopSideValid = stopQuoteFresh &&
                                     proposedStopLoss != null && proposedStopLoss.isFinite() && proposedStopLoss > 0.0 &&
                                     currentStopLoss.isFinite() &&
                                     if (selectedStopSide == "BUY")
-                                        (currentStopLoss <= 0.0 || proposedStopLoss > currentStopLoss) && proposedStopLoss < selectedStopQuote.bid
+                                        (currentStopLoss <= 0.0 || proposedStopLoss > currentStopLoss) && proposedStopLoss < (selectedStopQuote?.bid ?: Double.NaN)
                                     else
                                         selectedStopSide == "SELL" &&
-                                            (currentStopLoss <= 0.0 || proposedStopLoss < currentStopLoss) && proposedStopLoss > selectedStopQuote.ask
+                                            (currentStopLoss <= 0.0 || proposedStopLoss < currentStopLoss) && proposedStopLoss > (selectedStopQuote?.ask ?: Double.NaN)
                         Card(
                             modifier = Modifier.fillMaxWidth().testTag("mt5_position_stop_tighten_card"),
                             colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
@@ -1174,7 +1190,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                 Text(
                                     "${selectedBrokerBrand} ${selectedAccountMode} · ${currentBrokerSnapshot?.actualLogin} @ ${currentBrokerSnapshot?.actualServer}\n" +
                                     "${phoneOrderSymbol} · " +
-                                    "${if (manualOrderSide == "BUY") "ASK ${phoneOrderQuote?.ask}" else "BID ${phoneOrderQuote?.bid}"}\n" +
+                                    "${if (manualOrderSide == "BUY") "ASK ${phoneAsk}" else "BID ${phoneBid}"}\n" +
                                     "Volume ${manualOrderVolume} lots · SL ${manualOrderStopLoss} · TP ${manualOrderTakeProfit} · risk ${manualOrderRiskPercent}%\n\n" +
                                     (if (selectedAccountMode == "LIVE") "WARNING: This order can use real money and cause a financial loss. LIVE lease and final account/price/risk checks are required. " else "DEMO only: this order is sent to the selected demo account. ") +
                                     "The Windows MT5 EA rechecks the requested volume against its live risk-, cost-, margin- and broker-step limits. An unsafe size is rejected; a queued request is not a fill."

@@ -122,8 +122,8 @@ fun RiskManagementTab(viewModel: DestinedFXViewModel) {
                         StatChip("LEVERAGE", currentAccount?.leverage?.takeIf { it > 0 }?.let { "1:$it" } ?: "UNAVAILABLE", Modifier.weight(1f), TextSecondary)
                     }
                     Text(
-                        if (currentAccount != null) "DATA SOURCE: BROKER_API · ${currentAccount.providerId} · ${currentAccount.environment ?: "environment unreported"} · retrieved ${currentAccount.retrievedAtMs}"
-                        else "DATA SOURCE: UNAVAILABLE · account values remain — until a fresh broker snapshot is verified.",
+                        if (currentAccount != null) "Verified account values · updated ${currentAccount.retrievedAtMs}"
+                        else "Account values unavailable until a fresh account snapshot is verified.",
                         fontSize = 9.sp, color = TextSecondary
                     )
                     Text(

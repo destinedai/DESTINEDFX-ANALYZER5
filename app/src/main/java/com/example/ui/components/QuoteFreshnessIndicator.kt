@@ -27,8 +27,9 @@ fun QuoteFreshnessIndicator(
             delay(1_000L)
         }
     }.value
+    val marketClosed = ticker?.marketState.equals("closed", true)
     val freshness = classifyQuoteFreshness(ticker, nowMs, connecting = connecting)
-    val color = when (freshness) {
+    val color = if (marketClosed) TextMuted else when (freshness) {
         QuoteFreshness.LIVE -> ProfitGreen
         QuoteFreshness.CONNECTING -> WarningAmber
         QuoteFreshness.STALE -> WarningAmber
@@ -43,19 +44,14 @@ fun QuoteFreshnessIndicator(
             else -> "${delta / 3_600_000L}h ago"
         }
     }
-    val status = when (freshness) {
-        QuoteFreshness.LIVE -> "LIVE"
-        QuoteFreshness.STALE -> "STALE"
-        QuoteFreshness.CONNECTING -> "CONNECTING"
-        QuoteFreshness.UNAVAILABLE -> "UNAVAILABLE"
+    val status = when {
+        marketClosed -> "Market Closed"
+        freshness == QuoteFreshness.LIVE -> "Live"
+        freshness == QuoteFreshness.CONNECTING -> "Connecting..."
+        else -> "Reconnecting..."
     }
-    val source = ticker?.source?.takeIf { it.isNotBlank() }
-    val baseText = if (compact) {
-        listOfNotNull(status, source, age).joinToString(" • ")
-    } else {
-        listOfNotNull(status, source, age, ticker?.kind).joinToString(" • ")
-    }
-    val text = if (freshness == QuoteFreshness.LIVE) baseText
+    val baseText = if (marketClosed) status else listOfNotNull(status, age).joinToString(" • ")
+    val text = if (freshness == QuoteFreshness.LIVE || marketClosed) baseText
         else listOfNotNull(baseText, diagnostic?.takeIf { it.isNotBlank() }).joinToString(" • ")
     Text(text = text, modifier = modifier, color = color, fontSize = 9.sp, maxLines = 2)
 }

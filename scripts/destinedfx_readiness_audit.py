@@ -55,6 +55,8 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     vm = read_text(root, "app/src/main/java/com/example/ui/DestinedFXViewModel.kt")
     signal = read_text(root, "app/src/main/java/com/example/domain/usecase/impl/SignalGenerationUseCaseImpl.kt")
     analyzer_ui = read_text(root, "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt")
+    biquote_android = read_text(root, "app/src/main/java/com/example/data/market/BiquoteService.kt")
+    biquote_bridge = read_text(root, "bridge/biquote_client.py")
     analyzer_view_model = read_text(root, "app/src/main/java/com/example/ui/AnalyzerViewModel.kt")
     analyzer_mapping_test = read_text(root, "app/src/test/java/com/example/MT5AnalyzerMathTest.kt")
     analyzer_feed_client = read_text(root, "app/src/main/java/com/example/data/trade/MT5AnalyzerMarketFeedClient.kt")
@@ -139,35 +141,29 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
 
     analyzer_math = read_text(root, "app/src/main/java/com/example/ui/MT5AnalyzerMath.kt")
     diagnostics_ok = (
-        "MT5AnalyzerMarketFeedClient" in analyzer_feed_client
-        and "/v1/analyzer/market-state" in analyzer_feed_client
-        and "/v1/analyzer/market-selection" in analyzer_feed_client
-        and "/v1/analyzer/market-heartbeat" in bridge
-        and "def analyzer_feed_local_peer" in bridge
-        and "ANALYZER_FEED_LOCAL_PUBLISHER_ONLY" in bridge
-        and "SymbolInfoTick(" in analyzer_feed_ea
-        and "CopyRates(" in analyzer_feed_ea
-        and "TERMINAL_CONNECTED" in analyzer_feed_ea
-        and "BrokerQuotesJson()" not in analyzer_feed_ea
+        'DEFAULT_BASE_URL = "https://biquote.io"' in biquote_android
+        and "getLatest(symbols: List<String>)" in biquote_android
+        and 'builder.addQueryParameter("symbols", it)' in biquote_android
+        and '"/hubs/tick"' in biquote_android
+        and '"ReceiveTick"' in biquote_android
+        and "getCandles(" in analyzer_ui
+        and "connectTickHub(" in analyzer_ui
         and "AnalyzerBrokerCandlestickChart" in analyzer_ui
-        and "Canvas(" in analyzer_ui
-        and "quote?.bid" in analyzer_ui
-        and "quote.ask" in analyzer_ui
-        and "managedMt5BridgeSnapshot" not in analyzer_ui
-        and "startSelectedMt5AnalyzerBridgeMonitor" not in analyzer_ui
-        and "getMT5BridgeAccountAppToken" not in analyzer_feed_client
-        and "embed-widget-advanced-chart.js" in analyzer_ui
-        and "publicGateway.latestQuotes" in analyzer_ui
-        and "fetchActiveSymbols()" in analyzer_ui
-        and "Deriv public live market data" in analyzer_ui
-        and "getMT5BridgeAccountAppToken" not in analyzer_feed_client
-        and "OANDA:" in analyzer_ui
+        and "MT5AnalyzerMarketFeedClient" not in analyzer_ui
+        and "MT5RemoteBridgeClient" not in analyzer_ui
+        and "publicGateway.latestQuotes" not in analyzer_ui
+        and "selectedMt5Profile" not in analyzer_ui
+        and "BIQUOTE" in market
+        and "biquoteService.getLatest" in market
+        and "biquoteService.getCandles" in market
+        and 'BASE_URL = "https://biquote.io"' in biquote_bridge
+        and "app.include_router(biquote_router)" in bridge
     )
     add_check(
         checks,
-        "Analyzer provider diagnostics",
+        "Analyzer Biquote-only market-data separation",
         diagnostics_ok,
-        "The Analyzer displays fresh independent public market quotes and TradingView before Bot login, then prefers the exact identity-matched MT5 quote and closed candles after the selected Bot account is connected; public prices are marked analysis-only."
+        "The Analyzer and live quote repository use Biquote REST/SignalR market data independently of MT5 login; MT5 account and order operations remain in the execution path."
     )
 
     mt5_live_policy_ok = (

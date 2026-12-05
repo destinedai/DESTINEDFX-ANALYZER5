@@ -20,5 +20,7 @@ data class MarketTicker(
     /** STREAM (true bid/ask), POLLED_LAST (REST last price), DAILY_REFERENCE (end-of-day rate, never live). */
     val kind: String = "POLLED_LAST",
     /** true only when percent change has a verified prior broker close as its baseline. */
-    val hasVerifiedChange: Boolean = true
+    val hasVerifiedChange: Boolean = true,
+    /** open or closed as reported by the current market-data snapshot. */
+    val marketState: String = "open"
 )

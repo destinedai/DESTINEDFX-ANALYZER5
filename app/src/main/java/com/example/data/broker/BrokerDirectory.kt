@@ -20,7 +20,16 @@ object BrokerDirectory {
         BrokerCompany("FBS", "FBS Markets Inc."),
         BrokerCompany("EXNESS", "Exness"),
         BrokerCompany("HFM", "HF Markets (HFM)"),
-        BrokerCompany("DERIV", "Deriv (MT5 account)")
+        BrokerCompany("DERIV", "Deriv (MT5 account)"),
+        BrokerCompany("FTMO", "FTMO"),
+        BrokerCompany("ICMARKETS", "IC Markets"),
+        BrokerCompany("PEPPERSTONE", "Pepperstone"),
+        BrokerCompany("XM", "XM"),
+        BrokerCompany("TICKMILL", "Tickmill"),
+        BrokerCompany("OCTAFX", "OctaFX"),
+        BrokerCompany("ROBOFOREX", "RoboForex"),
+        BrokerCompany("OANDA", "OANDA"),
+        BrokerCompany("FOREXCOM", "Forex.com")
     )
 
     fun byBrandId(brandId: String): BrokerCompany? =

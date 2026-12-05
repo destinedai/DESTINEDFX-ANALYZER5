@@ -161,7 +161,7 @@ fun EngineInsightsPanel(viewModel: DestinedFXViewModel) {
             }
         }
         Text(
-            "Analysis uses broker/public-feed candles and deterministic rules. TradingView is the chart display; it is not treated as an OHLC API.",
+            "Analysis uses verified market prices, completed candles and deterministic rules. Charts are visual aids.",
             fontSize = 10.sp, color = TextSecondary, lineHeight = 15.sp
         )
     }

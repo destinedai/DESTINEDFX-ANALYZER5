@@ -122,7 +122,7 @@ fun ChartImageAnalyzerTab(viewModel: DestinedFXViewModel) {
             TerminalPageHeader(
                 eyebrow = "CHART VISION / DETERMINISTIC PIXEL SURVEY",
                 title = "Chart Image Analyzer",
-                subtitle = "Choose a TradingView, MT5 or broker-chart screenshot. The native scanner measures visible pixel evidence without AI services or invented price levels."
+                subtitle = "Choose a market-chart screenshot. The native scanner measures visible pixel evidence without AI services or invented price levels."
             )
         }
 
