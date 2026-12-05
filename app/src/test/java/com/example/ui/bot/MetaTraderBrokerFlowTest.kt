@@ -302,7 +302,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("field_password").assertIsEnabled()
         composeRule.onNodeWithTag("server_field").assertIsEnabled()
         composeRule.onNodeWithTag("server_field")
-            .assertTextEquals("Search MT5 Server", "Type your broker server")
+            .assertTextEquals("Search MT5 Server", "Type your broker server", "")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_server_save_status").assertIsDisplayed()
         assertTrue(
