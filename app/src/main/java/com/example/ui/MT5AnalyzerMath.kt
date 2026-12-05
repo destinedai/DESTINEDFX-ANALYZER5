@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.destinedfx.core.session.SessionEngine
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -22,7 +23,8 @@ data class MT5AnalyzerInsight(
     val ema50: Double? = null,
     val rsi: Double? = null,
     val macd: Double? = null,
-    val macdSignal: Double? = null
+    val macdSignal: Double? = null,
+    val session: String = SessionEngine.state(System.currentTimeMillis()).label
 )
 
 /**
@@ -48,7 +50,7 @@ private data class MT5Structure(
 )
 
 object MT5AnalyzerMath {
-    private val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1")
+    private val timeframes = listOf("M1", "M5", "M15", "H1")
 
     fun analyze(
         livePrice: Double?,
@@ -233,10 +235,8 @@ object MT5AnalyzerMath {
         "M5" -> "M15"
         "M15" -> "H1"
         "M30" -> "H4"
-        "H1" -> "H4"
-        "H4" -> "D1"
-        "D1" -> "W1"
-        else -> "W1"
+        "H1" -> "H1"
+        else -> "H1"
     }
 
     private fun structure(bars: List<AnalyzerBar>): MT5Structure {

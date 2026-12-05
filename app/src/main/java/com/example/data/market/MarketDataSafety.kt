@@ -19,7 +19,7 @@ internal enum class QuoteFreshness { LIVE, STALE, CONNECTING, UNAVAILABLE }
 internal fun classifyQuoteFreshness(
     ticker: MarketTicker?,
     nowMs: Long,
-    streamMaxAgeMs: Long = 5_000L,
+    streamMaxAgeMs: Long = 3_000L,
     polledMaxAgeMs: Long = 15_000L,
     connecting: Boolean = false
 ): QuoteFreshness {

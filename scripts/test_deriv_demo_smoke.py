@@ -182,11 +182,12 @@ def test_demo_verification_does_not_mutate_the_analyzer_market_source():
     assert "marketDataRepository.refreshSymbol" not in verification_region
     assert "selectedApiSource" not in verification_region
 
-    # Analyzer uses the public Deriv feed; MT5 account snapshots remain separate.
-    assert 'override val selectedApiSource = MutableStateFlow("DERIV_PUBLIC")' in market
-    assert "derivMarketDataGateway" in market
-    assert "fetchActiveSymbols" in market
-    assert "verifiedMt5Snapshot" in market
-    assert "brokerCandles" in market
+    # Analyzer quotes and candles use the anonymous market service, without MT5 account data.
+    assert 'override val selectedApiSource = MutableStateFlow("BIQUOTE")' in market
+    assert "biquoteService.getLatest" in market
+    assert "biquoteService.getCandles" in market
+    assert "MT5RemoteBridgeClient" not in market
+    assert "Deriv public WebSocket" not in market
+    assert "brokerCandles" not in market
     assert "PublicRestMarketFeed" not in market
     assert "BinanceProvider" not in market

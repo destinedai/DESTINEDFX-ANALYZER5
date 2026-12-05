@@ -30,34 +30,34 @@ The primary workspaces are **Home, Analyzer, Bot, Watchlist, and More**. Setting
 | Workspace | Actual responsibility |
 |---|---|
 | Home | Account/market overview and current app state |
-| Analyzer | Provider quotes and OHLC candles, deterministic Kotlin signal analysis, multi-timeframe context, strategy evidence, blockers, and chart display |
+| Analyzer | Biquote quotes and OHLC candles, deterministic Kotlin signal analysis, multi-timeframe context, strategy evidence, blockers, and native chart display |
 | Bot | Broker selection and login flows, account-mode controls, managed MT5 Bridge/EA monitoring, Deriv multiplier service controls, and supported position/order management |
 | Watchlist | Selected-market and feed monitoring |
 | More / Settings | Management account, preferences, diagnostics, and supporting app workspaces |
 
-The app must distinguish market analysis from broker evidence. A public quote, TradingView chart, local signal, HTTP 200, or queued Bridge command is not proof of a logged-in broker account or a filled order.
+The app must distinguish market analysis from broker evidence. A public quote, local signal, HTTP 200, or queued Bridge command is not proof of a logged-in broker account or a filled order.
 
 ## Analyzer: how market data becomes a signal
 
 ### Data sources
 
-The selected public analysis source defaults to DERIV_PUBLIC. The Deriv market-data gateway connects to the public WebSocket, reads the current active-symbol directory, and requests provider OHLC history for the exact instrument it has verified. The app does not construct substitute instrument codes or manufacture candles when a provider request fails.
+The Analyzer and watchlist use Biquote's anonymous REST and SignalR APIs; no API key, signup, or MT5 login is required. Quote requests batch symbols with repeated `symbols` parameters and cache results for 500 ms. A one-second REST poll continues when the tick hub is unavailable or stops sending updates. Candle history is read from the documented per-symbol OHLC endpoint for M1, M5, M15, H1, or D1 intervals.
 
-OANDA is an optional alternative source when the owner configures the required API key and account ID. A selected source is not silently replaced with another venue. Quote and candle provenance is compared before the result can become executable. The chart uses TradingView for display; TradingView is not treated as the application's OHLC API or broker execution feed.
+The MT5 Bridge is reserved for account login, balance, positions, and order execution. Its ticks and candles are not used by the Analyzer or live-price views. The chart uses the app's native candle renderer with the same Biquote OHLC data; it does not depend on a remote chart widget.
 
 ### Analysis sequence
 
-1. The repository refreshes the selected provider quote and requests OHLC history for the selected symbol and timeframe.
+1. The repository refreshes a Biquote quote and requests OHLC history for the selected symbol and timeframe.
 2. Invalid, duplicate, future-dated, zero-price, or malformed candles are discarded. The analysis path uses closed candles and validates timestamp order and interval gaps.
 3. The Kotlin deterministic SignalEngine evaluates the strategy, market structure, selected higher-timeframe context, spread, session, and authenticated news verdict.
 4. A trade plan is displayed only when the engine returns a valid plan with correctly sided entry, stop and target and at least the configured minimum reward/risk. A WAIT, BLOCKED, or incomplete result is not converted into BUY/SELL.
 5. The packaged Python quantitative module runs as a secondary, analysis-only check on the same identified candle snapshot. It does not submit orders and does not assign a win probability. Python/Kotlin disagreement is surfaced and blocks execution; Python is not used as a replacement for a missing Kotlin result.
 
-The Analyzer status card reports quote, candle, chart, analysis and trading readiness. It also shows the provider's stored OHLC failure reason and has a **REFRESH VERIFIED QUOTE & OHLC DATA** action. If there is no fresh quote or validated history, the app reports the reason and keeps the signal non-actionable. It does not substitute demo prices or sample candles.
+The Analyzer refreshes candle inputs every five seconds and recomputes when a new quote arrives. Closed-market responses retain the last valid price and show a muted **Market Closed** state. If there is no fresh quote or validated history, the Analyzer stays in WAIT and does not substitute broker ticks, demo prices, or sample candles.
 
 ### Provider wait budgets
 
-Deriv symbol discovery can require a WebSocket connection followed by an active-symbol response; candle history can then require another request. The repository's outer timeouts now allow these nested provider operations to complete rather than cancelling them at the previous 5-second symbol-resolution or 10-second candle boundary. Current source budgets are 30 seconds for active-symbol discovery, 32 seconds for repository symbol resolution, 30 seconds for candle history, and 65 seconds for the complete manual OHLC/MTF load path. These are request budgets, not a guarantee that an upstream provider will return data.
+The Biquote quote poll runs once per second and retries with backoff after transient failures. The Analyzer independently refreshes native OHLC candles every five seconds, retaining the last complete candle series while the network recovers.
 
 DATA_UNAVAILABLE remains a valid result when the feed is disconnected, the symbol is unsupported, the provider returns no usable history, the candle series fails integrity checks, or the snapshot is stale. The reason should be visible in the Analyzer diagnostics. It must never be hidden by fabricated prices or an unsafe fallback.
 
@@ -69,6 +69,8 @@ The MT5 managed-account path uses two separate identities:
 
 - The **DestinedFX management account** signs a short-lived management identity assertion. The app stores the management session in encrypted Android storage when secure storage is available.
 - The **broker account** is selected separately by broker brand and DEMO/LIVE profile. The owner enters the broker login number, exact broker-issued server, password and MASTER or INVESTOR access type, and explicitly consents to the managed connection. Broker credentials are not management-account credentials.
+
+The MT5 server picker searches the bundled offline Demo/Live catalog; it does not depend on network search. Owners can type a custom server from their broker dashboard, save it to the selected broker/mode profile, and reuse it on the next login.
 
 The management API and MT5 Bridge are separate HTTPS services and require separate origins. Set the public build variable `MANAGEMENT_API_ORIGIN` to the deployed application-management API origin when building the APK. The API must return `/ready` with `status=ready` and publish its Ed25519 Bridge verification public key at `/api/v1/auth/bridge-verification-key` with issuer `destinedfx-management` and audience `destinedfx-bridge`. Never put the backend private signing key in the APK or Bridge.
 
@@ -128,7 +130,7 @@ python scripts/destinedfx_readiness_audit.py
 python scripts/test_destinedfx_readiness_audit.py
 ~~~
 
-The audit checks source contracts for the Analyzer timeout hierarchy and provider diagnostics, Bot pairing and command paths, EA order safeguards, the persistent-host LIVE gate, and README coverage. It is read-only. It does not deploy or start a host.
+The audit checks Biquote batch polling and market-data separation, Bot pairing and command paths, EA order safeguards, the persistent-host LIVE gate, and README coverage. It is read-only. It does not deploy or start a host.
 
 To inspect an already-running Bridge, pass its bare HTTPS origin:
 

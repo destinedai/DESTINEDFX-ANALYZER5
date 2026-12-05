@@ -54,7 +54,7 @@ fun CalendarTab(viewModel: DestinedFXViewModel) {
     var isLoading by remember { mutableStateOf(!preview) }
     var newsStatus by remember { mutableStateOf(NewsStatus.UNKNOWN) }
     var detail by remember { mutableStateOf(if (preview) "Preview only — live calendar data is not loaded." else "Evaluating verified calendar coverage…") }
-    var sourceRetrieved by remember { mutableStateOf<String?>(null) }
+    var retrievedAt by remember { mutableStateOf<String?>(null) }
     var selectedDate by remember { mutableStateOf("All dates") }
     var selectedCurrency by remember { mutableStateOf("All") }
     var selectedImpact by remember { mutableStateOf("All") }
@@ -73,7 +73,7 @@ fun CalendarTab(viewModel: DestinedFXViewModel) {
         refreshJob = scope.launch {
             isLoading = true
             events = emptyList()
-            sourceRetrieved = null
+            retrievedAt = null
             newsStatus = NewsStatus.UNKNOWN
             detail = "Refreshing verified calendar coverage…"
             try {
@@ -85,16 +85,16 @@ fun CalendarTab(viewModel: DestinedFXViewModel) {
                 if (result is CalendarResult.Ok) {
                     events = result.events.sortedBy { it.timeMs }
                     val retrieved = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply { timeZone = utcZone }.format(Date(result.retrievedAtMs))
-                    sourceRetrieved = "Source: ${result.source} · Retrieved: $retrieved"
+                    retrievedAt = "Updated: $retrieved UTC"
                 } else {
                     events = emptyList()
-                    sourceRetrieved = null
+                    retrievedAt = null
                 }
                 if (requestId == refreshGeneration.get()) detail = "Evaluated for $requestedSymbol · ${verdict.detail}"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 if (requestId == refreshGeneration.get()) {
                     events = emptyList()
-                    sourceRetrieved = null
+                    retrievedAt = null
                     newsStatus = NewsStatus.UNKNOWN
                     detail = "Calendar refresh cancelled. Automated execution remains blocked until a verified result is loaded."
                 }
@@ -102,7 +102,7 @@ fun CalendarTab(viewModel: DestinedFXViewModel) {
             } catch (e: Exception) {
                 if (requestId == refreshGeneration.get()) {
                     events = emptyList()
-                    sourceRetrieved = null
+                    retrievedAt = null
                     newsStatus = NewsStatus.UNKNOWN
                     detail = "Calendar unavailable (${e.javaClass.simpleName}). Automated execution remains blocked until verified news data is available."
                 }
@@ -172,7 +172,7 @@ fun CalendarTab(viewModel: DestinedFXViewModel) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(title, fontWeight = FontWeight.Bold, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = border)
                         Text(detail, fontSize = 10.sp, color = TextPrimary)
-                        sourceRetrieved?.let { Text(it, fontSize = 9.sp, color = TextSecondary, fontFamily = FontFamily.Monospace) }
+                        retrievedAt?.let { Text(it, fontSize = 9.sp, color = TextSecondary, fontFamily = FontFamily.Monospace) }
                     }
                 }
             }

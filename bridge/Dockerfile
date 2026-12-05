@@ -4,6 +4,7 @@ WORKDIR /srv/bridge
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py .
+COPY biquote_client.py .
 COPY pairing_client.py .
 COPY mt5_server_catalog.py .
 COPY quantitative.py .

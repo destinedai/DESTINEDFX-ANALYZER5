@@ -83,24 +83,32 @@ class BiquoteService(
 ) {
     private val bridgeOrigin = bridgeBaseUrl.trim().trimEnd('/')
     private val directOrigin = directBaseUrl.trim().trimEnd('/')
-    private val quoteCache = ConcurrentHashMap<String, BiquoteTick>()
     private val candleCache = ConcurrentHashMap<String, List<BiquoteCandle>>()
 
     suspend fun getLatest(symbols: List<String>): List<BiquoteTick> = withContext(Dispatchers.IO) {
-        val clean = symbols.map(::normalizeSymbol).distinct()
+        val requested = symbols.map(::normalizeSymbol).distinct()
+        val clean = if (requested.size == 1) (DEFAULT_SYMBOLS + requested).distinct() else requested
         if (clean.isEmpty()) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        val cached = clean.mapNotNull { quoteCache[it] }
+        if (cached.size == clean.size && cached.all { now - it.receivedAtMs < QUOTE_CACHE_TTL_MS }) {
+            return@withContext cached
+        }
         val bridged = if (bridgeOrigin.isNotBlank()) {
             runCatching { requestLatest("$bridgeOrigin/api/biquote/latest", clean) }.getOrNull()
         } else null
-        val parsed = bridged ?: runCatching {
+        val parsed = bridged?.takeIf { it.isNotEmpty() } ?: runCatching {
             requestLatest("$directOrigin/api/latest", clean)
         }.getOrNull().orEmpty()
         parsed.forEach { quoteCache[it.symbol] = it }
-        if (parsed.isNotEmpty()) parsed else clean.mapNotNull { quoteCache[it] }
+        clean.mapNotNull { quoteCache[it] }
     }
 
     suspend fun getLatest(symbol: String): BiquoteTick? =
         getLatest(listOf(symbol)).firstOrNull { it.symbol == normalizeSymbol(symbol) }
+
+    fun cachedLatest(symbols: List<String> = DEFAULT_SYMBOLS): List<BiquoteTick> =
+        symbols.mapNotNull { raw -> runCatching { quoteCache[normalizeSymbol(raw)] }.getOrNull() }
 
     suspend fun getCandles(symbol: String, interval: String, limit: Int = 300): List<BiquoteCandle> =
         withContext(Dispatchers.IO) {
@@ -112,10 +120,18 @@ class BiquoteService(
             val bridged = if (bridgeOrigin.isNotBlank()) {
                 runCatching { requestCandles(bridgeUrl, cleanSymbol, cleanInterval, safeLimit) }.getOrNull()
             } else null
-            val payload = bridged ?: runCatching {
-                requestCandles("$directOrigin/api/$cleanSymbol/ohlc", cleanSymbol, cleanInterval, safeLimit, direct = true)
-            }.getOrNull()
-            val parsed = payload?.let { parseCandles(it, cleanSymbol, cleanInterval) }.orEmpty()
+            val bridgedParsed = bridged?.let { parseCandles(it, cleanSymbol, cleanInterval) }.orEmpty()
+            val parsed = bridgedParsed.ifEmpty {
+                runCatching {
+                    requestCandles(
+                        "$directOrigin/api/$cleanSymbol/ohlc",
+                        cleanSymbol,
+                        cleanInterval,
+                        safeLimit,
+                        direct = true
+                    ).let { parseCandles(it, cleanSymbol, cleanInterval) }
+                }.getOrNull().orEmpty()
+            }
             if (parsed.isNotEmpty()) candleCache[cacheKey] = parsed
             parsed.ifEmpty { candleCache[cacheKey].orEmpty() }
         }
@@ -132,6 +148,7 @@ class BiquoteService(
             var backoffMs = 1_000L
             while (isActive) {
                 val connected = AtomicBoolean(false)
+                val lastHubTickAtMs = java.util.concurrent.atomic.AtomicLong(0L)
                 val closed = CompletableDeferred<Unit>()
                 var socket: WebSocket? = null
                 val request = Request.Builder().url("$directOrigin/hubs/tick").build()
@@ -159,6 +176,7 @@ class BiquoteService(
                                 message.optString("target").equals("ReceiveTick", true)) {
                                 val args = message.optJSONArray("arguments")
                                 val tickJson = args?.optJSONObject(0) ?: return@forEach
+                                lastHubTickAtMs.set(System.currentTimeMillis())
                                 parseTick(tickJson, System.currentTimeMillis())?.let(onTick)
                             }
                         }
@@ -173,8 +191,11 @@ class BiquoteService(
                     }
                 })
                 val pollJob = launch {
-                    while (isActive && !connected.get()) {
-                        getLatest(clean).forEach(onTick)
+                    while (isActive) {
+                        if (!connected.get() ||
+                            System.currentTimeMillis() - lastHubTickAtMs.get() >= HUB_FALLBACK_AFTER_MS) {
+                            getLatest(clean).forEach(onTick)
+                        }
                         delay(1_000L)
                     }
                 }
@@ -254,7 +275,10 @@ class BiquoteService(
         val rows = sequenceOf("items", "data", "quotes", "ticks")
             .mapNotNull { payload.optJSONArray(it) }.firstOrNull()
         if (rows != null) return parseTicks(rows, receivedAtMs)
-        if (payload.has("bid")) return listOfNotNull(parseTick(payload, receivedAtMs))
+        if (payload.has("symbol") &&
+            sequenceOf("bid", "mid", "price", "last", "lastPrice").any(payload::has)) {
+            return listOfNotNull(parseTick(payload, receivedAtMs))
+        }
         val out = mutableListOf<BiquoteTick>()
         val keys = payload.keys()
         while (keys.hasNext()) {
@@ -266,25 +290,35 @@ class BiquoteService(
 
     private fun parseTick(row: JSONObject, receivedAtMs: Long): BiquoteTick? {
         val symbol = runCatching { normalizeSymbol(row.optString("symbol")) }.getOrNull() ?: return null
-        val bid = row.optDouble("bid", Double.NaN)
-        val ask = row.optDouble("ask", Double.NaN)
-        val mid = row.optDouble("mid", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
-            ?: if (bid.isFinite() && ask.isFinite()) (bid + ask) / 2.0 else Double.NaN
-        if (!bid.isFinite() || !ask.isFinite() || bid <= 0.0 || ask <= 0.0 || !mid.isFinite() || mid <= 0.0) return null
+        val marketState = row.optString("marketState", "open").ifBlank { "open" }
+        val closed = marketState.equals("closed", true)
+        val rawBid = row.optDouble("bid", Double.NaN)
+        val rawAsk = row.optDouble("ask", Double.NaN)
+        val hasTwoSidedQuote = rawBid.isFinite() && rawAsk.isFinite() &&
+            rawBid > 0.0 && rawAsk >= rawBid
+        val lastPrice = sequenceOf("mid", "price", "last", "lastPrice")
+            .map { row.optDouble(it, Double.NaN) }
+            .firstOrNull { it.isFinite() && it > 0.0 }
+        val mid = lastPrice ?: if (hasTwoSidedQuote) (rawBid + rawAsk) / 2.0 else Double.NaN
+        if (!mid.isFinite() || mid <= 0.0 || (!hasTwoSidedQuote && !closed)) return null
+        val bid = if (hasTwoSidedQuote) rawBid else mid
+        val ask = if (hasTwoSidedQuote) rawAsk else mid
         val timestampText = row.optString("timestamp").ifBlank { row.optString("lastQuoteAt").ifBlank { row.optString("time") } }
-        val timestamp = runCatching { Instant.parse(timestampText).toEpochMilli() }.getOrDefault(0L)
+        val timestamp = parseTimestampMs(timestampText)
         val ageSeconds = row.optLong("quoteAgeSeconds", if (timestamp > 0L) max(0L, (receivedAtMs - timestamp) / 1000L) else Long.MAX_VALUE)
         val ageMs = if (ageSeconds == Long.MAX_VALUE) Long.MAX_VALUE else ageSeconds * 1000L
-        val stale = row.optBoolean("stale", false) || ageMs >= 3_000L || timestamp <= 0L
+        val stale = row.optBoolean("stale", false) || ageMs >= 3_000L || timestamp <= 0L || !hasTwoSidedQuote
         return BiquoteTick(
             symbol = symbol,
             bid = bid,
             ask = ask,
             mid = mid,
-            spread = row.optDouble("spread", ask - bid).takeIf { it.isFinite() && it >= 0.0 } ?: (ask - bid),
+            spread = if (hasTwoSidedQuote) {
+                row.optDouble("spread", ask - bid).takeIf { it.isFinite() && it >= 0.0 } ?: (ask - bid)
+            } else 0.0,
             timestampMs = timestamp,
             receivedAtMs = receivedAtMs,
-            marketState = row.optString("marketState", "open").ifBlank { "open" },
+            marketState = marketState,
             stale = stale,
             quoteAgeSeconds = ageSeconds,
             dayDiffPercent = row.optDouble("dayDiffPercent", Double.NaN).takeIf { it.isFinite() },
@@ -292,6 +326,13 @@ class BiquoteService(
             low = row.optDouble("low", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
             direction = row.optString("direction", "FLAT")
         )
+    }
+
+    private fun parseTimestampMs(raw: String): Long {
+        val value = raw.trim()
+        val numeric = value.toLongOrNull()
+        if (numeric != null) return if (numeric < 10_000_000_000L) numeric * 1_000L else numeric
+        return runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
     }
 
     private fun parseCandles(payload: JSONObject, symbol: String, interval: String): List<BiquoteCandle> {
@@ -320,7 +361,13 @@ class BiquoteService(
 
     companion object {
         const val DEFAULT_BASE_URL = "https://biquote.io"
-        val DEFAULT_SYMBOLS = listOf("EURUSD", "XAUUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "BTCUSD", "ETHUSD", "US30", "US100", "NAS100", "DE30")
+        private const val QUOTE_CACHE_TTL_MS = 500L
+        private const val HUB_FALLBACK_AFTER_MS = 1_500L
+        private val quoteCache = ConcurrentHashMap<String, BiquoteTick>()
+        val DEFAULT_SYMBOLS = listOf(
+            "EURUSD", "XAUUSD", "GBPUSD", "USDJPY", "AUDUSD",
+            "BTCUSD", "ETHUSD", "US30", "US100"
+        )
 
         fun normalizeSymbol(raw: String): String {
             var value = raw.trim().uppercase(Locale.ROOT)
@@ -336,9 +383,7 @@ class BiquoteService(
             "M1", "1M", "1" -> "1m"
             "M5", "5M", "5" -> "5m"
             "M15", "15M", "15" -> "15m"
-            "M30", "30M", "30" -> "30m"
             "H1", "1H", "60" -> "1h"
-            "H4", "4H", "240" -> "4h"
             "D1", "1D", "D" -> "1d"
             else -> throw IllegalArgumentException("Unsupported candle interval")
         }

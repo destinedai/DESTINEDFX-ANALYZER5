@@ -45,7 +45,7 @@ class AnalysisExportPayloadTest {
                 stopLoss = 1.08000,
                 tp1 = 1.08702,
                 tp1RR = "1:2.00",
-                dataSource = "Deriv WebSocket",
+                dataSource = "Biquote",
                 strategyVersion = "smc-confluence-1.0.0",
                 mtfStatus = "FULL_BULLISH",
                 mtfSummary = "3/3 aligned",
@@ -59,7 +59,8 @@ class AnalysisExportPayloadTest {
         assertTrue(report.contains("Stop loss: 1.08000"))
         assertTrue(report.contains("Take profit: 1.08702"))
         assertTrue(report.contains("M15: BULLISH"))
-        assertTrue(report.contains("Deriv WebSocket"))
+        assertFalse(report.contains("Biquote"))
+        assertFalse(report.contains("Source:"))
         assertTrue(report.contains("Reward/risk: 1:2.00"))
         assertTrue(report.contains("Confluence score (not a win probability): 74/100"))
     }

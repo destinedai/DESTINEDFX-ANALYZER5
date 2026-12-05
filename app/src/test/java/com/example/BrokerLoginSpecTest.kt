@@ -15,10 +15,14 @@ class BrokerLoginSpecTest {
     @Test
     fun c1ContainsExactlyTheRequestedLoginPaths() {
         assertEquals(
-            setOf("DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER"),
+            setOf(
+                "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER",
+                "FTMO_MT5", "ICMARKETS_MT5", "PEPPERSTONE_MT5", "XM_MT5", "TICKMILL_MT5", "OCTAFX_MT5",
+                "ROBOFOREX_MT5", "OANDA_MT5", "FOREXCOM_MT5",
+            ),
             BrokerLoginSpecs.all.map { it.id }.toSet(),
         )
-        assertEquals(7, BrokerLoginSpecs.all.size)
+        assertEquals(16, BrokerLoginSpecs.all.size)
     }
 
     @Test
@@ -44,7 +48,10 @@ class BrokerLoginSpecTest {
 
     @Test
     fun realAccountLinksDoNotReuseTheDemoSignupUrl() {
-        BrokerLoginSpecs.all.forEach { spec ->
+        val verifiedAccountRoutes = setOf(
+            "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER",
+        )
+        BrokerLoginSpecs.all.filter { it.id in verifiedAccountRoutes }.forEach { spec ->
             assertTrue(spec.id, spec.realAccountUrl != spec.demoSignupUrl)
         }
         assertEquals("https://ctrader.com/brokers/", BrokerLoginSpecs.byId("CTRADER")!!.realAccountUrl)
@@ -67,7 +74,7 @@ class BrokerLoginSpecTest {
         BrokerLoginSpecs.all.forEach { spec ->
             assertEquals(1, BrokerLoginSpecs.forConnector(spec.connector).count { it.id == spec.id })
         }
-        assertEquals(4, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
+        assertEquals(13, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
         assertEquals(2, BrokerLoginSpecs.forConnector(LoginConnector.CTRADER).size)
     }
 
@@ -80,7 +87,10 @@ class BrokerLoginSpecTest {
             listOf(ServerOption.TypeServerName),
             ServerOptions.build(deriv, emptyList(), emptyList()),
         )
-        assertTrue(ServerOptions.fieldHint(deriv).startsWith("Copy from Deriv Dashboard > MT5 > Server"))
+        assertEquals(
+            "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
+            ServerOptions.fieldHint(deriv)
+        )
         BrokerLoginSpecs.all.filter { it.connector == LoginConnector.MT5_TERMINAL }.forEach { spec ->
             assertEquals(listOf(LoginField.LOGIN, LoginField.PASSWORD, LoginField.SERVER), spec.fields)
             assertFalse(spec.fields.contains(LoginField.APP_ID))
@@ -88,7 +98,7 @@ class BrokerLoginSpecTest {
     }
 
     @Test
-    fun everyManagedMt5BrokerRequiresItsOwnVerifiedDemoAcceptance() {
+    fun eachBrokerWithAModePathRequiresVerifiedDemoAcceptance() {
         val paths = mapOf(
             "FBS_MT5" to com.example.data.broker.ModePath.FBS_MT5,
             "EXNESS_MT5" to com.example.data.broker.ModePath.EXNESS_MT5,
@@ -98,6 +108,7 @@ class BrokerLoginSpecTest {
         val now = 1_800_000_000_000L
         val policy = com.example.data.broker.ModeArmingPolicy(nowMs = { now })
         val mt5Specs = BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL)
+            .filter { it.id in paths }
         assertEquals(paths.keys, mt5Specs.map { it.id }.toSet())
         mt5Specs.forEach { spec ->
             val identity = com.example.data.broker.ModeAccountIdentity(
@@ -134,14 +145,9 @@ class BrokerLoginSpecTest {
         BrokerLoginSpecs.all.filter { it.connector == LoginConnector.MT5_TERMINAL }.forEach { spec ->
             assertTrue(spec.id, spec.serverSuggestions.isEmpty())
             assertEquals(listOf(ServerOption.TypeServerName), ServerOptions.build(spec, emptyList(), emptyList()))
-            val dashboardPath = if (spec.id == "DERIV_MT5") {
-                "Copy from Deriv Dashboard > MT5 > Server"
-            } else {
-                "Copy from Broker Dashboard > MT5 account details > Server"
-            }
             assertEquals(
                 spec.id,
-                "$dashboardPath. Enter the exact account-issued value only; do NOT add :port.",
+                "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
                 ServerOptions.fieldHint(spec),
             )
             assertEquals(

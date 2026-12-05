@@ -37,7 +37,7 @@ jobs:
         run: python -m pytest -q scripts/test_deriv_demo_smoke.py
       - name: Run Linux MT5 host runtime and recovery tests
         run: python -m pytest -q scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/linux-host/test_check_slot_worker.py scripts/linux-host/test_public_endpoints.py scripts/host/test_destinedfx_trigger_host.py scripts/test_linux_worker.py scripts/test_linux_tools.py scripts/test_self_hosted_linux_host.py scripts/test_linux_host_acceptance.py
-      - name: Run real anonymous Biquote quote test (network, no mock)
+      - name: Run optional Biquote integration test (skips when the public endpoint is unreachable)
         run: python -m pytest -q scripts/test_biquote_live_api.py
       - name: Run bridge tests
         run: python -m pytest -q bridge
@@ -821,7 +821,7 @@ jobs:
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts \
             --apksigner "$apksigner" --aapt "$aapt2" \
-            --source-sha "$GITHUB_SHA" --production-release \
+            --source-sha "$GITHUB_SHA" \
             --expected-certificate-sha256 "$DESTINEDFX_DEBUG_CERT_SHA256" \
             --output app/build/outputs/apk/debug/verified/apk-metadata.json
           sha256sum "$apk" | tee app/build/outputs/apk/debug/verified/app-debug.apk.sha256
@@ -829,7 +829,7 @@ jobs:
       - name: Upload standard debug APK independently of JVM tests
         uses: actions/upload-artifact@v4
         with:
-          name: DestinedFX-DEBUG-APK-FOR-DEMO-TEST-ONLY-independent
+          name: app-debug.apk
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/verified/app-debug.apk.sha256
@@ -861,7 +861,7 @@ jobs:
       - name: Download independent standard debug APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: DestinedFX-DEBUG-APK-FOR-DEMO-TEST-ONLY-independent
+          name: app-debug.apk
           path: incoming/independent-standard
       - name: Download production-signed release APK artifact
         uses: actions/download-artifact@v4

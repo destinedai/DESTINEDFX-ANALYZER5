@@ -36,7 +36,7 @@ fun deriveMarketReadiness(
     allowWeekendGap: Boolean = false
 ): MarketReadiness {
     val scannerSnapshot = ticker?.source?.contains(
-        "TradingView scanner snapshot", ignoreCase = true
+        "unverified market snapshot", ignoreCase = true
     ) == true
     val quoteLive = !scannerSnapshot && ticker?.isLive == true &&
         ticker.lastUpdateMillis > 0L && nowMs - ticker.lastUpdateMillis in 0..15_000L

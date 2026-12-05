@@ -23,7 +23,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,12 +35,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
-import android.view.ViewGroup
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import com.destinedfx.core.broker.DerivInstrumentResolver
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.market.BiquoteService
@@ -72,9 +65,7 @@ private fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe
     "M1" -> "M5"
     "M5" -> "M15"
     "M15" -> "H1"
-    "H1" -> "H4"
-    "M30" -> "H4"
-    "H4" -> "D1"
+    "H1" -> "H1"
     else -> "H1"
 }
 
@@ -82,7 +73,7 @@ private fun analyzerDigits(symbol: String): Int = when {
     symbol.contains("JPY", true) -> 3
     symbol.startsWith("XAU", true) -> 2
     symbol.startsWith("BTC", true) || symbol.startsWith("ETH", true) -> 2
-    symbol in setOf("US30", "US100", "DE30") -> 1
+    symbol in setOf("US30", "US100") -> 1
     else -> 5
 }
 
@@ -90,7 +81,7 @@ private fun analyzerPipSize(symbol: String): Double = when {
     symbol.contains("JPY", true) -> 0.01
     symbol.startsWith("XAU", true) -> 0.1
     symbol.startsWith("XAG", true) -> 0.01
-    symbol in setOf("US30", "US100", "DE30") -> 1.0
+    symbol in setOf("US30", "US100") -> 1.0
     symbol.startsWith("BTC", true) || symbol.startsWith("ETH", true) -> 1.0
     else -> 0.0001
 }
@@ -99,10 +90,7 @@ private fun analyzerInterval(timeframe: String): String = when (timeframe.upperc
     "M1" -> "1m"
     "M5" -> "5m"
     "M15" -> "15m"
-    "M30" -> "30m"
     "H1" -> "1h"
-    "H4" -> "4h"
-    "D1" -> "1d"
     else -> "15m"
 }
 
@@ -124,7 +112,9 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
     var selectedTimeframe by remember { mutableStateOf("M15") }
     var symbolMenuExpanded by remember { mutableStateOf(false) }
     var timeframeMenuExpanded by remember { mutableStateOf(false) }
-    var quotes by remember { mutableStateOf<Map<String, com.example.data.market.BiquoteTick>>(emptyMap()) }
+    var quotes by remember(biquote, symbols) {
+        mutableStateOf(biquote.cachedLatest(symbols).associateBy { it.symbol })
+    }
     var candles by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
     var clockNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var analyzing by remember { mutableStateOf(false) }
@@ -152,7 +142,7 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                 val lowerRows = biquote.getCandles(selectedSymbol, analyzerInterval(selectedTimeframe), 300)
                     .filter { it.complete }
                     .map { AnalyzerBar(selectedTimeframe, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
-                val higherRows = if (higher == selectedTimeframe) emptyList() else {
+                val higherRows = if (higher == selectedTimeframe) lowerRows else {
                     biquote.getCandles(selectedSymbol, analyzerInterval(higher), 300)
                         .filter { it.complete }
                         .map { AnalyzerBar(higher, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
@@ -178,6 +168,18 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
     }
 
     val quote = quotes[selectedSymbol]
+    var previousMid by remember(selectedSymbol) { mutableStateOf<Double?>(quote?.mid) }
+    var priceFlash by remember(selectedSymbol) { mutableStateOf(Color.Transparent) }
+    LaunchedEffect(quote?.mid) {
+        val nextMid = quote?.mid
+        val previous = previousMid
+        if (nextMid != null && previous != null && nextMid != previous) {
+            priceFlash = if (nextMid > previous) ProfitGreen else LossRed
+            delay(350L)
+            priceFlash = Color.Transparent
+        }
+        previousMid = nextMid
+    }
     val priceAvailable = quote != null && quote.bid > 0.0 && quote.ask > 0.0 && quote.mid > 0.0
     val quoteLive = quote?.isLive(clockNowMs) == true
     val marketClosed = quote?.marketState.equals("closed", true)
@@ -233,7 +235,7 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                     Text(selectedTimeframe, color = ElectricCyan, fontSize = 13.sp,
                         modifier = Modifier.clickable { timeframeMenuExpanded = true })
                     DropdownMenu(expanded = timeframeMenuExpanded, onDismissRequest = { timeframeMenuExpanded = false }) {
-                        listOf("M1", "M5", "M15", "H1", "H4").forEach { option ->
+                        listOf("M1", "M5", "M15", "H1").forEach { option ->
                             DropdownMenuItem(text = { Text(option) }, onClick = {
                                 selectedTimeframe = option
                                 timeframeMenuExpanded = false
@@ -249,7 +251,8 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                     Column(Modifier.weight(1f)) {
                         Text("LIVE PRICE", color = TextSecondary, fontSize = 9.sp)
                         Text(displayedPrice?.let { formatAnalyzerTerminalPrice(it, displayDigits) } ?: "—",
-                            color = if (marketClosed) Color.Gray else TextPrimary, fontSize = 27.sp,
+                            color = if (marketClosed) Color.Gray else priceFlash.takeIf { it != Color.Transparent } ?: TextPrimary,
+                            fontSize = 27.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Black)
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -322,10 +325,11 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                     color = TextSecondary, fontSize = 12.sp)
                 Text("${insight.higherTimeframe}  ·  ${insight.lowerTimeframe}",
                     color = TextPrimary, fontSize = 11.sp)
-                Text("${insight.structure}  ·  ${insight.marketState}",
+                Text("${insight.structure}  ·  ${insight.marketState}  ·  Session ${insight.session}",
                     color = TextSecondary, fontSize = 11.sp)
                 if (levelsValid && quoteLive && !marketClosed) {
-                    Divider(color = Color(0xFF30394A))
+                    androidx.compose.material3.HorizontalDivider(color = Color(0xFF30394A))
+                    AnalyzerLevelValue("Entry", signalPrice, selectedSymbol)
                     AnalyzerLevelValue("Support", insight.support, selectedSymbol)
                     AnalyzerLevelValue("Resistance", insight.resistance, selectedSymbol)
                     AnalyzerLevelValue("SL", insight.stopLoss, selectedSymbol)
@@ -341,84 +345,6 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
 private fun formatAnalyzerTerminalPrice(value: Double, digits: Int): String =
     String.format(Locale.US, "%.${digits.coerceIn(0, 12)}f", value)
 
-
-@Composable
-private fun AnalyzerTradingViewWidget(
-    symbol: String,
-    timeframe: String,
-    modifier: Modifier = Modifier
-) {
-    val rawCompact = symbol.trim().uppercase(Locale.ROOT).filter(Char::isLetterOrDigit)
-    val knownInstruments = listOf(
-        "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
-        "EURGBP", "EURJPY", "GBPJPY", "XAUUSD", "XAGUSD", "BTCUSD"
-    )
-    val compact = knownInstruments.firstOrNull { rawCompact.startsWith(it) || rawCompact.endsWith(it) }
-        ?: rawCompact
-    val tradingViewSymbol = when (compact) {
-        "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
-        "EURGBP", "EURJPY", "GBPJPY" -> "OANDA:$compact"
-        "XAUUSD" -> "OANDA:XAUUSD"
-        "XAGUSD" -> "OANDA:XAGUSD"
-        "BTCUSD" -> "COINBASE:BTCUSD"
-        else -> ""
-    }
-    val interval = when (timeframe.uppercase(Locale.ROOT)) {
-        "M1" -> "1"; "M5" -> "5"; "M15" -> "15"; "M30" -> "30"
-        "H1" -> "60"; "H4" -> "240"; "D1" -> "D"; "W1" -> "W"; else -> "15"
-    }
-    if (tradingViewSymbol.isBlank()) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text("TradingView symbol mapping is unavailable for $symbol.", color = WarningAmber, fontSize = 11.sp)
-        }
-        return
-    }
-    val config = remember(tradingViewSymbol, interval) {
-        org.json.JSONObject()
-            .put("autosize", true)
-            .put("symbol", tradingViewSymbol)
-            .put("interval", interval)
-            .put("timezone", "Etc/UTC")
-            .put("theme", "dark")
-            .put("style", "1")
-            .put("locale", "en")
-            .put("allow_symbol_change", false)
-            .put("calendar", false)
-            .put("details", true)
-            .put("hide_side_toolbar", false)
-            .put("hide_top_toolbar", false)
-            .put("hide_legend", false)
-            .put("save_image", false)
-            .put("support_host", "https://www.tradingview.com")
-            .toString()
-    }
-    val html = remember(config) {
-        """
-        <!doctype html><html><head>
-        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-        <style>html,body,.tradingview-widget-container{margin:0;width:100%;height:100%;background:#10151d;overflow:hidden}
-        .tradingview-widget-container__widget{width:100%;height:100%}</style>
-        </head><body>
-        <div class="tradingview-widget-container">
-          <div class="tradingview-widget-container__widget"></div>
-          <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-            $config
-          </script>
-        </div></body></html>
-        """.trimIndent()
-    }
-    AndroidView(
-        factory = { ctx -> AnalyzerTradingViewPool.acquire(ctx, html) },
-        update = { web ->
-            if (web.tag != html) {
-                web.tag = html
-                web.loadDataWithBaseURL("https://www.tradingview.com/", html, "text/html", "UTF-8", null)
-            }
-        },
-        onRelease = { web -> AnalyzerTradingViewPool.release(web) },
-        modifier = modifier
-    )
-}
 
 @Composable
 private fun AnalyzerBrokerCandlestickChart(

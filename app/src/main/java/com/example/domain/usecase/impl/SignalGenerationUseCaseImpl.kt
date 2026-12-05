@@ -65,7 +65,7 @@ class SignalGenerationUseCaseImpl(
             symbol = symbol,
             timeframe = timeframe,
             strategyId = strategyId,
-            selectedMtfTimeframes = setOf("M5", "M15", "M30", "H1", "H4", "D1", "W1")
+            selectedMtfTimeframes = setOf("M5", "M15", "H1")
         )
 
     suspend fun generateSignal(
@@ -83,6 +83,9 @@ class SignalGenerationUseCaseImpl(
             }
 
             val tf = Timeframe.parse(timeframe) ?: return unavailable(symbol, timeframe, "Unsupported timeframe '$timeframe'", "INVALID")
+            if (tf.label !in setOf("M1", "M5", "M15", "H1")) {
+                return unavailable(symbol, timeframe, "Unsupported timeframe '$timeframe'", "INVALID")
+            }
             var ticker = market.tickerFlow.value[symbol]
             // Do not reuse an old ticker forever just because a stale entry remains in the flow.
             // Refresh when absent or >10 seconds old; validation below still blocks stale data.
@@ -90,17 +93,17 @@ class SignalGenerationUseCaseImpl(
                 val refreshed = market.refreshSymbol(symbol)
                 if (refreshed != null) ticker = refreshed
             }
-            // Analyzer uses the unauthenticated public Deriv feed; no broker login is required.
+            // Analysis uses the anonymous public quote service; broker login is not required.
             // Historical OHLC close values are never substituted for a missing two-sided quote.
             if (ticker?.kind == "DAILY_REFERENCE") ticker = null
             val cls = AssetClassifier.of(symbol)
             val quote: MarketQuote? = ticker?.takeIf {
-                it.isLive && it.kind == "STREAM" && it.source.equals("Deriv public WebSocket", ignoreCase = true)
+                it.isLive && it.kind == "STREAM" && it.source.equals("BIQUOTE", ignoreCase = true)
             }?.let { toQuote(it) }
             if (quote == null) {
                 return unavailable(
                     symbol, timeframe,
-                    "PUBLIC FEED UNAVAILABLE - No fresh two-sided public market quote is available for $symbol.",
+                    "LIVE PRICE UNAVAILABLE - No fresh two-sided market quote is available for $symbol.",
                     "DISCONNECTED"
                 )
             }
@@ -132,7 +135,7 @@ class SignalGenerationUseCaseImpl(
                     return emptyList()
                 }
                 val candleSource = market.candleSources[com.example.data.market.candleSourceKey(symbol, t.label)].orEmpty()
-                if (!candleSource.startsWith("Deriv public", ignoreCase = true)) {
+                if (!candleSource.equals("BIQUOTE", ignoreCase = true)) {
                     failedFetches[cacheKey] = clock()
                     return emptyList()
                 }
@@ -161,10 +164,11 @@ class SignalGenerationUseCaseImpl(
             val displayTargets = selectedMtfTimeframes
                 .mapNotNull { Timeframe.parse(it) }
                 .distinct()
+                .filter { it.label in setOf("M1", "M5", "M15", "H1") }
                 .filter { it != tf }
             // Defensive fallback; UI ensures an MTF context other than the primary timeframe is selected.
             val effectiveMtfTargets = displayTargets.ifEmpty {
-                listOf(Timeframe.H4, Timeframe.D1, Timeframe.W1).filter { it != tf }.take(1)
+                listOf(Timeframe.M5, Timeframe.M15, Timeframe.H1).filter { it != tf }.take(1)
             }
             val targets = effectiveMtfTargets.distinct()
             val htf = coroutineScope {
@@ -172,7 +176,7 @@ class SignalGenerationUseCaseImpl(
                     async {
                         try {
                             withTimeout(65_000) {
-                                // MTF bars are retrieved from the same unauthenticated public market feed.
+                                // All selected higher-timeframe bars use the same anonymous quote service.
                                 t to load(t, if (t == Timeframe.W1) 80 else 150)
                             }
                         } catch (e: TimeoutCancellationException) {

@@ -95,10 +95,12 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         viewModel.isDataFresh(activeSymbol)
     val headerPrice = currentTicker?.price?.takeIf { it.isFinite() && it > 0.0 && hasFreshQuote }
     val priceChange = currentTicker?.takeIf { it.hasVerifiedChange }?.changePercent
-    val candlesAvailable = marketDataStatus.startsWith("READY", ignoreCase = true)
+    val candlesAvailable = marketDataStatus.startsWith("READY", ignoreCase = true) ||
+        marketDataStatus.startsWith("LIVE DATA", ignoreCase = true)
     val feedStatusColor = when {
         hasFreshQuote -> ProfitGreen
         (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
+            marketDataStatus.startsWith("NO LIVE CANDLES", ignoreCase = true) ||
             marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
             marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> LossRed
         else -> WarningAmber
@@ -106,6 +108,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     val feedStatusLabel = when {
         hasFreshQuote && candlesAvailable -> "Fresh live quote • OHLC history available"
         hasFreshQuote && (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
+            marketDataStatus.startsWith("NO LIVE CANDLES", ignoreCase = true) ||
             marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
             marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> "Fresh live quote • OHLC unavailable"
         hasFreshQuote -> "Fresh live quote • OHLC history pending"
@@ -114,6 +117,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         viewModel.quoteDiagnosticForUi(activeSymbol) != null ->
             viewModel.quoteDiagnosticForUi(activeSymbol).orEmpty()
         (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
+            marketDataStatus.startsWith("NO LIVE CANDLES", ignoreCase = true) ||
             marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
             marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> "No fresh quote • candle history unavailable"
         else -> "Checking quote • candle history pending"
@@ -440,9 +444,6 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
     var chartSymbolMenuExpanded by remember { mutableStateOf(false) }
     var chartTimeframeMenuExpanded by remember { mutableStateOf(false) }
     var strategyMenuExpanded by remember { mutableStateOf(false) }
-    // Keep chart mode owned by the Analyzer screen so TradingView failure fallback
-    // and the explicit chart-mode control always switch the actual rendered chart.
-    var useTradingViewChart by remember { mutableStateOf(true) }
 
     LaunchedEffect(selectedAssetCategory) {
         if (activeSymbol !in symbols) {
@@ -636,7 +637,7 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                     Row(modifier = Modifier.fillMaxWidth().background(DarkSurface).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(if (useTradingViewChart) "TRADINGVIEW" else "NATIVE CANDLE CHART",
+                            Text("PRICE CHART",
                                 fontSize = 11.sp, color = ElectricCyan, fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -677,14 +678,6 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(
-                                onClick = { useTradingViewChart = !useTradingViewChart },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("chart_mode_toggle")
-                            ) {
-                                Text(if (useTradingViewChart) "NATIVE" else "TRADINGVIEW",
-                                    color = ElectricCyan, fontSize = 8.sp, fontWeight = FontWeight.Black)
-                            }
-                            TextButton(
                                 onClick = { viewModel.refreshMarketData(activeSymbol, selectedTimeframe) },
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
@@ -705,8 +698,8 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                         dynamicAnalysis = analysis ?: DynamicAnalysisInfo(symbol = activeSymbol),
                         candles = viewModel.candlesForChart(activeSymbol, selectedTimeframe),
                         candleSource = viewModel.marketDataSource(activeSymbol, selectedTimeframe),
-                        isRealTradingViewEnabled = useTradingViewChart,
-                        onToggleChartType = { enabled -> useTradingViewChart = enabled },
+                        isRealTradingViewEnabled = false,
+                        onToggleChartType = {},
                         onPriceUpdate = { sym, price -> viewModel.updatePriceFromChart(sym, price) },
                         modifier = Modifier.fillMaxWidth().weight(1f)
                     )
@@ -716,7 +709,7 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                         text = marketDataStatus,
                         fontSize = 9.sp,
                         color = when {
-                            marketDataStatus.startsWith("READY") -> ProfitGreen
+                            marketDataStatus.startsWith("READY") || marketDataStatus.startsWith("LIVE DATA") -> ProfitGreen
                             marketDataStatus.startsWith("UNAVAILABLE") -> LossRed
                             else -> WarningAmber
                         },
@@ -817,7 +810,7 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                             StatChip(label = "CONFLUENCE", value = result?.confidencePct?.takeIf { it > 0 }?.let { "$it/100" } ?: "N/A", modifier = Modifier.weight(1f), color = ElectricCyan)
                         }
                         HorizontalDivider(color = CardBorder)
-                        Text("Signal state: ${result?.signalState ?: "WAIT"} • Source: ${result?.dataSource?.takeIf { it.isNotBlank() } ?: "unavailable"}", fontSize = 10.sp, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text("Signal state: ${result?.signalState ?: "WAIT"}", fontSize = 10.sp, color = TextPrimary, fontWeight = FontWeight.Bold)
                         result?.slReason?.takeIf { it.isNotBlank() }?.let { Text("Stop rationale: $it", fontSize = 10.sp, color = TextSecondary) }
                         result?.tpReason?.takeIf { it.isNotBlank() }?.let { Text("Target rationale: $it", fontSize = 10.sp, color = TextSecondary) }
                     } else {
@@ -1204,6 +1197,18 @@ private fun WatchlistTab(viewModel: DestinedFXViewModel) {
                 val isFresh = com.example.data.market.classifyQuoteFreshness(
                     ticker, System.currentTimeMillis()
                 ) == com.example.data.market.QuoteFreshness.LIVE
+                val marketClosed = ticker.marketState.equals("closed", true)
+                val pipSize = SpecRegistry.get(ticker.symbol)?.pipSize ?: when {
+                    ticker.symbol.contains("JPY", true) -> 0.01
+                    ticker.symbol.startsWith("XAU", true) -> 0.1
+                    ticker.symbol.startsWith("XAG", true) -> 0.01
+                    ticker.symbol in setOf("US30", "US100") -> 1.0
+                    ticker.symbol.startsWith("BTC", true) || ticker.symbol.startsWith("ETH", true) -> 1.0
+                    else -> 0.0001
+                }
+                val spreadPips = ticker.spread.takeIf {
+                    ticker.hasRealSpread && it.isFinite() && it >= 0.0
+                }?.div(pipSize)
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable {
                         viewModel.selectTicker(ticker.symbol)
@@ -1228,7 +1233,18 @@ private fun WatchlistTab(viewModel: DestinedFXViewModel) {
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(ticker.symbol, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            QuoteFreshnessIndicator(ticker, compact = true)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(
+                                    Modifier.size(6.dp).clip(CircleShape).background(
+                                        when {
+                                            marketClosed -> TextMuted
+                                            isFresh -> ProfitGreen
+                                            else -> WarningAmber
+                                        }
+                                    )
+                                )
+                                QuoteFreshnessIndicator(ticker, compact = true)
+                            }
                         }
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
@@ -1242,6 +1258,10 @@ private fun WatchlistTab(viewModel: DestinedFXViewModel) {
                             )
                             Text(
                                 "ASK ${ticker.ask?.takeIf { it > 0.0 }?.let { formatPrice(it, ticker.symbol) } ?: "—"}",
+                                color = TextSecondary, fontSize = 9.sp
+                            )
+                            Text(
+                                "SPREAD ${spreadPips?.let { String.format(Locale.US, "%.1f pips", it) } ?: "—"}",
                                 color = TextSecondary, fontSize = 9.sp
                             )
                             Text(

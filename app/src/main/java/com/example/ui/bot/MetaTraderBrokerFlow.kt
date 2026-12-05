@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -144,12 +145,10 @@ fun MetaTraderBrokerFlow(
     val filtered = BrokerCatalog.search(rows, query)
     val securePolicy = LoginRules.savePasswordPolicy(secrets.isSecureStorageAvailable)
     val activeMt5ProfileKey = "${selected?.id?.removeSuffix("_MT5")}_${form.mode.name}"
-    val activeMt5ServerValid = form.server == form.server.trim() && Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(form.server)
-    val selectedMt5BrokerKey = selected?.id?.removeSuffix("_MT5")?.filter(Char::isLetterOrDigit)?.uppercase(java.util.Locale.ROOT).orEmpty()
-    val normalizedServerKey = form.server.filter(Char::isLetterOrDigit).uppercase(java.util.Locale.ROOT)
-    val serverBelongsToSelectedBroker = selected?.connector != LoginConnector.MT5_TERMINAL ||
-        (selectedMt5BrokerKey.length >= 2 && normalizedServerKey.contains(selectedMt5BrokerKey))
-    val activeMt5ServerSaved = activeMt5ServerValid && secrets.getManagedMT5AccountServer(activeMt5ProfileKey) == form.server
+    val normalizedServer = form.server.trim()
+    val activeMt5ServerValid = normalizedServer.isNotBlank() && normalizedServer.none(Char::isISOControl)
+    val activeMt5ServerSaved = activeMt5ServerValid &&
+        secrets.getManagedMT5AccountServer(activeMt5ProfileKey) == normalizedServer
     val mt5CredentialFieldsEnabled = true
     var endpointVerification by remember(selected?.id, form.mode, form.server) {
         mutableStateOf<BrokerEndpointVerification?>(null)
@@ -322,10 +321,10 @@ fun MetaTraderBrokerFlow(
                         saved.forEach { account ->
                             AccountRow(account) {
                         selected = account.spec
-                            serverSearch = account.spec.id.removeSuffix("_MT5")
+                            serverSearch = account.server
                             serverResults = emptyList()
                             serverSearchError = ""
-                            serverSelectionVerified = false
+                            serverSelectionVerified = account.server.trim().length >= 4
                             modeHintChosen = false
                             form = when (account.spec.connector) {
                             LoginConnector.MT5_TERMINAL -> {
@@ -398,13 +397,18 @@ fun MetaTraderBrokerFlow(
                 } else LazyColumn(verticalArrangement = Arrangement.spacedBy(1.dp), modifier = Modifier.weight(1f).testTag("broker_list")) {
                     items(filtered, key = { it.specId }) { row ->
                         BrokerRowCard(row) {
-                            selected = BrokerLoginSpecs.byId(row.specId)
-                        serverSearch = row.specId.removeSuffix("_MT5")
+                            val spec = BrokerLoginSpecs.byId(row.specId)
+                            selected = spec
+                            val brand = spec?.id?.removeSuffix("_MT5").orEmpty()
+                            val initialMode = LoginMode.DEMO
+                            serverSearch = if (spec?.connector == LoginConnector.MT5_TERMINAL) {
+                                secrets.getManagedMT5AccountServer("${brand}_${initialMode.name}")
+                            } else ""
                         serverResults = emptyList()
                         serverSearchError = ""
-                        serverSelectionVerified = false
+                        serverSelectionVerified = spec?.connector == LoginConnector.MT5_TERMINAL &&
+                            serverSearch.trim().length >= 4
                         modeHintChosen = false
-                        val spec = selected
                             form = when (spec?.connector) {
                                 LoginConnector.DERIV_OPTIONS -> LoginForm(
                                     mode = LoginRules.modeForServer(secrets.getDerivAccountMode()),
@@ -419,8 +423,6 @@ fun MetaTraderBrokerFlow(
                                     token = "",
                                 )
                                 else -> if (spec?.connector == LoginConnector.MT5_TERMINAL) {
-                                val brand = spec.id.removeSuffix("_MT5")
-                                val initialMode = LoginMode.DEMO
                                 LoginForm().copy(
                                     mode = initialMode,
                                     server = secrets.getManagedMT5AccountServer("${brand}_${initialMode.name}")
@@ -490,11 +492,11 @@ fun MetaTraderBrokerFlow(
                                         val savedServer = secrets.getManagedMT5AccountServer("${brand}_${mode.name}")
                                         // Never erase owner-entered text when this mode has no saved server.
                                         // The active-mode saved check below still requires an explicit save.
-                                        form = LoginRules.withMode(form, mode).copy(server = "")
-                                        serverSearch = spec.id.removeSuffix("_MT5")
+                                        form = LoginRules.withMode(form, mode).copy(server = savedServer)
+                                        serverSearch = savedServer
                                         serverResults = emptyList()
                                         serverSearchError = ""
-                                        serverSelectionVerified = false
+                                        serverSelectionVerified = savedServer.trim().length >= 4
                                         serverSaveStatus = ""
                                         endpointVerification = null
                                         modeHintChosen = true
@@ -513,8 +515,8 @@ fun MetaTraderBrokerFlow(
                         value = if (serverSelectionVerified) form.server else serverSearch,
                         onValueChange = { value ->
                             serverSearch = value
-                            form = form.copy(server = "")
-                            serverSelectionVerified = false
+                            form = form.copy(server = value)
+                            serverSelectionVerified = value.trim().length >= 4
                             serverResults = emptyList()
                             serverSearchError = ""
                             serverSaveStatus = ""
@@ -529,7 +531,7 @@ fun MetaTraderBrokerFlow(
                             }) { Text("SEARCH") }
                         },
                         label = { Text("Search MT5 Server") },
-                        placeholder = { Text("Type any broker name (e.g. Exness, XM, IC Markets)") },
+                        placeholder = { Text("Type your broker server") },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 16.sp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search),
@@ -542,30 +544,11 @@ fun MetaTraderBrokerFlow(
                             serverSearchError = ""
                             return@LaunchedEffect
                         }
-                        delay(150L)
                         serverSearchBusy = true
                         serverSearchError = ""
-                        val brand = spec.id.removeSuffix("_MT5").removeSuffix("_OPTIONS")
-                        val offlineMatches = OfflineMt5ServerCatalog.search(brand, form.mode, searchText)
-                        try {
-                            val remoteMatches = onSearchServers(spec, form.mode, searchText)
-                            serverResults = (offlineMatches + remoteMatches).distinct()
-                            serverSelectionVerified = form.server.length >= 4
-                            if (serverResults.isEmpty()) {
-                                serverSearchError = "No preset match. You can type your account server."
-                            }
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // The offline catalog remains the usable search path when the host is offline.
-                            serverResults = offlineMatches
-                            serverSelectionVerified = form.server.length >= 4
-                            serverSearchError = if (offlineMatches.isEmpty())
-                                "No preset match. You can type your account server."
-                                else ""
-                        } finally {
-                            serverSearchBusy = false
-                        }
+                        serverResults = OfflineMt5ServerCatalog.search(form.mode, searchText).take(5)
+                        serverSelectionVerified = form.server.trim().length >= 4
+                        serverSearchBusy = false
                     }
                     val mt5Brand = spec.id.removeSuffix("_MT5")
                     if (form.mode == LoginMode.LIVE) {
@@ -611,7 +594,10 @@ fun MetaTraderBrokerFlow(
                         modifier = Modifier.testTag("mt5_server_field_help"))
                     Button(
                         onClick = {
-                            val candidate = form.server
+                            val candidate = form.server.trim()
+                            form = form.copy(server = candidate)
+                            serverSearch = candidate
+                            serverSelectionVerified = candidate.length >= 4
                             serverSaveStatus = when {
                                 form.login.length < 5 || form.password.length < 4 || candidate.length < 4 ->
                                     "Enter login, password and server first."
@@ -619,8 +605,8 @@ fun MetaTraderBrokerFlow(
                                 else -> "Server could not be saved to encrypted storage."
                             }
                         },
-                        enabled = !busy && form.login.length >= 5 && form.password.length >= 4 &&
-                            form.server.length >= 4 && mt5CredentialFieldsEnabled,
+                        enabled = form.login.length >= 5 && form.password.length >= 4 &&
+                            form.server.trim().length >= 4,
                         modifier = Modifier.fillMaxWidth().testTag("save_mt5_server")
                     ) { Text("SAVE SERVER") }
                     Row(
@@ -644,33 +630,16 @@ fun MetaTraderBrokerFlow(
                         modifier = Modifier.testTag("mt5_login_verification_path")
                     )
                     DropdownMenu(serverMenu, { serverMenu = false }) {
-                        OutlinedTextField(
-                            value = serverSearch,
-                            onValueChange = {
-                                serverSearch = it
-                                form = form.copy(server = it)
-                                serverSelectionVerified = it.length >= 4
-                                serverResults = emptyList()
-                                serverSearchError = ""
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("server_search"),
-                            label = { Text("Search MT5 broker servers") },
-                            singleLine = true,
-                        )
-                        if (serverSearchBusy) {
-                            Text("SEARCHING MT5 SERVER LIST...", color = ElectricCyan, fontSize = 10.sp, modifier = Modifier.padding(12.dp))
-                        } else if (serverResults.isEmpty()) {
+                        if (serverResults.isEmpty()) {
                             Text(
-                                serverSearchError.ifBlank { if (serverSearch.trim().length < 2) "Enter a broker name to search." else "Server not found" },
-                                color = if (serverSearchError.isBlank()) TextSecondary else LossRed,
+                                "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
+                                color = TextSecondary,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(12.dp).testTag("server_search_empty")
                             )
                         }
                         serverResults.forEach { serverName ->
-                            DropdownMenuItem(
-                                text = { Text(serverName) },
-                                modifier = Modifier.testTag("server_result_$serverName"),
+                            AssistChip(
                                 onClick = {
                                     form = form.copy(server = serverName, type = AccessType.TRADE)
                                     serverSearch = serverName
@@ -678,6 +647,8 @@ fun MetaTraderBrokerFlow(
                                     serverMenu = false
                                     serverSaveStatus = ""
                                 },
+                                label = { Text(serverName) },
+                                modifier = Modifier.padding(horizontal = 8.dp).testTag("server_result_$serverName")
                             )
                         }
                     }
@@ -754,9 +725,9 @@ fun MetaTraderBrokerFlow(
                 failure?.let { Text(it, color = LossRed, modifier = Modifier.testTag("connect_error")) }
                 Button(
                     enabled = !busy && LoginRules.canSubmitLogin(spec, form, modeHintChosen) &&
-                        (spec.connector != LoginConnector.MT5_TERMINAL || (activeMt5ServerSaved && serverSelectionVerified && serverBelongsToSelectedBroker)) &&
+                        (spec.connector != LoginConnector.MT5_TERMINAL || (activeMt5ServerSaved && serverSelectionVerified)) &&
                         (spec.connector != LoginConnector.MT5_TERMINAL || mt5CredentialFieldsEnabled),
-                    onClick = { connect(spec, form.copy(type = AccessType.TRADE)) },
+                    onClick = { connect(spec, form.copy(server = form.server.trim(), type = AccessType.TRADE)) },
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_button"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) {
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
                     else Text("LOGIN")

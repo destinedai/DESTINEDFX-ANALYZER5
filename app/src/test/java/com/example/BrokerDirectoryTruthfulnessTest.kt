@@ -8,9 +8,15 @@ import org.junit.Test
 
 class BrokerDirectoryTruthfulnessTest {
     @Test
-    fun onlyTheFourRequestedMt5BrokerBrandsAreInTheManagedPicker() {
-        assertEquals(setOf("FBS", "EXNESS", "HFM", "DERIV"), BrokerDirectory.allBrokers.map { it.brandId }.toSet())
-        assertEquals(4, BrokerDirectory.allBrokers.size)
+    fun allSupportedMt5BrokerBrandsAreInTheManagedPicker() {
+        assertEquals(
+            setOf(
+                "FBS", "EXNESS", "HFM", "DERIV", "FTMO", "ICMARKETS", "PEPPERSTONE",
+                "XM", "TICKMILL", "OCTAFX", "ROBOFOREX", "OANDA", "FOREXCOM",
+            ),
+            BrokerDirectory.allBrokers.map { it.brandId }.toSet(),
+        )
+        assertEquals(13, BrokerDirectory.allBrokers.size)
         assertTrue(BrokerDirectory.allBrokers.all { it.servers.isEmpty() })
     }
 

@@ -425,7 +425,7 @@ open class DestinedFXViewModel(
     // Keep legacy symbol history plus an exact symbol/timeframe series for chart correctness.
     val candlestickHistory = androidx.compose.runtime.mutableStateMapOf<String, List<Candle>>()
     val candlestickHistoryByTimeframe = androidx.compose.runtime.mutableStateMapOf<String, List<Candle>>()
-    val marketDataStatus = MutableStateFlow("Waiting for an authenticated MT5 Bridge account…")
+    val marketDataStatus = MutableStateFlow("Waiting for live market data…")
 
     private val _managedMt5BridgeSnapshot = MutableStateFlow<MT5RemoteBridgeClient.Snapshot?>(null)
     val managedMt5BridgeSnapshot: StateFlow<MT5RemoteBridgeClient.Snapshot?> = _managedMt5BridgeSnapshot.asStateFlow()
@@ -536,14 +536,14 @@ open class DestinedFXViewModel(
             withContext(Dispatchers.IO) { client.state() }.also { snapshot ->
                 _managedMt5BridgeSnapshot.value = snapshot
                 marketDataStatus.value = if (snapshot.connected) {
-                    "MT5 Bridge account verified · ${snapshot.actualLogin} @ ${snapshot.actualServer}"
+                    "Account verified · ${snapshot.actualLogin} @ ${snapshot.actualServer}"
                 } else {
                     snapshot.connectionWarning
                 }
             }
         } catch (error: Exception) {
             _managedMt5BridgeSnapshot.value = null
-            marketDataStatus.value = "NOT CONNECTED - Stale / Zero Balance, Check Server"
+            marketDataStatus.value = "Account disconnected. Check the saved server and try again."
             throw error
         }
     }
@@ -566,7 +566,7 @@ open class DestinedFXViewModel(
         if (isPreview) return "Chart preview"
         val detail = app.marketDataRepository.getDataSource(symbol, if (timeframe == "60") "H1" else timeframe)
         return if (detail.startsWith("UNAVAILABLE", ignoreCase = true)) "No verified live candles"
-        else detail.takeIf { it.contains("MT5 Bridge", ignoreCase = true) } ?: "No verified MT5 Bridge data"
+        else "Live candles"
     }
 
     fun candlesForChart(symbol: String, timeframe: String): List<Candle> =
@@ -585,7 +585,7 @@ open class DestinedFXViewModel(
         viewModelScope.launch {
             marketDataStatus.value = "REFRESHING • " + symbol + " • " + timeframe
             try {
-                // Quotes and OHLC must come from the exact selected account's MT5 Bridge snapshot.
+                // Public market data is independent from account execution state.
                 val quote = withTimeoutOrNull(8_000L) { app.marketDataRepository.refreshSymbol(symbol) }
                 val candles = withTimeoutOrNull(8_000L) {
                     app.marketDataRepository.getCandles(symbol, timeframe, 150)
@@ -593,10 +593,10 @@ open class DestinedFXViewModel(
                 if (candles.isNotEmpty()) {
                     candlestickHistory[symbol] = candles
                     candlestickHistoryByTimeframe[symbol + "-" + timeframe] = candles
-                    marketDataStatus.value = "MT5 BRIDGE • " + candles.size + " closed broker candles"
+                    marketDataStatus.value = "LIVE DATA • " + candles.size + " candles"
                 } else {
                     val detail = app.marketDataRepository.getCandleError(symbol, timeframe)
-                    marketDataStatus.value = "NO VERIFIED MT5 DATA • " + symbol + " " + timeframe +
+                    marketDataStatus.value = "NO LIVE CANDLES • " + symbol + " " + timeframe +
                         (detail?.takeIf { it.isNotBlank() }?.let { " • " + it.take(220) } ?: "")
                 }
                 runSignalScan(symbol, timeframe)
@@ -1375,7 +1375,7 @@ open class DestinedFXViewModel(
                 // Report the real operation being performed rather than simulating five
                 // timed stages while no analysis has yet run.
                 scanProgressStage.value =
-                    "Loading authenticated MT5 Bridge bid/ask and closed broker OHLC; calculating strategy and MTF checks…"
+                    "Loading live market quotes and closed candles; calculating strategy and MTF checks…"
                 val sig = app.signalGenerationUseCase.generateSignal(
                     symbol, timeframe, selectedStrategyId.value, mtfTimeframes
                 )

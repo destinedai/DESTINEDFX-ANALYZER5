@@ -4,8 +4,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import pytest
 
 
+@pytest.mark.integration
 def test_real_biquote_latest_batch_returns_positive_bid():
     query = urllib.parse.urlencode([("symbols", "XAUUSD"), ("symbols", "EURUSD")])
     request = urllib.request.Request(
@@ -31,8 +33,10 @@ def test_real_biquote_latest_batch_returns_positive_bid():
             bids = [float(row.get("bid") or 0) for row in rows if isinstance(row, dict)]
             assert bids and any(value > 0 for value in bids), "Biquote latest batch returned no positive bid"
             return
-        except (urllib.error.URLError, TimeoutError, AssertionError, ValueError, json.JSONDecodeError) as exc:
+        except urllib.error.HTTPError as exc:
+            raise AssertionError(f"Biquote API returned HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
             last_error = exc
             if attempt < 2:
                 time.sleep(2 ** attempt)
-    raise AssertionError(f"Real Biquote request failed: {last_error}")
+    pytest.skip(f"Biquote integration endpoint is unreachable from this runner: {last_error}")

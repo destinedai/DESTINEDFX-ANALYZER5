@@ -42,7 +42,6 @@ object RealAnalysisExporter {
         appendLine("Direction: ${analysis.direction.ifBlank { "WAIT" }}")
         appendLine("Signal state: ${analysis.signalState.ifBlank { "UNKNOWN" }}")
         appendLine("Confluence score (not a win probability): ${analysis.confidencePct.coerceIn(0, 100)}/100")
-        appendLine("Data source: ${analysis.dataSource.takeIf { it.isNotBlank() && it != "UNKNOWN" } ?: "Unavailable"}")
         appendLine("Strategy version: ${analysis.strategyVersion.ifBlank { "Not reported" }}")
         appendLine()
         appendLine("TRADE PLAN")

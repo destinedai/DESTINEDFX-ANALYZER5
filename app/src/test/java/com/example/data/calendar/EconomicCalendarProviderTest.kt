@@ -29,7 +29,7 @@ class EconomicCalendarProviderTest {
         assertEquals("FinancialModelingPrep", result.source)
         val verdict = NewsFilter.evaluate(result, setOf("USD"), now)
         assertEquals(NewsStatus.CLEAR, verdict.status)
-        assertTrue(verdict.detail.contains("FinancialModelingPrep"))
+        assertEquals("No high-impact events for USD in window", verdict.detail)
     }
 
     @Test
