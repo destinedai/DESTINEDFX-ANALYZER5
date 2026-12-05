@@ -1,8 +1,7 @@
 """Bounded, broker-verified Codespaces pre-sleep drain."""
 from __future__ import annotations
 import json, logging, os, sys, time, uuid, urllib.request
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime; from pathlib import Path
 LOG = logging.getLogger("destinedfx.presleep")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
