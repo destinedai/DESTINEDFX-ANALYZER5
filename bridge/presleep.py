@@ -47,8 +47,7 @@ def _post_event(app, payload):
 def close_all(timeout_seconds=5.0, db_path=None):
     """Queue an account-wide close-out; require a newer zero-position/zero-order heartbeat."""
     import app
-    if db_path is not None: app.DB_PATH = str(db_path)
-    started = time.monotonic()
+    if db_path is not None: app.DB_PATH = str(db_path); started = time.monotonic()
     if app.BRIDGE_ROLE != "MAIN": return {"success": False, "error": "MAIN_BRIDGE_REQUIRED"}
     _freeze_live(app)
     with app.tx() as c:
