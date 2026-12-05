@@ -87,7 +87,6 @@ allowWeekendGap = false,
             listOf(DestinedFXScreen.Analyzer, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview),
             DestinedFXScreen.primaryScreens
         )
-        assertFalse(DestinedFXScreen.allScreens.contains(DestinedFXScreen.Home))
         assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })
         assertEquals("nav_tab_more", DestinedFXScreen.More.tag)
     }

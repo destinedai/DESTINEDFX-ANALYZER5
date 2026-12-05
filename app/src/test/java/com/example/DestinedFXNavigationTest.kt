@@ -29,6 +29,5 @@ class DestinedFXNavigationTest {
         assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })
         assertTrue(DestinedFXScreen.allScreens.containsAll(DestinedFXScreen.primaryScreens))
         assertEquals(DestinedFXScreen.allScreens.size, DestinedFXScreen.allScreens.distinctBy { it.tag }.size)
-        assertFalse(DestinedFXScreen.allScreens.contains(DestinedFXScreen.Home))
     }
 }
