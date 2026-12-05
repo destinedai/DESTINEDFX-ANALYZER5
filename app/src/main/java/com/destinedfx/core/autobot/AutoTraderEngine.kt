@@ -92,6 +92,7 @@ class AutoTraderEngine(
     private var wasDisconnected = false
     private val tracked = LinkedHashMap<Long, OpenPosition>()
     private val logEntries = ArrayDeque<BotLogEntry>()
+    private val skipEntries = ArrayDeque<BotLogEntry>()
 
     @Synchronized
     fun start(now: Long): Boolean {
@@ -220,7 +221,7 @@ class AutoTraderEngine(
     }
 
     @Synchronized
-    fun log(filter: LogFilter = LogFilter.ALL): List<BotLogEntry> = logEntries.filter {
+    fun log(filter: LogFilter = LogFilter.ALL): List<BotLogEntry> = (logEntries + skipEntries).sortedBy { it.timeMillis }.filter {
         when (filter) {
             LogFilter.ALL -> true
             LogFilter.OPENS -> it.kind == LogKind.OPEN
@@ -334,8 +335,10 @@ class AutoTraderEngine(
     }
 
     private fun log(now: Long, kind: LogKind, tone: LogTone, text: String) {
-        logEntries.addLast(BotLogEntry(now, kind, tone, text))
-        while (logEntries.size > 300) logEntries.removeFirst()
+        // Skips arrive 17 per scan pass; keeping them separate stops them evicting trade lines.
+        val queue = if (kind == LogKind.SKIP) skipEntries else logEntries
+        queue.addLast(BotLogEntry(now, kind, tone, text))
+        while (queue.size > 300) queue.removeFirst()
     }
 
     private fun emit(event: BotEvent) = runCatching { onEvent(event) }

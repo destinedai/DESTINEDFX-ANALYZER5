@@ -166,7 +166,11 @@ class SimulatedMT5Bridge(
     /** Advance one bar on every symbol and let the "broker" fill any stop or target that was touched. */
     fun advance() {
         clock += barMillis
-        AutoBotUniverse.symbols.forEach { s -> series.getValue(s) += makeBar(s, step, clock) }
+        AutoBotUniverse.symbols.forEach { s ->
+            val bars = series.getValue(s)
+            bars += makeBar(s, step, clock)
+            if (bars.size > MAX_BARS) bars.subList(0, bars.size - MAX_BARS).clear()
+        }
         step++
         positions.values.toList().forEach { p ->
             val bar = series.getValue(p.symbol).last()
@@ -236,4 +240,9 @@ class SimulatedMT5Bridge(
     }
 
     private fun round2(v: Double) = Math.round(v * 100.0) / 100.0
+
+    private companion object {
+        /** The app runs for hours at one bar per 5 s; the strategy only ever reads the last 150. */
+        const val MAX_BARS = 600
+    }
 }

@@ -58,6 +58,15 @@
                 android:value="User-started monitoring and account-risk notifications for configured MT5 broker profiles" />
         </service>
 
+        <service
+            android:name=".autobot.AutoBotForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started simulated MT5 auto bot that scans markets and notifies on trade open and close" />
+        </service>
+
         <receiver
             android:name=".service.DerivBotBootReceiver"
             android:enabled="true"

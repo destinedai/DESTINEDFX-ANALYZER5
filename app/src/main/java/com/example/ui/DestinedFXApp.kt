@@ -55,6 +55,14 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.BuildConfig
 import com.example.MyApplication
+import com.example.autobot.AutoBotRuntime
+import com.example.ui.autobot.AutoBotPanel
+import com.example.ui.autobot.BridgeModeSwitch
+import com.example.ui.autobot.NotificationBell
+import com.example.ui.autobot.NotificationSheet
+import com.example.ui.autobot.SimulatedTradeReview
+import com.destinedfx.core.autobot.BridgeMode
+import com.destinedfx.core.autobot.NotificationTarget
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -88,6 +96,21 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
+    val bridgeMode by AutoBotRuntime.bridgeMode.collectAsStateWithLifecycle()
+    val pendingTarget by AutoBotRuntime.pendingTarget.collectAsStateWithLifecycle()
+    val routeTo: (NotificationTarget) -> Unit = { target ->
+        showNotifications = false
+        when (target) {
+            NotificationTarget.ANALYZER -> viewModel.selectScreen(DestinedFXScreen.Analyzer)
+            NotificationTarget.BOT -> viewModel.selectScreen(DestinedFXScreen.Bot)
+            NotificationTarget.TRADE_REVIEW -> viewModel.selectScreen(DestinedFXScreen.TradeReview)
+            NotificationTarget.SETTINGS -> showSettingsSheet = true
+        }
+    }
+    LaunchedEffect(pendingTarget) {
+        pendingTarget?.let { routeTo(it); AutoBotRuntime.pendingTarget.value = null }
+    }
     val dynamicAnalysis by viewModel.currentDynamicAnalysis.collectAsStateWithLifecycle()
     val tickers by viewModel.tickers.collectAsStateWithLifecycle()
     val marketDataStatus by viewModel.marketDataStatus.collectAsStateWithLifecycle()
@@ -187,6 +210,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                NotificationBell(onClick = { showNotifications = true })
                                 if (selectedScreen == DestinedFXScreen.Analyzer) {
                                     IconButton(
                                         onClick = { showSettingsSheet = true },
@@ -357,8 +381,16 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)
-                    DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
-                    DestinedFXScreen.TradeReview -> TradeReviewTab(viewModel, onOpenLogin = { showSettingsSheet = true })
+                    DestinedFXScreen.Bot -> if (bridgeMode == BridgeMode.SIMULATED) AutoBotPanel() else Column(Modifier.fillMaxSize()) {
+                        BridgeModeSwitch(Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        Box(Modifier.weight(1f)) { SimplifiedBotWorkstation(viewModel) }
+                    }
+                    DestinedFXScreen.TradeReview -> if (bridgeMode == BridgeMode.SIMULATED) {
+                        SimulatedTradeReview(onOpenBot = { viewModel.selectScreen(DestinedFXScreen.Bot) })
+                    } else Column(Modifier.fillMaxSize()) {
+                        BridgeModeSwitch(Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        Box(Modifier.weight(1f)) { TradeReviewTab(viewModel, onOpenLogin = { showSettingsSheet = true }) }
+                    }
                     DestinedFXScreen.More -> MoreTab(viewModel)
                     DestinedFXScreen.Simulator -> DisconnectedSimulatorTab()
                     DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
@@ -369,6 +401,9 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
             }
         }
 
+        if (showNotifications) {
+            NotificationSheet(onDismiss = { showNotifications = false }, onNavigate = routeTo)
+        }
         if (showSettingsSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showSettingsSheet = false },
