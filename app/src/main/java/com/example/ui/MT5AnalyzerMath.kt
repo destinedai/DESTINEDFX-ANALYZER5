@@ -211,7 +211,7 @@ object MT5AnalyzerMath {
         )
     }
 
-    private fun ema(values: List<Double>, period: Int): Double {
+    internal fun ema(values: List<Double>, period: Int): Double {
         if (values.isEmpty()) return Double.NaN
         val alpha = 2.0 / (period.coerceAtLeast(1) + 1.0)
         var value = values.first()
@@ -306,7 +306,7 @@ object MT5AnalyzerMath {
         return ranges.average().takeIf { it.isFinite() && it > 0.0 }
     }
 
-    private fun rsi14(bars: List<AnalyzerBar>): Double? {
+    internal fun rsi14(bars: List<AnalyzerBar>): Double? {
         if (bars.size < 15) return null
         val changes = bars.takeLast(15).zipWithNext { a, b -> b.close - a.close }
         val gain = changes.sumOf { it.coerceAtLeast(0.0) } / 14.0
@@ -317,7 +317,7 @@ object MT5AnalyzerMath {
         return (100.0 - 100.0 / (1.0 + rs)).takeIf { it.isFinite() }
     }
 
-    private fun atr14(bars: List<AnalyzerBar>): Double? {
+    internal fun atr14(bars: List<AnalyzerBar>): Double? {
         if (bars.size < 15) return null
         return averageTrueRange(bars.takeLast(15))
     }
