@@ -226,7 +226,9 @@ fun ErrorBanner(
 ) {
     val haptic = LocalHapticFeedback.current
     Surface(
-        modifier = modifier.fillMaxWidth().semantics { contentDescription = "Error: $message" },
+        modifier = modifier.fillMaxWidth().semantics {
+            contentDescription = "Notice: " + com.example.ui.UiErrorMessages.safeDetail(message, "Action needs attention.")
+        },
         color = DesignKit.Sell.copy(alpha = 0.12f),
         shape = RoundedCornerShape(DesignKit.CornerRadius),
         border = BorderStroke(1.dp, DesignKit.Sell.copy(alpha = 0.55f))
@@ -237,7 +239,7 @@ fun ErrorBanner(
             horizontalArrangement = Arrangement.spacedBy(DesignKit.Spacing)
         ) {
             Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = DesignKit.Sell)
-            Text(message, modifier = Modifier.weight(1f), color = TextPrimary, fontSize = DesignKit.Type.Body)
+            Text(com.example.ui.UiErrorMessages.safeDetail(message, "Action needs attention. Check the connection and retry."), modifier = Modifier.weight(1f), color = TextPrimary, fontSize = DesignKit.Type.Body)
             if (onRetry != null) {
                 IconButton(onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

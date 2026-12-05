@@ -582,7 +582,14 @@ fun MetaTraderBrokerFlow(
                                 color = TextSecondary, fontSize = 9.sp)
                             Text("Resolved IP: ${verification.resolvedIps.joinToString().ifBlank { "not resolved / not publicly mapped" }}",
                                 color = TextSecondary, fontSize = 9.sp)
-                            Text(verification.detail, color = if (verified) WarningAmber else LossRed, fontSize = 9.sp)
+                            Text(
+                                UiErrorMessages.safeDetail(
+                                    verification.detail,
+                                    "Broker endpoint verification could not be completed. Review the exact server name and retry."
+                                ),
+                                color = if (verified) WarningAmber else LossRed,
+                                fontSize = 9.sp
+                            )
                             Text("Pre-login DNS/TCP does not verify MT5 login, TLS certificate identity or absence of a transparent proxy.",
                                 color = WarningAmber, fontSize = 9.sp)
                         }
@@ -706,8 +713,10 @@ fun MetaTraderBrokerFlow(
                     }
                     Button(
                         onClick = {
-                            failure = onGrantAccess(spec, form)
-                                ?: "WAITING FOR SPOTWARE APPROVAL"
+                            failure = UiErrorMessages.safeDetail(
+                                onGrantAccess(spec, form),
+                                "Access approval could not be verified. Check the provider approval and retry."
+                            )
                         },
                         enabled = spotwareApprovalConfirmed && form.appId.isNotBlank() &&
                             (form.token.isNotBlank() || secrets.getCTraderClientSecret().isNotBlank()),
