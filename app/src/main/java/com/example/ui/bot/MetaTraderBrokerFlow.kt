@@ -1,5 +1,7 @@
 package com.example.ui.bot
 
+import com.example.ui.UiErrorMessages
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
