@@ -1,4 +1,3 @@
-"""Bounded, broker-verified Codespaces pre-sleep drain."""
 from __future__ import annotations
 import json, logging, os, sys, time, uuid, urllib.request
 from datetime import datetime; from pathlib import Path
@@ -19,21 +18,16 @@ def _freeze_live(app):
         lease["expires_at"] = 0
         lease["status"] = "PRE_SLEEP"
         temp = path.with_suffix(".presleep.tmp")
-        temp.write_text(json.dumps(lease, separators=(",", ":")), encoding="utf-8")
-        os.chmod(temp, 0o600); os.replace(temp, path)
+        temp.write_text(json.dumps(lease, separators=(",", ":")), encoding="utf-8"); os.chmod(temp, 0o600); os.replace(temp, path)
     except (OSError, ValueError, TypeError):
         LOG.critical("PRE_SLEEP LIVE lease could not be revoked immediately")
         raise
 def _queue_stop(app, pairing_id):
     rid = str(uuid.uuid4())
     with app.tx(True) as c:
-        c.execute("INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)",
-                  (pairing_id, rid, "STOP", "{}", time.time()+30, "{}", app.HOST_GENERATION))
+        c.execute("INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)", (pairing_id, rid, "STOP", "{}", time.time()+30, "{}", app.HOST_GENERATION))
     return rid
-def _queue_destructive(app, pairing, action, config):
-    request = app.Command(request_id=str(uuid.uuid4()), action=action, config=config)
-    app.issue_destructive_command(request, pairing)
-    return request.request_id
+def _queue_destructive(app, pairing, action, config): request=app.Command(request_id=str(uuid.uuid4()), action=action, config=config); app.issue_destructive_command(request, pairing); return request.request_id
 def _post_event(app, payload):
     try:
         from register_main_bridge import sign_registration
@@ -44,10 +38,9 @@ def _post_event(app, payload):
         with urllib.request.urlopen(req, timeout=3) as response: response.read(2048)
     except Exception as exc:
         LOG.error("PRE_SLEEP_CLOSE_ALL event upload failed: %s", type(exc).__name__)
-def close_all(timeout_seconds=5.0, db_path=None):
+def _close_all_impl(app, timeout_seconds=5.0):
     """Queue an account-wide close-out; require a newer zero-position/zero-order heartbeat."""
-    import app
-    if db_path is not None: app.DB_PATH = str(db_path); started = time.monotonic()
+    started = time.monotonic()
     if app.BRIDGE_ROLE != "MAIN": return {"success": False, "error": "MAIN_BRIDGE_REQUIRED"}
     _freeze_live(app)
     with app.tx() as c:
@@ -97,3 +90,10 @@ def close_all(timeout_seconds=5.0, db_path=None):
     else: LOG.warning("PRE_SLEEP_CLOSE_ALL closed_count=%d time_ms=%d", initial, elapsed)
     _post_event(app, result)
     return result
+def close_all(timeout_seconds=5.0, db_path=None):
+    import app
+    saved = app.DB_PATH
+    try:
+        if db_path is not None: app.DB_PATH = str(db_path)
+        return _close_all_impl(app, timeout_seconds)
+    finally: app.DB_PATH = saved
