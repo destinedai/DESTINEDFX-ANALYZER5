@@ -2,7 +2,7 @@ package com.destinedfx.core.autobot
 
 /**
  * Pure-Kotlin auto-trading domain. Nothing in this package imports Android, so the whole bot
- * (scanner, risk rules, simulated bridge, trade review, notifications model) is unit-testable on
+ * (scanner, risk rules, trade review, notifications model) is unit-testable on
  * a plain JVM in seconds and runs identically inside the app and the API 34 emulator.
  */
 
@@ -10,7 +10,7 @@ enum class TradeSide { BUY, SELL }
 
 enum class AccountMode { DEMO, REAL }
 
-enum class BridgeMode { LIVE, SIMULATED }
+enum class BridgeMode { LIVE }
 
 data class Bar(
     val openTimeMillis: Long,

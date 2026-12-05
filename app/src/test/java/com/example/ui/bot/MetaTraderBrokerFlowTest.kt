@@ -210,11 +210,11 @@ class MetaTraderBrokerFlowTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("server_search_empty").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("login_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("login_button").assertIsEnabled()
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo")
         composeRule.onNodeWithTag("server_field").assertTextEquals("Search MT5 Server", "FBS-Demo")
-        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
         composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
@@ -291,7 +291,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo") 
         composeRule.onNodeWithTag("server_field").assertTextEquals("Search MT5 Server", "FBS-Demo")
-        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
         composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
 
@@ -348,7 +348,7 @@ class MetaTraderBrokerFlowTest {
     }
 
     @Test
-    fun failedSecureServerPersistenceNeverShowsSuccessOrEnablesLogin() {
+    fun failedSecureServerPersistenceNeverShowsSuccessButNeverBlocksLogin() {
         openFlow(storageAvailable = false)
         composeRule.onNodeWithTag("add_account").performClick()
         composeRule.onNodeWithTag("broker_FBS_MT5").performClick()
@@ -359,7 +359,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
 
         composeRule.onNodeWithText("Server could not be saved to encrypted storage.").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
     }
 
     @Test

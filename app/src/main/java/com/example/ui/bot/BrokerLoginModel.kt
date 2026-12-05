@@ -120,14 +120,22 @@ enum class ServerModeHint { DEMO_LIKELY, UNKNOWN }
 object LoginRules {
     private val digits = Regex("[0-9]{1,20}")
 
+    /** Account number as typed or pasted: every space/tab removed, leading zeros kept. */
+    fun normalizeLogin(raw: String): String = raw.filterNot(Char::isWhitespace)
+
+    /** Broker trading password: only leading/trailing spaces removed; inner characters untouched. */
+    fun normalizePassword(raw: String): String = raw.trim()
+
     fun loginEnabled(spec: BrokerLoginSpec, form: LoginForm): Boolean = when (spec.connector) {
-        LoginConnector.MT5_TERMINAL -> form.type == AccessType.TRADE && digits.matches(form.login.trim()) && form.password.isNotBlank() && form.server.isNotBlank()
+        LoginConnector.MT5_TERMINAL -> form.type == AccessType.TRADE && digits.matches(normalizeLogin(form.login)) && normalizePassword(form.password).isNotEmpty() && form.server.isNotBlank()
         LoginConnector.DERIV_OPTIONS -> form.appId.isNotBlank() && form.token.isNotBlank()
         LoginConnector.CTRADER -> true // Grant access opens the provider's own consent page; no secret is typed here.
     }
 
-    fun canSubmitLogin(spec: BrokerLoginSpec, form: LoginForm, mt5ModeHintChosen: Boolean): Boolean =
-        loginEnabled(spec, form) && (spec.connector != LoginConnector.MT5_TERMINAL || mt5ModeHintChosen)
+    /** DEMO/REAL choice is only a hint; the terminal reports the real mode, so it never blocks login. */
+    @Suppress("UNUSED_PARAMETER")
+    fun canSubmitLogin(spec: BrokerLoginSpec, form: LoginForm, mt5ModeHintChosen: Boolean = true): Boolean =
+        loginEnabled(spec, form)
 
     fun availableTypes(
         spec: BrokerLoginSpec,
@@ -220,11 +228,11 @@ object ServerOptions {
 
 object ConnectFailures {
     private val sentences = mapOf(
-        "WRONG_CREDENTIALS" to "Password is wrong. Check password and try again.",
-        "INVALID_ACCOUNT" to "The broker rejected the account number. Check the exact account login from the broker.",
-        "ACCOUNT_OR_SERVER_MISMATCH" to "The terminal logged in to a different account or server than the one entered.",
+        "WRONG_CREDENTIALS" to "Broker says: Invalid password - Use the MT5 TRADING (master) password, NOT your Trader Area / website password.",
+        "INVALID_ACCOUNT" to "Broker says: Invalid login - Use the MT5 ACCOUNT NUMBER (digits only), not your email.",
+        "ACCOUNT_OR_SERVER_MISMATCH" to "Broker says: Account is on a different server than the one picked - Switch DEMO/REAL or pick the other server and tap Login again.",
         "NO_CONNECTION" to "No internet. Check connection and DestinedFX will retry automatically.",
-        "SERVER_NOT_FOUND" to "Server name is wrong. Check the server name from your broker, e.g. Exness-Demo.",
+        "SERVER_NOT_FOUND" to "Broker says: Server not found - This account may be on the other server (Demo vs Real, e.g. Deriv-Demo vs Deriv-Server). Pick the server shown in your broker email/MT5 app and tap Login again.",
         "TERMINAL_OFFLINE" to "The MetaTrader terminal on the test host is offline.",
         "MT5_NOT_CONNECTED" to "MT5 NOT CONNECTED. The real broker terminal has no fresh authenticated connection; account figures are unavailable.",
         "EA_OFFLINE" to "The EA on the test host is not sending heartbeats.",
@@ -245,7 +253,7 @@ object ConnectFailures {
         "HOST_CAPACITY_TIMEOUT" to "The trading host is busy. Login was not confirmed; please retry when the host is ready.",
         "PAIRING_TERMINAL_ALREADY_ACTIVE" to "This broker profile already has another account provisioning or connected. Revoke it and wait for verified cleanup before switching accounts.",
         "FORM_INCOMPLETE" to "Fill in every field first.",
-        "LOGIN_FAILED_UNCLASSIFIED" to "We could not verify this broker login. Check the account details and connection, then try again.",
+        "LOGIN_FAILED_UNCLASSIFIED" to "Broker did not confirm the login. Check: account number (digits), MT5 trading password, exact server name. Then tap Login again.",
         "ACCOUNT_BALANCE_UNAVAILABLE" to "MT5 returned a zero or unavailable balance. The account is DISCONNECTED; no balance is shown.",
     ) + BridgeGatewayFailure.values().associate { it.name to it.userMessage }
 
@@ -391,7 +399,7 @@ class ConnectUseCase(
             val deadline = clock() + timeoutMs
             while (true) {
                 val seen = backend.observe()
-                seen.failureCode?.let { return failed(it, spec = spec) }
+                seen.failureCode?.let { return failed(it, spec = spec, brokerMessage = seen.failureMessage) }
                 seen.accountChoices?.takeIf { it.isNotEmpty() }?.let { return ConnectOutcome.SelectAccount(it) }
                 seen.stage?.takeIf { it.ordinal > reached.ordinal }?.let { reached = it; onStage(it) }
                 if (reached == ConnectStage.VERIFIED) {
@@ -422,7 +430,11 @@ class ConnectUseCase(
     private fun failed(
         code: String,
         spec: BrokerLoginSpec? = null,
-    ): ConnectOutcome.Failed = ConnectOutcome.Failed(code, ConnectFailures.sentence(code))
+        brokerMessage: String? = null,
+    ): ConnectOutcome.Failed = ConnectOutcome.Failed(
+        code,
+        ConnectFailures.sentence(code) + (brokerMessage?.trim()?.takeIf { it.isNotEmpty() && it != code }?.let { " (Broker reply: $it)" } ?: ""),
+    )
 
     companion object {
         /** Linux/Windows MT5 provisioning and EA authentication may outlast a short phone HTTP timeout. */

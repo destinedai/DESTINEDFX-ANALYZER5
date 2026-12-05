@@ -43,7 +43,7 @@ data class BotLogEntry(val timeMillis: Long, val kind: LogKind, val tone: LogTon
 data class AutoBotDashboard(
     val running: Boolean = false,
     val connected: Boolean = false,
-    val bridgeMode: BridgeMode = BridgeMode.SIMULATED,
+    val bridgeMode: BridgeMode = BridgeMode.LIVE,
     val accountMode: AccountMode? = null,
     val scanningNow: String? = null,
     val lastScanAtMillis: Long? = null,

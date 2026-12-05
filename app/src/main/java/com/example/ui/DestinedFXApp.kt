@@ -56,12 +56,8 @@ import com.example.R
 import com.example.BuildConfig
 import com.example.MyApplication
 import com.example.autobot.AutoBotRuntime
-import com.example.ui.autobot.AutoBotPanel
-import com.example.ui.autobot.BridgeModeSwitch
 import com.example.ui.autobot.NotificationBell
 import com.example.ui.autobot.NotificationSheet
-import com.example.ui.autobot.SimulatedTradeReview
-import com.destinedfx.core.autobot.BridgeMode
 import com.destinedfx.core.autobot.NotificationTarget
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -97,7 +93,6 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     var showExportDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
-    val bridgeMode by AutoBotRuntime.bridgeMode.collectAsStateWithLifecycle()
     val pendingTarget by AutoBotRuntime.pendingTarget.collectAsStateWithLifecycle()
     val routeTo: (NotificationTarget) -> Unit = { target ->
         showNotifications = false
@@ -381,18 +376,9 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)
-                    DestinedFXScreen.Bot -> if (bridgeMode == BridgeMode.SIMULATED) AutoBotPanel() else Column(Modifier.fillMaxSize()) {
-                        BridgeModeSwitch(Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                        Box(Modifier.weight(1f)) { SimplifiedBotWorkstation(viewModel) }
-                    }
-                    DestinedFXScreen.TradeReview -> if (bridgeMode == BridgeMode.SIMULATED) {
-                        SimulatedTradeReview(onOpenBot = { viewModel.selectScreen(DestinedFXScreen.Bot) })
-                    } else Column(Modifier.fillMaxSize()) {
-                        BridgeModeSwitch(Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                        Box(Modifier.weight(1f)) { TradeReviewTab(viewModel, onOpenLogin = { showSettingsSheet = true }) }
-                    }
+                    DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
+                    DestinedFXScreen.TradeReview -> TradeReviewTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.More -> MoreTab(viewModel)
-                    DestinedFXScreen.Simulator -> DisconnectedSimulatorTab()
                     DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
                     DestinedFXScreen.Risk -> RiskManagementTab(viewModel)
                     DestinedFXScreen.About -> AboutDisclosureTab(viewModel)
@@ -1070,7 +1056,7 @@ fun BacktestSection(viewModel: DestinedFXViewModel) {
             
             if (backtestState == "RUNNING") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CyanPrimary)
-                Text("Simulating 30 days of market data...", fontSize = 11.sp, color = TextSecondary)
+                Text("Backtesting the last 30 days of historical candles...", fontSize = 11.sp, color = TextSecondary)
             } else {
                 Button(
                     onClick = { viewModel.runBacktesting(selectedStrategyId) },
@@ -1193,7 +1179,6 @@ private fun MoreTab(viewModel: DestinedFXViewModel) {
             val description = when (screen) {
                 DestinedFXScreen.ImageAnalyzer -> "Inspect chart screenshots with on-device image evidence."
                 DestinedFXScreen.Risk -> "Review account sizing, stop-loss and exposure constraints."
-                DestinedFXScreen.Simulator -> "Run fictional, disconnected DEMO/LIVE-labelled scenarios without broker or network access."
                 DestinedFXScreen.About -> "Learn how analysis works and review the full risk disclosure."
                 DestinedFXScreen.Contact -> "Contact the support address published on the website."
                 else -> "Open this DestinedFX workspace."

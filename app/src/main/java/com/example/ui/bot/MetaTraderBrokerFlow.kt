@@ -161,9 +161,17 @@ fun MetaTraderBrokerFlow(
             failure = null
             stage = null
             scope.launch {
+                val startedAt = System.currentTimeMillis()
+                val auditBroker = spec.id.removeSuffix("_MT5").removeSuffix("_OPTIONS")
                 try {
                     when (val outcome = onConnect(spec, candidate) { stage = it }) {
                         is ConnectOutcome.Verified -> {
+                            com.example.autobot.AutoBotRuntime.loginAudit(
+                                auditBroker, candidate.server, candidate.login, System.currentTimeMillis() - startedAt, null,
+                                outcome.account?.balance?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                                    "${outcome.account?.currency.orEmpty()} ${String.format(java.util.Locale.US, "%.2f", it)}".trim()
+                                },
+                            )
                             verifiedMode = outcome.accountMode
                             modeMismatch = outcome.modeMismatch
                             accountDetails = outcome.account
@@ -182,6 +190,9 @@ fun MetaTraderBrokerFlow(
                             page = FlowPage.PICK_ACCOUNT
                         }
                         is ConnectOutcome.Failed -> {
+                            com.example.autobot.AutoBotRuntime.loginAudit(
+                                auditBroker, candidate.server, candidate.login, System.currentTimeMillis() - startedAt, outcome.sentence,
+                            )
                             failure = outcome.sentence
                             onTelegramEvent(outcome.sentence)
                         }
@@ -506,7 +517,7 @@ fun MetaTraderBrokerFlow(
                         }
                     }
                     Text("Type: Trade account", color = TextPrimary, modifier = Modifier.fillMaxWidth().height(48.dp).padding(12.dp).testTag("mt5_type_trade_only"))
-                    LoginInput("Login", form.login, { form = form.copy(login = it.filter(Char::isDigit)) },
+                    LoginInput("Login (account number)", form.login, { form = form.copy(login = it.filter(Char::isDigit)) },
                         KeyboardType.Number, enabled = mt5CredentialFieldsEnabled)
                     LoginInput("Master Password", form.password, { form = form.copy(password = it) },
                         KeyboardType.Password, true, ImeAction.Next, enabled = mt5CredentialFieldsEnabled)
@@ -724,10 +735,16 @@ fun MetaTraderBrokerFlow(
                 }
                 failure?.let { Text(it, color = LossRed, modifier = Modifier.testTag("connect_error")) }
                 Button(
-                    enabled = !busy && LoginRules.canSubmitLogin(spec, form, modeHintChosen) &&
-                        (spec.connector != LoginConnector.MT5_TERMINAL || (activeMt5ServerSaved && serverSelectionVerified)) &&
-                        (spec.connector != LoginConnector.MT5_TERMINAL || mt5CredentialFieldsEnabled),
-                    onClick = { connect(spec, form.copy(server = form.server.trim(), type = AccessType.TRADE)) },
+                    enabled = !busy && LoginRules.canSubmitLogin(spec, form),
+                    onClick = {
+                        val server = form.server.trim()
+                        val mode = if (modeHintChosen || spec.connector != LoginConnector.MT5_TERMINAL) form.mode else LoginRules.modeForServer(server)
+                        connect(spec, form.copy(
+                            login = LoginRules.normalizeLogin(form.login),
+                            password = LoginRules.normalizePassword(form.password),
+                            server = server, mode = mode, type = AccessType.TRADE,
+                        ))
+                    },
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_button"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) {
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
                     else Text("LOGIN")

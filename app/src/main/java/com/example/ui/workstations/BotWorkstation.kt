@@ -629,7 +629,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         modifier = Modifier.fillMaxWidth().testTag("mt5_account_mode_banner")
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text(if (selectedAccountMode == "DEMO") "DEMO ACCOUNT · SIMULATED FUNDS" else "LIVE ACCOUNT · REAL MONEY",
+                            Text(if (selectedAccountMode == "DEMO") "DEMO ACCOUNT · BROKER DEMO FUNDS" else "LIVE ACCOUNT · REAL MONEY",
                                 color = if (selectedAccountMode == "DEMO") Color(0xFF3E2723) else Color.White,
                                 fontSize = 16.sp, fontWeight = FontWeight.Black)
                             Text(if (selectedAccountMode == "DEMO") "DEMO only. Confirm the connected broker terminal also reports DEMO."

@@ -1,27 +1,30 @@
-# DestinedFX real-device acceptance checklist
+# DestinedFX - Real-Device Acceptance Checklist (REAL broker only)
 
-Takes about 2 minutes on your own phone. Tick each box; if a step fails, note what you saw.
+This app has no simulated bridge, test mode, fake balance or fake trade. Every number below must come
+from YOUR broker. If a step shows something your broker did not report, mark it FAILED.
 
-The same flow is proven automatically by `AutoBotAcceptanceTest`
-(`app/src/sharedTest/java/com/destinedfx/core/autobot/`), which CI runs on the JVM and on an
-API 34 emulator (job: *Auto-bot acceptance on API 34 emulator (blocking)*).
+Prerequisites: the DestinedFX MT5 host (Windows/Codespaces worker + `DestinedFXTraderEA.mq5`) is paired
+and online, and you have a real broker DEMO account and (optionally) a real broker REAL account.
 
-- [ ] **1. Install APK** - Download the Debug APK artifact from the latest green
-  GitHub Actions run, install it, and open the app. It must open straight to the **Analyzer** tab,
-  with the DestinedFX candlestick icon on the home screen.
-- [ ] **2. Login Demo** - Bot tab -> Manage Accounts -> **+** -> type `de` (Deriv appears within 1s) ->
-  pick `Deriv-Demo` -> enter your **account number** (not email) and **trading password**
-  (not the Trader's Hub password). The balance must appear within 5s and match the broker.
-  A wrong password must say *"Wrong password - use your MT5 trading password..."*.
-- [ ] **3. START in SIMULATED** - Bot tab -> Trade -> set bridge mode to **SIMULATED** -> press green
-  **START AUTO BOT**. The button turns red **STOP AUTO BOT** and a notification says
-  *"Auto Bot STARTED - Scanning 17 pairs"*. "Pair Scanning Now" rotates and "Last scan" counts up.
-- [ ] **4. See 1 trade open and close** - Within a few minutes, the log shows
-  *"Bot OPENED BUY/SELL ... Ticket #..."* and later *"Bot CLOSED ... on TP/SL"*. A notification
-  fires for each, and Trade Review (REAL/DEMO toggle on DEMO) shows the trade with P/L equal to
-  the balance change. Press **STOP**.
-- [ ] **5. Login Real + START** - Add your Real account (e.g. `Deriv-Server`), switch the bridge to
-  **LIVE**, and press **START**. Confirm the first opened ticket number matches what you see in
-  the official MT5 app. Use the minimum lot. Press **STOP** when done.
+| # | Step | Expected | Tick |
+|---|------|----------|------|
+| 1 | Install the Debug or Release APK from the latest green `Build Android APK` run. | App opens on the Analyzer tab with the DestinedFX candlestick icon. | [ ] |
+| 2 | Bot tab -> Manage Accounts -> `+` -> type 2 letters of your broker (e.g. `De`). | List filters instantly; "Manual / Custom server" is always available. | [ ] |
+| 3 | Type your DEMO account number (paste with spaces is fine), MT5 trading password, server (e.g. `Deriv-Demo`). Do NOT tap DEMO/REAL first. | LOGIN button is enabled immediately. No "save server first", no "pick mode first", no email/password-strength popup. | [ ] |
+| 4 | Tap LOGIN. | Progress text shows each stage; Verified in under ~5 s when host is warm (first wake of a sleeping host can take longer and shows "Still waking"). | [ ] |
+| 5 | Check Balance / Equity / Free margin. | Exactly match the MT5 app for the same account. | [ ] |
+| 6 | Bell (top-right) -> Notifications. | Entry `Login attempt: Broker X Server Y Login ****1234 - Result: SUCCESS in N.Ns - Balance ...`. | [ ] |
+| 7 | Log out, log in again with a WRONG password. | Error: `Broker says: Invalid password - Use the MT5 TRADING (master) password...` plus FAILED audit entry. No generic "Invalid account". | [ ] |
+| 8 | Log in with a DEMO account but pick the REAL server. | Error names the server mismatch and tells you which to switch; nothing blocks retry. | [ ] |
+| 9 | Bot tab -> Trade -> green START AUTO BOT. | Only works when logged in. Log shows scanning; skips show reasons. | [ ] |
+| 10 | Wait for a signal >= 75% confidence. | A REAL trade appears in your MT5 app with the same ticket, SL and TP. | [ ] |
+| 11 | Wait for TP/SL close (or close conditions). | MT5 history shows the close; Trade Review TODAY lists it with the same ticket and P/L; balance changes by the same amount. | [ ] |
+| 12 | Press red STOP AUTO BOT. | Bot stops; no new orders reach MT5. | [ ] |
+| 13 | Trade Review with no trades today. | Shows "No trades today" - nothing invented. | [ ] |
+| 14 | Repeat steps 3-6 with your REAL account. | Logs in straight; REAL balance shown; DEMO and REAL never mixed. | [ ] |
 
-Result: ______  Device/Android version: ______  Date: ______
+Record device model, Android version, broker, server and result for each run below.
+
+| Date | Device / Android | Broker / Server | Steps passed | Notes |
+|------|------------------|-----------------|--------------|-------|
+|      |                  |                 |              |       |

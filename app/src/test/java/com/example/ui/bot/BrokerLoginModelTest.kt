@@ -136,10 +136,14 @@ class BrokerLoginModelTest {
         assertFalse(LoginRules.loginEnabled(mt5, goodForm.copy(server = "")))
     }
 
-    @Test fun mt5LoginRequiresAnExplicitUnverifiedModeHintNotInferredFromServer() {
-        val form = goodForm.copy(server = "Broker-Demo")
-        assertFalse(LoginRules.canSubmitLogin(mt5, form, mt5ModeHintChosen = false))
-        assertTrue(LoginRules.canSubmitLogin(mt5, form, mt5ModeHintChosen = true))
+    @Test fun mt5LoginNeverBlockedByModeHintPastedSpacesOrSpecialCharacters() {
+        val form = goodForm.copy(server = "Deriv-Demo-02")
+        assertTrue(LoginRules.canSubmitLogin(mt5, form, mt5ModeHintChosen = false))
+        assertTrue(LoginRules.canSubmitLogin(mt5, form))
+        val pasted = form.copy(login = " 0012 3456 ", password = "  p@ss w0rd!#  ")
+        assertTrue(LoginRules.loginEnabled(mt5, pasted))
+        assertEquals("00123456", LoginRules.normalizeLogin(pasted.login))
+        assertEquals("p@ss w0rd!#", LoginRules.normalizePassword(pasted.password))
     }
 
     @Test fun derivOptionsNeedsAppIdAndTokenAndCtraderUsesGrantAccess() {
@@ -213,8 +217,8 @@ class BrokerLoginModelTest {
             assertTrue(code, ConnectFailures.sentence(code).let { it.isNotBlank() && !it.contains("\\n") })
         }
         assertEquals(ConnectFailures.sentence("LOGIN_FAILED_UNCLASSIFIED"), ConnectFailures.sentence("SOMETHING_NEW"))
-        assertEquals("Password is wrong. Check password and try again.", ConnectFailures.sentence("WRONG_CREDENTIALS"))
-        assertEquals("Server name is wrong. Check the server name from your broker, e.g. Exness-Demo.", ConnectFailures.sentence("SERVER_NOT_FOUND"))
+        assertTrue(ConnectFailures.sentence("WRONG_CREDENTIALS").startsWith("Broker says: Invalid password - Use the MT5 TRADING"))
+        assertTrue(ConnectFailures.sentence("SERVER_NOT_FOUND").startsWith("Broker says: Server not found"))
         assertEquals("No internet. Check connection and DestinedFX will retry automatically.", ConnectFailures.sentence("NO_CONNECTION"))
     }
 

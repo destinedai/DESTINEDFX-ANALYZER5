@@ -20,16 +20,15 @@ sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: 
     object Risk : DestinedFXScreen("Risk", "Calculate exposure within the safety rules", Icons.Default.Calculate, "nav_tab_risk")
     object About : DestinedFXScreen("About & Disclosure", "Understand data, safety, and product boundaries", Icons.Default.Info, "nav_tab_about")
     object Contact : DestinedFXScreen("Contact", "Get help and send product feedback", Icons.Default.Email, "nav_tab_contact")
-    object Simulator : DestinedFXScreen("Simulator", "Run disconnected visual-only execution scenarios", Icons.Default.Science, "nav_tab_simulator")
 
     companion object {
         val primaryScreens: List<DestinedFXScreen>
             get() = listOf(Analyzer, Bot, TradeReview)
 
         val moreScreens: List<DestinedFXScreen>
-            get() = listOf(ImageAnalyzer, Strategies, Calendar, Risk, Simulator, Chat, About, Contact)
+            get() = listOf(ImageAnalyzer, Strategies, Calendar, Risk, Chat, About, Contact)
 
         val allScreens: List<DestinedFXScreen>
-            get() = listOf(Analyzer, Bot, TradeReview, Strategies, Calendar, More, Chat, ImageAnalyzer, Risk, Simulator, About, Contact)
+            get() = listOf(Analyzer, Bot, TradeReview, Strategies, Calendar, More, Chat, ImageAnalyzer, Risk, About, Contact)
     }
 }
