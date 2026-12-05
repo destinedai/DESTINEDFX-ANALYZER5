@@ -3777,11 +3777,24 @@ def test_render_support_discovery_and_all_v1_writes_are_fail_closed(monkeypatch)
         ('post','/v1/worker/jobs/claim',{}),
         ('post','/v1/terminal/claim',{}),
         ('delete','/v1/app/pairing',None),
+        ('get','/account/live',None),
+        ('get','/host-status',None),
+        ('post','/host/shutdown-safe',{}),
+        ('get','/docs',None),
     ):
         response=getattr(client,method)(path,json=payload) if payload is not None else getattr(client,method)(path)
         assert response.status_code==403
-        assert response.json()['detail']['code']=='LIVE_EXECUTION_DISABLED_ON_RENDER'
-        assert response.json()['detail']['message']=='Live execution disabled on Render - use Codespaces Main Bridge'
+        assert response.json()['detail']['code']=='SUPPORT_DISCOVERY_ONLY'
+        assert 'Codespaces Main' in response.json()['detail']['message']
+
+
+def test_support_mode_never_initialises_local_pairing_vault(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')
+    calls=[]
+    monkeypatch.setattr(app,'require_durable_execution',lambda: calls.append('durability-check'))
+    assert app.auto_pair_on_boot() is False
+    assert calls==[]
 
 
 def test_main_live_execution_requires_fresh_exclusive_local_lease(monkeypatch,tmp_path):
@@ -3869,13 +3882,12 @@ def test_signed_codespaces_main_registration_updates_render_discovery(monkeypatc
     assert body['main_bridge_url']=='https://steady-celery-8000.app.github.dev'
     assert body['codespace_name']=='steady-celery'
     assert body['auto_wake_status']=='ACTIVE'
-def test_render_support_discovery_mode_has_no_v1_execution_routes(monkeypatch):
+def test_render_support_discovery_mode_denies_all_non_discovery_routes(monkeypatch):
     monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
-    response=client.post('/v1/terminal/heartbeat',json={})
-    assert response.status_code==403
-    detail=response.json()['detail']
-    assert detail['code']=='LIVE_EXECUTION_DISABLED_ON_RENDER'
-    assert detail['message']=='Live execution disabled on Render - use Codespaces Main Bridge'
+    for method,path in (('post','/v1/terminal/heartbeat'),('get','/account/live'),('get','/host-status'),('post','/host/shutdown-safe')):
+        response=getattr(client,method)(path,json={} if method=='post' else None) if method=='post' else getattr(client,method)(path)
+        assert response.status_code==403
+        assert response.json()['detail']['code']=='SUPPORT_DISCOVERY_ONLY'
 
 
 def test_render_support_readiness_is_monitoring_only(monkeypatch):

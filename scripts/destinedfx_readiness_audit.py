@@ -270,6 +270,10 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "MAIN_DISCOVERY_REFRESH_SECONDS = 20.0" in linux_slots
         and "LIVE_EXECUTION_ENABLED" in render_blueprint
         and "BRIDGE_ROLE" in render_blueprint
+        and "value: SUPPORT" in render_blueprint
+        and "CREDENTIALS_FERNET_KEY" not in render_blueprint
+        and "WORKER_BOOTSTRAP_TOKEN" not in render_blueprint
+        and "AUTO_PAIR_ON_BOOT" not in render_blueprint
         and "expected_forwarded_host" in bridge
     )
     add_check(

@@ -143,9 +143,12 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("value: /tmp/bridge.sqlite3", render)
         self.assertIn('key: EXECUTION_STORAGE_DURABLE\n        value: "false"', render)
         self.assertIn("key: BRIDGE_HOST_PROFILE\n        value: EPHEMERAL", render)
-        self.assertIn("key: WORKER_BOOTSTRAP_TOKEN", render)
+        self.assertIn("value: SUPPORT", render)
         self.assertIn("key: MANAGEMENT_STEP_UP_PUBLIC_KEY", render)
-        self.assertIn("key: AUTO_PAIR_ON_BOOT", render)
+        self.assertNotIn("key: WORKER_BOOTSTRAP_TOKEN", render)
+        self.assertNotIn("key: CREDENTIALS_FERNET_KEY", render)
+        self.assertNotIn("key: AUTO_PAIR_ON_BOOT", render)
+        self.assertIn("SUPPORT_DISCOVERY_ONLY", (ROOT / "bridge/app.py").read_text(encoding="utf-8"))
 
     def test_render_disk_is_fixed_at_runtime_before_bridge_drops_privileges(self):
         dockerfile = (ROOT / "bridge/Dockerfile").read_text(encoding="utf-8")

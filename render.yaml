@@ -2,8 +2,7 @@ services:
   - type: web
     name: destinedfx-managed-bridge
     runtime: docker
-    # Render Free storage is ephemeral. Managed account registration and
-    # execution remain fail-closed until durable storage is explicitly approved.
+    # This service is a stateless discovery relay; account state belongs to Codespaces Main.
     plan: free
     dockerfilePath: ./bridge/Dockerfile
     dockerContext: ./bridge
@@ -24,14 +23,8 @@ services:
         value: "false"
       - key: DESTINEDFX_RENDER_SUPPORT_URL
         value: https://destinedfx-managed-bridge.onrender.com
-      - key: AUTO_PAIR_ON_BOOT
-        value: "true"
       - key: ALLOW_LOOPBACK_HTTP
         value: "false"
-      - key: CREDENTIALS_FERNET_KEY
-        generateValue: true
-      - key: WORKER_BOOTSTRAP_TOKEN
-        generateValue: true
       # Required before automatic pairing can be enabled on a future
       # explicitly durable deployment; never use the Management private key.
       - key: MANAGEMENT_STEP_UP_PUBLIC_KEY
@@ -40,11 +33,3 @@ services:
         value: destinedfx-management
       - key: MANAGEMENT_STEP_UP_AUDIENCE
         value: destinedfx-bridge
-      - key: NEWS_PROVIDER_URL
-        value: https://showmytrades.com/api/public/calendar/v1
-      - key: NEWS_BLACKOUT_BEFORE_SECONDS
-        value: "1800"
-      - key: NEWS_BLACKOUT_AFTER_SECONDS
-        value: "1800"
-      - key: NEWS_MAX_AGE_SECONDS
-        value: "120"

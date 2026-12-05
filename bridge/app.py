@@ -374,11 +374,22 @@ def _verify_main_registration_assertion(assertion):
 
 @app.middleware('http')
 async def render_support_execution_guard(request:Request,call_next):
-    if BRIDGE_ROLE=='SUPPORT' and (request.url.path.startswith('/v1/') or request.url.path=='/account/live'):
-        return JSONResponse(status_code=403,content={'detail':{
-            'code':'LIVE_EXECUTION_DISABLED_ON_RENDER',
-            'message':'Live execution disabled on Render - use Codespaces Main Bridge',
-        }})
+    if BRIDGE_ROLE=='SUPPORT':
+        # Render is a stateless discovery relay. Only health, signed Main URL
+        # registration and discovery are available; all account, pairing,
+        # worker, terminal, balance and trading routes are unavailable here.
+        allowed_support_routes={
+            ('GET','/health'),
+            ('GET','/health/live'),
+            ('GET','/health/ready'),
+            ('GET','/bridge/discovery'),
+            ('POST','/bridge/register'),
+        }
+        if (request.method.upper(),request.url.path) not in allowed_support_routes:
+            return JSONResponse(status_code=403,content={'detail':{
+                'code':'SUPPORT_DISCOVERY_ONLY',
+                'message':'Render is discovery only. Account login, pairing, saved sessions, balances and trading are handled by Codespaces Main.',
+            }})
     try:
         return await asyncio.wait_for(call_next(request), timeout=5.0)
     except asyncio.TimeoutError:
@@ -503,6 +514,8 @@ async def _host_lifecycle_guard():
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
     global _HOST_LIFECYCLE_TASK
+    if BRIDGE_ROLE!='MAIN':
+        return
     try:
         auto_pair_on_boot()
     except Exception:
@@ -833,7 +846,9 @@ def tx(immediate=False):
     finally: c.close()
 
 def auto_pair_on_boot():
-    """Initialize the encrypted permanent-pairing vault only on durable storage."""
+    """Initialize the encrypted pairing vault on Codespaces Main only."""
+    if BRIDGE_ROLE!='MAIN':
+        return False
     if os.getenv('AUTO_PAIR_ON_BOOT','true').strip().lower() not in ('1','true','yes','on'):
         return False
     require_durable_execution()

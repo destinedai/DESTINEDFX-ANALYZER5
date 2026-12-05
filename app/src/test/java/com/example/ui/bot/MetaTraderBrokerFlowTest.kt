@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -114,7 +113,7 @@ class MetaTraderBrokerFlowTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
-        composeRule.onNodeWithText("HTTP 500 Timeout NullPointerException").assertDoesNotExist()
+        assertTrue(composeRule.onAllNodesWithText("HTTP 500 Timeout NullPointerException").fetchSemanticsNodes().isEmpty())
 
         composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
