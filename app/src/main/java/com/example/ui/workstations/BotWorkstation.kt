@@ -52,6 +52,8 @@ import com.destinedfx.core.news.HighImpactNewsSentry
 import com.destinedfx.core.strategy.StrategyRegistry
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import com.example.data.trade.MT5RemoteBridgeClient
 import com.example.data.codespaces.CodespacesLifecycleClient
 import com.example.util.TradeReportManager
@@ -1200,19 +1202,11 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                         val currentPositionIds = MT5RemoteBridgeClient.positionIdList(verifiedActionSnapshot)
                         Button(
-                            enabled = actionsReady && currentPositionIds?.isNotEmpty() == true,
-                            onClick = { if (actionsReady && currentPositionIds?.isNotEmpty() == true) showCloseAllDialog = true },
-                            modifier = Modifier.fillMaxWidth().testTag("mt5_close_all_positions")
+                            enabled = actionsReady && currentPositionIds != null && verifiedActionSnapshot.activeOrders != null && !bridgeBusy && !bridgeCommandPending,
+                            onClick = { if (actionsReady && currentPositionIds != null && verifiedActionSnapshot.activeOrders != null) showCloseAllDialog = true },
+                            modifier = Modifier.fillMaxWidth().testTag("mt5_stop_all_close_all")
                         ) {
-                            Text(
-                                text = when {
-                                    currentPositionIds == null -> "CLOSE ALL POSITIONS — UNAVAILABLE"
-                                    currentPositionIds.isEmpty() -> "CLOSE ALL POSITIONS — NONE CONFIRMED"
-                                    else -> "CLOSE ALL POSITIONS (${currentPositionIds.size})…"
-                                },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("STOP ALL + CLOSE ALL", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Text("PENDING ORDERS · UNAVAILABLE", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_pending_orders_section"))
@@ -1220,26 +1214,70 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         OutlinedButton(enabled = false, onClick = {}, modifier = Modifier.testTag("mt5_cancel_ea_pending_orders")) { Text("CANCEL EA PENDING ORDERS") }
                         Text("OPEN POSITIONS · UNAVAILABLE", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_open_positions_section"))
                         Text("Position actions require a fresh, verified terminal snapshot.", color = WarningAmber, fontSize = 10.sp)
-                        Button(enabled = false, onClick = {}, modifier = Modifier.fillMaxWidth().testTag("mt5_close_all_positions")) { Text("CLOSE ALL POSITIONS — VERIFY CONNECTION", fontSize = 10.sp) }
+                        Button(enabled = false, onClick = {}, modifier = Modifier.fillMaxWidth().testTag("mt5_stop_all_close_all")) { Text("STOP ALL + CLOSE ALL — VERIFY CONNECTION", fontSize = 10.sp) }
                     }
                     if (showCloseAllDialog) AlertDialog(
                         onDismissRequest = { if (!bridgeBusy) showCloseAllDialog = false },
-                        title = { Text("Close every current position?") },
-                        text = { Text("Account ${actionSnapshot?.actualLogin?.takeIf { it.isNotBlank() } ?: "unverified"} @ ${actionSnapshot?.actualServer?.takeIf { it.isNotBlank() } ?: "unverified"} · profile $selectedAccountMode · positions ${actionSnapshot?.positions?.size ?: "unavailable"}. This closes every position in the fresh verified snapshot; pending orders are not included. It is irreversible and is not STOP/EMERGENCY STOP. A one-use server token is required, and no success is shown until every result and fresh telemetry reconcile.") },
+                        title = { Text("STOP ALL + CLOSE ALL?") },
+                        text = { Text("Account ${actionSnapshot?.actualLogin?.takeIf { it.isNotBlank() } ?: "unverified"} @ ${actionSnapshot?.actualServer?.takeIf { it.isNotBlank() } ?: "unverified"} · profile $selectedAccountMode · positions ${actionSnapshot?.positions?.size ?: "unavailable"} · pending orders ${actionSnapshot?.activeOrders?.size ?: "unavailable"}. This blocks new Bot entries, cancels every pending order and closes every open position, including profitable and losing positions. Irreversible. No success is shown until a fresh MT5 heartbeat confirms zero positions and zero pending orders.") },
                         confirmButton = { TextButton(enabled = !bridgeBusy && !bridgeCommandPending, onClick = {
                             showCloseAllDialog = false
                             if (bridgeBusy || bridgeCommandPending) return@TextButton
                             bridgeBusy = true
                             coroutineScope.launch {
+                                val startedAt = android.os.SystemClock.elapsedRealtime()
                                 try {
-                                    val confirmation = bridgeClient.requestCloseAllConfirmation()
-                                    val fresh = bridgeClient.state(); bridgeSnapshot = fresh
-                                    val config = MT5RemoteBridgeClient.actionConfig(fresh, "CLOSE_ALL", confirmation.tickets, confirmation.token)
-                                    sendBridgeTradeCommand(bridgeClient, "CLOSE_ALL", config, confirmation.tickets, bridgeSecrets, bridgeProfileKey,
-                                        { bridgeBusy = it }, { bridgeCommandPending = it }, { bridgePendingId = it }, { bridgePendingAction = it }, { bridgePendingServerId = it }, { bridgeTradePendingTickets = it }, { bridgeMessage = it })
-                                } catch (e: Exception) { bridgeMessage = e.message ?: "Close-all confirmation or command failed closed."; bridgeBusy = false }
+                                    kotlinx.coroutines.withTimeout(5_000L) {
+                                        val initial = bridgeClient.state()
+                                        require(initial.snapshotsValid && initial.positions != null && initial.activeOrders != null) {
+                                            "Complete fresh MT5 positions and pending-order snapshots are required."
+                                        }
+                                        val orderTickets = MT5RemoteBridgeClient.orderTicketList(initial)
+                                            ?: error("Pending-order tickets are incomplete or ambiguous.")
+                                        val positionCount = initial.positions.size
+                                        val stop = bridgeClient.command(java.util.UUID.randomUUID().toString(), "STOP", JSONObject())
+                                        require(stop.queued) { stop.detail.ifBlank { "STOP was not accepted by the Bridge." } }
+                                        val cancelResults = kotlinx.coroutines.coroutineScope {
+                                            orderTickets.map { ticket -> async {
+                                                val config = MT5RemoteBridgeClient.actionConfig(initial, "CANCEL_PENDING_SELECTED", listOf(ticket))
+                                                bridgeClient.command(java.util.UUID.randomUUID().toString(), "CANCEL_PENDING_SELECTED", config)
+                                            } }.awaitAll()
+                                        }
+                                        require(cancelResults.all { it.queued }) {
+                                            cancelResults.firstOrNull { !it.queued }?.detail?.ifBlank { "A pending-order cancellation was not accepted." }
+                                                ?: "A pending-order cancellation was not accepted."
+                                        }
+                                        if (positionCount > 0) {
+                                            val confirmation = bridgeClient.requestCloseAllConfirmation()
+                                            val fresh = bridgeClient.state(); bridgeSnapshot = fresh
+                                            val config = MT5RemoteBridgeClient.actionConfig(fresh, "CLOSE_ALL", confirmation.tickets, confirmation.token)
+                                            val close = bridgeClient.command(java.util.UUID.randomUUID().toString(), "CLOSE_ALL", config)
+                                            require(close.queued) { close.detail.ifBlank { "CLOSE_ALL was not accepted by the Bridge." } }
+                                        }
+                                        var confirmed = false
+                                        while (android.os.SystemClock.elapsedRealtime() - startedAt < 4_800L) {
+                                            val observed = bridgeClient.state()
+                                            bridgeSnapshot = observed
+                                            if (observed.heartbeatFresh && observed.state == "STOPPED" &&
+                                                observed.positions?.isEmpty() == true && observed.activeOrders?.isEmpty() == true) {
+                                                confirmed = true
+                                                val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                                                bridgeMessage = "All Closed - $positionCount trades closed in ${elapsed}ms; ${orderTickets.size} pending orders cancelled."
+                                                break
+                                            }
+                                            delay(100L)
+                                        }
+                                        check(confirmed) {
+                                            "Close-out is still awaiting broker confirmation. Keep the Bridge online; do not resend."
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    bridgeMessage = e.message ?: "STOP ALL + CLOSE ALL was not confirmed. Keep the Bridge online and reconcile the current MT5 snapshot."
+                                } finally {
+                                    bridgeBusy = false
+                                }
                             }
-                        }) { Text("CONFIRM CLOSE ALL") } },
+                        }) { Text("STOP ALL + CLOSE ALL") } },
                         dismissButton = { TextButton(onClick = { showCloseAllDialog = false }) { Text("CANCEL") } }
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
