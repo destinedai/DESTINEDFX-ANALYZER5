@@ -274,10 +274,31 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         current.actualServer == bridgeSecrets.getManagedMT5AccountServer(bridgeProfileKey) &&
                         current.state == "STOPPED" && current.positions?.isEmpty() == true &&
                         current.activeOrders?.isEmpty() == true) {
-                        "Mode switch blocked: stop the current Bot and close every position and pending order first."
+                        "Mode switch blocked: the current account must be STOPPED with zero open positions and pending orders."
                     }
                     if (selectedAccountMode == "LIVE") bridgeClient.clearLiveAuthorization()
                     bridgeClient.revoke()
+                }
+                val targetToken = bridgeSecrets.getMT5BridgeAccountAppToken(targetProfile)
+                if (targetToken.isNotBlank()) {
+                    val targetClient = MT5RemoteBridgeClient(
+                        bridgeSecrets, targetProfile,
+                        { AppSecurityGuard.authorizeSensitiveAction() },
+                        accountMode = profile,
+                        brokerBrand = selectedBrokerBrand,
+                        managementIdentityAssertionProvider = { viewModel.issueBridgeIdentityAssertion() }
+                    )
+                    val targetState = targetClient.state()
+                    require(targetState.snapshotsValid && targetState.heartbeatFresh &&
+                        targetState.actualAccountMode == profile &&
+                        targetState.actualLogin == bridgeSecrets.getManagedMT5AccountLogin(targetProfile) &&
+                        targetState.actualServer == bridgeSecrets.getManagedMT5AccountServer(targetProfile) &&
+                        targetState.state == "STOPPED" && targetState.positions?.isEmpty() == true &&
+                        targetState.activeOrders?.isEmpty() == true) {
+                        "Mode switch blocked: the saved $profile account is not verified STOPPED and empty. Manage its trades before switching."
+                    }
+                    if (profile == "LIVE") targetClient.clearLiveAuthorization()
+                    targetClient.revoke()
                 }
                 check(bridgeSecrets.setMT5ProfileReauthenticationRequired(targetProfile, true)) {
                     "Secure storage could not require a fresh $profile login; mode switch was refused."
