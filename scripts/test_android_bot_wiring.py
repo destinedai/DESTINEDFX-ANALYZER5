@@ -231,7 +231,10 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
         assert value in LOGIN_MODEL
     assert "form.server.trim().length >= 4" in BROKER_FLOW
     assert "needle.length < 2" in LOGIN_MODEL
-    assert "form.login.length >= 5 && form.password.length >= 4" in BROKER_FLOW
+    # Login must never be blocked by account-number or password length; only a blank server disables SAVE SERVER.
+    assert "form.login.length >= 5" not in BROKER_FLOW
+    assert "form.password.length >= 4" not in BROKER_FLOW
+    assert "enabled = form.server.isNotBlank()," in BROKER_FLOW
     assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
 
 
