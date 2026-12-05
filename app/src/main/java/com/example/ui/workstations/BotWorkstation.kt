@@ -65,7 +65,7 @@ import org.json.JSONObject
 @Composable
 fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     val bridgeSecrets = viewModel.app.secretsManager
-    var selectedAccountMode by remember { mutableStateOf("DEMO") }
+    var selectedAccountMode by remember { mutableStateOf(bridgeSecrets.getManagedMT5SelectedProfile()) }
     var selectedBrokerBrand by remember { mutableStateOf(bridgeSecrets.getSelectedMT5BrokerBrand()) }
     val bridgeProfileKey = "${selectedBrokerBrand}_${selectedAccountMode}"
     val selectedBrokerCompanyName = com.example.data.broker.BrokerDirectory.byBrandId(selectedBrokerBrand)?.name
