@@ -15,4 +15,4 @@ for path in /data/bridge.sqlite3 /data/bridge.sqlite3-wal /data/bridge.sqlite3-s
     fi
 done
 
-exec gosu bridge:bridge sh -c 'exec uvicorn app:app --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers --forwarded-allow-ips "${TRUSTED_PROXY_IPS:-127.0.0.1}"'
+exec gosu bridge:bridge sh -c 'exec uvicorn asgi:app --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers --forwarded-allow-ips "${TRUSTED_PROXY_IPS:-127.0.0.1}"'

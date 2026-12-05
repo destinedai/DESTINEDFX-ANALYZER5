@@ -435,7 +435,7 @@ if [[ "$PUBLIC_READY" == true ]]; then export BRIDGE_PUBLIC_EXPOSURE=true EXPECT
 export BRIDGE_HOST_PROFILE=EPHEMERAL EXECUTION_STORAGE_DURABLE=true BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json" DESTINEDFX_RENDER_SUPPORT_URL HOST_GENERATION HOST_IDLE_TIMEOUT_SECONDS="$((IDLE_TIMEOUT_MINUTES * 60))" HOST_STARTED_AT_EPOCH_SECONDS HOST_MAX_LIFETIME_SECONDS=43200 HOST_WARNING_SECONDS=3600 HOST_EMERGENCY_STOP_LEAD_SECONDS=600
 (
   cd "$ROOT/bridge"
-  "$STATE/venv/bin/python" -m uvicorn app:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
+  "$STATE/venv/bin/python" -m uvicorn asgi:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
 ) >>"$RUNTIME/bridge.log" 2>&1 &
 track_pid "$!" "uvicorn app:app"
 for _ in $(seq 1 30); do
