@@ -257,7 +257,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "timeout=5" in main_registrar
         and "suspend fun refreshMainBridgeDiscovery()" in bridge_client
         and "$support/bridge/discovery" in bridge_client
-        and "delay(20_000L)" in bot_ui
+        and "delay(5_000L)" in bot_ui
         and "startRepositoryCodespace()" in bot_ui
         and "WAKE MAIN BRIDGE" in bot_ui
         and "managed_bridge_url" not in bot_ui
