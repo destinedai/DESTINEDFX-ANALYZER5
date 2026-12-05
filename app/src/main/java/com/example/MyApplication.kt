@@ -325,7 +325,7 @@ class MyApplication : Application() {
             }
             withTimeout(10 * 60 * 1000L) {
                 while (!current.state.equals("Available", ignoreCase = true)) {
-                    delay(5_000L)
+                    delay(3_000L)
                     current = github.getCodespace(target.name)
                     check(!current.state.equals("Failed", ignoreCase = true) &&
                         !current.state.equals("Deleted", ignoreCase = true)) {

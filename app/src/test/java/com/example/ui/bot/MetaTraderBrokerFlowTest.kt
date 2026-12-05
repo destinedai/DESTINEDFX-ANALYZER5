@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -82,6 +83,44 @@ class MetaTraderBrokerFlowTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun thrownLoginFailureIsHumanizedAndLoginCanBeRetriedImmediately() {
+        var attempts = 0
+        openFlow(
+            onConnect = { _, _, _ ->
+                attempts += 1
+                if (attempts == 1) throw IllegalStateException("HTTP 500 Timeout NullPointerException")
+                ConnectOutcome.Verified("DEMO", modeMismatch = false)
+            },
+        )
+        composeRule.onNodeWithTag("add_account").performClick()
+        composeRule.onNodeWithTag("broker_FBS_MT5").performClick()
+        composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("123456")
+        composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
+        composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
+        composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("server_result_FBS-Demo").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("server_result_FBS-Demo").performClick()
+        composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
+        composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Codespace is reconnecting automatically. Please retry Login when it is ready.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithText("HTTP 500 Timeout NullPointerException").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("account_tab_bot").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(2, attempts)
     }
 
     @Test

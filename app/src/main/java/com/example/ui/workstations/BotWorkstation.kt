@@ -358,7 +358,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         .onFailure { mainBridgeWakeMessage = "Auto-wake needs GitHub authorization: ${it.message.orEmpty()}" }
                 }
             }
-            delay(20_000L)
+            delay(5_000L)
         }
     }
 

@@ -187,11 +187,11 @@ object ServerOptions {
 
 object ConnectFailures {
     private val sentences = mapOf(
-        "WRONG_CREDENTIALS" to "The broker rejected the login or password.",
+        "WRONG_CREDENTIALS" to "Password is wrong. Check password and try again.",
         "INVALID_ACCOUNT" to "The broker rejected the account number. Check the exact account login from the broker.",
         "ACCOUNT_OR_SERVER_MISMATCH" to "The terminal logged in to a different account or server than the one entered.",
-        "NO_CONNECTION" to "The test host could not reach the broker. Check the server name and try again.",
-        "SERVER_NOT_FOUND" to "That server name was not found. Enter it exactly as your broker issued it.",
+        "NO_CONNECTION" to "No internet. Check connection and DestinedFX will retry automatically.",
+        "SERVER_NOT_FOUND" to "Server name is wrong. Check the server name from your broker, e.g. Exness-Demo.",
         "TERMINAL_OFFLINE" to "The MetaTrader terminal on the test host is offline.",
         "MT5_NOT_CONNECTED" to "MT5 NOT CONNECTED. The real broker terminal has no fresh authenticated connection; account figures are unavailable.",
         "EA_OFFLINE" to "The EA on the test host is not sending heartbeats.",
@@ -200,28 +200,52 @@ object ConnectFailures {
         "ACCOUNT_DISABLED" to "The broker reports this account as disabled.",
         "OWNER_BOOTSTRAP_REQUIRED" to "Enter the one-time owner bootstrap code for this first public bridge pairing. It expires after 10 minutes.",
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
-        "MANAGEMENT_SERVICE_UNAVAILABLE" to "The DestinedFX management service is not reachable. Broker credentials were not submitted.",
+        "MANAGEMENT_SERVICE_UNAVAILABLE" to "DestinedFX is reconnecting. Check your internet connection; your broker password has not been sent.",
         "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL Codespaces host can disconnect during LIVE use. Reconnect the host and verify the MT5 account again.",
-        "HOST_WAKE_FAILED" to "The execution host could not be awakened and verified. Broker credentials were not submitted.",
+        "HOST_WAKE_FAILED" to "Codespace could not be verified. No broker password was sent. Check the GitHub connection and host setup, then retry.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
         "PROVIDER_AUTH_FAILED" to "Provider authorization failed. Check the grant and try again.",
         "ACCOUNT_IDENTITY_MISMATCH" to "Provider account identity did not match the selected authorized account.",
         "PROVIDER_DATA_STALE" to "Provider session or account data is not fresh.",
         "SECURE_STORAGE_UNAVAILABLE" to "Secure device storage is unavailable; provider login is blocked.",
-        "CONNECT_TIMEOUT" to "The terminal did not answer in time. Retry.",
-        "HOST_CAPACITY_TIMEOUT" to "Your broker login is queued because the isolated MT5 host is at capacity. The request is retained; tap TEST LOGIN & VERIFY again to resume the same account without resubmitting its password.",
+        "CONNECT_TIMEOUT" to "The MT5 host has not answered yet. Your login form is ready to retry after it reconnects.",
+        "HOST_CAPACITY_TIMEOUT" to "The trading host is busy. Login was not confirmed; please retry when the host is ready.",
         "PAIRING_TERMINAL_ALREADY_ACTIVE" to "This broker profile already has another account provisioning or connected. Revoke it and wait for verified cleanup before switching accounts.",
         "FORM_INCOMPLETE" to "Fill in every field first.",
-        "LOGIN_FAILED_UNCLASSIFIED" to "Login failed for a reason the host could not classify.",
+        "LOGIN_FAILED_UNCLASSIFIED" to "We could not verify this broker login. Check the account details and connection, then try again.",
         "ACCOUNT_BALANCE_UNAVAILABLE" to "MT5 returned a zero or unavailable balance. The account is DISCONNECTED; no balance is shown.",
     ) + BridgeGatewayFailure.values().associate { it.name to it.userMessage }
 
     val knownCodes: Set<String> get() = sentences.keys
     fun sentence(code: String): String = sentences[code] ?: sentences.getValue("LOGIN_FAILED_UNCLASSIFIED")
+
+    /** Converts unexpected transport/runtime failures to safe, human-readable login text. */
+    fun exceptionSentence(error: Throwable): String {
+        val detail = generateSequence(error) { it.cause }
+            .take(5)
+            .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+            .joinToString(" ")
+            .uppercase(java.util.Locale.ROOT)
+        return when {
+            listOf("WRONG_CREDENTIALS", "WRONG_PASSWORD", "INVALID_PASSWORD", "PASSWORD_REJECTED")
+                .any { detail.contains(it) } -> sentence("WRONG_CREDENTIALS")
+            listOf("SERVER_NOT_FOUND", "INVALID_SERVER", "UNKNOWN_SERVER", "SERVER_REJECTED")
+                .any { detail.contains(it) } -> sentence("SERVER_NOT_FOUND")
+            listOf("HTTP 404", "HTTP 500", "HTTP 401", "HTTP 403", "NULLPOINTER", "STACK TRACE", "EXCEPTION")
+                .any { detail.contains(it) } -> "Codespace is reconnecting automatically. Please retry Login when it is ready."
+            error is java.net.UnknownHostException ||
+                error is java.net.ConnectException ||
+                error is java.net.SocketTimeoutException ||
+                error is java.io.InterruptedIOException ||
+                listOf("NO INTERNET", "OFFLINE", "TIMED OUT", "TIMEOUT", "CONNECTION RESET", "UNABLE TO RESOLVE")
+                    .any { detail.contains(it) } -> sentence("NO_CONNECTION")
+            else -> "Login could not be completed. Check your broker details and connection, then try again."
+        }
+    }
 }
 
 enum class ConnectStage(val label: String) {
-    WAKING_ENGINE("WAKING ENGINE"),
+    WAKING_ENGINE("Waking Codespace"),
     ENGINE_READY("ENGINE READY"),
     PAIRING("PAIRING"),
     SENT("Sent"),
@@ -334,7 +358,7 @@ class ConnectUseCase(
             val deadline = clock() + timeoutMs
             while (true) {
                 val seen = backend.observe()
-                seen.failureCode?.let { return failed(it, seen.failureMessage, spec) }
+                seen.failureCode?.let { return failed(it, spec = spec) }
                 seen.accountChoices?.takeIf { it.isNotEmpty() }?.let { return ConnectOutcome.SelectAccount(it) }
                 seen.stage?.takeIf { it.ordinal > reached.ordinal }?.let { reached = it; onStage(it) }
                 if (reached == ConnectStage.VERIFIED) {
@@ -364,13 +388,8 @@ class ConnectUseCase(
 
     private fun failed(
         code: String,
-        brokerReason: String? = null,
         spec: BrokerLoginSpec? = null,
-    ): ConnectOutcome.Failed {
-        val reason = brokerReason?.trim()?.takeIf { it.isNotBlank() && it.length <= 160 }
-            ?: ConnectFailures.sentence(code)
-        return ConnectOutcome.Failed(code, reason)
-    }
+    ): ConnectOutcome.Failed = ConnectOutcome.Failed(code, ConnectFailures.sentence(code))
 
     companion object {
         /** Linux/Windows MT5 provisioning and EA authentication may outlast a short phone HTTP timeout. */

@@ -186,6 +186,21 @@ class BrokerLoginModelTest {
             assertTrue(code, ConnectFailures.sentence(code).let { it.isNotBlank() && !it.contains("\\n") })
         }
         assertEquals(ConnectFailures.sentence("LOGIN_FAILED_UNCLASSIFIED"), ConnectFailures.sentence("SOMETHING_NEW"))
+        assertEquals("Password is wrong. Check password and try again.", ConnectFailures.sentence("WRONG_CREDENTIALS"))
+        assertEquals("Server name is wrong. Check the server name from your broker, e.g. Exness-Demo.", ConnectFailures.sentence("SERVER_NOT_FOUND"))
+        assertEquals("No internet. Check connection and DestinedFX will retry automatically.", ConnectFailures.sentence("NO_CONNECTION"))
+    }
+
+    @Test fun unexpectedTransportErrorsNeverExposeRawCodesOrRuntimeText() {
+        val message = ConnectFailures.exceptionSentence(IllegalStateException("HTTP 500 NullPointerException"))
+        assertTrue(message.contains("Codespace is reconnecting automatically"))
+        listOf("500", "404", "TIMEOUT", "NULL", "EXCEPTION").forEach {
+            assertFalse("Raw diagnostic $it must not reach the login UI.", message.contains(it, ignoreCase = true))
+        }
+        assertEquals(
+            ConnectFailures.sentence("NO_CONNECTION"),
+            ConnectFailures.exceptionSentence(java.net.UnknownHostException("offline")),
+        )
     }
 
     // ---- Connect flow ----

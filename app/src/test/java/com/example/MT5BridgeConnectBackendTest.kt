@@ -12,6 +12,7 @@ import com.example.ui.bot.MT5BridgeConnectBackend
 import com.example.ui.bot.ConnectSubmissionFailure
 import com.example.ui.bot.ConnectStage
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -48,7 +49,7 @@ class MT5BridgeConnectBackendTest {
     }
 
     @Test
-    fun credentialsAreSubmittedWhileHostWakeContinuesInBackground() = runBlocking {
+    fun brokerCredentialsAreNotSubmittedUntilCodespaceWakeCompletes() = runBlocking {
         val gateway = FakeGateway()
         val wakeStarted = CompletableDeferred<Unit>()
         val allowWakeToFinish = CompletableDeferred<Unit>()
@@ -69,16 +70,18 @@ class MT5BridgeConnectBackendTest {
             password = "fixture-broker-password", server = "Fixture-Demo",
         )
 
-        assertNull(backend.preflight(spec, form))
-        backend.submit(spec, form)
+        val preflight = async { backend.preflight(spec, form) }
         wakeStarted.await()
-
-        assertEquals(listOf("MANAGEMENT_HEALTH"), events)
-        assertEquals("123456", gateway.submitted?.login)
-        assertTrue("Host wake must still be pending after credentials are submitted.", !wakeFinished.isCompleted)
+        assertNull("Broker credentials must remain unsent during Codespaces wake.", gateway.submitted)
+        assertTrue(!preflight.isCompleted)
 
         allowWakeToFinish.complete(Unit)
-        wakeFinished.await()
+        assertNull(preflight.await())
+        assertTrue(wakeFinished.isCompleted)
+        assertEquals(listOf("MANAGEMENT_HEALTH"), events)
+
+        backend.submit(spec, form)
+        assertEquals("123456", gateway.submitted?.login)
     }
 
     @Test
@@ -198,16 +201,12 @@ class MT5BridgeConnectBackendTest {
 
 
     @Test
-    fun backgroundHostWakeFailureDoesNotBlockCredentialSubmission() = runBlocking {
+    fun hostWakeFailureReturnsSafePreflightResultWithoutSubmittingBrokerCredentials() = runBlocking {
         val gateway = FakeGateway()
-        val wakeAttempted = CompletableDeferred<Unit>()
         val backend = MT5BridgeConnectBackend(
             client = gateway,
             managementHealthCheck = {},
-            wakeHost = {
-                wakeAttempted.complete(Unit)
-                throw IllegalStateException("fixture wake failed")
-            },
+            wakeHost = { throw IllegalStateException("fixture wake failed") },
         )
         val spec = requireNotNull(BrokerLoginSpecs.byId("FBS_MT5"))
         val form = LoginForm(
@@ -218,10 +217,8 @@ class MT5BridgeConnectBackendTest {
             server = "Fixture-Demo",
         )
 
-        assertNull(backend.preflight(spec, form))
-        backend.submit(spec, form)
-        wakeAttempted.await()
-        assertEquals("123456", gateway.submitted?.login)
+        assertEquals("HOST_WAKE_FAILED", backend.preflight(spec, form))
+        assertNull("A failed wake must never forward broker credentials.", gateway.submitted)
     }
 
     companion object {

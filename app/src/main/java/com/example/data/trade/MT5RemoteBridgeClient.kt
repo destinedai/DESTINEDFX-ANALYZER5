@@ -402,7 +402,7 @@ class MT5RemoteBridgeClient(
         } catch (error: Exception) {
             mainDiscoveryOnline = false
             BridgeDiscovery("OFFLINE", autoWakeStatus = "AUTO_WAKE_IN_PROGRESS",
-                message = "Main Bridge OFFLINE - Auto-wake in progress (${error.javaClass.simpleName}).",
+                message = "Main Bridge is reconnecting. DestinedFX will check again automatically.",
                 supportOnline = false)
         }
     }
