@@ -1370,7 +1370,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                                 runCatching {
                                                     val config = MT5RemoteBridgeClient.actionConfig(initial, "CANCEL_PENDING_SELECTED", listOf(ticket))
                                                     val result = bridgeClient.command(java.util.UUID.randomUUID().toString(), "CANCEL_PENDING_SELECTED", config)
-                                                    if (result.queued) null else "$ticket: ${result.detail.ifBlank { "cancellation rejected" }}"
+                                                    if (result.queued) null else "$ticket: cancellation was not accepted by the Bridge"
                                                 }.getOrElse { "$ticket: ${it.message ?: it.javaClass.simpleName}" }
                                             } }.awaitAll()
                                         }.filterNotNull().toMutableList()
@@ -2850,20 +2850,10 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         }
                                     } catch (e: Exception) {
                                         val bridgeFailure = e as? MT5RemoteBridgeClient.BridgeHttpException
-                                        val code = bridgeFailure?.safeDescription
-                                            ?: e.message?.takeIf { Regex("[A-Z0-9_]{2,64}").matches(it) }
-                                        brokerConnectionMessage = when (code) {
-                                            "INVALID_LOGIN", "LOGIN_FAILED", "LOGIN_FAILED_UNCLASSIFIED" ->
-                                                "MT5 login failed ($code). Check the login, password, and exact broker server; no authenticated session was verified."
-                                            "NO_CONNECTION", "SERVER_NOT_FOUND", "MT5_CONNECTION_FAILED" ->
-                                                "MT5 server connection failed ($code). Verify the exact broker server and network; no authenticated session was verified."
-                                            "CONFIGURATION_REQUIRED" -> "Bridge configuration is missing. Broker credentials were not submitted."
-                                            "MANAGEMENT_SIGN_IN_REQUIRED" -> "DestinedFX management sign-in is required before submitting broker credentials."
-                                            "PER_USER_TERMINAL_ISOLATION_REQUIRED" -> "Managed terminal isolation is not verified. Broker credentials were not submitted."
-                                            else -> if (bridgeFailure != null)
-                                                "Bridge rejected MT5 login (HTTP ${bridgeFailure.status}): ${bridgeFailure.safeDescription}. No authenticated session was verified."
-                                            else "Managed MT5 registration failed (${e.javaClass.simpleName}). No authenticated session was verified."
-                                        }
+                                            brokerConnectionMessage = com.example.ui.UiErrorMessages.brokerLogin(
+                                                bridgeFailure?.safeDescription ?: e.message,
+                                                bridgeFailure?.safeDescription
+                                            )
                                     } finally {
                                         ownerBootstrapCodeInput = ""
                                         mt5PasswordInput = ""
