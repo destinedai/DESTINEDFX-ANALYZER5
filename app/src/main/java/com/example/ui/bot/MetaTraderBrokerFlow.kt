@@ -1223,7 +1223,13 @@ private fun LoginInput(
         onValueChange = onValue,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(56.dp)
-            .testTag(if (label == "Master Password") "field_password" else "field_${label.replace(" ", "_").lowercase()}"),
+            .testTag(
+                when {
+                    label == "Master Password" -> "field_password"
+                    label.startsWith("Login") -> "field_login"
+                    else -> "field_${label.replace(" ", "_").lowercase()}"
+                }
+            ),
         label = { Text(label) },
         singleLine = true,
         textStyle = TextStyle(fontSize = 16.sp),
