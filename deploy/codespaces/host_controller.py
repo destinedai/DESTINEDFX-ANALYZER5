@@ -357,6 +357,12 @@ def _graceful_stop(
     """Recheck live and backed-up broker state before stopping owned services."""
     if child.poll() is not None:
         return True
+    sys.path.insert(0, str(ROOT / "bridge"))
+    from presleep import close_all as pre_sleep_close_all
+    closeout = pre_sleep_close_all(timeout_seconds=5)
+    if not closeout.get("success"):
+        _write_status("CLOSEOUT_INCOMPLETE", reason=reason, closeout=closeout)
+        return False
     start_identity = _proc_identity(child.pid)
     start_ticks = _proc_start_ticks(child.pid)
     if not _start_manager_identity_matches(start_identity, str(START_SCRIPT)) or start_identity["start_ticks"] != start_ticks:
