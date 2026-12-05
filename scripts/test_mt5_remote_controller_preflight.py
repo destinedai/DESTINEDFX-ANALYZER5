@@ -93,7 +93,7 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         bot = (ROOT / "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt").read_text(encoding="utf-8")
         self.assertIn("suspend fun refreshMainBridgeDiscovery()", android)
         self.assertIn("$support/bridge/discovery", android)
-        self.assertIn("delay(20_000L)", bot)
+        self.assertIn("delay(5_000L)", bot)
         self.assertNotIn("managed_bridge_url", bot)
         self.assertNotIn("SAVE BRIDGE URL", bot)
         self.assertNotIn("START HOST", (ROOT / "app/src/main/java/com/example/ui/workstations/CodespacesHostControls.kt").read_text(encoding="utf-8"))
