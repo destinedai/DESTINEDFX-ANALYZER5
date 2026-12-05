@@ -109,6 +109,8 @@ internal fun Mt5TradePanel(
     var resultText by remember { mutableStateOf<String?>(null) }
     var resultOk by remember { mutableStateOf(true) }
     val loggedIn = remember(snapshot) { viewModel.analyzerExecutionAvailable() }
+    val autoBotState by viewModel.autoBot.state.collectAsStateWithLifecycle()
+    val autoBotRunning = autoBotState.running
 
     LaunchedEffect(symbol, suggestedStop, suggestedTake) {
         if (slText.isBlank()) suggestedStop?.let { slText = formatAnalyzerTerminalPrice(it, digits) }
@@ -155,15 +157,19 @@ internal fun Mt5TradePanel(
             )
         }
 
+        if (autoBotRunning) {
+            Text("Auto Bot is running - manual trading is paused. Stop Auto Bot to trade manually.",
+                color = WarningAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Mt5SideButton(
                 label = "SELL", price = quote?.bid, digits = digits, color = LossRed,
-                highlighted = suggestedSide == "SELL", enabled = !busy && quote != null,
+                highlighted = suggestedSide == "SELL", enabled = !busy && quote != null && !autoBotRunning,
                 modifier = Modifier.weight(1f).testTag("mt5_sell_button")
             ) { if (loggedIn) pendingSide = "SELL" else onOpenLogin() }
             Mt5SideButton(
                 label = "BUY", price = quote?.ask, digits = digits, color = MT5Blue,
-                highlighted = suggestedSide == "BUY", enabled = !busy && quote != null,
+                highlighted = suggestedSide == "BUY", enabled = !busy && quote != null && !autoBotRunning,
                 modifier = Modifier.weight(1f).testTag("mt5_buy_button")
             ) { if (loggedIn) pendingSide = "BUY" else onOpenLogin() }
         }

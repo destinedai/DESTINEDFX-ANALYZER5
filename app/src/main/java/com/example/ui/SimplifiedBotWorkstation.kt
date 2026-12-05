@@ -2486,6 +2486,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 commandPending = commandPending,
                 verifyMessage = verifyMessage,
                 statusMessage = message,
+                autoBotPanel = { ready -> AutoBotPanel(viewModel.autoBot, ready) },
                 onStart = {
                     scope.launch {
                         busy = true; commandPending = true; message = "Starting the MT5 EA AUTO Market Watch scan…"
@@ -2739,7 +2740,8 @@ private fun ConnectedBotDashboard(
     statusMessage: String?,
     onStart: () -> Unit,
     onStop: () -> Unit,
-    onVerify: () -> Unit
+    onVerify: () -> Unit,
+    autoBotPanel: @Composable (mt5Ready: Boolean) -> Unit = {}
 ) {
     val mt5Ready = broker.usesManagedMt5Terminal && mt5Snapshot?.let {
         it.connected && it.terminalConnected && it.heartbeatFresh && it.snapshotsValid &&
@@ -2802,9 +2804,10 @@ private fun ConnectedBotDashboard(
                 }
             }
         }
+        if (broker.usesManagedMt5Terminal) autoBotPanel(mt5Ready)
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("BOT", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text("EA BOT", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
                 Text("Symbol: $botSymbol · $botTimeframe", color = TextPrimary, fontSize = 13.sp)
                 Text("Strategy: $strategyName", color = TextPrimary, fontSize = 12.sp)
                 Text(if (broker.usesManagedMt5Terminal) "Lot: ${botLot} · Risk: ${botRiskPercent}%" else "Deriv cash stake · Risk: ${botRiskPercent}%", color = TextPrimary, fontSize = 12.sp)

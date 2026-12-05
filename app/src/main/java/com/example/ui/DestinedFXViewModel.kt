@@ -612,6 +612,48 @@ open class DestinedFXViewModel(
         }
     }
 
+    private val autoBotBiquote by lazy {
+        com.example.data.market.BiquoteService(
+            if (isPreview) "" else app.secretsManager.getManagedMT5ServiceUrl().trim().ifBlank {
+                com.example.BuildConfig.MT5_MANAGED_SERVICE_URL
+                    .takeUnless { it.isBlank() || it == "__CONFIGURATION_REQUIRED__" }.orEmpty()
+            }
+        )
+    }
+    private val autoBotCandleCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<AnalyzerBar>>>()
+
+    /** Fully automated Auto Bot. Trades only through the verified MT5 Bridge of the selected account. */
+    val autoBot: AutoBotController by lazy {
+        AutoBotController(
+            scope = viewModelScope,
+            prefs = if (isPreview) null else app.getSharedPreferences("destinedfx_auto_bot", Context.MODE_PRIVATE),
+            snapshot = { if (isPreview) null else fetchMt5SnapshotForMode(selectedMt5Mode.value) },
+            candles = { symbol, brokerSymbol, snap ->
+                val mt5Bars = snap.brokerCandles.orEmpty()
+                    .filter { it.complete && it.timeframe.equals("M15", true) && it.symbol.equals(brokerSymbol, true) }
+                    .map { AnalyzerBar("M15", it.timestampMs, it.open, it.high, it.low, it.close, true) }
+                if (mt5Bars.size >= 60) {
+                    mt5Bars
+                } else {
+                    val cached = autoBotCandleCache[symbol]
+                    if (cached != null && System.currentTimeMillis() - cached.first < 60_000L) {
+                        cached.second
+                    } else {
+                        val fresh = withContext(Dispatchers.IO) {
+                            autoBotBiquote.getCandles(symbol, "M15", 150)
+                                .filter { !it.isOpen }
+                                .map { AnalyzerBar("M15", it.openTimeMs, it.open, it.high, it.low, it.close, true) }
+                        }
+                        if (fresh.isNotEmpty()) autoBotCandleCache[symbol] = System.currentTimeMillis() to fresh
+                        fresh
+                    }
+                }
+            },
+            placeOrder = { symbol, side, volume, sl, tp -> placeAnalyzerMarketOrder(symbol, side, volume, sl, tp) },
+            closePosition = { ticket -> closeAnalyzerPosition(ticket) },
+        )
+    }
+
     fun requestAnalyzerChartSelection(symbol: String, timeframe: String) {
         if (isPreview) return
         val cleanSymbol = symbol.trim()
