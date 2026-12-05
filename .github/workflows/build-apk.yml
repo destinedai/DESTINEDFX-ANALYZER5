@@ -821,7 +821,7 @@ jobs:
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts \
             --apksigner "$apksigner" --aapt "$aapt2" \
-            --source-sha "$GITHUB_SHA" --production-release \
+            --source-sha "$GITHUB_SHA" \
             --expected-certificate-sha256 "$DESTINEDFX_DEBUG_CERT_SHA256" \
             --output app/build/outputs/apk/debug/verified/apk-metadata.json
           sha256sum "$apk" | tee app/build/outputs/apk/debug/verified/app-debug.apk.sha256
