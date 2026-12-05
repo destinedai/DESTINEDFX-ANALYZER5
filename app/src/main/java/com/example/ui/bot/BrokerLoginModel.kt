@@ -172,13 +172,10 @@ object OfflineMt5ServerCatalog {
         "FOREXCOM" to listOf("FOREX.com-Demo", "FOREX.com-Live"),
     )
 
-    fun search(broker: String, mode: LoginMode, query: String): List<String> {
+    fun search(mode: LoginMode, query: String): List<String> {
         val needle = query.trim().lowercase()
         if (needle.length < 2) return emptyList()
-        val brand = broker.filter(Char::isLetterOrDigit).uppercase()
-        val source = serversByBroker.entries.firstOrNull { (key, _) ->
-            key == brand || key.startsWith(brand) || brand.startsWith(key)
-        }?.value.orEmpty()
+        val source = serversByBroker.values.flatten()
         val matches = source.filter { it.contains(needle, ignoreCase = true) }
         return matches.sortedWith(
             compareBy<String> { value ->

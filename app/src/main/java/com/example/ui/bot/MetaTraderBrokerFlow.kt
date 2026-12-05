@@ -546,8 +546,7 @@ fun MetaTraderBrokerFlow(
                         }
                         serverSearchBusy = true
                         serverSearchError = ""
-                        val brand = spec.id.removeSuffix("_MT5").removeSuffix("_OPTIONS")
-                        serverResults = OfflineMt5ServerCatalog.search(brand, form.mode, searchText).take(5)
+                        serverResults = OfflineMt5ServerCatalog.search(form.mode, searchText).take(5)
                         serverSelectionVerified = form.server.trim().length >= 4
                         serverSearchBusy = false
                     }

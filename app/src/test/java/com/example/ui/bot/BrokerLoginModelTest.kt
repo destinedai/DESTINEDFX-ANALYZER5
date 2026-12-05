@@ -41,10 +41,13 @@ class BrokerLoginModelTest {
             "FOREX.com-Demo", "FOREX.com-Live",
         )
         assertEquals(expected, OfflineMt5ServerCatalog.all().toSet())
-        assertEquals("Deriv-Demo", OfflineMt5ServerCatalog.search("DERIV", LoginMode.DEMO, "Der").first())
-        assertEquals("Deriv-Real", OfflineMt5ServerCatalog.search("DERIV", LoginMode.LIVE, "Der").first())
-        assertTrue(OfflineMt5ServerCatalog.search("EXNESS", LoginMode.DEMO, "Exn").all { it.startsWith("Exness") })
-        assertTrue(OfflineMt5ServerCatalog.search("ICMARKETS", LoginMode.DEMO, "IC").all { it.startsWith("ICMarkets") })
+        assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "D").isEmpty())
+        assertEquals("Deriv-Demo", OfflineMt5ServerCatalog.search(LoginMode.DEMO, "Der").first())
+        assertEquals("Deriv-Real", OfflineMt5ServerCatalog.search(LoginMode.LIVE, "Der").first())
+        assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "Der").all { it.startsWith("Deriv") })
+        assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "Exn").all { it.startsWith("Exness") })
+        assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "IC").all { it.startsWith("ICMarkets") })
+        assertEquals("ICMarkets-Live", OfflineMt5ServerCatalog.search(LoginMode.LIVE, "IC").first())
     }
 
     private class FakeBackend(
