@@ -183,8 +183,11 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
         !bridgeMode -> "REMOTE CONTROL DISABLED"
         bridgeCommandPending && bridgePendingAction in setOf("START", "RESUME") -> "STARTING / AWAITING ACK"
         bridgeCommandPending && bridgePendingAction in setOf("STOP", "EMERGENCY_STOP") -> "STOPPING / AWAITING ACK"
-        displaySnapshot != null && !displaySnapshot.connected -> displaySnapshot.connectionWarning
-        verifiedRemoteSnapshotForBot != null -> displaySnapshot?.state ?: "UNKNOWN"
+        displaySnapshot != null && !displaySnapshot.connected -> "MT5 is reconnecting. Waiting for a fresh authenticated broker snapshot."
+        verifiedRemoteSnapshotForBot != null -> when (displaySnapshot?.state?.uppercase()) {
+            "ERROR", "FAILED", "EXCEPTION" -> "NEEDS ATTENTION"
+            else -> displaySnapshot?.state?.replace('_', ' ') ?: "STATUS UNAVAILABLE"
+        }
         bridgeIdentityFresh -> displaySnapshot?.managedState?.ifBlank { "PROVISIONING" } ?: "PROVISIONING"
         displaySnapshot != null -> "STALE / UNVERIFIED"
         else -> "OFFLINE"
@@ -3740,7 +3743,7 @@ private suspend fun sendBridgeCommand(
             handleDefinitiveRejection(result.detail)
         } else {
             message(if (result.queued) "$action queued (request ${result.requestId}); awaiting matching acknowledgement and fresh heartbeat; not confirmed."
-                else "UNKNOWN request ${result.requestId}: ${result.detail}. Do not resend; reconcile this ID or recover manually.")
+                else "This request has no confirmed result. Do not resend; check the saved request and broker history.")
         }
     } catch (e: Exception) {
         val bridgeError = e as? MT5RemoteBridgeClient.BridgeHttpException
@@ -3812,7 +3815,7 @@ private suspend fun sendBridgeTradeCommand(
             result.rejected -> {
                 secrets.clearMT5BridgeAccountPendingCommand(profile)
                 pending(false); requestId(""); pendingAction(""); serverId(""); pendingTickets(emptyList())
-                message("Blocked: ${result.detail}")
+                message("The Bridge rejected this request. Check account and host readiness; no broker execution is claimed.")
             }
             result.queued -> {
                 serverId(result.serverCommandId)
@@ -3820,7 +3823,7 @@ private suspend fun sendBridgeTradeCommand(
             }
             else -> {
                 serverId(result.serverCommandId)
-                message("UNKNOWN request ${result.requestId}${result.serverCommandId.takeIf { it.isNotBlank() }?.let { " / server command $it" }.orEmpty()}: ${result.detail}. Do not resend; reconcile this same ID.")
+                message("The trade request has no confirmed result. Do not resend; reconcile the saved request and broker history.")
             }
         }
     } catch (e: Exception) {
@@ -3828,7 +3831,7 @@ private suspend fun sendBridgeTradeCommand(
         if (bridgeError != null && bridgeError.status in 400..499) {
             secrets.clearMT5BridgeAccountPendingCommand(profile)
             pending(false); requestId(""); pendingAction(""); serverId(""); pendingTickets(emptyList())
-            message("Bridge rejected $action (${bridgeError.status}); no broker result is claimed.")
+            message("Bridge did not accept $action. No broker result is claimed.")
         } else {
             // Keep the generated request ID because the server may have accepted the command before the timeout.
             pending(true); requestId(id); pendingAction(action); serverId(""); pendingTickets(targetTickets)

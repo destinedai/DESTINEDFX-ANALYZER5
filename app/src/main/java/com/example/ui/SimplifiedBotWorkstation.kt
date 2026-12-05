@@ -1619,7 +1619,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             "starting", "creating" -> "STARTING"
             "stopping" -> "STOPPING"
             "shutdown" -> "SLEEPING"
-            "failed" -> "ERROR"
+            "failed" -> "NEEDS ATTENTION"
             else -> githubHostOperationState
         }
         val freshHostBalance = mt5Snapshot?.takeIf {
@@ -1630,7 +1630,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("CODESPACES HOST CONTROL", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                    Text(hostDisplayState, color = when (hostDisplayState) { "ACTIVE" -> ProfitGreen; "SLEEPING" -> TextSecondary; "ERROR" -> LossRed; else -> WarningAmber }, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text(hostDisplayState, color = when (hostDisplayState) { "ACTIVE" -> ProfitGreen; "SLEEPING" -> TextSecondary; "NEEDS ATTENTION" -> LossRed; else -> WarningAmber }, fontSize = 10.sp, fontWeight = FontWeight.Black)
                 }
                 Text("Host controls are separate from Bot START / STOP. STOP HOST never closes trades.", color = WarningAmber, fontSize = 9.sp)
                 Text("GitHub: ${if (githubSignedIn) "AUTHORIZED" else "NOT CONNECTED"} · Codespace: ${selectedGithubCodespace?.name ?: "discover from GitHub"}", color = TextSecondary, fontSize = 10.sp)
@@ -2506,7 +2506,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     .put("max_concurrent_positions", 1)
                                 val result = client.command(UUID.randomUUID().toString(), "START", config)
                                 if (!result.queued) {
-                                    message = result.detail.ifBlank { "EA START was not accepted by the MT5 Bridge." }
+                                    message = UiErrorMessages.safeDetail(
+                                        result.detail,
+                                        "EA START was not accepted by the MT5 Bridge. No execution is confirmed."
+                                    )
                                 } else {
                                     var confirmed = false
                                     var latest: MT5RemoteBridgeClient.Snapshot? = null
