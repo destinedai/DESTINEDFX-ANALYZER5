@@ -260,7 +260,9 @@ class SecretsManagerBridgePendingTest {
         assertEquals("", manager.getManagedMT5AccountServer("EXNESS_LIVE"))
         assertEquals("", manager.getManagedMT5AccountServer("HFM_DEMO"))
 
-        listOf("", " ", "\nFBS-Demo-17").forEach { invalid ->
+        assertTrue(manager.saveManagedMT5AccountServer("FBS_DEMO", "\nFBS-Demo-17 "))
+        assertEquals("FBS-Demo-17", manager.getManagedMT5AccountServer("FBS_DEMO"))
+        listOf("", " ", "\n \t").forEach { invalid ->
             assertFalse("Invalid server should be rejected: '$invalid'", manager.saveManagedMT5AccountServer("FBS_DEMO", invalid))
         }
         assertEquals("FBS-Demo-17", manager.getManagedMT5AccountServer("FBS_DEMO"))

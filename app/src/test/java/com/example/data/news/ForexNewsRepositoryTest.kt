@@ -68,7 +68,8 @@ class ForexNewsRepositoryTest {
         assertEquals(current.get() + 6 * 86_400_000L, refreshed.coverageToMs)
         val verdict = NewsFilter.evaluate(refreshed, setOf("USD"), current.get())
         assertEquals(NewsStatus.CLEAR, verdict.status)
-        assertTrueContains(verdict.detail, "ForexFactory weekly feed")
+        assertTrueContains(verdict.detail, "No high-impact events for USD in window")
+        assertTrue(!verdict.detail.contains("ForexFactory"))
 
         // Empty successful snapshots are cached too; no second provider hit is needed.
         assertTrue(repository.fetchUpcomingEvents().isEmpty())

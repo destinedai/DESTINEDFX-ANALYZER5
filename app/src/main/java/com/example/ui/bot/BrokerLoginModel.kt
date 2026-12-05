@@ -176,7 +176,8 @@ object OfflineMt5ServerCatalog {
         val needle = query.trim().lowercase()
         if (needle.length < 2) return emptyList()
         val source = serversByBroker.values.flatten()
-        val matches = source.filter { it.contains(needle, ignoreCase = true) }
+        val prefixMatches = source.filter { it.startsWith(needle, ignoreCase = true) }
+        val matches = prefixMatches.ifEmpty { source.filter { it.contains(needle, ignoreCase = true) } }
         return matches.sortedWith(
             compareBy<String> { value ->
                 val demo = value.contains("demo", true) || value.contains("trial", true)
