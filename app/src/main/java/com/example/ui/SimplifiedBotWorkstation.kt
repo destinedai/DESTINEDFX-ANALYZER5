@@ -85,6 +85,7 @@ import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.TextPrimary
