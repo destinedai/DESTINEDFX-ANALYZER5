@@ -359,7 +359,7 @@ def _graceful_stop(
         return True
     sys.path.insert(0, str(ROOT / "bridge"))
     from presleep import close_all as pre_sleep_close_all
-    closeout = pre_sleep_close_all(timeout_seconds=5)
+    closeout = pre_sleep_close_all(timeout_seconds=5, db_path=DB_PATH)
     if not closeout.get("success"):
         _write_status("CLOSEOUT_INCOMPLETE", reason=reason, closeout=closeout)
         return False
