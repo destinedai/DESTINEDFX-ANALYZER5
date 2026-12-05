@@ -35,6 +35,6 @@ object NewsFilter {
         val hit = result.events.filter { it.impact == NewsImpact.HIGH && it.currency.uppercase() in relevantCurrencies }
             .firstOrNull { nowMs >= it.timeMs - beforeMs && nowMs <= it.timeMs + afterMs }
         return if (hit != null) NewsVerdict(NewsStatus.HIGH_IMPACT_WINDOW, "High-impact ${hit.currency} event: ${hit.name}", hit)
-        else NewsVerdict(NewsStatus.CLEAR, "No high-impact events for ${relevantCurrencies.joinToString()} in window (source: ${result.source})")
+        else NewsVerdict(NewsStatus.CLEAR, "No high-impact events for ${relevantCurrencies.joinToString()} in window")
     }
 }

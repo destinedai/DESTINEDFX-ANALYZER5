@@ -79,9 +79,9 @@ def test_mt5_login_is_trade_only_and_server_must_come_from_real_terminal_catalog
     assert "mt5_type_trade_only" in BROKER_FLOW
     assert "serverSelectionVerified" in BROKER_FLOW
     assert "server_results" in BROKER_FLOW or "serverResults" in BROKER_FLOW
-    assert "onSearchServers" in BROKER_FLOW
+    assert "OfflineMt5ServerCatalog.search" in BROKER_FLOW
     assert "Type exact server name" not in BROKER_FLOW
-    assert "Server not found" in BROKER_FLOW
+    assert "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo" in BROKER_FLOW
     assert "/v1/mt5/server-catalog" in BRIDGE_CLIENT
     assert "Config" in SERVER_CATALOG and "servers.dat" in SERVER_CATALOG
     assert 'name.lower() != "servers.dat"' in LINUX_SLOT_WORKER
@@ -155,7 +155,7 @@ def test_analyzer_uses_only_anonymous_biquote_quotes_candles_and_native_chart():
     assert "suspend fun getLatest(symbols: List<String>)" in ANALYZER_CLIENT
     assert 'builder.addQueryParameter("symbols", it)' in ANALYZER_CLIENT
     assert "suspend fun getCandles(" in ANALYZER_CLIENT
-    assert '"/hubs/tick"' in ANALYZER_CLIENT
+    assert "/hubs/tick" in ANALYZER_CLIENT
     assert '"Subscribe"' in ANALYZER_CLIENT and '"ReceiveTick"' in ANALYZER_CLIENT
     assert "MT5AnalyzerMarketFeedClient" not in ANALYZER_UI
     assert "MT5RemoteBridgeClient" not in ANALYZER_UI
@@ -167,6 +167,8 @@ def test_analyzer_uses_only_anonymous_biquote_quotes_candles_and_native_chart():
     assert "MT5_TERMINAL" not in ANALYZER_UI
     assert "TradingView" not in ANALYZER_UI
     assert "MT5AnalyzerMarketFeedClient" not in MARKET_REPOSITORY
+    assert "MT5RemoteBridgeClient" not in MARKET_REPOSITORY
+    assert "Deriv public WebSocket" not in MARKET_REPOSITORY
     assert 'MutableStateFlow("BIQUOTE")' in MARKET_REPOSITORY
     assert "biquoteService.getLatest" in MARKET_REPOSITORY
     assert "biquoteService.getCandles" in MARKET_REPOSITORY
@@ -181,8 +183,8 @@ def test_analyzer_uses_only_anonymous_biquote_quotes_candles_and_native_chart():
 def test_biquote_bridge_is_anonymous_batch_cached_and_has_ohlc_route():
     assert 'BASE_URL = "https://biquote.io"' in BIQUOTE_BRIDGE
     assert 'router = APIRouter(prefix="/api/biquote"' in BIQUOTE_BRIDGE
-    assert "response = await _client.get(path, params=params)" in BIQUOTE_BRIDGE
-    assert '[("symbols", symbol) for symbol in clean]' in BIQUOTE_BRIDGE
+    assert 'response = await client.get(path, params=params, headers={"Accept": "application/json"})' in BIQUOTE_BRIDGE
+    assert '[("symbols", value) for value in clean]' in BIQUOTE_BRIDGE
     assert '"/api/latest"' in BIQUOTE_BRIDGE
     assert 'f"/api/{clean_symbol}/ohlc"' in BIQUOTE_BRIDGE
     assert '@router.get("/latest")' in BIQUOTE_BRIDGE
@@ -198,7 +200,7 @@ def test_bot_prices_are_biquote_but_account_and_order_commands_remain_mt5_execut
     assert "phoneOrderQuote = marketTickers.values" in BOT_WORKSTATION
     assert "val selectedStopQuote = selectedStopPosition?.let" in BOT_WORKSTATION
     assert "client.command(" in BOT_WORKSTATION
-    assert "currentBrokerSnapshot?.balance" in BOT_WORKSTATION or "currentBrokerSnapshot?.equity" in BOT_WORKSTATION
+    assert 'ManagedMt5AccountMetrics(currentBrokerSnapshot, "account")' in BOT_WORKSTATION
 
 
 def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresholds():
@@ -209,14 +211,21 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     for broker in required:
         assert f'"{broker}" to listOf(' in LOGIN_MODEL
     for value in (
-        "Deriv-Demo-02", "Deriv-Server-02", "Deriv-Real-02",
-        "Exness-MT5Trial", "Exness-MT5Real2", "FTMO-Server-02",
-        "ICMarkets-Live", "Pepperstone-Live", "XMGlobal-Real",
-        "Tickmill-Live", "OctaFX-Live", "RoboForex-Live",
-        "HFM-Live", "OANDA-Live", "Forex.com-Live",
+        "Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real", "Deriv-Real-02",
+        "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3",
+        "FTMO-Server", "FTMO-Server-02", "FTMO-Demo", "FTMO-Live",
+        "ICMarkets-Demo", "ICMarkets-Demo02", "ICMarkets-Live", "ICMarkets-Live02", "ICMarkets-Demo03", "ICMarkets-Live03",
+        "Pepperstone-Demo", "Pepperstone-Demo02", "Pepperstone-Live", "Pepperstone-Live02",
+        "XMGlobal-Demo", "XMGlobal-Real", "XM-Demo", "XM-Real", "XMGlobal-Demo02", "XMGlobal-Real02",
+        "Tickmill-Demo", "Tickmill-Live", "Tickmill-Demo02", "Tickmill-Live02",
+        "OctaFX-Demo", "OctaFX-Real", "OctaFX-Demo02", "OctaFX-Real02",
+        "RoboForex-Demo", "RoboForex-Real", "RoboForex-Demo02", "RoboForex-Real02",
+        "HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02",
+        "OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02",
+        "FOREX.com-Demo", "FOREX.com-Live",
     ):
         assert value in LOGIN_MODEL
+    assert "form.server.trim().length >= 4" in BROKER_FLOW
     assert "needle.length < 2" in LOGIN_MODEL
     assert "form.login.length >= 5 && form.password.length >= 4" in BROKER_FLOW
-    assert "form.server.length >= 4" in BROKER_FLOW
     assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW

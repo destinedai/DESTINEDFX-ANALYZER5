@@ -24,6 +24,29 @@ class BrokerLoginModelTest {
     private val ctrader = BrokerLoginSpecs.byId("CTRADER")!!
     private val goodForm = LoginForm(type = AccessType.TRADE, mode = LoginMode.DEMO, login = "123456", password = "fixture-secret", server = "Fixture-Demo")
 
+    @Test
+    fun offlineCatalogContainsExactBrokerServersAndPrioritizesTheSelectedMode() {
+        val expected = setOf(
+            "Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real", "Deriv-Real-02",
+            "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3",
+            "FTMO-Server", "FTMO-Server-02", "FTMO-Demo", "FTMO-Live",
+            "ICMarkets-Demo", "ICMarkets-Demo02", "ICMarkets-Live", "ICMarkets-Live02", "ICMarkets-Demo03", "ICMarkets-Live03",
+            "Pepperstone-Demo", "Pepperstone-Demo02", "Pepperstone-Live", "Pepperstone-Live02",
+            "XMGlobal-Demo", "XMGlobal-Real", "XM-Demo", "XM-Real", "XMGlobal-Demo02", "XMGlobal-Real02",
+            "Tickmill-Demo", "Tickmill-Live", "Tickmill-Demo02", "Tickmill-Live02",
+            "OctaFX-Demo", "OctaFX-Real", "OctaFX-Demo02", "OctaFX-Real02",
+            "RoboForex-Demo", "RoboForex-Real", "RoboForex-Demo02", "RoboForex-Real02",
+            "HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02",
+            "OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02",
+            "FOREX.com-Demo", "FOREX.com-Live",
+        )
+        assertEquals(expected, OfflineMt5ServerCatalog.all().toSet())
+        assertEquals("Deriv-Demo", OfflineMt5ServerCatalog.search("DERIV", LoginMode.DEMO, "Der").first())
+        assertEquals("Deriv-Real", OfflineMt5ServerCatalog.search("DERIV", LoginMode.LIVE, "Der").first())
+        assertTrue(OfflineMt5ServerCatalog.search("EXNESS", LoginMode.DEMO, "Exn").all { it.startsWith("Exness") })
+        assertTrue(OfflineMt5ServerCatalog.search("ICMARKETS", LoginMode.DEMO, "IC").all { it.startsWith("ICMarkets") })
+    }
+
     private class FakeBackend(
         private val script: List<ConnectObservation>,
         private val failSubmit: Exception? = null,

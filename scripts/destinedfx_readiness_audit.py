@@ -39,15 +39,6 @@ def add_check(checks: list[dict[str, Any]], name: str, ok: bool, detail: str) ->
     })
 
 
-def integer_constant(source: str, name: str) -> int | None:
-    match = re.search(
-        rf"^\s*(?:internal\s+)?const\s+val\s+{re.escape(name)}\s*=\s*(\d[\d_]*)L?\s*$",
-        source,
-        flags=re.MULTILINE,
-    )
-    return int(match.group(1).replace("_", "")) if match else None
-
-
 def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     """Check source contracts; this is not a runtime or broker-connection test."""
     checks: list[dict[str, Any]] = []
@@ -108,35 +99,29 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         else "Missing or unreadable: " + ", ".join(missing),
     )
 
-    active = integer_constant(market, "DERIV_ACTIVE_SYMBOLS_TIMEOUT_MS")
-    resolve = integer_constant(market, "DERIV_SYMBOL_RESOLUTION_TIMEOUT_MS")
-    candles = integer_constant(market, "DERIV_CANDLE_HISTORY_TIMEOUT_MS")
     timeout_ok = (
-        active is not None and active > 16_000 + 12_000
-        and resolve is not None and resolve > active
-        and candles is not None and candles > 16_000 + 10_000
-        and "withTimeoutOrNull(DERIV_SYMBOL_RESOLUTION_TIMEOUT_MS)" in market
-        and "withTimeoutOrNull(DERIV_CANDLE_HISTORY_TIMEOUT_MS)" in market
+        "intervalMs = 1_000L" in market
+        and "biquoteService.getLatest" in market
+        and "resilientPollingLoop(" in market
     )
     add_check(
         checks,
-        "Deriv nested provider timeout budgets",
+        "Biquote live polling cadence",
         timeout_ok,
-        f"active-symbol={active}, symbol-resolution={resolve}, candle-history={candles} ms; "
-        "must exceed the gateway's 16s connect + 12s/10s response windows.",
+        "The quote repository polls the batched public quote endpoint every second and retries transient failures.",
     )
 
     refresh_ok = (
         vm.count("withTimeoutOrNull(8_000L)") >= 2
-        and 'override val selectedApiSource = MutableStateFlow("DERIV_PUBLIC")' in market
-        and "verifiedMt5Snapshot" in market
+        and 'override val selectedApiSource = MutableStateFlow("BIQUOTE")' in market
+        and "BiquoteService" in analyzer_ui
         and "withTimeout(65_000)" in signal
     )
     add_check(
         checks,
         "Analyzer outer refresh and MTF budgets",
         refresh_ok,
-        "MT5 Analyzer uses the app-lifetime Bridge snapshot; existing provider and multi-timeframe operations retain bounded timeouts.",
+        "Analyzer refresh and multi-timeframe candle loads retain bounded timeouts while using the public market-data client.",
     )
 
     analyzer_math = read_text(root, "app/src/main/java/com/example/ui/MT5AnalyzerMath.kt")
@@ -144,7 +129,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         'DEFAULT_BASE_URL = "https://biquote.io"' in biquote_android
         and "getLatest(symbols: List<String>)" in biquote_android
         and 'builder.addQueryParameter("symbols", it)' in biquote_android
-        and '"/hubs/tick"' in biquote_android
+        and "/hubs/tick" in biquote_android
         and '"ReceiveTick"' in biquote_android
         and "getCandles(" in analyzer_ui
         and "connectTickHub(" in analyzer_ui
@@ -154,6 +139,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "publicGateway.latestQuotes" not in analyzer_ui
         and "selectedMt5Profile" not in analyzer_ui
         and "BIQUOTE" in market
+        and "MT5RemoteBridgeClient" not in market
+        and "fetchActiveSymbols" not in market
+        and "Deriv public WebSocket" not in market
         and "biquoteService.getLatest" in market
         and "biquoteService.getCandles" in market
         and 'BASE_URL = "https://biquote.io"' in biquote_bridge

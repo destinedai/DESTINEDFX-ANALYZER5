@@ -80,7 +80,10 @@ class BrokerLoginSpecTest {
             listOf(ServerOption.TypeServerName),
             ServerOptions.build(deriv, emptyList(), emptyList()),
         )
-        assertTrue(ServerOptions.fieldHint(deriv).startsWith("Copy from Deriv Dashboard > MT5 > Server"))
+        assertEquals(
+            "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
+            ServerOptions.fieldHint(deriv)
+        )
         BrokerLoginSpecs.all.filter { it.connector == LoginConnector.MT5_TERMINAL }.forEach { spec ->
             assertEquals(listOf(LoginField.LOGIN, LoginField.PASSWORD, LoginField.SERVER), spec.fields)
             assertFalse(spec.fields.contains(LoginField.APP_ID))
@@ -134,14 +137,9 @@ class BrokerLoginSpecTest {
         BrokerLoginSpecs.all.filter { it.connector == LoginConnector.MT5_TERMINAL }.forEach { spec ->
             assertTrue(spec.id, spec.serverSuggestions.isEmpty())
             assertEquals(listOf(ServerOption.TypeServerName), ServerOptions.build(spec, emptyList(), emptyList()))
-            val dashboardPath = if (spec.id == "DERIV_MT5") {
-                "Copy from Deriv Dashboard > MT5 > Server"
-            } else {
-                "Copy from Broker Dashboard > MT5 account details > Server"
-            }
             assertEquals(
                 spec.id,
-                "$dashboardPath. Enter the exact account-issued value only; do NOT add :port.",
+                "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
                 ServerOptions.fieldHint(spec),
             )
             assertEquals(

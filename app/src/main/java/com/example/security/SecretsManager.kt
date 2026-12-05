@@ -1257,7 +1257,7 @@ class SecretsManager internal constructor(
         password: String, savePassword: Boolean = false
     ): Boolean {
         if (!isSecureStorageAvailable || !login.matches(Regex("[0-9]{1,20}")) ||
-            server != server.trim() || !Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(server) ||
+            !isValidMt5ServerName(server) ||
             accessType !in setOf("MASTER", "INVESTOR") || (savePassword && password.isBlank())
         ) return false
         val prefix = mt5AccountKey("profile", profileKey).removeSuffix("_profile")
@@ -1275,10 +1275,12 @@ class SecretsManager internal constructor(
     /** Saves an exact owner-entered server in its encrypted broker-and-mode profile. */
     fun saveManagedMT5AccountServer(profileKey: String, server: String): Boolean {
         val normalized = server.trim()
-        if (!isSecureStorageAvailable || server != normalized ||
-            !Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(normalized)) return false
+        if (!isSecureStorageAvailable || !isValidMt5ServerName(normalized)) return false
         return prefs.edit().putString(mt5AccountKey("server", profileKey), normalized).commit()
     }
+
+    private fun isValidMt5ServerName(server: String): Boolean =
+        server.isNotBlank() && server == server.trim() && server.none(Char::isISOControl)
 
     private fun mt5AccountValue(kind: String, profileKey: String): String =
         if (isSecureStorageAvailable) prefs.getString(mt5AccountKey(kind, profileKey), "") ?: "" else ""

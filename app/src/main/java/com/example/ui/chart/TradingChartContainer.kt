@@ -61,10 +61,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Unified Trading Chart Container supporting:
- * 1. Live TradingView Chart (with non-blank direct widget embed and WebView lifecycle protection)
- * 2. High-FPS Algorithmic Canvas Chart mapping structures as the market flows (BOS, CHoCH, OB, FVG, TP/SL targets)
- * 3. Live Structure HUD overlay floating across the top
+ * Native candlestick renderer for validated live OHLC data.
  */
 @Composable
 fun TradingChartContainer(
@@ -92,29 +89,17 @@ fun TradingChartContainer(
             .border(1.dp, TabBorder, RoundedCornerShape(4.dp))
     ) {
         val isInspection = LocalInspectionMode.current
-        if (isInspection) {
-            // Static Canvas Candlestick placeholder for Preview / Inspection Mode
-            TradingViewPreviewPlaceholder(
-                symbol = activeSymbol,
-                timeframe = selectedTimeframe,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            // Lightweight Charts is a renderer only: bars and the live midpoint come from MT5 Bridge.
-            TradingViewWebView(
-                symbol = activeSymbol,
-                timeframe = selectedTimeframe,
-                fallbackCandles = candles,
-                fallbackSource = candleSource,
-                fallbackSpot = currentSpotPrice,
-                fallbackStrategy = activeStrategy,
-                fallbackAnalysis = dynamicAnalysis,
-                onChartRenderStateChanged = onChartRenderStateChanged,
-                modifier = Modifier.fillMaxSize()
-            )
+        LaunchedEffect(activeSymbol, selectedTimeframe, candles) {
+            onChartRenderStateChanged(isInspection || candles.isNotEmpty())
         }
-
-        // Keep the TradingView chart unobstructed; analysis details are shown below it.
+        AlgorithmicCanvasChart(
+            activeSymbol = activeSymbol,
+            currentSpotPrice = currentSpotPrice,
+            activeStrategy = activeStrategy,
+            drawConfluences = dynamicAnalysis,
+            candles = candles,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -278,9 +263,9 @@ fun TradingViewWebView(
             verticalArrangement = Arrangement.Center
         ) {
             Icon(Icons.Default.Warning, contentDescription = null, tint = LossRed, modifier = Modifier.size(30.dp))
-            Text("DISCONNECTED", color = LossRed, fontWeight = FontWeight.Black, fontSize = 13.sp)
+            Text("WAITING FOR LIVE DATA", color = LossRed, fontWeight = FontWeight.Black, fontSize = 13.sp)
             Text(
-                "Waiting for authenticated MT5 Bridge candles and the live broker quote. No other price feed is used.",
+                "Waiting for valid candles and a current market price.",
                 color = TextSecondary, fontSize = 10.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
@@ -298,7 +283,7 @@ fun TradingViewWebView(
           #status{position:absolute;left:8px;top:7px;z-index:2;color:#9aabbf;font:10px sans-serif;background:#121722dd;padding:4px 6px}
         </style>
         <script src="https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js"></script>
-        </head><body><div id="chart"></div><div id="status">MT5 BRIDGE · LAST VERIFIED QUOTE</div>
+        </head><body><div id="chart"></div><div id="status">LAST PRICE</div>
         <script>
           window.__destinedfxChartRendered = false;
           (function(){
@@ -306,7 +291,7 @@ fun TradingViewWebView(
             const mid = __MID__;
             const root = document.getElementById('chart');
             if (!window.LightweightCharts || !Array.isArray(bars) || bars.length === 0 || !(mid > 0)) {
-              document.getElementById('status').textContent = 'DISCONNECTED · MT5 BRIDGE DATA UNAVAILABLE';
+              document.getElementById('status').textContent = 'LIVE DATA UNAVAILABLE';
               return;
             }
             const chart = LightweightCharts.createChart(root, {
@@ -326,7 +311,7 @@ fun TradingViewWebView(
             candles.createPriceLine({
               price: mid, color: '#20c5e8', lineWidth: 2,
               lineStyle: LightweightCharts.LineStyle.Solid,
-              axisLabelVisible: true, title: 'MT5 LIVE QUOTE'
+              axisLabelVisible: true, title: 'LIVE PRICE'
             });
             chart.timeScale().fitContent();
             window.__destinedfxChartRendered = true;
@@ -341,8 +326,8 @@ fun TradingViewWebView(
     LaunchedEffect(html) { reportChartRender(false) }
     Column(modifier = modifier.fillMaxSize().background(Color(0xFF171B27))) {
         Text(
-            if (ready) "Chart: TradingView style | Price: Live from ${displayBroker} via MT5 Bridge"
-            else "Chart: TradingView style | Price: Frozen last snapshot from ${displayBroker} via MT5 Bridge",
+            if (ready) "LIVE PRICE · $displayBroker"
+            else "LAST PRICE · $displayBroker",
             color = if (ready) ProfitGreen else LossRed, fontSize = 10.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)
         )
@@ -408,8 +393,8 @@ fun TradingViewWebView(
             }
         }
         Text(
-            if (ready) "Chart data: authenticated MT5 Bridge closed candles and the same bid/ask midpoint shown in Quotes."
-            else "Chart frozen at the last authenticated MT5 Bridge candles and quote. Reconnect to resume updates.",
+            if (ready)             "Current market candles and price."
+            else "Showing the last available market candles and price.",
             color = if (ready) TextSecondary else LossRed, fontSize = 9.sp,
             modifier = Modifier.fillMaxWidth().padding(6.dp)
         )
@@ -426,11 +411,11 @@ fun TradingViewPreviewPlaceholder(
         Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(Icons.Default.QueryStats, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(34.dp))
-            Text("TRADINGVIEW-STYLE LIGHTWEIGHT CHART", fontSize = 11.sp, color = ElectricCyan,
+            Text("NATIVE CANDLE CHART", fontSize = 11.sp, color = ElectricCyan,
                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
             Text("$symbol • $timeframe", fontSize = 13.sp, color = TextPrimary, fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace)
-            Text("DESIGN PREVIEW ONLY — Compose previews cannot render the Lightweight Charts WebView.",
+            Text("STATIC PREVIEW",
                 fontSize = 10.sp, color = TextSecondary, lineHeight = 15.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Text("Run the Android app to verify chart loading.", fontSize = 9.sp, color = WarningAmber,

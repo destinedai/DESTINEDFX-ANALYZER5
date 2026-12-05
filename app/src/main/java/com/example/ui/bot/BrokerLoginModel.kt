@@ -159,18 +159,17 @@ sealed interface ServerOption {
 object OfflineMt5ServerCatalog {
     private val serversByBroker = linkedMapOf(
         "DERIV" to listOf("Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real", "Deriv-Real-02"),
-        "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2"),
-        "FTMO" to listOf("FTMO-Server", "FTMO-Server-02"),
-        "ICMARKETS" to listOf("ICMarkets-Demo", "ICMarkets-Live"),
-        "PEPPERSTONE" to listOf("Pepperstone-Demo", "Pepperstone-Live"),
-        "XM" to listOf("XMGlobal-Demo", "XMGlobal-Real"),
-        "TICKMILL" to listOf("Tickmill-Demo", "Tickmill-Live"),
-        "OCTAFX" to listOf("OctaFX-Demo", "OctaFX-Live"),
-        "ROBOFOREX" to listOf("RoboForex-Demo", "RoboForex-Live"),
-        "HFM" to listOf("HFM-Demo", "HFM-Live"),
-        "OANDA" to listOf("OANDA-Demo", "OANDA-Live"),
-        "FOREXCOM" to listOf("Forex.com-Demo", "Forex.com-Live"),
-        "FBS" to listOf("FBS-Demo", "FBS-Real"),
+        "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3"),
+        "FTMO" to listOf("FTMO-Server", "FTMO-Server-02", "FTMO-Demo", "FTMO-Live"),
+        "ICMARKETS" to listOf("ICMarkets-Demo", "ICMarkets-Demo02", "ICMarkets-Live", "ICMarkets-Live02", "ICMarkets-Demo03", "ICMarkets-Live03"),
+        "PEPPERSTONE" to listOf("Pepperstone-Demo", "Pepperstone-Demo02", "Pepperstone-Live", "Pepperstone-Live02"),
+        "XM" to listOf("XMGlobal-Demo", "XMGlobal-Real", "XM-Demo", "XM-Real", "XMGlobal-Demo02", "XMGlobal-Real02"),
+        "TICKMILL" to listOf("Tickmill-Demo", "Tickmill-Live", "Tickmill-Demo02", "Tickmill-Live02"),
+        "OCTAFX" to listOf("OctaFX-Demo", "OctaFX-Real", "OctaFX-Demo02", "OctaFX-Real02"),
+        "ROBOFOREX" to listOf("RoboForex-Demo", "RoboForex-Real", "RoboForex-Demo02", "RoboForex-Real02"),
+        "HFM" to listOf("HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02"),
+        "OANDA" to listOf("OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02"),
+        "FOREXCOM" to listOf("FOREX.com-Demo", "FOREX.com-Live"),
     )
 
     fun search(broker: String, mode: LoginMode, query: String): List<String> {
@@ -199,12 +198,7 @@ object OfflineMt5ServerCatalog {
 object ServerOptions {
     /** Exact account-issued instructions shown below each MT5 server field. */
     fun fieldHint(spec: BrokerLoginSpec): String {
-        val dashboardPath = if (spec.id == "DERIV_MT5") {
-            "Copy from Deriv Dashboard > MT5 > Server"
-        } else {
-            "Copy from Broker Dashboard > MT5 account details > Server"
-        }
-        return "$dashboardPath. Enter the exact account-issued value only; do NOT add :port."
+        return "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo"
     }
 
     /** Owner history and host-reported server entries only; never guess a provider server name. */

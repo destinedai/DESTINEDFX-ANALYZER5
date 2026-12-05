@@ -56,7 +56,7 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertIn("phone MT5 orders and position protection route through the Windows EA", names)
         self.assertIn("MT5 LIVE identity-bound confirmation policy", names)
         self.assertNotIn("EPHEMERAL LIVE allowed after explicit risk acceptance", names)
-        self.assertIn("Analyzer provider diagnostics", names)
+        self.assertIn("Analyzer Biquote-only market-data separation", names)
         self.assertIn("automatic Codespaces Main discovery and Render Support registration", names)
         self.assertIn("automatic Codespaces Management API discovery and owner bootstrap", names)
         self.assertIn("Linux Bridge configuration reflects root slot attestation", names)

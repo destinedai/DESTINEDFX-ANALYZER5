@@ -19,7 +19,10 @@ def read_mt5_specs():
         r'connector\s*=\s*LoginConnector\.(?P<connector>[A-Z0-9_]+)',
         re.DOTALL,
     )
-    return {m["id"] for m in pattern.finditer(source) if m["connector"]=="MT5_TERMINAL"}
+    return {
+        m["id"] for m in pattern.finditer(source)
+        if m["connector"] == "MT5_TERMINAL" and "$" not in m["id"]
+    }
 
 def validate_catalog(data):
     errors=[]

@@ -54,6 +54,7 @@ class MT5AnalyzerMathTest {
         assertEquals("TRENDING", result.marketState)
         assertEquals("BUY", result.trend)
         assertTrue(result.confidence in 50..92)
+        assertFalse(result.session.isBlank())
         assertNotNull(result.swingHigh)
         assertNotNull(result.swingLow)
         assertNotNull(result.support)

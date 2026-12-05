@@ -129,10 +129,10 @@ class MT5AnalyzerMarketFeedClient(
             if (!response.isSuccessful) {
                 val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
                 throw IOException(detail?.takeIf { it.isNotBlank() }
-                    ?: "Analyzer MT5 feed request failed (HTTP ${response.code}).")
+                    ?: "Analyzer market-data request failed (HTTP ${response.code}).")
             }
             runCatching { JSONObject(raw) }
-                .getOrElse { throw IOException("Analyzer MT5 feed returned invalid data.") }
+                .getOrElse { throw IOException("Analyzer market data returned invalid data.") }
         }
     }
 
