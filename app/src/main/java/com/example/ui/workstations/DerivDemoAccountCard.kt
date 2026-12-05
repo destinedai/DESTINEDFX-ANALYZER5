@@ -110,6 +110,10 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
             )
         } == true
     }
+    val connectionLabel = when (connection) {
+        DerivConnectionState.ERROR, DerivConnectionState.AUTH_FAILED -> "NEEDS ATTENTION"
+        else -> connection.name.replace('_', ' ')
+    }
     val accountStatus = when {
         accountSnapshot == null -> "NOT VERIFIED"
         accountSnapshot != null && accountReady -> "${accountSnapshot.mode.uppercase()} VERIFIED"
@@ -132,7 +136,7 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
                 }
             }
             Text(
-                "Account: ${accountSnapshot?.loginId ?: "NOT VERIFIED"} · $accountStatus · Connection: ${connection.name}",
+                "Account: ${accountSnapshot?.loginId ?: "NOT VERIFIED"} · $accountStatus · Connection: $connectionLabel",
                 color = if (accountReady) ElectricCyan else WarningAmber,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
