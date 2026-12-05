@@ -1396,6 +1396,15 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         while (android.os.SystemClock.elapsedRealtime() - startedAt < 14_500L) {
                                             val observed = bridgeClient.state()
                                             bridgeSnapshot = observed
+                                            val lastCommand = observed.raw.optJSONObject("last_command")
+                                            val closeResults = lastCommand?.takeIf { it.optString("action") == "CLOSE_ALL" }?.optJSONArray("results")
+                                            if (closeResults != null) for (i in 0 until closeResults.length()) {
+                                                val item = closeResults.optJSONObject(i) ?: continue
+                                                if (item.optString("status") != "APPLIED") {
+                                                    val ticketFailure = "${item.optString("ticket", "unknown ticket")}: ${item.optString("message", "broker close not confirmed")}"
+                                                    if (ticketFailure !in ticketFailures) ticketFailures.add(ticketFailure)
+                                                }
+                                            }
                                             val heartbeat = observed.raw.optString("last_heartbeat_at", "")
                                             val identityMatches =
                                                 observed.actualAccountMode == selectedAccountMode &&
