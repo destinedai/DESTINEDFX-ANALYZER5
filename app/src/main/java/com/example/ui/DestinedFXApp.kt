@@ -371,6 +371,18 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LaunchedEffect(selectedScreen) {
+                    val startedAt = viewModel.tabSwitchStartedAt
+                    if (startedAt > 0L) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        viewModel.tabSwitchStartedAt = 0L
+                        com.example.autobot.AutoBotRuntime.timing(
+                            "Tab switch to ${selectedScreen.title}",
+                            android.os.SystemClock.uptimeMillis() - startedAt,
+                            com.example.autobot.AutoBotRuntime.TAB_BUDGET_MS,
+                        )
+                    }
+                }
                 when (selectedScreen) {
                     DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { showSettingsSheet = true })
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)

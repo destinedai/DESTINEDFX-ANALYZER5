@@ -58,6 +58,31 @@ import com.example.ui.theme.*
 import com.example.security.AppSecurityGuard
 
 class MainActivity : FragmentActivity() {
+    companion object {
+        @Volatile private var coldStartReported = false
+    }
+    private var warmStartedAt = 0L
+
+    override fun onRestart() {
+        super.onRestart()
+        warmStartedAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val startedAt = warmStartedAt
+        if (startedAt > 0L) {
+            warmStartedAt = 0L
+            window.decorView.post {
+                com.example.autobot.AutoBotRuntime.timing(
+                    "Warm start (return from background to frame)",
+                    android.os.SystemClock.uptimeMillis() - startedAt,
+                    com.example.autobot.AutoBotRuntime.WARM_BUDGET_MS,
+                )
+            }
+        }
+    }
+
     private var mainViewModel: DestinedFXViewModel? = null
     private val keepAliveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var keepAliveJob: Job? = null
@@ -87,7 +112,26 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
 
+        val createdAt = android.os.SystemClock.uptimeMillis()
+        val coldStart = !coldStartReported
         setContent {
+            LaunchedEffect(Unit) {
+                androidx.compose.runtime.withFrameNanos { }
+                val now = android.os.SystemClock.uptimeMillis()
+                if (coldStart && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    coldStartReported = true
+                    com.example.autobot.AutoBotRuntime.timing(
+                        "Cold start (process start to first frame)",
+                        now - android.os.Process.getStartUptimeMillis(),
+                        com.example.autobot.AutoBotRuntime.COLD_BUDGET_MS,
+                    )
+                } else {
+                    com.example.autobot.AutoBotRuntime.timing(
+                        "Activity recreate to first frame", now - createdAt,
+                        com.example.autobot.AutoBotRuntime.WARM_BUDGET_MS,
+                    )
+                }
+            }
             val app = (LocalContext.current.applicationContext as MyApplication)
             val initStatus by app.initStatus.collectAsStateWithLifecycle()
             val hostWarmupStatus by app.mt5HostWarmupStatus.collectAsStateWithLifecycle()

@@ -161,13 +161,39 @@ class MT5AccountSessionService : Service() {
         startForeground(NOTIFICATION_ID, serviceNotification("Monitoring configured MT5 accounts"))
     }
 
+    private val lastDecisionKey = mutableMapOf<String, String>()
+    private val lastBalance = mutableMapOf<String, Double>()
+    private val lastDealCount = mutableMapOf<String, Int>()
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (monitorJob?.isActive != true) {
+            val serviceStartedAt = android.os.SystemClock.uptimeMillis()
+            com.example.autobot.AutoBotRuntime.init(applicationContext)
+            com.example.autobot.AutoBotRuntime.record(
+                com.example.autobot.AutoBotRuntime.JournalKind.BACKGROUND,
+                "Background service started - test notification scheduled in 60s",
+            )
+            serviceScope.launch {
+                delay(60_000L)
+                val elapsed = android.os.SystemClock.uptimeMillis() - serviceStartedAt
+                val line = "Bot is running in background - service alive ${com.example.autobot.AutoBotRuntime.secs(elapsed)}s after start"
+                com.example.autobot.AutoBotRuntime.record(com.example.autobot.AutoBotRuntime.JournalKind.BACKGROUND, line)
+                com.example.autobot.AutoBotRuntime.post(
+                    com.destinedfx.core.autobot.NotificationCategory.BOT_TRADES,
+                    com.destinedfx.core.autobot.NotificationTone.INFO,
+                    "Background test PASSED", line,
+                    com.destinedfx.core.autobot.NotificationTarget.BOT,
+                )
+            }
             monitorJob = serviceScope.launch {
                 while (isActive) {
                     try {
                         val snapshots = AccountSessionRegistry.refreshAll(applicationContext)
                         publishRiskAlerts(snapshots)
+                        snapshots.forEach { (profile, snapshot) ->
+                            logBotDecision(profile, snapshot)
+                            logBalanceMatch(profile, snapshot)
+                        }
                         val online = snapshots.values.count { it.connected && it.terminalOnline && it.heartbeatFresh && it.accountVerified }
                         updateForeground("Monitoring ${snapshots.size} configured profile(s) · ${online} verified online")
                     } catch (_: CancellationException) {
@@ -180,6 +206,52 @@ class MT5AccountSessionService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /** Journals each new EA decision so BUY / SELL / WAIT balance can be proven from a real Demo account. */
+    private fun logBotDecision(profile: String, snapshot: MT5RemoteBridgeClient.Snapshot) {
+        val signal = snapshot.lastSignal ?: return
+        val key = signal.optString("signal_key").ifBlank { signal.optString("submitted_at") }
+        if (key.isBlank() || lastDecisionKey[profile] == key) return
+        lastDecisionKey[profile] = key
+        val direction = signal.optString("direction").uppercase(Locale.US)
+        val trend = when (direction) {
+            "BUY" -> "Uptrend -> BUY"
+            "SELL" -> "Downtrend -> SELL"
+            else -> "Sideways -> WAIT"
+        }
+        val symbol = signal.optString("symbol").ifBlank { "?" }
+        val tf = signal.optString("timeframe")
+        val state = signal.optString("execution_state").ifBlank { signal.optString("state") }
+        val why = signal.optString("rationale").take(160)
+        com.example.autobot.AutoBotRuntime.record(
+            com.example.autobot.AutoBotRuntime.JournalKind.BOT,
+            "Bot decision: $profile $symbol $tf $trend" + (state.takeIf { it.isNotBlank() }?.let { " [$it]" } ?: "") +
+                (why.takeIf { it.isNotBlank() }?.let { " - $it" } ?: ""),
+        )
+    }
+
+    /** After each newly closed deal, compares broker-reported deal P/L with the broker balance change. */
+    private fun logBalanceMatch(profile: String, snapshot: MT5RemoteBridgeClient.Snapshot) {
+        val balance = snapshot.balance?.takeIf { it.isFinite() } ?: return
+        val deals = snapshot.closedDeals ?: return
+        if (!snapshot.accountVerified) return
+        val previousBalance = lastBalance[profile]
+        val previousCount = lastDealCount[profile]
+        lastBalance[profile] = balance
+        lastDealCount[profile] = deals.size
+        if (previousBalance == null || previousCount == null || deals.size <= previousCount) return
+        fun num(o: org.json.JSONObject, k: String) = o.optDouble(k, 0.0).takeIf { it.isFinite() } ?: 0.0
+        val newDeals = deals.takeLast(deals.size - previousCount)
+        val pl = newDeals.sumOf { num(it, "profit") + num(it, "commission") + num(it, "swap") + num(it, "fee") }
+        val change = balance - previousBalance
+        val match = kotlin.math.abs(pl - change) <= 0.01
+        com.example.autobot.AutoBotRuntime.record(
+            com.example.autobot.AutoBotRuntime.JournalKind.MATCH,
+            "Trade Review P/L ${"%.2f".format(Locale.US, pl)} - Balance change ${"%.2f".format(Locale.US, change)} - " +
+                "Match? ${if (match) "YES" else "NO"} ($profile, ${newDeals.size} new deal(s), balance ${"%.2f".format(Locale.US, balance)} ${snapshot.currency})",
+            overBudget = !match,
+        )
     }
 
     private fun publishRiskAlerts(snapshots: Map<String, MT5RemoteBridgeClient.Snapshot>) {

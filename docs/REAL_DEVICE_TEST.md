@@ -23,6 +23,24 @@ and online, and you have a real broker DEMO account and (optionally) a real brok
 | 13 | Trade Review with no trades today. | Shows "No trades today" - nothing invented. | [ ] |
 | 14 | Repeat steps 3-6 with your REAL account. | Logs in straight; REAL balance shown; DEMO and REAL never mixed. | [ ] |
 
+## Measurement journal (send this to prove MEASURED)
+
+Every measurement is written to the in-app Journal (Bot tab -> bottom card **JOURNAL · MEASUREMENTS**) and to Logcat tag `DFX_PERF` (`adb logcat -s DFX_PERF`). Red lines are over budget or failed; green lines passed.
+
+| # | Do this | Journal line to screenshot / copy | Budget |
+|---|---------|-----------------------------------|--------|
+| M1 | Force-stop app, open it. | `[SPEED] Cold start (process -> first frame) took X.XXs` | < 2.0s |
+| M2 | Home, reopen app. | `[SPEED] Warm start (resume -> frame) took X.XXs` | < 1.0s |
+| M3 | Tap Analyzer -> Bot -> Trade Review. | `[SPEED] Tab switch -> <tab> took X.XXs` | < 0.5s |
+| M4 | Analyzer chart, change symbol/timeframe. | `[SPEED] Chart load <SYMBOL> <TF> took X.XXs` | < 2.0s |
+| M5 | Log in DEMO, then REAL. | `[LOGIN] Login attempt: Broker X Server Y Login ****1234 - Started .. - Finished .. - Took X.XXs - Result: SUCCESS - Balance ... fetched in X.XXs` | Login < 5s |
+| M6 | Log in with wrong password. | `[LOGIN] ... Result: FAILED: Broker reason [...] - Fix [...]` | n/a |
+| M7 | Tap **Copy Login Log**, paste into chat. | All LOGIN lines with timings. | n/a |
+| M8 | START AUTO BOT, wait 60s with app closed. | Notification "Background test PASSED" + `[BACKGROUND] Bot is running in background - service alive 60.xxs after start` | 60s |
+| M9 | Let the EA decide across pairs. | `[BOT] Bot decision: <profile> <SYMBOL> <TF> Uptrend -> BUY / Downtrend -> SELL / Sideways -> WAIT` (mix proves not biased) | n/a |
+| M10 | After a trade closes. | `[MATCH] Trade Review P/L X - Balance change Y - Match? YES` | YES |
+| M11 | Tap **Copy All**, paste into chat. | Whole journal. | n/a |
+
 Record device model, Android version, broker, server and result for each run below.
 
 | Date | Device / Android | Broker / Server | Steps passed | Notes |

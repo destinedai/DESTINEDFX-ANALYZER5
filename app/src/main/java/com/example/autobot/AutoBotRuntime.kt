@@ -76,18 +76,66 @@ object AutoBotRuntime {
      * Login audit journal entry. Login is masked to its last 4 digits; the password is never passed here.
      * [failureReason] null means the broker terminal verified the account.
      */
-    fun loginAudit(broker: String, server: String, login: String, elapsedMs: Long, failureReason: String?, balanceText: String? = null) {
+    fun loginAudit(
+        broker: String, server: String, login: String, elapsedMs: Long, failureReason: String?,
+        balanceText: String? = null, startedAtMillis: Long = System.currentTimeMillis() - elapsedMs,
+        balanceElapsedMs: Long? = null,
+    ) {
         val masked = "****" + login.filter(Char::isDigit).takeLast(4)
-        val secs = String.format(Locale.US, "%.1f", elapsedMs / 1000.0)
-        val attempt = "Login attempt: Broker $broker Server $server Login $masked"
-        if (failureReason == null) {
-            post(NotificationCategory.LOGIN, NotificationTone.PROFIT, "MT5 login SUCCESS",
-                "$attempt - Result: SUCCESS in ${secs}s" + (balanceText?.let { " - Balance $it" } ?: ""), NotificationTarget.BOT)
+        val attempt = "Login attempt: Broker $broker Server $server Login $masked - Started ${clock(startedAtMillis)} - " +
+            "Finished ${clock(startedAtMillis + elapsedMs)} - Took ${secs(elapsedMs)}s"
+        val line = if (failureReason == null) {
+            "$attempt - Result: SUCCESS" + (balanceText?.let { " - Balance $it fetched in ${secs(balanceElapsedMs ?: elapsedMs)}s" } ?: " - Balance not reported")
         } else {
-            post(NotificationCategory.LOGIN, NotificationTone.LOSS, "MT5 login FAILED",
-                "$attempt - Result: FAILED after ${secs}s: $failureReason", NotificationTarget.BOT)
+            "$attempt - Result: FAILED: $failureReason"
+        }
+        record(JournalKind.LOGIN, line, overBudget = elapsedMs > LOGIN_BUDGET_MS)
+        if (failureReason == null) {
+            post(NotificationCategory.LOGIN, NotificationTone.PROFIT, "MT5 login SUCCESS", line, NotificationTarget.BOT)
+        } else {
+            post(NotificationCategory.LOGIN, NotificationTone.LOSS, "MT5 login FAILED", line, NotificationTarget.BOT)
         }
     }
+
+    // ---- Measurement journal: every line goes to Logcat (tag DFX_PERF) and the in-app Journal. ----
+
+    enum class JournalKind { LOGIN, SPEED, BOT, BACKGROUND, MATCH }
+
+    data class JournalLine(val timeMillis: Long, val kind: JournalKind, val text: String, val overBudget: Boolean)
+
+    const val PERF_TAG = "DFX_PERF"
+    const val LOGIN_BUDGET_MS = 5_000L
+    const val CHART_BUDGET_MS = 2_000L
+    const val TAB_BUDGET_MS = 500L
+    const val COLD_BUDGET_MS = 2_000L
+    const val WARM_BUDGET_MS = 1_000L
+    private const val JOURNAL_LIMIT = 300
+
+    private val _journal = MutableStateFlow<List<JournalLine>>(emptyList())
+    val journal: StateFlow<List<JournalLine>> = _journal.asStateFlow()
+
+    @Synchronized
+    fun record(kind: JournalKind, text: String, overBudget: Boolean = false, timeMillis: Long = System.currentTimeMillis()) {
+        val line = JournalLine(timeMillis, kind, text, overBudget)
+        _journal.value = (listOf(line) + _journal.value).take(JOURNAL_LIMIT)
+        val logLine = "[${kind.name}] $text" + if (overBudget) " (OVER BUDGET)" else ""
+        runCatching { android.util.Log.i(PERF_TAG, logLine) }
+    }
+
+    /** Records "<label> took X.XXs" against a budget, e.g. "Chart load XAUUSD M15 took 0.84s (budget 2.0s)". */
+    fun timing(label: String, elapsedMs: Long, budgetMs: Long) {
+        record(JournalKind.SPEED, "$label took ${secs(elapsedMs)}s (budget ${secs(budgetMs)}s)", overBudget = elapsedMs > budgetMs)
+    }
+
+    fun journalText(kind: JournalKind? = null): String = _journal.value
+        .filter { kind == null || it.kind == kind }
+        .asReversed()
+        .joinToString("\n") { "${clock(it.timeMillis)} [${it.kind.name}] ${it.text}" + if (it.overBudget) " (OVER BUDGET)" else "" }
+
+    fun secs(ms: Long): String = String.format(Locale.US, "%.2f", ms / 1000.0)
+
+    private fun clock(millis: Long): String =
+        java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(java.util.Date(millis))
 
     fun markRead(id: Long) = center.markRead(id)
     fun markAllRead() = center.markAllRead()

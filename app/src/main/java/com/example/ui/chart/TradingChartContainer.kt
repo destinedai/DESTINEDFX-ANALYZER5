@@ -89,8 +89,20 @@ fun TradingChartContainer(
             .border(1.dp, TabBorder, RoundedCornerShape(4.dp))
     ) {
         val isInspection = LocalInspectionMode.current
+        val chartLoadStartedAt = remember(activeSymbol, selectedTimeframe) { android.os.SystemClock.uptimeMillis() }
+        var chartLoadReported by remember(activeSymbol, selectedTimeframe) { mutableStateOf(false) }
         LaunchedEffect(activeSymbol, selectedTimeframe, candles) {
             onChartRenderStateChanged(isInspection || candles.isNotEmpty())
+            if (!isInspection && !chartLoadReported && candles.isNotEmpty()) {
+                chartLoadReported = true
+                androidx.compose.runtime.withFrameNanos { }
+                com.example.autobot.AutoBotRuntime.timing(
+                    "Analyzer loaded: chart $activeSymbol $selectedTimeframe (${candles.size} candles" +
+                        (candleSource.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") + ")",
+                    android.os.SystemClock.uptimeMillis() - chartLoadStartedAt,
+                    com.example.autobot.AutoBotRuntime.CHART_BUDGET_MS,
+                )
+            }
         }
         AlgorithmicCanvasChart(
             activeSymbol = activeSymbol,

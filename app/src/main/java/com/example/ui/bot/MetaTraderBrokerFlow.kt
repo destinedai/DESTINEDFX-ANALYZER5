@@ -171,6 +171,7 @@ fun MetaTraderBrokerFlow(
                                 outcome.account?.balance?.takeIf { it.isFinite() && it >= 0.0 }?.let {
                                     "${outcome.account?.currency.orEmpty()} ${String.format(java.util.Locale.US, "%.2f", it)}".trim()
                                 },
+                                startedAtMillis = startedAt,
                             )
                             verifiedMode = outcome.accountMode
                             modeMismatch = outcome.modeMismatch
@@ -192,6 +193,7 @@ fun MetaTraderBrokerFlow(
                         is ConnectOutcome.Failed -> {
                             com.example.autobot.AutoBotRuntime.loginAudit(
                                 auditBroker, candidate.server, candidate.login, System.currentTimeMillis() - startedAt, outcome.sentence,
+                                startedAtMillis = startedAt,
                             )
                             failure = outcome.sentence
                             onTelegramEvent(outcome.sentence)

@@ -333,7 +333,11 @@ open class DestinedFXViewModel(
         return true
     }
 
+    /** Uptime at the last tab tap; DestinedFXApp closes the measurement on the first frame of the new tab. */
+    @Volatile var tabSwitchStartedAt: Long = 0L
+
     fun selectScreen(screen: DestinedFXScreen) {
+        if (selectedScreen.value != screen) tabSwitchStartedAt = android.os.SystemClock.uptimeMillis()
         selectedScreen.value = screen
     }
 

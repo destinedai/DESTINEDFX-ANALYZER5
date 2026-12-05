@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -965,7 +966,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 .put("initial_volume", botConfig.lot)
                                 .put("max_volume", botConfig.lot)
                                 .put("scaling_enabled", false)
-                                .put("max_daily_loss_percent", 2.0)
+                                .put("max_daily_loss_percent", 5.0)
                                 .put("max_concurrent_positions", 2)
                             val result = client.command(UUID.randomUUID().toString(), "START", config)
                             if (result.queued) "Bot start requested. Scanning up to 32 instruments from MT5 Market Watch." else "The MT5 Bridge did not accept the start request. No execution is confirmed."
@@ -2503,8 +2504,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     .put("initial_volume", viewModel.botLot.value)
                                     .put("max_volume", viewModel.botLot.value)
                                     .put("scaling_enabled", false)
-                                    .put("max_daily_loss_percent", 2.0)
-                                    .put("max_concurrent_positions", 1)
+                                    .put("max_daily_loss_percent", 5.0)
+                                    .put("max_concurrent_positions", 2)
                                 val result = client.command(UUID.randomUUID().toString(), "START", config)
                                 if (!result.queued) {
                                     message = UiErrorMessages.safeDetail(
@@ -2857,6 +2858,57 @@ private fun ConnectedBotDashboard(
                     "${deal.optString("symbol")} · ${deal.optString("direction")} · Profit ${deal.optDouble("profit", 0.0)} · Ticket ${deal.optString("ticket")}",
                     color = TextPrimary, fontSize = 11.sp
                 )
+            }
+        }
+        MeasurementJournalCard()
+    }
+}
+
+/** Real measurements only: login timing, speed timings, bot decisions, background test, P/L vs balance match. */
+@Composable
+private fun MeasurementJournalCard() {
+    val journal by com.example.autobot.AutoBotRuntime.journal.collectAsState()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copied by remember { mutableStateOf<String?>(null) }
+    val clock = remember { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US) }
+    Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().testTag("measurement_journal")) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("JOURNAL · MEASUREMENTS", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val text = com.example.autobot.AutoBotRuntime.journalText(com.example.autobot.AutoBotRuntime.JournalKind.LOGIN)
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text.ifBlank { "No login attempts recorded yet." }))
+                        copied = "Login log copied"
+                    },
+                    modifier = Modifier.weight(1f).testTag("copy_login_log_button"),
+                ) { Text("Copy Login Log", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(
+                    onClick = {
+                        val text = com.example.autobot.AutoBotRuntime.journalText()
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text.ifBlank { "Journal is empty." }))
+                        copied = "Full journal copied"
+                    },
+                    modifier = Modifier.weight(1f).testTag("copy_journal_button"),
+                ) { Text("Copy All", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+            copied?.let { Text(it, color = ProfitGreen, fontSize = 10.sp) }
+            if (journal.isEmpty()) {
+                Text("No measurements yet. Login, open the Analyzer chart, or switch tabs to record timings.",
+                    color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+            } else {
+                journal.take(40).forEach { line ->
+                    val color = when {
+                        line.overBudget || line.text.contains("FAILED") || line.text.contains("Match? NO") -> LossRed
+                        line.text.contains("SUCCESS") || line.text.contains("Match? YES") || line.text.contains("PASSED") -> ProfitGreen
+                        line.kind == com.example.autobot.AutoBotRuntime.JournalKind.BOT ||
+                            line.kind == com.example.autobot.AutoBotRuntime.JournalKind.BACKGROUND -> ElectricCyan
+                        else -> TextPrimary
+                    }
+                    Text("${clock.format(java.util.Date(line.timeMillis))} [${line.kind.name}] ${line.text}",
+                        color = color, fontSize = 10.sp, lineHeight = 14.sp)
+                }
             }
         }
     }
