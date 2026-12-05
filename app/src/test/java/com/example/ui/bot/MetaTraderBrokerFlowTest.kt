@@ -91,7 +91,10 @@ class MetaTraderBrokerFlowTest {
             onConnect = { _, _, _ ->
                 attempts += 1
                 if (attempts == 1) throw IllegalStateException("HTTP 500 Timeout NullPointerException")
-                ConnectOutcome.Verified("DEMO", modeMismatch = false)
+                ConnectOutcome.Failed(
+                    "NO_CONNECTION",
+                    "No internet. Check connection and DestinedFX will retry automatically."
+                )
             },
         )
         composeRule.onNodeWithTag("add_account").performClick()
@@ -117,8 +120,10 @@ class MetaTraderBrokerFlowTest {
 
         composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("account_tab_bot").fetchSemanticsNodes().isNotEmpty()
+            attempts == 2 && composeRule.onAllNodesWithTag("login_button").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithText("No internet. Check connection and DestinedFX will retry automatically.").assertIsDisplayed()
         assertEquals(2, attempts)
     }
 

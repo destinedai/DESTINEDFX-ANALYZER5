@@ -3999,4 +3999,4 @@ def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeyp
     monkeypatch.setattr(app, 'BRIDGE_ROLE', 'SUPPORT')
     response = client.get('/account/live', headers={'Authorization': 'Bearer not-used'})
     assert response.status_code == 403
-    assert response.json()['detail']['code'] == 'LIVE_EXECUTION_DISABLED_ON_RENDER'
+    assert response.json()['detail']['code'] == 'SUPPORT_DISCOVERY_ONLY'
