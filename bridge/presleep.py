@@ -38,7 +38,7 @@ def _close_all_impl(app, timeout_seconds=5.0):
         result = {"event":"PRE_SLEEP_CLOSE_ALL","success":False,"closed_count":0,"time_ms":int((time.monotonic()-started)*1000),"error":"CLOSEOUT_INCOMPLETE"}
         LOG.critical("PRE_SLEEP_CLOSE_ALL blocked: LIVE lease revocation failed"); _post_event(app, result); return result
     with app.tx() as c:
-        rows = c.execute("SELECT p.* FROM pairings p JOIN managed_accounts m ON m.pairing_id=p.id WHERE p.consumed=1 AND m.revoked=0 AND m.access_type='MASTER' AND m.account_mode IN ('DEMO','LIVE')").fetchall()
+        rows = c.execute("SELECT p.* FROM pairings p JOIN managed_accounts m ON m.pairing_id=p.id WHERE p.consumed=1 AND m.revoked=0").fetchall()
     plans, initial, errors = [], 0, []
     for row in rows:
         pairing = dict(row); pid = pairing["id"]; requests = []; plan = {"id":pid,"requests":requests,"before":0,"planned":False}
