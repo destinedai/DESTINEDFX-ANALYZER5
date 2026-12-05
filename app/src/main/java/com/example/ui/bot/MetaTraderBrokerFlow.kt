@@ -608,16 +608,14 @@ fun MetaTraderBrokerFlow(
                             val candidate = form.server.trim()
                             form = form.copy(server = candidate)
                             serverSearch = candidate
-                            serverSelectionVerified = candidate.length >= 4
+                            serverSelectionVerified = candidate.isNotEmpty()
                             serverSaveStatus = when {
-                                form.login.length < 5 || form.password.length < 4 || candidate.length < 4 ->
-                                    "Enter login, password and server first."
+                                candidate.isEmpty() -> "Type the MT5 server name first."
                                 secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate) -> "Server saved"
                                 else -> "Server could not be saved to encrypted storage."
                             }
                         },
-                        enabled = form.login.length >= 5 && form.password.length >= 4 &&
-                            form.server.trim().length >= 4,
+                        enabled = form.server.isNotBlank(),
                         modifier = Modifier.fillMaxWidth().testTag("save_mt5_server")
                     ) { Text("SAVE SERVER") }
                     Row(
