@@ -26,7 +26,8 @@ class BiquoteServiceTest {
         assertEquals("15m", BiquoteService.normalizeInterval("M15"))
         assertEquals("1h", BiquoteService.normalizeInterval("H1"))
         assertEquals("1d", BiquoteService.normalizeInterval("D1"))
-        assertThrows(IllegalArgumentException::class.java) { BiquoteService.normalizeInterval("H4") }
+        assertEquals("4h", BiquoteService.normalizeInterval("H4"))
+        assertThrows(IllegalArgumentException::class.java) { BiquoteService.normalizeInterval("W1") }
     }
 
     @Test

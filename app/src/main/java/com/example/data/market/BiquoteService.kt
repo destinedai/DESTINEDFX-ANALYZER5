@@ -384,6 +384,7 @@ class BiquoteService(
             "M5", "5M", "5" -> "5m"
             "M15", "15M", "15" -> "15m"
             "H1", "1H", "60" -> "1h"
+            "H4", "4H", "240" -> "4h"
             "D1", "1D", "D" -> "1d"
             else -> throw IllegalArgumentException("Unsupported candle interval")
         }

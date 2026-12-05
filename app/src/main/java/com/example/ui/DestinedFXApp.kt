@@ -107,21 +107,8 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         else -> WarningAmber
     }
     val feedStatusLabel = when {
-        hasFreshQuote && candlesAvailable -> "Fresh live quote • OHLC history available"
-        hasFreshQuote && (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO LIVE CANDLES", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
-            marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> "Fresh live quote • OHLC unavailable"
-        hasFreshQuote -> "Fresh live quote • OHLC history pending"
-        candlesAvailable -> viewModel.quoteDiagnosticForUi(activeSymbol)?.let { "Candle history available • $it" }
-            ?: "Candle history available • no fresh quote"
-        viewModel.quoteDiagnosticForUi(activeSymbol) != null ->
-            viewModel.quoteDiagnosticForUi(activeSymbol).orEmpty()
-        (marketDataStatus.startsWith("UNAVAILABLE", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO LIVE CANDLES", ignoreCase = true) ||
-            marketDataStatus.startsWith("NO VERIFIED LIVE DATA", ignoreCase = true) ||
-            marketDataStatus.startsWith("ANALYSIS BLOCKED", ignoreCase = true)) -> "No fresh quote • candle history unavailable"
-        else -> "Checking quote • candle history pending"
+        hasFreshQuote -> "Live"
+        else -> "Reconnecting..."
     }
 
     Scaffold(
@@ -177,7 +164,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                                     letterSpacing = 1.sp
                                 )
                                 Text(
-                                    text = "INSTITUTIONAL TERMINAL • v${BuildConfig.VERSION_NAME}",
+                                    text = "v${BuildConfig.VERSION_NAME}",
                                     fontSize = 8.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     fontFamily = FontFamily.Monospace,
@@ -200,24 +187,18 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text(
-                                    text = "DATA FEED",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = ElectricCyan,
-                                    letterSpacing = 0.4.sp
-                                )
-                                IconButton(
-                                    onClick = { showSettingsSheet = true },
-                                    modifier = Modifier.size(30.dp).testTag("settings_gear_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "Settings",
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                if (selectedScreen == DestinedFXScreen.Analyzer) {
+                                    IconButton(
+                                        onClick = { showSettingsSheet = true },
+                                        modifier = Modifier.size(30.dp).testTag("settings_gear_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Settings,
+                                            contentDescription = "Settings",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = { viewModel.selectScreen(DestinedFXScreen.More) },
@@ -372,7 +353,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedScreen) {
-                    DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true })
+                    DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { showSettingsSheet = true })
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)

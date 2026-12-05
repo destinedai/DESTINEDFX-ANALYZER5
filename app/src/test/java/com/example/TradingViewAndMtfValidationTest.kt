@@ -70,9 +70,9 @@ allowWeekendGap = false,
     }
 
     @Test
-    fun testMobileNavigationHasFourPrimaryTabsAndSecondaryRoutes() {
+    fun testMobileNavigationHasThreePrimaryTabsAndSecondaryRoutes() {
         assertEquals(
-            listOf("Analyzer", "Watchlist", "Trades", "Settings"),
+            listOf("Analyzer", "Bot", "Trade Review"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
         assertTrue(DestinedFXScreen.moreScreens.map { it.title }.containsAll(

@@ -512,6 +512,106 @@ open class DestinedFXViewModel(
         return snapshot.takeIf { it.actualAccountMode.uppercase() == normalized }
     }
 
+    private fun selectedModeBridgeClientOrNull(): Pair<MT5RemoteBridgeClient, String>? {
+        if (isPreview) return null
+        val mode = if (selectedMt5Mode.value.uppercase() == "DEMO") "DEMO" else "LIVE"
+        val brand = selectedMt5BrokerBrand.value
+        val profile = "${brand}_${mode}"
+        val secrets = app.secretsManager
+        if (!secrets.isSecureStorageAvailable || secrets.getMT5BridgeAccountAppToken(profile).isBlank()) return null
+        val client = MT5RemoteBridgeClient(
+            secrets, profile, { AppSecurityGuard.authorizeSensitiveAction() },
+            accountMode = mode, brokerBrand = brand, modeArmingPolicy = app.modeArmingPolicy,
+            managementIdentityAssertionProvider = { issueBridgeIdentityAssertion() }
+        )
+        if (!client.managedConfigured() || !client.hasPairing()) return null
+        return client to profile
+    }
+
+    /** True when the selected MT5 mode has a paired login that can receive Analyzer orders. */
+    fun analyzerExecutionAvailable(): Boolean = selectedModeBridgeClientOrNull() != null
+
+    /**
+     * Places a one-shot market order from the Analyzer trade panel through the verified MT5
+     * Bridge, then polls the terminal snapshot for the new ticket. Throws with a user-readable
+     * message on any gate failure; never fabricates a fill.
+     */
+    suspend fun placeAnalyzerMarketOrder(
+        symbol: String,
+        side: String,
+        volume: Double,
+        stopLoss: Double,
+        takeProfit: Double
+    ): String {
+        val (client, profile) = selectedModeBridgeClientOrNull()
+            ?: throw IllegalStateException("Login to MT5 to trade")
+        val secrets = app.secretsManager
+        return withContext(Dispatchers.IO) {
+            val before = client.state()
+            _managedMt5BridgeSnapshot.value = before
+            require(before.connected && before.terminalOnline && before.heartbeatFresh) {
+                "MT5 reconnecting... order not sent"
+            }
+            val eaSymbol = before.raw.optJSONObject("configuration")?.optJSONArray("symbols")
+                ?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
+            require(eaSymbol.isNotBlank() && eaSymbol.uppercase().startsWith(symbol.uppercase())) {
+                "Set the Bot symbol to $symbol before trading it from the Analyzer"
+            }
+            val cap = before.raw.optJSONObject("risk_controls")?.optDouble("risk_percent", Double.NaN)
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: throw IllegalStateException("EA risk controls unavailable")
+            val config = MT5RemoteBridgeClient.marketOrderConfig(
+                before, side = side, stopLoss = stopLoss, takeProfit = takeProfit,
+                riskPercent = minOf(cap, 1.0), requestedVolume = volume
+            )
+            require(secrets.getMT5BridgeAccountPendingCommandId(profile).isBlank()) {
+                "An earlier order is still unresolved; check positions before sending another"
+            }
+            val requestId = UUID.randomUUID().toString()
+            require(secrets.saveMT5BridgeAccountPendingCommand(requestId, "PLACE_MARKET_ORDER", profile)) {
+                "Could not persist the order request; no order was sent"
+            }
+            val result = client.command(requestId, "PLACE_MARKET_ORDER", config)
+            if (result.rejected) {
+                secrets.clearMT5BridgeAccountPendingCommand(profile)
+                throw IllegalStateException(result.detail.ifBlank { "Order rejected by MT5" })
+            }
+            require(result.queued) { result.detail.ifBlank { "Order acknowledgement unclear; check MT5 before resending" } }
+            val known = before.positions.orEmpty().map { it.optString("ticket") }.toSet()
+            repeat(12) {
+                delay(250L)
+                val current = runCatching { client.state() }.getOrNull() ?: return@repeat
+                _managedMt5BridgeSnapshot.value = current
+                val opened = current.positions.orEmpty().firstOrNull { it.optString("ticket") !in known }
+                if (opened != null) {
+                    secrets.clearMT5BridgeAccountPendingCommand(profile)
+                    return@withContext "Order placed · #${opened.optString("ticket")}"
+                }
+            }
+            "Order sent · waiting for MT5 ticket"
+        }
+    }
+
+    /** Closes one exact MT5 position ticket from the Analyzer positions list. */
+    suspend fun closeAnalyzerPosition(ticket: String): String {
+        val (client, _) = selectedModeBridgeClientOrNull()
+            ?: throw IllegalStateException("Login to MT5 to trade")
+        return withContext(Dispatchers.IO) {
+            val before = client.state()
+            val config = MT5RemoteBridgeClient.actionConfig(before, "CLOSE_POSITION_SELECTED", listOf(ticket))
+            val result = client.command(UUID.randomUUID().toString(), "CLOSE_POSITION_SELECTED", config)
+            if (result.rejected) throw IllegalStateException(result.detail.ifBlank { "Close rejected by MT5" })
+            repeat(12) {
+                delay(250L)
+                val current = runCatching { client.state() }.getOrNull() ?: return@repeat
+                _managedMt5BridgeSnapshot.value = current
+                if (current.positions?.none { it.optString("ticket") == ticket } == true) {
+                    return@withContext "Closed #$ticket"
+                }
+            }
+            "Close sent for #$ticket"
+        }
+    }
+
     fun requestAnalyzerChartSelection(symbol: String, timeframe: String) {
         if (isPreview) return
         val cleanSymbol = symbol.trim()
