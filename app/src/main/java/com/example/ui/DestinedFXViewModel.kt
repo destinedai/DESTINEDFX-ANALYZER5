@@ -484,6 +484,34 @@ open class DestinedFXViewModel(
         startManagedMt5BridgeMonitor(client, profile, mode)
     }
 
+    /**
+     * Reads the verified MT5 state for one account mode using that mode's own paired profile.
+     * Returns null when the mode has no paired login, so Real and Demo data are never mixed.
+     */
+    suspend fun fetchMt5SnapshotForMode(mode: String): MT5RemoteBridgeClient.Snapshot? {
+        if (isPreview) return null
+        val normalized = if (mode.uppercase() == "DEMO") "DEMO" else "LIVE"
+        val brand = selectedMt5BrokerBrand.value
+        val profile = "${brand}_${normalized}"
+        val secrets = app.secretsManager
+        if (!secrets.isSecureStorageAvailable || secrets.getMT5BridgeAccountAppToken(profile).isBlank()) return null
+        val client = MT5RemoteBridgeClient(
+            secrets, profile, { AppSecurityGuard.authorizeSensitiveAction() },
+            accountMode = normalized, brokerBrand = brand, modeArmingPolicy = app.modeArmingPolicy,
+            managementIdentityAssertionProvider = { issueBridgeIdentityAssertion() }
+        )
+        if (!client.managedConfigured() || !client.hasPairing()) return null
+        val snapshot = try {
+            withContext(Dispatchers.IO) { client.state() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        if (normalized == selectedMt5Mode.value.uppercase()) _managedMt5BridgeSnapshot.value = snapshot
+        return snapshot.takeIf { it.actualAccountMode.uppercase() == normalized }
+    }
+
     fun requestAnalyzerChartSelection(symbol: String, timeframe: String) {
         if (isPreview) return
         val cleanSymbol = symbol.trim()

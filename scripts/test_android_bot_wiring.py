@@ -235,10 +235,12 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
 
 
-def test_home_removed_analyzer_is_default_and_bottom_nav_has_only_four_tabs():
+def test_home_removed_analyzer_is_default_and_bottom_nav_has_only_three_tabs():
     assert not HOME_PATH.exists()
     assert "object Home" not in SCREENS
-    assert "get() = listOf(Analyzer, Watchlist, Trades, Settings)" in SCREENS
+    assert "get() = listOf(Analyzer, Bot, TradeReview)" in SCREENS
+    assert "object Watchlist" not in SCREENS and "object Trades " not in SCREENS
+    assert "TradeReviewTab(" in APP_SHELL and "settings_gear_button" in APP_SHELL
     assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)" in VIEWMODEL
     assert "HomeDashboardTab" not in APP_SHELL
     assert "DestinedFXScreen.Home" not in APP_SHELL

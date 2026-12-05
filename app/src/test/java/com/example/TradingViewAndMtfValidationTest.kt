@@ -83,12 +83,10 @@ allowWeekendGap = false,
             (DestinedFXScreen.primaryScreens + DestinedFXScreen.moreScreens + DestinedFXScreen.More).toSet()
         )
         assertEquals(DestinedFXScreen.allScreens.size, DestinedFXScreen.allScreens.distinct().size)
-        assertTrue(DestinedFXScreen.allScreens.contains(DestinedFXScreen.Watchlist))
-        assertTrue(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.Watchlist))
-        assertTrue(DestinedFXScreen.primaryScreens.containsAll(
-            listOf(DestinedFXScreen.Analyzer, DestinedFXScreen.Watchlist,
-                DestinedFXScreen.Trades, DestinedFXScreen.Settings)
-        ))
+        assertEquals(
+            listOf(DestinedFXScreen.Analyzer, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview),
+            DestinedFXScreen.primaryScreens
+        )
         assertFalse(DestinedFXScreen.allScreens.contains(DestinedFXScreen.Home))
         assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })
         assertEquals("nav_tab_more", DestinedFXScreen.More.tag)

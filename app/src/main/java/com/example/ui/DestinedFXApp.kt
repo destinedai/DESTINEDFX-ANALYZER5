@@ -87,6 +87,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     }
 
     var showExportDialog by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     val dynamicAnalysis by viewModel.currentDynamicAnalysis.collectAsStateWithLifecycle()
     val tickers by viewModel.tickers.collectAsStateWithLifecycle()
     val marketDataStatus by viewModel.marketDataStatus.collectAsStateWithLifecycle()
@@ -207,6 +208,17 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                                     color = ElectricCyan,
                                     letterSpacing = 0.4.sp
                                 )
+                                IconButton(
+                                    onClick = { showSettingsSheet = true },
+                                    modifier = Modifier.size(30.dp).testTag("settings_gear_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "Settings",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = { viewModel.selectScreen(DestinedFXScreen.More) },
                                     modifier = Modifier.size(30.dp).testTag("more_workspaces_button")
@@ -365,15 +377,26 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)
                     DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
-                    DestinedFXScreen.Watchlist -> WatchlistTab(viewModel)
-                    DestinedFXScreen.Trades -> TradesPositionsTab(viewModel)
+                    DestinedFXScreen.TradeReview -> TradeReviewTab(viewModel, onOpenLogin = { showSettingsSheet = true })
                     DestinedFXScreen.More -> MoreTab(viewModel)
                     DestinedFXScreen.Simulator -> DisconnectedSimulatorTab()
                     DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
                     DestinedFXScreen.Risk -> RiskManagementTab(viewModel)
-                    DestinedFXScreen.Settings -> SettingsTab(viewModel)
                     DestinedFXScreen.About -> AboutDisclosureTab(viewModel)
                     DestinedFXScreen.Contact -> ContactWorkstationTab()
+                }
+            }
+        }
+
+        if (showSettingsSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showSettingsSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = DarkBackground,
+                modifier = Modifier.testTag("settings_sheet")
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+                    SettingsTab(viewModel)
                 }
             }
         }
@@ -1135,148 +1158,6 @@ fun BiometricLockScreen(viewModel: DestinedFXViewModel, onUnlocked: () -> Unit) 
 
 
 @Composable
-private fun WatchlistTab(viewModel: DestinedFXViewModel) {
-    val tickerMap by viewModel.tickers.collectAsStateWithLifecycle()
-    val rows = remember(tickerMap) { tickerMap.values.sortedByDescending { it.lastUpdateMillis } }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(DarkBackground),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("MARKET TRACKER", fontSize = 9.sp, color = ElectricCyan,
-                    fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
-                Text("Watchlist", fontSize = 26.sp, color = TextPrimary, fontWeight = FontWeight.Black)
-                Text("Live quotes received by this device. Tap an instrument to open its chart and analysis.",
-                    fontSize = 11.sp, color = TextSecondary)
-            }
-        }
-        if (rows.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                    border = BorderStroke(1.dp, CardBorder),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuoteFreshnessIndicator(null, connecting = true)
-                        Text("Waiting for market quotes", color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text("No live ticker is available yet. The list populates when the public feed provides valid prices.",
-                            color = TextSecondary, fontSize = 11.sp)
-                        Button(onClick = { viewModel.selectScreen(DestinedFXScreen.Analyzer) }) {
-                            Text("OPEN ANALYZER")
-                        }
-                    }
-                }
-            }
-        } else {
-            items(rows, key = { it.symbol }) { ticker ->
-                var previousMid by remember(ticker.symbol) { mutableStateOf(ticker.price) }
-                var priceFlash by remember(ticker.symbol) { mutableStateOf(false) }
-                var flashUp by remember(ticker.symbol) { mutableStateOf(true) }
-                LaunchedEffect(ticker.price) {
-                    if (ticker.price.isFinite() && previousMid.isFinite() && ticker.price != previousMid) {
-                        flashUp = ticker.price > previousMid
-                        priceFlash = true
-                        previousMid = ticker.price
-                        kotlinx.coroutines.delay(420L)
-                        priceFlash = false
-                    } else previousMid = ticker.price
-                }
-                val quoteFlashColor by animateColorAsState(
-                    targetValue = if (priceFlash) {
-                        if (flashUp) ProfitGreen else LossRed
-                    } else TextPrimary,
-                    label = "quote-price-flash"
-                )
-                val change = ticker.changePercent.takeIf { ticker.hasVerifiedChange }
-                val movementColor = if ((change ?: 0.0) >= 0.0) ProfitGreen else LossRed
-                val isFresh = com.example.data.market.classifyQuoteFreshness(
-                    ticker, System.currentTimeMillis()
-                ) == com.example.data.market.QuoteFreshness.LIVE
-                val marketClosed = ticker.marketState.equals("closed", true)
-                val pipSize = SpecRegistry.get(ticker.symbol)?.pipSize ?: when {
-                    ticker.symbol.contains("JPY", true) -> 0.01
-                    ticker.symbol.startsWith("XAU", true) -> 0.1
-                    ticker.symbol.startsWith("XAG", true) -> 0.01
-                    ticker.symbol in setOf("US30", "US100") -> 1.0
-                    ticker.symbol.startsWith("BTC", true) || ticker.symbol.startsWith("ETH", true) -> 1.0
-                    else -> 0.0001
-                }
-                val spreadPips = ticker.spread.takeIf {
-                    ticker.hasRealSpread && it.isFinite() && it >= 0.0
-                }?.div(pipSize)
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        viewModel.selectTicker(ticker.symbol)
-                        viewModel.selectScreen(DestinedFXScreen.Analyzer)
-                    },
-                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                    border = BorderStroke(1.dp, if (isFresh) CardBorder else WarningAmber.copy(alpha = 0.45f)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
-                                .background(ElectricCyan.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.ShowChart, contentDescription = null,
-                                tint = ElectricCyan, modifier = Modifier.size(21.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(ticker.symbol, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(
-                                    Modifier.size(6.dp).clip(CircleShape).background(
-                                        when {
-                                            marketClosed -> TextMuted
-                                            isFresh -> ProfitGreen
-                                            else -> WarningAmber
-                                        }
-                                    )
-                                )
-                                QuoteFreshnessIndicator(ticker, compact = true)
-                            }
-                        }
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                if (ticker.price.isFinite() && ticker.price > 0.0) formatPrice(ticker.price, ticker.symbol) else "—",
-                                color = if (ticker.marketState.equals("closed", true)) Color.Gray else quoteFlashColor,
-                                fontWeight = FontWeight.Bold, fontSize = 12.sp
-                            )
-                            Text(
-                                "BID ${ticker.bid?.takeIf { it > 0.0 }?.let { formatPrice(it, ticker.symbol) } ?: "—"}",
-                                color = TextSecondary, fontSize = 9.sp
-                            )
-                            Text(
-                                "ASK ${ticker.ask?.takeIf { it > 0.0 }?.let { formatPrice(it, ticker.symbol) } ?: "—"}",
-                                color = TextSecondary, fontSize = 9.sp
-                            )
-                            Text(
-                                "SPREAD ${spreadPips?.let { String.format(Locale.US, "%.1f pips", it) } ?: "—"}",
-                                color = TextSecondary, fontSize = 9.sp
-                            )
-                            Text(
-                                change?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "CHANGE —",
-                                color = movementColor, fontWeight = FontWeight.Bold, fontSize = 10.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MoreTab(viewModel: DestinedFXViewModel) {
     val routes = DestinedFXScreen.moreScreens
     LazyColumn(
@@ -1295,11 +1176,8 @@ private fun MoreTab(viewModel: DestinedFXViewModel) {
         items(routes, key = { it.tag }) { screen ->
             val description = when (screen) {
                 DestinedFXScreen.ImageAnalyzer -> "Inspect chart screenshots with on-device image evidence."
-                DestinedFXScreen.Bot -> "Configure a broker connection, risk gates and automated scanning."
-                DestinedFXScreen.Watchlist -> "Follow available market quotes and jump into analysis."
                 DestinedFXScreen.Risk -> "Review account sizing, stop-loss and exposure constraints."
                 DestinedFXScreen.Simulator -> "Run fictional, disconnected DEMO/LIVE-labelled scenarios without broker or network access."
-                DestinedFXScreen.Settings -> "Manage account, broker and notification preferences."
                 DestinedFXScreen.About -> "Learn how analysis works and review the full risk disclosure."
                 DestinedFXScreen.Contact -> "Contact the support address published on the website."
                 else -> "Open this DestinedFX workspace."
