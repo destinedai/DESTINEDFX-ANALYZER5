@@ -136,7 +136,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF17243A), DarkSurface, DarkBackground)
+                                listOf(DarkSurfaceVariant, DarkSurface, DarkBackground)
                             )
                         )
                         .statusBarsPadding()

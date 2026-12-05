@@ -5,7 +5,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
- * The five owner-priority workspaces stay directly accessible in bottom navigation.
+ * Owner-priority workspaces stay directly accessible in bottom navigation.
  * Remaining workspaces are reachable from More.
  */
 sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: ImageVector, val tag: String) {
@@ -29,7 +29,7 @@ sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: 
             get() = listOf(Analyzer, Watchlist, Trades, Settings)
 
         val moreScreens: List<DestinedFXScreen>
-            get() = listOf(ImageAnalyzer, Strategies, Calendar, Risk, Simulator, Chat, About, Contact)
+            get() = listOf(ImageAnalyzer, Strategies, Calendar, Bot, Risk, Simulator, Chat, About, Contact)
 
         val allScreens: List<DestinedFXScreen>
             get() = listOf(Analyzer, Strategies, Calendar, More, Chat, ImageAnalyzer, Bot, Watchlist, Risk, Simulator, Settings, About, Contact)

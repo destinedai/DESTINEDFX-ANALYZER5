@@ -1373,7 +1373,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     if (!connected) {
     Column(modifier = Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("LEGACY BOT TOOLS", color = Color(0xFFE5B85C), fontSize = 22.sp, fontWeight = FontWeight.Black)
+            Text("LEGACY BOT TOOLS", color = GoldPrimary, fontSize = 22.sp, fontWeight = FontWeight.Black)
             TextButton(onClick = { showModernBrokerFlow = true }, modifier = Modifier.height(48.dp)) { Text("BACK TO BOT TAB") }
         }
         Text("Connect an account, then let the engine scan eligible markets automatically.", color = TextSecondary, fontSize = 11.sp)
@@ -2327,7 +2327,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         },
                         enabled = !busy && derivMode == "demo" && derivToken.isNotBlank() && derivAppId.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5B85C), contentColor = DarkBackground)
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = DarkBackground)
                     ) { Text("LOGIN · VERIFY DEMO READ ONLY", fontWeight = FontWeight.Black) }
                     derivDemoVerification?.let { verification ->
                         Card(colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, if (verification.state.name == "PASS") ProfitGreen else WarningAmber)) {

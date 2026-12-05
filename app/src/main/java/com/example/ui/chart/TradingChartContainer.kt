@@ -85,7 +85,7 @@ fun TradingChartContainer(
         modifier = modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(4.dp))
-            .background(Color(0xFF171B27))
+            .background(DarkSurfaceVariant)
             .border(1.dp, TabBorder, RoundedCornerShape(4.dp))
     ) {
         val isInspection = LocalInspectionMode.current
@@ -258,7 +258,7 @@ fun TradingViewWebView(
     val displayBroker = if (ready) brokerName else lastGoodBroker
     if (displayBarsJson == null || displayMid == null) {
         Column(
-            modifier = modifier.fillMaxSize().background(Color(0xFF171B27)).padding(20.dp),
+            modifier = modifier.fillMaxSize().background(DarkSurfaceVariant).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -324,7 +324,7 @@ fun TradingViewWebView(
         """.replace("__BARS__", displayBarsJson).replace("__MID__", midText)
     }
     LaunchedEffect(html) { reportChartRender(false) }
-    Column(modifier = modifier.fillMaxSize().background(Color(0xFF171B27))) {
+    Column(modifier = modifier.fillMaxSize().background(DarkSurfaceVariant)) {
         Text(
             if (ready) "LIVE PRICE · $displayBroker"
             else "LAST PRICE · $displayBroker",
@@ -407,7 +407,7 @@ fun TradingViewPreviewPlaceholder(
     timeframe: String,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.fillMaxSize().background(Color(0xFF171B27)), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.fillMaxSize().background(DarkSurfaceVariant), contentAlignment = Alignment.Center) {
         Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(Icons.Default.QueryStats, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(34.dp))
@@ -443,7 +443,7 @@ fun AlgorithmicCanvasChart(
     val chartScale = remember(chartCandles, activeSymbol) { buildNativeChartScale(chartCandles, activeSymbol) }
     if (chartCandles.isEmpty() || chartScale == null) {
         Box(
-            modifier = modifier.background(Color(0xFF171B27)),
+            modifier = modifier.background(DarkSurfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -459,7 +459,7 @@ fun AlgorithmicCanvasChart(
     var crosshair by remember(activeSymbol) { mutableStateOf<Offset?>(null) }
     var showEma20 by remember(activeSymbol) { mutableStateOf(false) }
     val ema20 = remember(chartCandles) { calculateEma(chartCandles, 20) }
-    Box(modifier = modifier.background(Color(0xFF171B27))) {
+    Box(modifier = modifier.background(DarkSurfaceVariant)) {
         Canvas(
             modifier = Modifier.fillMaxSize().pointerInput(activeSymbol, chartCandles) {
                 detectTapGestures { point -> crosshair = point }

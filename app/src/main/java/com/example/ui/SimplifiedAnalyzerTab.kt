@@ -328,7 +328,7 @@ fun SimplifiedAnalyzerTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -
                 Text("${insight.structure}  ·  ${insight.marketState}  ·  Session ${insight.session}",
                     color = TextSecondary, fontSize = 11.sp)
                 if (levelsValid && quoteLive && !marketClosed) {
-                    androidx.compose.material3.HorizontalDivider(color = Color(0xFF30394A))
+                    androidx.compose.material3.HorizontalDivider(color = CardBorder)
                     AnalyzerLevelValue("Entry", signalPrice, selectedSymbol)
                     AnalyzerLevelValue("Support", insight.support, selectedSymbol)
                     AnalyzerLevelValue("Resistance", insight.resistance, selectedSymbol)
@@ -358,7 +358,7 @@ private fun AnalyzerBrokerCandlestickChart(
             .sortedBy { it.timestampMs }
             .takeLast(60)
     }
-    Box(modifier.background(Color(0xFF171B27)), contentAlignment = Alignment.Center) {
+    Box(modifier.background(DarkSurfaceVariant), contentAlignment = Alignment.Center) {
         if (visible.size < 2) {
             Text("Loading chart...", color = TextSecondary, fontSize = 12.sp)
         } else {

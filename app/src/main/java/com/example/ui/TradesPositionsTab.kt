@@ -168,14 +168,14 @@ private fun PositionRowCard(
                     .size(38.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (row.direction.contains("BUY", true)) ProfitGreen.copy(alpha = 0.14f)
+                        if (row.direction.contains("LONG", true)) ProfitGreen.copy(alpha = 0.14f)
                         else LossRed.copy(alpha = 0.14f)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Default.ReceiptLong, contentDescription = null,
-                    tint = if (row.direction.contains("BUY", true)) ProfitGreen else LossRed,
+                    tint = if (row.direction.contains("LONG", true)) ProfitGreen else LossRed,
                     modifier = Modifier.size(20.dp)
                 )
             }
