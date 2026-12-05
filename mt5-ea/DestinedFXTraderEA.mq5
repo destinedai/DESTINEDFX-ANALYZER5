@@ -143,11 +143,9 @@ bool RefreshMainDiscovery(){
    g_lastReason="Main Bridge ONLINE via Codespaces; LIVE execution lease verified";
    return true;
 }
+// Never trust a cached positive LIVE lease: revalidate Main registration before every LIVE entry.
 bool MainExecutionLeaseReady(){
-   datetime now=TimeGMT();
-   if(g_lastMainDiscoveryCheck==0||now-g_lastMainDiscoveryCheck>=20||!g_mainLeaseReady)
-      RefreshMainDiscovery();
-   return g_mainLeaseReady;
+   return RefreshMainDiscovery();
 }
 
 bool NewsClear(string sym){g_newsStatus="UNKNOWN";g_newsDetail="NEWS UNKNOWN: authenticated news provider unavailable";g_newsSource="";g_newsEvent="";g_newsCurrency="";g_newsRetrievedMs=0;g_newsCoverageFromMs=0;g_newsCoverageToMs=0;g_newsEventMs=0;g_newsBlackoutStartMs=0;g_newsBlackoutEndMs=0;string r=Api("GET","/v1/terminal/news-verdict?symbol="+sym);if(r=="")return false;string status=JStr(r,"status","UNKNOWN"),detail=JStr(r,"detail","NEWS UNKNOWN: malformed verdict"),source=JStr(r,"source","");long retrieved=(long)JNum(r,"retrieved_at_ms",0),from=(long)JNum(r,"coverage_from_ms",0),to=(long)JNum(r,"coverage_to_ms",0),eventMs=(long)JNum(r,"event_time_ms",0),before=(long)JNum(r,"blackout_before_seconds",1800),after=(long)JNum(r,"blackout_after_seconds",1800),maxAge=(long)JNum(r,"max_age_seconds",120),effectiveMaxAge=MathMin((long)InpNewsFreshnessSeconds,MathMin((long)120,maxAge>0?maxAge:(long)120)),nowMs=(long)TimeGMT()*1000;g_newsStatus=(status=="HIGH_IMPACT_WINDOW"?status:"UNKNOWN");g_newsDetail=detail;g_newsSource=source;g_newsEvent=JStr(r,"event","");g_newsCurrency=JStr(r,"currency","");g_newsRetrievedMs=retrieved;g_newsCoverageFromMs=from;g_newsCoverageToMs=to;g_newsEventMs=eventMs;g_newsBlackoutStartMs=eventMs-before*1000;g_newsBlackoutEndMs=eventMs+after*1000;if(status!="CLEAR"||source==""||retrieved<=0||from>nowMs||to<nowMs+before*1000||nowMs-retrieved>effectiveMaxAge*1000){return false;}g_newsStatus=status;return true;}
