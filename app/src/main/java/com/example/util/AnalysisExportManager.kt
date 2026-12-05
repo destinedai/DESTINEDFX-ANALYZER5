@@ -718,7 +718,7 @@ object AnalysisExportManager {
         paint.textSize = 10f
         paint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("Source: ${analysis.dataSource.ifBlank { "Live Stream/Broker" }} • Version: ${analysis.strategyVersion.ifBlank { "Core Engine" }} • Time: $dateStr", width / 2f, height - 38f, paint)
+        canvas.drawText("Version: ${analysis.strategyVersion.ifBlank { "Core Engine" }} • Time: $dateStr", width / 2f, height - 38f, paint)
         canvas.drawText("AI-assisted quantitative market analysis. Not financial advice. Not a guaranteed win rate.", width / 2f, height - 20f, paint)
     }
 

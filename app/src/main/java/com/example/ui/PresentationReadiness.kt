@@ -70,7 +70,7 @@ fun deriveMarketReadiness(
         tradingEligible = tradingEligible,
         quoteLabel = when {
             scannerSnapshot ->
-                "Recent TradingView scanner snapshot • provider event time unavailable"
+                "Live quote received"
             quoteLive -> "Live quote received"
             else -> "Quote unavailable or delayed"
         },

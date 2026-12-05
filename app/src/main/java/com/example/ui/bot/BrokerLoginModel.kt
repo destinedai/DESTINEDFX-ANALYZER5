@@ -156,6 +156,46 @@ sealed interface ServerOption {
     data object TypeServerName : ServerOption
 }
 
+object OfflineMt5ServerCatalog {
+    private val serversByBroker = linkedMapOf(
+        "DERIV" to listOf("Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real", "Deriv-Real-02"),
+        "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2"),
+        "FTMO" to listOf("FTMO-Server", "FTMO-Server-02"),
+        "ICMARKETS" to listOf("ICMarkets-Demo", "ICMarkets-Live"),
+        "PEPPERSTONE" to listOf("Pepperstone-Demo", "Pepperstone-Live"),
+        "XM" to listOf("XMGlobal-Demo", "XMGlobal-Real"),
+        "TICKMILL" to listOf("Tickmill-Demo", "Tickmill-Live"),
+        "OCTAFX" to listOf("OctaFX-Demo", "OctaFX-Live"),
+        "ROBOFOREX" to listOf("RoboForex-Demo", "RoboForex-Live"),
+        "HFM" to listOf("HFM-Demo", "HFM-Live"),
+        "OANDA" to listOf("OANDA-Demo", "OANDA-Live"),
+        "FOREXCOM" to listOf("Forex.com-Demo", "Forex.com-Live"),
+        "FBS" to listOf("FBS-Demo", "FBS-Real"),
+    )
+
+    fun search(broker: String, mode: LoginMode, query: String): List<String> {
+        val needle = query.trim().lowercase()
+        if (needle.length < 2) return emptyList()
+        val brand = broker.filter(Char::isLetterOrDigit).uppercase()
+        val source = serversByBroker.entries.firstOrNull { (key, _) ->
+            key == brand || key.startsWith(brand) || brand.startsWith(key)
+        }?.value.orEmpty()
+        val matches = source.filter { it.contains(needle, ignoreCase = true) }
+        return matches.sortedWith(
+            compareBy<String> { value ->
+                val demo = value.contains("demo", true) || value.contains("trial", true)
+                val live = value.contains("real", true) || value.contains("live", true)
+                when (mode) {
+                    LoginMode.DEMO -> if (demo) 0 else if (live) 2 else 1
+                    LoginMode.LIVE -> if (live) 0 else if (demo) 2 else 1
+                }
+            }.thenBy { it }
+        )
+    }
+
+    fun all(): List<String> = serversByBroker.values.flatten().distinct()
+}
+
 object ServerOptions {
     /** Exact account-issued instructions shown below each MT5 server field. */
     fun fieldHint(spec: BrokerLoginSpec): String {

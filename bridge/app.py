@@ -36,6 +36,7 @@ from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
 from mt5_server_catalog import search_mt5_servers
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
+from biquote_client import router as biquote_router
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
@@ -242,6 +243,7 @@ ANALYSIS_SYMBOL_POLICY={
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0', telemetry={'tracing':False,'metrics':False,'logs':False,'operation_spans':False})
+app.include_router(biquote_router)
 BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','SUPPORT' if os.getenv('RENDER_SERVICE_ID','').strip() else 'MAIN').strip().upper()
 if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
     raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')

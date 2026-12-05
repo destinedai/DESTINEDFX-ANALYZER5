@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.compose.animation.animateColorAsState
+
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -462,7 +464,7 @@ fun SignalsAndChartTab(viewModel: DestinedFXViewModel, onExportAnalysis: () -> U
                     Text("LIVE ALGORITHMIC ANALYZER", fontSize = 9.sp, color = ElectricCyan,
                         fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
                     Text(activeSymbol, fontSize = 23.sp, color = TextPrimary, fontWeight = FontWeight.Black)
-                    Text("TradingView chart · rule-based analysis", fontSize = 10.sp, color = TextSecondary)
+                    Text("Chart and rule-based analysis", fontSize = 10.sp, color = TextSecondary)
                 }
                 SignalBadge(state = analysis?.signalState ?: "WAIT")
             }
@@ -1179,6 +1181,24 @@ private fun WatchlistTab(viewModel: DestinedFXViewModel) {
             }
         } else {
             items(rows, key = { it.symbol }) { ticker ->
+                var previousMid by remember(ticker.symbol) { mutableStateOf(ticker.price) }
+                var priceFlash by remember(ticker.symbol) { mutableStateOf(false) }
+                var flashUp by remember(ticker.symbol) { mutableStateOf(true) }
+                LaunchedEffect(ticker.price) {
+                    if (ticker.price.isFinite() && previousMid.isFinite() && ticker.price != previousMid) {
+                        flashUp = ticker.price > previousMid
+                        priceFlash = true
+                        previousMid = ticker.price
+                        kotlinx.coroutines.delay(420L)
+                        priceFlash = false
+                    } else previousMid = ticker.price
+                }
+                val quoteFlashColor by animateColorAsState(
+                    targetValue = if (priceFlash) {
+                        if (flashUp) ProfitGreen else LossRed
+                    } else TextPrimary,
+                    label = "quote-price-flash"
+                )
                 val change = ticker.changePercent.takeIf { ticker.hasVerifiedChange }
                 val movementColor = if ((change ?: 0.0) >= 0.0) ProfitGreen else LossRed
                 val isFresh = com.example.data.market.classifyQuoteFreshness(
@@ -1213,7 +1233,16 @@ private fun WatchlistTab(viewModel: DestinedFXViewModel) {
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 if (ticker.price.isFinite() && ticker.price > 0.0) formatPrice(ticker.price, ticker.symbol) else "—",
-                                color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp
+                                color = if (ticker.marketState.equals("closed", true)) Color.Gray else quoteFlashColor,
+                                fontWeight = FontWeight.Bold, fontSize = 12.sp
+                            )
+                            Text(
+                                "BID ${ticker.bid?.takeIf { it > 0.0 }?.let { formatPrice(it, ticker.symbol) } ?: "—"}",
+                                color = TextSecondary, fontSize = 9.sp
+                            )
+                            Text(
+                                "ASK ${ticker.ask?.takeIf { it > 0.0 }?.let { formatPrice(it, ticker.symbol) } ?: "—"}",
+                                color = TextSecondary, fontSize = 9.sp
                             )
                             Text(
                                 change?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "CHANGE —",

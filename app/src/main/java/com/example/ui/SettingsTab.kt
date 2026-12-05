@@ -71,7 +71,7 @@ fun SettingsTab(viewModel: DestinedFXViewModel) {
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("CHART ACCESS", fontSize = 8.sp, color = TextSecondary,
                                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
-                            Text("TradingView", fontSize = 12.sp, color = ProfitGreen, fontWeight = FontWeight.Black)
+                            Text("Chart display", fontSize = 12.sp, color = ProfitGreen, fontWeight = FontWeight.Black)
                             Text("No market-data key needed", fontSize = 9.sp, color = TextSecondary)
                         }
                     }

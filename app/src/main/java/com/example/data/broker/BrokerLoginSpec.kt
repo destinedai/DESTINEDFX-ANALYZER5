@@ -104,6 +104,40 @@ object BrokerLoginSpecs {
     // Exness and HFM blocked automated registration-page fetches, so their official home portals
     // are used rather than guessing a registration route.
 
+    private fun extraMt5Spec(
+        id: String,
+        name: String,
+        home: String,
+    ) = BrokerLoginSpec(
+        id = "${id}_MT5",
+        displayName = "$name MT5",
+        connector = LoginConnector.MT5_TERMINAL,
+        fields = mt5Fields,
+        fieldLabels = mt5Labels,
+        modes = setOf(LoginMode.DEMO, LoginMode.LIVE),
+        investorAccess = false,
+        connectedEvidence = setOf("fresh terminal heartbeat", "exact login", "exact server", "terminal mode match"),
+        demoSignupUrl = home,
+        realAccountUrl = home,
+        passwordRecoveryUrl = home,
+        sourceUrls = listOf(home, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
+        serverSuggestions = noServers,
+        companyAliases = listOf(name, id, "$name MT5"),
+        capabilityRow = "User-supplied MT5 server with managed terminal execution; account identity is verified after login.",
+    )
+
+    private val additionalMt5Specs = listOf(
+        extraMt5Spec("FTMO", "FTMO", "https://ftmo.com/"),
+        extraMt5Spec("ICMARKETS", "IC Markets", "https://www.icmarkets.com/"),
+        extraMt5Spec("PEPPERSTONE", "Pepperstone", "https://pepperstone.com/"),
+        extraMt5Spec("XM", "XM", "https://www.xm.com/"),
+        extraMt5Spec("TICKMILL", "Tickmill", "https://www.tickmill.com/"),
+        extraMt5Spec("OCTAFX", "OctaFX", "https://www.octafx.com/"),
+        extraMt5Spec("ROBOFOREX", "RoboForex", "https://roboforex.com/"),
+        extraMt5Spec("OANDA", "OANDA", "https://www.oanda.com/"),
+        extraMt5Spec("FOREXCOM", "Forex.com", "https://www.forex.com/"),
+    )
+
     val all: List<BrokerLoginSpec> = listOf(
         BrokerLoginSpec(
             id = "DERIV_OPTIONS", displayName = "Deriv Options / Multipliers", connector = LoginConnector.DERIV_OPTIONS,
@@ -161,7 +195,7 @@ object BrokerLoginSpecs {
             serverSuggestions = noServers, companyAliases = noAliases,
             capabilityRow = "Generic cTrader Open API grant flow; broker/account enablement remains owner-verification dependent.",
         ),
-    )
+    ) + additionalMt5Specs
 
     fun byId(id: String): BrokerLoginSpec? = all.firstOrNull { it.id == id.trim().uppercase() }
     fun forConnector(connector: LoginConnector): List<BrokerLoginSpec> = all.filter { it.connector == connector }

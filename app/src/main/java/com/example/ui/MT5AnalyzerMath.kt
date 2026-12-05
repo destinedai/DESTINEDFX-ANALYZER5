@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 data class MT5AnalyzerInsight(
     val trend: String = "NEUTRAL",
     val confidence: Int = 0,
-    val reason: String = "Waiting for MT5 candle data.",
+    val reason: String = "Waiting for market candle data.",
     val support: Double? = null,
     val resistance: Double? = null,
     val stopLoss: Double? = null,
@@ -17,7 +17,12 @@ data class MT5AnalyzerInsight(
     val structure: String = "UNCONFIRMED",
     val marketState: String = "WAITING",
     val swingHigh: Double? = null,
-    val swingLow: Double? = null
+    val swingLow: Double? = null,
+    val ema20: Double? = null,
+    val ema50: Double? = null,
+    val rsi: Double? = null,
+    val macd: Double? = null,
+    val macdSignal: Double? = null
 )
 
 /**
@@ -78,7 +83,7 @@ object MT5AnalyzerMath {
 
         if (lowerBars.size < 21) {
             return MT5AnalyzerInsight(
-                reason = "Waiting for enough closed MT5 candles.",
+                reason = "Waiting for enough completed candles.",
                 support = support,
                 resistance = resistance,
                 higherTimeframe = higherLabel,
@@ -91,7 +96,7 @@ object MT5AnalyzerMath {
         }
         if (higherBars.size < 21 || higher.direction == "UNKNOWN") {
             return MT5AnalyzerInsight(
-                reason = "Waiting for higher-timeframe MT5 confirmation.",
+                reason = "Waiting for higher-timeframe confirmation.",
                 support = support,
                 resistance = resistance,
                 higherTimeframe = higherLabel,
@@ -103,14 +108,23 @@ object MT5AnalyzerMath {
             )
         }
 
-        val sma20 = recent.map { it.close }.average()
+        val closes = lowerBars.map { it.close }
+        val ema20 = ema(closes, 20)
+        val ema50 = ema(closes, 50)
         val rsi = rsi14(lowerBars)
-            ?: return MT5AnalyzerInsight(reason = "Waiting for valid MT5 RSI data.",
+            ?: return MT5AnalyzerInsight(reason = "Waiting for valid RSI data.",
                 support = support, resistance = resistance, higherTimeframe = higherLabel,
                 lowerTimeframe = lowerLabel, structure = lower.structure, marketState = marketState,
                 swingHigh = lower.swingHigh, swingLow = lower.swingLow)
+        val macdSeries = closes.indices.map { index ->
+            val prefix = closes.take(index + 1)
+            ema(prefix, 12) - ema(prefix, 26)
+        }
+        val macd = macdSeries.last()
+        val macdSignal = ema(macdSeries, 9)
+        val macdHistogram = macd - macdSignal
         val atr = atr14(lowerBars)
-            ?: return MT5AnalyzerInsight(reason = "Waiting for valid MT5 volatility data.",
+            ?: return MT5AnalyzerInsight(reason = "Waiting for valid volatility data.",
                 support = support, resistance = resistance, higherTimeframe = higherLabel,
                 lowerTimeframe = lowerLabel, structure = lower.structure, marketState = marketState,
                 swingHigh = lower.swingHigh, swingLow = lower.swingLow)
@@ -118,8 +132,10 @@ object MT5AnalyzerMath {
         val last = lowerBars.last()
         val previous = lowerBars[lowerBars.lastIndex - 1]
         val momentum = when {
-            price > sma20 && rsi >= 53.0 && last.close >= previous.close -> "BUY"
-            price < sma20 && rsi <= 47.0 && last.close <= previous.close -> "SELL"
+            price > ema20 && ema20 > ema50 && rsi >= 53.0 &&
+                macdHistogram > 0.0 && last.close >= previous.close -> "BUY"
+            price < ema20 && ema20 < ema50 && rsi <= 47.0 &&
+                macdHistogram < 0.0 && last.close <= previous.close -> "SELL"
             else -> "NEUTRAL"
         }
         val trend = when {
@@ -130,21 +146,22 @@ object MT5AnalyzerMath {
             else -> "NEUTRAL"
         }
 
-        val distance = (abs(price - sma20) / atr).coerceIn(0.0, 2.0)
+        val distance = (abs(price - ema20) / atr).coerceIn(0.0, 2.0)
         val rsiPower = (abs(rsi - 50.0) / 25.0).coerceIn(0.0, 1.0)
         val candlePower = (abs(last.close - previous.close) / atr).coerceIn(0.0, 1.0)
+        val macdPower = (abs(macdHistogram) / atr).coerceIn(0.0, 1.0)
         val confidence = if (trend == "NEUTRAL") 0 else
-            (55.0 + distance * 9.0 + rsiPower * 13.0 + candlePower * 7.0).roundToInt().coerceIn(50, 92)
-        val ma = String.format(Locale.US, "%.5f", sma20)
+            (52.0 + distance * 8.0 + rsiPower * 12.0 + candlePower * 6.0 + macdPower * 12.0).roundToInt().coerceIn(50, 92)
+        val ma = String.format(Locale.US, "%.5f", ema20)
         val reason = when (trend) {
-            "BUY" -> "Price above MA20 · HTF uptrend · higher highs and higher lows"
-            "SELL" -> "Price below MA20 · HTF downtrend · lower highs and lower lows"
+            "BUY" -> "Price above EMA20 and EMA50 · HTF uptrend · RSI and MACD bullish"
+            "SELL" -> "Price below EMA20 and EMA50 · HTF downtrend · RSI and MACD bearish"
             else -> when (marketState) {
                 "RANGING" -> "No confirmed direction · market ranging · wait for structure break"
                 "COOLING" -> "No confirmed direction · momentum cooling · wait for expansion"
                 "TRANSITION" -> "No confirmed direction · higher/lower timeframe conflict"
                 "WAITING FOR HTF" -> "No confirmed direction · waiting for higher-timeframe candles"
-                else -> "No confirmed direction · MA20 $ma · RSI ${rsi.roundToInt()}"
+                else -> "No confirmed direction · EMA20 $ma · RSI ${rsi.roundToInt()} · MACD not aligned"
             }
         }
 
@@ -183,8 +200,21 @@ object MT5AnalyzerMath {
             structure = lower.structure,
             marketState = marketState,
             swingHigh = lower.swingHigh,
-            swingLow = lower.swingLow
+            swingLow = lower.swingLow,
+            ema20 = ema20,
+            ema50 = ema50,
+            rsi = rsi,
+            macd = macd,
+            macdSignal = macdSignal
         )
+    }
+
+    private fun ema(values: List<Double>, period: Int): Double {
+        if (values.isEmpty()) return Double.NaN
+        val alpha = 2.0 / (period.coerceAtLeast(1) + 1.0)
+        var value = values.first()
+        values.drop(1).forEach { item -> value = alpha * item + (1.0 - alpha) * value }
+        return value
     }
 
     private fun validCandles(candles: List<AnalyzerBar>): List<AnalyzerBar> =

@@ -60,7 +60,10 @@ BRIDGE_CLIENT = (ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridg
 WORKER = (ROOT / "managed-worker/worker.py").read_text(encoding="utf-8")
 EA = (ROOT / "mt5-ea/DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
 BRIDGE_API = (ROOT / "bridge/app.py").read_text(encoding="utf-8")
-ANALYZER_CLIENT = (ROOT / "app/src/main/java/com/example/data/trade/MT5AnalyzerMarketFeedClient.kt").read_text(encoding="utf-8")
+ANALYZER_CLIENT = (ROOT / "app/src/main/java/com/example/data/market/BiquoteService.kt").read_text(encoding="utf-8")
+MARKET_REPOSITORY = (ROOT / "app/src/main/java/com/example/data/market/MarketDataRepositoryImpl.kt").read_text(encoding="utf-8")
+BIQUOTE_BRIDGE = (ROOT / "bridge/biquote_client.py").read_text(encoding="utf-8")
+BOT_WORKSTATION = (ROOT / "app/src/main/java/com/example/ui/workstations/BotWorkstation.kt").read_text(encoding="utf-8")
 ANALYZER_UI = (ROOT / "app/src/main/java/com/example/ui/SimplifiedAnalyzerTab.kt").read_text(encoding="utf-8")
 ANALYZER_EA = (ROOT / "mt5-ea/AnalyzerMarketFeedEA.mq5").read_text(encoding="utf-8")
 LOGIN_MODEL = (ROOT / "app/src/main/java/com/example/ui/bot/BrokerLoginModel.kt").read_text(encoding="utf-8")
@@ -146,30 +149,74 @@ def test_mt5_stop_closes_bot_owned_positions_orders_and_retries_for_both_modes()
     assert "botPositions.isEmpty() && botOrders.isEmpty()" in WORKSTATION
 
 
-def test_analyzer_public_feed_and_tradingview_are_independent_of_bot_login():
-    assert "publicGateway.latestQuotes" in ANALYZER_UI
-    assert "publicGateway.subscribeTicks" in ANALYZER_UI
-    assert "fetchActiveSymbols()" in ANALYZER_UI
-    assert "embed-widget-advanced-chart.js" in ANALYZER_UI
-    assert "Deriv public live market data" in ANALYZER_UI
-    assert "analysis only, not a broker execution quote" in ANALYZER_UI
-    assert "state(" in ANALYZER_CLIENT
-    assert "account_identity_sha256" in ANALYZER_CLIENT
-    assert "getMT5BridgeAccountAppToken" not in ANALYZER_CLIENT
+
+def test_analyzer_uses_only_anonymous_biquote_quotes_candles_and_native_chart():
+    assert 'DEFAULT_BASE_URL = "https://biquote.io"' in ANALYZER_CLIENT
+    assert "suspend fun getLatest(symbols: List<String>)" in ANALYZER_CLIENT
+    assert 'builder.addQueryParameter("symbols", it)' in ANALYZER_CLIENT
+    assert "suspend fun getCandles(" in ANALYZER_CLIENT
+    assert '"/hubs/tick"' in ANALYZER_CLIENT
+    assert '"Subscribe"' in ANALYZER_CLIENT and '"ReceiveTick"' in ANALYZER_CLIENT
+    assert "MT5AnalyzerMarketFeedClient" not in ANALYZER_UI
+    assert "MT5RemoteBridgeClient" not in ANALYZER_UI
+    assert "selectedMt5Profile" not in ANALYZER_UI
+    assert "BiquoteService" in ANALYZER_UI
+    assert "connectTickHub" in ANALYZER_UI
+    assert "getCandles(" in ANALYZER_UI
+    assert "AnalyzerBrokerCandlestickChart" in ANALYZER_UI
+    assert "MT5_TERMINAL" not in ANALYZER_UI
+    assert "TradingView" not in ANALYZER_UI
+    assert "MT5AnalyzerMarketFeedClient" not in MARKET_REPOSITORY
+    assert 'MutableStateFlow("BIQUOTE")' in MARKET_REPOSITORY
+    assert "biquoteService.getLatest" in MARKET_REPOSITORY
+    assert "biquoteService.getCandles" in MARKET_REPOSITORY
+    candle_method = MARKET_REPOSITORY.split("override suspend fun getCandles", 1)[1].split(
+        "override suspend fun getLatestTick", 1
+    )[0]
+    assert "verifiedMt5Snapshot" not in candle_method
+    assert "oandaProvider" not in candle_method
+    assert "derivMarketDataGateway" not in candle_method
 
 
-def test_analyzer_feed_is_token_free_and_matches_the_selected_app_account():
-    assert "expectedAccountLogin: String = \"\"" in ANALYZER_CLIENT
-    assert "expectedAccountServer: String = \"\"" in ANALYZER_CLIENT
-    assert "expectedAccountMode: String = \"\"" in ANALYZER_CLIENT
-    assert "account_identity_sha256" in ANALYZER_CLIENT
-    assert "MessageDigest.getInstance(\"SHA-256\")" in ANALYZER_CLIENT
-    assert "collectAsStateWithLifecycle()" in ANALYZER_UI
-    assert "getManagedMT5AccountLogin(selectedMt5Profile)" in ANALYZER_UI
-    assert "getManagedMT5AccountServer(selectedMt5Profile)" in ANALYZER_UI
-    assert "expectedAccountLogin, expectedAccountServer, selectedMt5Mode" in ANALYZER_UI
-    assert "ACCOUNT_LOGIN" in ANALYZER_EA and "ACCOUNT_SERVER" in ANALYZER_EA
-    assert "ACCOUNT_TRADE_MODE_DEMO" in ANALYZER_EA and "ACCOUNT_TRADE_MODE_REAL" in ANALYZER_EA
-    assert "account_identity_sha256" in BRIDGE_API
-    assert "getMT5BridgeAccountAppToken" not in ANALYZER_CLIENT
-    assert "pairing_code" not in ANALYZER_EA and "authorization:" not in ANALYZER_EA
+def test_biquote_bridge_is_anonymous_batch_cached_and_has_ohlc_route():
+    assert 'BASE_URL = "https://biquote.io"' in BIQUOTE_BRIDGE
+    assert 'router = APIRouter(prefix="/api/biquote"' in BIQUOTE_BRIDGE
+    assert "response = await _client.get(path, params=params)" in BIQUOTE_BRIDGE
+    assert '[("symbols", symbol) for symbol in clean]' in BIQUOTE_BRIDGE
+    assert '"/api/latest"' in BIQUOTE_BRIDGE
+    assert 'f"/api/{clean_symbol}/ohlc"' in BIQUOTE_BRIDGE
+    assert '@router.get("/latest")' in BIQUOTE_BRIDGE
+    assert '@router.get("/ohlc")' in BIQUOTE_BRIDGE
+    assert "API_KEY" not in BIQUOTE_BRIDGE and "Authorization" not in BIQUOTE_BRIDGE
+    assert "app.include_router(biquote_router)" in BRIDGE_API
+
+
+def test_bot_prices_are_biquote_but_account_and_order_commands_remain_mt5_execution():
+    assert "marketTickers by viewModel.tickers.collectAsStateWithLifecycle()" in BOT_WORKSTATION
+    assert 'Text("LIVE MARKET PRICES"' in BOT_WORKSTATION
+    assert "currentBrokerSnapshot?.brokerQuotes" not in BOT_WORKSTATION
+    assert "phoneOrderQuote = marketTickers.values" in BOT_WORKSTATION
+    assert "val selectedStopQuote = selectedStopPosition?.let" in BOT_WORKSTATION
+    assert "client.command(" in BOT_WORKSTATION
+    assert "currentBrokerSnapshot?.balance" in BOT_WORKSTATION or "currentBrokerSnapshot?.equity" in BOT_WORKSTATION
+
+
+def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresholds():
+    required = [
+        "DERIV", "EXNESS", "FTMO", "ICMARKETS", "PEPPERSTONE", "XM",
+        "TICKMILL", "OCTAFX", "ROBOFOREX", "HFM", "OANDA", "FOREXCOM",
+    ]
+    for broker in required:
+        assert f'"{broker}" to listOf(' in LOGIN_MODEL
+    for value in (
+        "Deriv-Demo-02", "Deriv-Server-02", "Deriv-Real-02",
+        "Exness-MT5Trial", "Exness-MT5Real2", "FTMO-Server-02",
+        "ICMarkets-Live", "Pepperstone-Live", "XMGlobal-Real",
+        "Tickmill-Live", "OctaFX-Live", "RoboForex-Live",
+        "HFM-Live", "OANDA-Live", "Forex.com-Live",
+    ):
+        assert value in LOGIN_MODEL
+    assert "needle.length < 2" in LOGIN_MODEL
+    assert "form.login.length >= 5 && form.password.length >= 4" in BROKER_FLOW
+    assert "form.server.length >= 4" in BROKER_FLOW
+    assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
