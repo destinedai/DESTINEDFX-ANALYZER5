@@ -137,7 +137,7 @@ sealed interface BotUiState {
     data object RUNNING : BotUiState { override val label = "RUNNING" }
     data object PAUSED : BotUiState { override val label = "PAUSED" }
     data object STOPPED : BotUiState { override val label = "STOPPED" }
-    data object ERROR : BotUiState { override val label = "ERROR" }
+    data object ERROR : BotUiState { override val label = "NEEDS ATTENTION" }
     data object BLOCKED : BotUiState { override val label = "BLOCKED" }
 }
 

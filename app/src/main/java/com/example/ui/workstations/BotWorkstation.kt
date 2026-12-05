@@ -2851,7 +2851,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     } catch (e: Exception) {
                                         val bridgeFailure = e as? MT5RemoteBridgeClient.BridgeHttpException
                                             brokerConnectionMessage = com.example.ui.UiErrorMessages.brokerLogin(
-                                                bridgeFailure?.safeDescription ?: e.message,
+                                                bridgeFailure?.safeDescription,
                                                 bridgeFailure?.safeDescription
                                             )
                                     } finally {

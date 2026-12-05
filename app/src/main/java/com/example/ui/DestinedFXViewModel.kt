@@ -2024,7 +2024,7 @@ open class DestinedFXViewModel(
                     backgroundScanStatus.value = "App-session scan cycle complete; monitoring continues while this process is active."
                 } catch (e: Exception) {
                     Log.e("DestinedFXViewModel", "Background scanner will retry on its next cycle.")
-                    backgroundScanStatus.value = "Surveillance Error: Retrying..."
+                    backgroundScanStatus.value = "Surveillance reconnecting: retrying..."
                 }
                 delay(300_000L)
             }
@@ -2151,11 +2151,6 @@ open class DestinedFXViewModel(
                     speakText("Trade request outcome is not confirmed. Check broker order history before another attempt.")
                     actionAlertMessage.value = "The trade request outcome is not confirmed. Check broker order history before sending another request."
                 }
-            }
-        }
-    }
-
-    fun sendTestNotification()                }
             }
         }
     }
