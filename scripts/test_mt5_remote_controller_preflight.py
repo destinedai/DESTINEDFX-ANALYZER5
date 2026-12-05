@@ -138,11 +138,13 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertNotIn("hostProfile.equals(\"PERSISTENT\"", bot)
         self.assertNotIn("liveBackupVerified", bot)
         self.assertIn("provisioningErrorCode", bot)
-    def test_render_bridge_blueprint_keeps_free_ephemeral_storage_explicit_and_worker_bootstrap(self):
+    def test_render_bridge_blueprint_is_free_and_discovery_only(self):
         render = (ROOT / "render.yaml").read_text(encoding="utf-8")
         self.assertIn("plan: free", render)
         self.assertNotIn("mountPath: /data", render)
-        self.assertIn("value: /tmp/bridge.sqlite3", render)
+        self.assertNotIn("key: BRIDGE_DB_PATH", render)
+        self.assertNotIn("CREDENTIALS_FERNET_KEY", render)
+        self.assertNotIn("WORKER_BOOTSTRAP_TOKEN", render)
         self.assertIn('key: EXECUTION_STORAGE_DURABLE\n        value: "false"', render)
         self.assertIn("key: BRIDGE_HOST_PROFILE\n        value: EPHEMERAL", render)
         self.assertIn("value: SUPPORT", render)

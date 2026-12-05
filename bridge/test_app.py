@@ -3788,6 +3788,21 @@ def test_render_support_discovery_and_all_v1_writes_are_fail_closed(monkeypatch)
         assert 'Codespaces Main' in response.json()['detail']['message']
 
 
+def test_support_health_and_discovery_never_open_account_database(monkeypatch,tmp_path):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',False)
+    def forbidden_db():
+        raise AssertionError('Render SUPPORT must never open the account database')
+    monkeypatch.setattr(app,'db',forbidden_db)
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(tmp_path/'main-registration.json'))
+    assert client.get('/health').status_code == 200
+    assert client.get('/health/live').status_code == 200
+    ready=client.get('/health/ready')
+    assert ready.status_code == 200
+    assert ready.json()['bridge_role'] == 'SUPPORT'
+    assert client.get('/bridge/discovery').status_code == 200
+
+
 def test_support_mode_never_initialises_local_pairing_vault(monkeypatch):
     monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
     monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')

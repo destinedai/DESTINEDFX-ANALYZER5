@@ -11,8 +11,6 @@ services:
     envVars:
       - key: PORT
         value: "10000"
-      - key: BRIDGE_DB_PATH
-        value: /tmp/bridge.sqlite3
       - key: EXECUTION_STORAGE_DURABLE
         value: "false"
       - key: BRIDGE_HOST_PROFILE
