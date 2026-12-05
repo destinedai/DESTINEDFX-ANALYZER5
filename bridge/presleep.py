@@ -15,8 +15,7 @@ def _freeze_live(app):
     path = Path(configured)
     try:
         lease = json.loads(path.read_text(encoding="utf-8"))
-        lease["expires_at"] = 0
-        lease["status"] = "PRE_SLEEP"
+        lease["expires_at"] = 0; lease["status"] = "PRE_SLEEP"
         temp = path.with_suffix(".presleep.tmp")
         temp.write_text(json.dumps(lease, separators=(",", ":")), encoding="utf-8"); os.chmod(temp, 0o600); os.replace(temp, path)
     except (OSError, ValueError, TypeError):
@@ -36,8 +35,7 @@ def _post_event(app, payload):
         req = urllib.request.Request(app.RENDER_SUPPORT_URL + "/bridge/event", data=data,
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=3) as response: response.read(2048)
-    except Exception as exc:
-        LOG.error("PRE_SLEEP_CLOSE_ALL event upload failed: %s", type(exc).__name__)
+    except Exception as exc: LOG.error("PRE_SLEEP_CLOSE_ALL event upload failed: %s", type(exc).__name__)
 def _close_all_impl(app, timeout_seconds=5.0):
     """Queue an account-wide close-out; require a newer zero-position/zero-order heartbeat."""
     started = time.monotonic()
@@ -91,9 +89,11 @@ def _close_all_impl(app, timeout_seconds=5.0):
     _post_event(app, result)
     return result
 def close_all(timeout_seconds=5.0, db_path=None):
-    import app
-    saved = app.DB_PATH
+    import app; saved = app.DB_PATH
     try:
         if db_path is not None: app.DB_PATH = str(db_path)
+        result = _close_all_impl(app, timeout_seconds)
+        if result.get("success"): return result
+        LOG.critical("PRE_SLEEP_CLOSE_ALL retrying close-out once")
         return _close_all_impl(app, timeout_seconds)
     finally: app.DB_PATH = saved
