@@ -170,6 +170,7 @@ object OfflineMt5ServerCatalog {
         "HFM" to listOf("HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02"),
         "OANDA" to listOf("OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02"),
         "FOREXCOM" to listOf("FOREX.com-Demo", "FOREX.com-Live"),
+        "FBS" to listOf("FBS-Demo", "FBS-Real"),
     )
 
     fun search(mode: LoginMode, query: String): List<String> {

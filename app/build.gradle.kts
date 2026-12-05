@@ -212,6 +212,12 @@ android {
       }
     }
   }
+  // The auto-bot acceptance suite is pure Kotlin + JUnit, so one copy runs on the JVM (fast check)
+  // and on the API 34 emulator (connectedDebugAndroidTest) with identical assertions.
+  sourceSets {
+    getByName("test").java.srcDir("src/sharedTest/java")
+    getByName("androidTest").java.srcDir("src/sharedTest/java")
+  }
   lint {
     abortOnError = false
     checkReleaseBuilds = false

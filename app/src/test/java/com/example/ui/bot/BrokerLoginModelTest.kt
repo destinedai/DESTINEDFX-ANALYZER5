@@ -39,6 +39,7 @@ class BrokerLoginModelTest {
             "HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02",
             "OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02",
             "FOREX.com-Demo", "FOREX.com-Live",
+            "FBS-Demo", "FBS-Real",
         )
         assertEquals(expected, OfflineMt5ServerCatalog.all().toSet())
         assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "D").isEmpty())

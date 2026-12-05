@@ -1020,6 +1020,57 @@ jobs:
             ${{ runner.temp }}/emulator-diagnostics/**
           if-no-files-found: warn
 
+  autobot-emulator-acceptance:
+    # Blocking: no continue-on-error. Runs the shared AutoBotAcceptanceTest suite
+    # (testAutoBotEndToEnd, testBotNotBiased, testTradeReviewMatchesBalance,
+    # testNotificationFiresOnTradeClose, testLoginTimingUnder5sAndClearErrors, ...) on API 34.
+    name: Auto-bot acceptance on API 34 emulator (blocking)
+    runs-on: ubuntu-24.04
+    needs: [android-jvm-tests]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare test configuration
+        run: |
+          chmod +x gradlew
+          cp .env.example .env
+          keytool -genkeypair -v -keystore debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+      - name: Pre-build test APKs before booting the emulator
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --build-cache --parallel
+      - name: Run AutoBotAcceptanceTest on clean API 34 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: true
+          disable-animations: true
+          emulator-boot-timeout: 1200
+          emulator-options: -no-snapshot -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.destinedfx.core.autobot.AutoBotAcceptanceTest
+      - name: Upload auto-bot emulator report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autobot-emulator-acceptance-report
+          path: |
+            app/build/reports/androidTests/connected/**
+            app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
+
   package-windows-worker-kit:
     name: Package Windows MT5 worker kit
     runs-on: ubuntu-24.04
