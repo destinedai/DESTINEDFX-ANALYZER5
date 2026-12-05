@@ -220,7 +220,7 @@ class BrokerLoginModelTest {
         val backend = FakeBackend(listOf(ConnectObservation(ConnectStage.HOST_QUEUED)))
         val outcome = useCase(backend, timeoutMs = 3, clockStep = 1).connect(mt5, goodForm)
         assertEquals("HOST_CAPACITY_TIMEOUT", (outcome as ConnectOutcome.Failed).code)
-        assertTrue(outcome.sentence.contains("request is retained"))
+        assertTrue(outcome.sentence.contains("The trading host is busy"))
         assertEquals(1, backend.submitted)
     }
 
@@ -464,7 +464,7 @@ class BrokerLoginModelTest {
         ))
         val passwordOutcome = useCase(passwordFailure).connect(mt5, goodForm) as ConnectOutcome.Failed
         assertEquals("WRONG_CREDENTIALS", passwordOutcome.code)
-        assertEquals("Invalid password", passwordOutcome.sentence)
+        assertEquals(ConnectFailures.sentence("WRONG_CREDENTIALS"), passwordOutcome.sentence)
 
         val serverFailure = FakeBackend(listOf(
             ConnectObservation(
@@ -474,7 +474,7 @@ class BrokerLoginModelTest {
             ),
         ))
         val serverOutcome = useCase(serverFailure).connect(mt5, goodForm) as ConnectOutcome.Failed
-        assertEquals("Server not found", serverOutcome.sentence)
+        assertEquals(ConnectFailures.sentence("SERVER_NOT_FOUND"), serverOutcome.sentence)
     }
 
     @Test fun hostFailureCodeBecomesOnePlainSentence() = runBlocking {

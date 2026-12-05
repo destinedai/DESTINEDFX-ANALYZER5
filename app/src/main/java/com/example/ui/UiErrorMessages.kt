@@ -11,8 +11,14 @@ object UiErrorMessages {
 
     fun safeDetail(candidate: String?, fallback: String): String {
         val value = candidate?.trim().orEmpty()
+        val normalized = value.lowercase(java.util.Locale.ROOT)
+        val embeddedDiagnostic = listOf(
+            "error", "exception", "null", "timeout", "timed out", "stack trace", "traceback",
+            "htt p", "http 400", "http 401", "http 403", "http 404", "http 408", "http 409",
+            "http 429", "http 500", "http 502", "http 503", "http 504"
+        ).any(normalized::contains)
         if (value.isBlank() || value.any { it == '\n' || it == '\r' } ||
-            diagnosticText.containsMatchIn(value)) return fallback
+            diagnosticText.containsMatchIn(value) || embeddedDiagnostic) return fallback
         return value.take(180)
     }
 
