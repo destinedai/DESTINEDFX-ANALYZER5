@@ -72,7 +72,16 @@ class CoreWorkspaceScreenshotTest {
                     }
                     composeRule.waitForIdle()
                     SystemClock.sleep(150)
-                    val image = instrumentation.uiAutomation.takeScreenshot()
+                    // UiAutomation intermittently returns null on the software-rendered (TCG)
+                    // CI emulator while SurfaceFlinger is still composing; retry briefly.
+                    var image = instrumentation.uiAutomation.takeScreenshot()
+                    var screenshotAttempts = 1
+                    while (image == null && screenshotAttempts < 8) {
+                        SystemClock.sleep(500)
+                        composeRule.waitForIdle()
+                        image = instrumentation.uiAutomation.takeScreenshot()
+                        screenshotAttempts++
+                    }
                     assertNotNull("Screenshot unavailable for ${screen.title} at ${widthDp}dp", image)
                     val fileName = "${screen.title.lowercase().replace(' ', '_')}_${widthDp}dp.png"
                     val screenshot = File(outputDirectory, fileName)

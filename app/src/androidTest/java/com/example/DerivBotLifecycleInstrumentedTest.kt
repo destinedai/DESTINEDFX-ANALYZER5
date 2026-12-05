@@ -161,7 +161,9 @@ class DerivBotLifecycleInstrumentedTest {
     fun demoBotForegroundServiceCompletesLifecycleWithoutDuplicateOrAutomaticRestart() {
         val beforeStart = DerivDemoBotService.state.value
         DerivDemoBotService.start(context, "1HZ100V", StrategyRegistry.BREAKOUT_MOMENTUM.id, "M1", 1.0)
-        await("initial demo execution") {
+        // Service onCreate runs on the main thread, which the TCG CI emulator can hold for
+        // well over 15s while Compose renders; allow the cold first start more time.
+        await("initial demo execution", timeoutMs = 90_000L) {
             gateway.purchaseAttempts.get() >= 1 && DerivDemoBotService.state.value == "RUNNING"
         }
         record("Start", beforeStart, DerivDemoBotService.state.value,
