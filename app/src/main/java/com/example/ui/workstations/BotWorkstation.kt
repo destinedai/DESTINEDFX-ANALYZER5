@@ -3720,7 +3720,7 @@ private suspend fun sendBridgeCommand(
     pending(true)
     busy(true)
 
-    fun handleDefinitiveRejection(detail: String) {
+    fun handleDefinitiveRejection() {
         val original = secrets.getMT5BridgeAccountSafetyOriginalId(profile)
         val originalAction = secrets.getMT5BridgeAccountSafetyOriginalAction(profile)
         if (action == "STOP" && original.isNotBlank() && originalAction.isNotBlank()) {
@@ -3740,7 +3740,7 @@ private suspend fun sendBridgeCommand(
     try {
         val result = client.command(id, action, config)
         if (result.rejected) {
-            handleDefinitiveRejection(result.detail)
+            handleDefinitiveRejection()
         } else {
             message(if (result.queued) "$action queued (request ${result.requestId}); awaiting matching acknowledgement and fresh heartbeat; not confirmed."
                 else "This request has no confirmed result. Do not resend; check the saved request and broker history.")
@@ -3748,11 +3748,11 @@ private suspend fun sendBridgeCommand(
     } catch (e: Exception) {
         val bridgeError = e as? MT5RemoteBridgeClient.BridgeHttpException
         if (bridgeError != null && bridgeError.status in 400..499) {
-            handleDefinitiveRejection(bridgeError.safeDescription)
+            handleDefinitiveRejection()
         } else {
             // A timeout/5xx can follow server acceptance. Keep this exact ID and never resend automatically.
             pending(true); requestId(id); pendingAction(action)
-            message("UNKNOWN request $id: no confirmed response. It may have been accepted; do not resend. Reconcile this same request ID.")
+            message("The command has no confirmed result. Do not resend; reconcile the saved request and broker history.")
         }
     } finally {
         busy(false)

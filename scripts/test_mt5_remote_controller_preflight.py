@@ -119,7 +119,9 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("error_code", live_account)
         self.assertIn("'authenticated_mt5_ea_heartbeat'", live_account)
         self.assertIn("'live_execution_configured':LIVE_EXECUTION_CONFIGURED", bridge)
-        self.assertIn("LIVE_EXECUTION_DISABLED_ON_RENDER", bridge)
+        self.assertIn("SUPPORT_DISCOVERY_ONLY", bridge)
+        self.assertIn("allowed_support_routes", bridge)
+        self.assertIn("if BRIDGE_ROLE!='MAIN':\n        return", bridge)
 
         client = (ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt").read_text(encoding="utf-8")
         self.assertIn("suspend fun liveAccount(): JSONObject = request(\"GET\", \"/account/live\")", client)
