@@ -263,17 +263,32 @@ class MyApplication : Application() {
             }
             val next = mt5WarmupScope.async(start = CoroutineStart.LAZY) {
                 mt5HostWarmupStatus.value = "CONNECTING"
-                try {
-                    val readiness = performManagedMt5HostWarmup(secrets)
+                var readiness: com.example.data.trade.MT5RemoteBridgeClient.ServiceReadiness? = null
+                var lastFailure: Exception? = null
+                for (attempt in 0 until 20) {
+                    try {
+                        readiness = performManagedMt5HostWarmup(secrets)
+                        break
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        lastFailure = failure
+                        mt5WarmupReadyUntilMs = 0L
+                        if (attempt < 19) {
+                            mt5HostWarmupStatus.value = "RECONNECTING"
+                            delay(3_000L)
+                        }
+                    }
+                }
+                val verifiedReadiness = readiness
+                if (verifiedReadiness != null) {
                     mt5WarmupReadyUntilMs = System.currentTimeMillis() + 15_000L
                     mt5HostWarmupStatus.value = "READY"
-                    Result.success(readiness)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
+                    Result.success(verifiedReadiness)
+                } else {
                     mt5WarmupReadyUntilMs = 0L
                     mt5HostWarmupStatus.value = "FAILED"
-                    Result.failure(failure)
+                    Result.failure(lastFailure ?: IllegalStateException("Codespace is not ready yet."))
                 }
             }
             mt5WarmupJob = next

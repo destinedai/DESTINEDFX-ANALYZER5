@@ -40,6 +40,9 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
         "prewarmManagedMt5Host()",
     ):
         assert required in APPLICATION, required
+    assert "for (attempt in 0 until 20)" in APPLICATION
+    assert 'mt5HostWarmupStatus.value = "RECONNECTING"' in APPLICATION
+    assert "delay(3_000L)" in APPLICATION
 
 
 def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():
