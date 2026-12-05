@@ -248,7 +248,9 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
-                    onFailure("Authentication failed; sensitive action denied.")
+                    // This callback is non-terminal: the Android prompt remains open for another sample.
+                    // Keep the caller's submission latch set until onAuthenticationError or success.
+                    android.util.Log.w("MainActivity", "Biometric sample not recognized; secure prompt remains active.")
                 }
             })
 

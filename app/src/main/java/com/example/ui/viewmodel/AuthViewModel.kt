@@ -29,16 +29,16 @@ class AuthViewModel(private val auth: AuthUseCase) : ViewModel() {
         auth.login(email, passwordText).fold(
             onSuccess = { _s.value = _s.value.copy(isLoading = false, user = it, verificationPendingEmail = null) },
             onFailure = {
-                val msg = it.message ?: "Authentication failed"
-                if (msg.contains("EMAIL_VERIFICATION_REQUIRED", ignoreCase = true)) {
-                    _s.value = _s.value.copy(
-                        isLoading = false,
-                        error = msg,
-                        verificationPendingEmail = email.trim().lowercase()
-                    )
-                } else {
-                    _s.value = _s.value.copy(isLoading = false, error = msg)
-                }
+                val requiresVerification = it.message.orEmpty().contains("EMAIL_VERIFICATION_REQUIRED", ignoreCase = true)
+                _s.value = _s.value.copy(
+                    isLoading = false,
+                    error = if (requiresVerification) {
+                        "Verify your email address before signing in."
+                    } else {
+                        "Email or password could not be verified. Check your details and internet connection."
+                    },
+                    verificationPendingEmail = email.trim().lowercase().takeIf { requiresVerification }
+                )
             }
         )
     }
@@ -61,7 +61,12 @@ class AuthViewModel(private val auth: AuthUseCase) : ViewModel() {
                     }
                 }
             },
-            onFailure = { _s.value = _s.value.copy(isLoading = false, error = it.message) }
+            onFailure = {
+                _s.value = _s.value.copy(
+                    isLoading = false,
+                    error = "Your account could not be created. Check the email, password requirements and connection, then try again."
+                )
+            }
         )
     }
 
@@ -69,7 +74,12 @@ class AuthViewModel(private val auth: AuthUseCase) : ViewModel() {
         _s.value = _s.value.copy(isLoading = true, error = null, infoMessage = null)
         auth.resendVerification(email).fold(
             onSuccess = { _s.value = _s.value.copy(isLoading = false, infoMessage = it) },
-            onFailure = { _s.value = _s.value.copy(isLoading = false, error = it.message) }
+            onFailure = {
+                _s.value = _s.value.copy(
+                    isLoading = false,
+                    error = "The verification email could not be sent. Check your email address and internet connection."
+                )
+            }
         )
     }
 
@@ -77,7 +87,12 @@ class AuthViewModel(private val auth: AuthUseCase) : ViewModel() {
         _s.value = _s.value.copy(isLoading = true, error = null, infoMessage = null)
         auth.checkVerification(email, passwordText).fold(
             onSuccess = { _s.value = _s.value.copy(isLoading = false, user = it, verificationPendingEmail = null) },
-            onFailure = { _s.value = _s.value.copy(isLoading = false, error = it.message) }
+            onFailure = {
+                _s.value = _s.value.copy(
+                    isLoading = false,
+                    error = "Email verification could not be completed. Check your inbox and internet connection, then retry."
+                )
+            }
         )
     }
 

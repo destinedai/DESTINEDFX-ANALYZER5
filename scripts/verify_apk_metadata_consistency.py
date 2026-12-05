@@ -45,6 +45,8 @@ def _valid_metadata(name: str, value: Any, expected_source_sha: str) -> dict[str
     _require(value["target_sdk"] >= value["minimum_sdk"], f"{name}: target SDK is below minimum SDK.")
     _require(type(value.get("debug_only")) is bool and value["debug_only"],
              f"{name}: artifact is not explicitly marked debug-only.")
+    _require(type(value.get("production_signed")) is bool and not value["production_signed"],
+             f"{name}: debug-only artifact is incorrectly marked production-signed.")
     _require(
         isinstance(value.get("abis"), list) and bool(value["abis"])
         and all(isinstance(item, str) and item for item in value["abis"])

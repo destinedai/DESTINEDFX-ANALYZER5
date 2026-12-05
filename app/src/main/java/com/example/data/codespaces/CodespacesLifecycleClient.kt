@@ -289,7 +289,7 @@ class CodespacesLifecycleClient(
                 val codespace = findOwnedCodespace(accessToken)
                 codespaceName = codespace.optString("name")
                 codespaceState = codespace.optString("state")
-                nextStateRefreshAt = now + 15_000L
+                nextStateRefreshAt = now + 5_000L
             }
             if (codespaceState.equals("Available", ignoreCase = true)) {
                 for (origin in (listOf(forwardingDomain) + DESTINEDFX_CODESPACES_FORWARDING_DOMAINS).distinct()) {
@@ -336,7 +336,7 @@ class CodespacesLifecycleClient(
             } else {
                 lastFailure = "GitHub Codespace state is $codespaceState; waiting for Available."
             }
-            delay(4_000L)
+            delay(3_000L)
         }
         throw IOException("Automatic Bridge URL discovery did not complete: $lastFailure")
     }
@@ -394,7 +394,7 @@ class CodespacesLifecycleClient(
                 val codespace = findOwnedCodespace(accessToken)
                 codespaceName = codespace.optString("name")
                 codespaceState = codespace.optString("state")
-                nextStateRefreshAt = now + 15_000L
+                nextStateRefreshAt = now + 5_000L
             }
             if (codespaceState.equals("Available", ignoreCase = true)) {
                 for (candidate in codespacesManagementApiOriginCandidates(codespaceName)) {
@@ -438,7 +438,7 @@ class CodespacesLifecycleClient(
             } else {
                 lastFailure = "GitHub Codespace state is $codespaceState; waiting for Available."
             }
-            delay(4_000L)
+            delay(3_000L)
         }
         throw IOException("Automatic Management API discovery did not complete: $lastFailure")
     }

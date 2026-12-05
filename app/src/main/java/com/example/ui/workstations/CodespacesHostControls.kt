@@ -43,8 +43,7 @@ import kotlinx.coroutines.launch
 fun CodespacesHostControls(
     secrets: SecretsManager,
     bridgeClient: MT5RemoteBridgeClient,
-    modifier: Modifier = Modifier,
-    onBridgeOriginDiscovered: (String) -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -60,6 +59,18 @@ fun CodespacesHostControls(
     var authorized by remember { mutableStateOf(secrets.getCodespacesGitHubAccessToken().isNotBlank()) }
     var showStopHostConfirmation by remember { mutableStateOf(false) }
     var showRevokeGitHubConfirmation by remember { mutableStateOf(false) }
+    var observedHostStatus by remember { mutableStateOf<org.json.JSONObject?>(null) }
+
+    LaunchedEffect(authorized, bridgeClient) {
+        if (!authorized || !bridgeClient.hasPairing()) {
+            observedHostStatus = null
+        } else {
+            while (true) {
+                observedHostStatus = runCatching { bridgeClient.hostStatus() }.getOrNull()
+                kotlinx.coroutines.delay(5_000L)
+            }
+        }
+    }
 
     // GitHub Device Flow is polled automatically. The user still approves the device code
     // in GitHub's own page; the app never simulates or skips that owner consent.
@@ -84,7 +95,7 @@ fun CodespacesHostControls(
                 throw cancelled
             } catch (error: Exception) {
                 device = null
-                message = error.message ?: "GitHub device authorization failed."
+                message = "GitHub authorization could not be verified. Check the one-time device approval and reconnect."
                 return@LaunchedEffect
             }
         }
@@ -150,7 +161,7 @@ fun CodespacesHostControls(
                             device = result
                             message = "Approve the one-time device code in GitHub. This app requests Codespaces access and refresh-token access, checks authorization automatically, and saves the token securely."
                         } catch (error: Exception) {
-                            message = error.message ?: "GitHub device authorization could not start."
+                            message = "GitHub authorization could not start. Check the connection and try again."
                         } finally {
                             busy = false
                         }
@@ -199,74 +210,21 @@ fun CodespacesHostControls(
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = !busy && authorized,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16834A)),
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        try {
-                            val result = github.startRepositoryCodespace()
-                            message = result.message + " Codespace: " + result.codespaceName + " · discovering the secured Bridge URL…"
-                            authorized = true
-                            val origin = github.discoverAndSaveBridge()
-                            val configuration = bridgeClient.checkServiceConfiguration()
-                            check(configuration.httpReachable && configuration.httpStatus == 200 &&
-                                codespacesBridgeConfigurationAllowsOriginSave(
-                                    configuration.serviceStatus,
-                                    configuration.database,
-                                    configuration.managedExecution,
-                                    configuration.perUserTerminalIsolation
-                                )) {
-                                "Bridge URL was discovered, but Android could not verify the Bridge configuration and isolation status."
-                            }
-                            onBridgeOriginDiscovered(origin)
-                            message = "Bridge URL automatically discovered, health-checked and connected to the Bot: $origin · ${codespacesBridgeIsolationNotice(configuration.perUserTerminalIsolation)} · host remains EPHEMERAL/DEMO; broker heartbeat and DEMO acceptance are separate checks."
-                        } catch (error: Exception) {
-                            message = error.message ?: "Codespaces START was not confirmed."
-                            authorized = secrets.getCodespacesGitHubAccessToken().isNotBlank()
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
-            ) {
-                Text("START HOST", fontSize = 10.sp)
-            }
-            OutlinedButton(
-                enabled = !busy && authorized && bridgeClient.managedConfigured(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
-                onClick = { showStopHostConfirmation = true }
-            ) { Text("STOP HOST", fontSize = 10.sp) }
+        val hostShutdownPrepared = observedHostStatus?.optBoolean("shutdown_prepared", false) == true
+        if (hostShutdownPrepared) {
+            Text(
+                "MAIN GOING TO SLEEP — shutdown is prepared. Keep the Bridge online until pre-sleep close-out and a fresh MT5 snapshot confirm zero positions and zero pending orders.",
+                color = Color(0xFFFFB74D), fontWeight = FontWeight.Black, fontSize = 10.sp
+            )
+        } else if (observedHostStatus == null && authorized && bridgeClient.hasPairing()) {
+            Text("Main host shutdown status is unverified; do not assume the host is safe to stop.",
+                color = Color(0xFFFFB74D), fontSize = 10.sp)
         }
         OutlinedButton(
-            enabled = !busy && authorized,
-            onClick = {
-                scope.launch {
-                    busy = true
-                    try {
-                        val origin = github.discoverAndSaveBridge()
-                        val configuration = bridgeClient.checkServiceConfiguration()
-                        check(configuration.httpReachable && configuration.httpStatus == 200 &&
-                            codespacesBridgeConfigurationAllowsOriginSave(
-                                configuration.serviceStatus,
-                                configuration.database,
-                                configuration.managedExecution,
-                                configuration.perUserTerminalIsolation
-                            )) {
-                            "Bridge health passed, but Android could not verify the Bridge configuration and isolation status."
-                        }
-                        onBridgeOriginDiscovered(origin)
-                        message = "Bridge URL discovered, health-checked and connected to the Bot: $origin · ${codespacesBridgeIsolationNotice(configuration.perUserTerminalIsolation)} · EPHEMERAL/DEMO only."
-                    } catch (error: Exception) {
-                        message = error.message ?: "Automatic Bridge URL discovery failed."
-                    } finally {
-                        busy = false
-                    }
-                }
-            }
-        ) { Text("DISCOVER BRIDGE URL", fontSize = 9.sp) }
+            enabled = !busy && authorized && bridgeClient.managedConfigured(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
+            onClick = { showStopHostConfirmation = true }
+        ) { Text("STOP HOST", fontSize = 10.sp) }
         OutlinedButton(
             enabled = !busy && authorized,
             onClick = {
@@ -278,7 +236,7 @@ fun CodespacesHostControls(
                             " · lifecycle: " + status.optString("host_lifecycle_status", "UNKNOWN") +
                             " · shutdown prepared: " + status.optBoolean("shutdown_prepared", false)
                     } catch (error: Exception) {
-                        message = error.message ?: "Host status is unavailable."
+                        message = "Host status is unavailable. DestinedFX will retry the status check."
                     } finally {
                         busy = false
                     }
@@ -302,7 +260,7 @@ fun CodespacesHostControls(
                         bridgeClient.cancelHostStop()
                         message = "Shutdown preparation cancelled. GitHub confirms the Codespace is Available and the Bridge command gate is cleared."
                     } catch (error: Exception) {
-                        message = error.message ?: "Shutdown preparation could not be cancelled safely."
+                        message = "Shutdown preparation could not be cancelled safely. The host remains locked until status is verified."
                     } finally {
                         busy = false
                     }
@@ -372,7 +330,7 @@ fun CodespacesHostControls(
                                         " · verified backup: " + preflight.optString("backup_name") +
                                         " · stop.sh preflight: " + preflight.optString("stop_script_status")
                                 } catch (error: Exception) {
-                                    val detail = error.message ?: "STOP HOST failed; the Codespace was not reported as stopped."
+                                    val detail = "STOP HOST could not be confirmed. The Codespace remains in its last verified state."
                                     message = if (shutdownPrepared) {
                                         "$detail The result may be uncertain; the Bridge safety lock remains closed. Check GitHub host status before cancelling preparation."
                                     } else {
@@ -426,7 +384,7 @@ fun CodespacesHostControls(
                                         "GitHub confirmed grant revocation, but local token clearing failed. This phone cannot use the revoked grant; clear residual device tokens in app storage."
                                     }
                                 } catch (error: Exception) {
-                                    message = error.message ?: "GitHub App grant revocation was not confirmed; saved tokens were retained."
+                                    message = "GitHub App revocation was not confirmed. Saved tokens were retained and the previous grant remains selected."
                                 } finally {
                                     busy = false
                                 }

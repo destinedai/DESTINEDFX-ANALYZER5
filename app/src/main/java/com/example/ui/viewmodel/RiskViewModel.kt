@@ -42,7 +42,7 @@ class RiskViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                android.util.Log.e("RiskViewModel", "Failed to load risk profile: ${e.message}")
+                android.util.Log.e("RiskViewModel", "Risk profile could not be loaded; refresh will retry.")
             }
         }
     }

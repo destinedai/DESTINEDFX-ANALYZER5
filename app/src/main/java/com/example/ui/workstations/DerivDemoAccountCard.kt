@@ -110,6 +110,10 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
             )
         } == true
     }
+    val connectionLabel = when (connection) {
+        DerivConnectionState.ERROR, DerivConnectionState.AUTH_FAILED -> "NEEDS ATTENTION"
+        else -> connection.name.replace('_', ' ')
+    }
     val accountStatus = when {
         accountSnapshot == null -> "NOT VERIFIED"
         accountSnapshot != null && accountReady -> "${accountSnapshot.mode.uppercase()} VERIFIED"
@@ -132,7 +136,7 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
                 }
             }
             Text(
-                "Account: ${accountSnapshot?.loginId ?: "NOT VERIFIED"} · $accountStatus · Connection: ${connection.name}",
+                "Account: ${accountSnapshot?.loginId ?: "NOT VERIFIED"} · $accountStatus · Connection: $connectionLabel",
                 color = if (accountReady) ElectricCyan else WarningAmber,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
@@ -260,10 +264,7 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
                                     message = result.fold(
                                         onSuccess = { info -> "Deriv returned the active ${info.mode.uppercase()} account ${info.loginId}. Connection is separate from live arming and bot state." },
                                         onFailure = { error ->
-                                            val safe = (error.message ?: "Deriv verification failed")
-                                                .replace(token, "[redacted]")
-                                                .take(240)
-                                            "${selectedMode.uppercase()} verification failed: $safe"
+                                            "${selectedMode.uppercase()} verification could not be confirmed. Check the token, selected account and internet connection."
                                         }
                                     )
                                 }

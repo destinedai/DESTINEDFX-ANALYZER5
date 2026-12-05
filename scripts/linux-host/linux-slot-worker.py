@@ -71,6 +71,10 @@ EA_SOURCE = Path(os.environ.get("DESTINEDFX_EA_SOURCE", str(ROOT / "mt5-ea" / "D
 WINE = os.environ.get("WINE_BIN", "wine")
 MAX_SLOT_CONFIG = max(1, min(8, int(os.environ.get("DESTINEDFX_SLOT_MAX_TERMINALS", "2"))))
 POLL_SECONDS = max(2, min(30, int(os.environ.get("DESTINEDFX_SLOT_POLL_SECONDS", "3"))))
+MAIN_DISCOVERY_REFRESH_SECONDS = 20.0
+MAIN_DISCOVERY_TIMEOUT_SECONDS = 5.0
+_MAIN_DISCOVERY_LAST_CHECK = 0.0
+_MAIN_DISCOVERY_ONLINE = False
 
 
 class SlotWorkerError(RuntimeError):
@@ -210,6 +214,43 @@ def capacity() -> int:
 def _api(method: str, path: str, payload: dict | None = None, timeout: int = 20) -> dict:
     return worker.request_json(f"{CONTROL_URL}{path}", WORKER_TOKEN, method, payload, timeout=timeout)
 
+
+def _refresh_main_discovery(force: bool = False) -> bool:
+    """Refresh Render's Main lease through the local Bridge, at most every 20s."""
+    global _MAIN_DISCOVERY_LAST_CHECK, _MAIN_DISCOVERY_ONLINE
+    now = time.monotonic()
+    if not force and now - _MAIN_DISCOVERY_LAST_CHECK < MAIN_DISCOVERY_REFRESH_SECONDS:
+        return _MAIN_DISCOVERY_ONLINE
+    _MAIN_DISCOVERY_LAST_CHECK = now
+    _MAIN_DISCOVERY_ONLINE = False
+    codespace_name = os.environ.get("CODESPACE_NAME", "").strip()
+    if not codespace_name:
+        return False
+    request = urllib.request.Request(
+        CONTROL_URL + "/bridge/discovery",
+        headers={"Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=MAIN_DISCOVERY_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read(32768).decode("utf-8"))
+        if not isinstance(payload, dict) or payload.get("status") != "ONLINE":
+            return False
+        bridge_url = str(payload.get("main_bridge_url") or "")
+        registered_name = str(payload.get("codespace_name") or "")
+        parsed = urlsplit(bridge_url)
+        host = (parsed.hostname or "").lower()
+        valid_domain = any(host.endswith("-8000." + domain) for domain in
+                           ("app.github.dev", "preview.app.github.dev", "githubpreview.dev"))
+        if (registered_name.lower() != codespace_name.lower() or parsed.scheme != "https"
+                or parsed.username or parsed.password or parsed.port is not None
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+                or not host.startswith(codespace_name.lower() + "-8000.") or not valid_domain):
+            return False
+        _MAIN_DISCOVERY_ONLINE = True
+        return True
+    except (OSError, TimeoutError, ValueError, urllib.error.URLError):
+        return False
 
 def _agent(path: str, payload: dict, timeout: int = 5) -> dict:
     parsed = urlsplit(HOST_AGENT_URL)
@@ -675,9 +716,13 @@ def _run_once_unlocked() -> str:
     if max_slots < 1:
         raise SlotWorkerError("INSUFFICIENT_MEMORY_FOR_MT5_SLOT")
     active_count = min(len(active_before), max_slots)
-    # Do not admit another terminal unless a fresh 3 GiB budget remains. The
-    # Bridge still accepts REVOKE jobs while provisioning is paused.
-    pause_provisioning = _memory_available_bytes() < 3 * 1024 ** 3
+    # Do not admit another terminal unless memory is safe and Render confirms
+    # that this exact Codespaces Main still owns the live discovery lease.
+    # The Bridge still accepts REVOKE jobs while provisioning is paused.
+    main_bridge_online = _refresh_main_discovery()
+    pause_provisioning = (
+        _memory_available_bytes() < 3 * 1024 ** 3 or not main_bridge_online
+    )
     payload = {
         "worker_id": WORKER_ID,
         "active_terminals": active_count,

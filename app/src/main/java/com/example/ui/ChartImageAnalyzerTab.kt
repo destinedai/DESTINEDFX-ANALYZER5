@@ -105,7 +105,7 @@ fun ChartImageAnalyzerTab(viewModel: DestinedFXViewModel) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    errorMessage = error.message ?: "The selected image could not be opened."
+                    errorMessage = "The selected image could not be opened. Choose another image or check device storage permission."
                 } finally {
                     loadingImage = false
                 }
@@ -278,7 +278,7 @@ fun ChartImageAnalyzerTab(viewModel: DestinedFXViewModel) {
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    errorMessage = error.message ?: "The image scan failed."
+                                    errorMessage = "The image could not be analysed. Try a clearer chart image or retry the scan."
                                 } finally {
                                     scanning = false
                                 }

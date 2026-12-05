@@ -403,7 +403,7 @@ def test_daily_risk_guard_is_account_equity_wide_persistent_and_closes_only_mana
 def test_daily_limit_blocks_start_resume_and_timer_keeps_exit_retrying():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     assert 'if(!RiskDayOK()){g_state="STOPPED";outcome="REJECTED";msg="DAILY RISK GUARD' in source
-    assert 'if(RiskDayOK()&&AccountIdentityMatches()' in source
+    assert 'else if((InpExpectedAccountMode!="LIVE"||MainExecutionLeaseReady())&&RiskDayOK()&&AccountIdentityMatches()' in source
     timer = source[source.index("void OnTimer()") : source.index("void OnTick()")]
     assert 'if(!RiskDayOK()){' in timer
     assert 'if(DailyRiskLocked())DailyEmergencyExit();' in timer
@@ -560,3 +560,23 @@ def test_stop_and_emergency_stop_have_identical_verified_closeout_semantics():
     assert "existing positions are not liquidated" not in workstation
     assert "EA-side liquidation of every DestinedFX-owned open position and pending order" in protocol
     assert "retries any remaining exposure on subsequent timer cycles" in protocol
+
+
+def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live_entries():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    assert 'input string InpBridgeBaseURL' not in source
+    assert 'string g_bridgeBaseURL="http://127.0.0.1:8000";' in source
+    assert 'bool RefreshMainDiscovery()' in source
+    assert 'Api("GET","/bridge/discovery","",false)' in source
+    assert 'Api("GET","/health/main-summary","",false)' in source
+    assert 'bool MainExecutionLeaseReady()' in source
+    lease_guard = source[source.index("bool MainExecutionLeaseReady()"):source.index("\n\nbool NewsClear(", source.index("bool MainExecutionLeaseReady()"))]
+    assert "return RefreshMainDiscovery();" in lease_guard
+    assert "g_mainLeaseReady" not in lease_guard
+    place = source[source.index("bool Place("):source.index("\n\nbool ExecutePhoneMarketOrder(", source.index("bool Place("))]
+    assert 'InpExpectedAccountMode=="LIVE"&&!MainExecutionLeaseReady()' in place
+    phone = source.split("bool ExecutePhoneMarketOrder(", 1)[1].split("bool ExecutePhonePositionStopTighten(", 1)[0]
+    assert 'mode=="LIVE"&&!MainExecutionLeaseReady()' in phone
+    timer = source.split("void OnTimer()",1)[1].split("void OnTick()",1)[0]
+    assert 'RefreshMainDiscovery()' in timer
+    assert 'MainExecutionLeaseReady()' in place and 'MainExecutionLeaseReady()' in phone

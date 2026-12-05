@@ -85,6 +85,49 @@ class MetaTraderBrokerFlowTest {
     }
 
     @Test
+    fun thrownLoginFailureIsHumanizedAndLoginCanBeRetriedImmediately() {
+        var attempts = 0
+        openFlow(
+            onConnect = { _, _, _ ->
+                attempts += 1
+                if (attempts == 1) throw IllegalStateException("HTTP 500 Timeout NullPointerException")
+                ConnectOutcome.Failed(
+                    "NO_CONNECTION",
+                    "No internet. Check connection and DestinedFX will retry automatically."
+                )
+            },
+        )
+        composeRule.onNodeWithTag("add_account").performClick()
+        composeRule.onNodeWithTag("broker_FBS_MT5").performClick()
+        composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("123456")
+        composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
+        composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
+        composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("server_result_FBS-Demo").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("server_result_FBS-Demo").performClick()
+        composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
+        composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Codespace is reconnecting automatically. Please retry Login when it is ready.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
+        assertTrue(composeRule.onAllNodesWithText("HTTP 500 Timeout NullPointerException").fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            attempts == 2 && composeRule.onAllNodesWithTag("login_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithText("No internet. Check connection and DestinedFX will retry automatically.").assertIsDisplayed()
+        assertEquals(2, attempts)
+    }
+
+    @Test
     fun realLoginUsesRealCatalogServerAndStartRequiresRealMoneyConfirmation() {
         var submittedForm: LoginForm? = null
         var startCalls = 0

@@ -490,6 +490,7 @@ def managed_env(monkeypatch):
         c.execute('DELETE FROM host_control')
     monkeypatch.setenv('CREDENTIALS_FERNET_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('WORKER_TOKEN', 'operator-secret-test-fixture-' + '2026-very-long')
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN', 'bootstrap-secret-for-worker-provisioning-2026')
     monkeypatch.setenv('ALLOW_LEGACY_WORKER_TOKEN', 'true')
     monkeypatch.setenv('BRIDGE_BASE_URL','https://bridge.destinedfx.internal')
     key=Ed25519PrivateKey.generate()
@@ -751,9 +752,26 @@ def test_configuration_health_reports_missing_or_invalid_step_up_key(monkeypatch
     response=client.get('/health/config')
     assert response.status_code == 200
     body=response.json()
+    assert body['status']=='incomplete'
+    assert body['automatic_pairing_ready'] is False
+    assert 'MANAGEMENT_STEP_UP_PUBLIC_KEY_REQUIRED' in body['automatic_pairing_blockers']
+    assert body['management_identity_configured'] is False
     assert body['management_step_up_key_fingerprint_sha256']==''
     assert body['management_step_up_issuer']==''
     assert body['management_step_up_audience']==''
+
+def test_configuration_health_and_readiness_require_worker_bootstrap_secret(monkeypatch):
+    managed_env(monkeypatch)
+    monkeypatch.delenv('WORKER_BOOTSTRAP_TOKEN', raising=False)
+    configured=client.get('/health/config')
+    assert configured.status_code == 200
+    body=configured.json()
+    assert body['status']=='incomplete'
+    assert body['automatic_pairing_ready'] is False
+    assert 'WORKER_BOOTSTRAP_TOKEN_REQUIRED' in body['automatic_pairing_blockers']
+    ready=client.get('/health/ready')
+    assert ready.status_code == 503
+    assert ready.json()['detail']['code']=='AUTO_PAIRING_CONFIGURATION_INCOMPLETE'
 
 def test_worker_attestation_is_signed_bound_and_single_use(monkeypatch):
     managed_env(monkeypatch)
@@ -1974,6 +1992,10 @@ def test_documented_health_paths_are_implemented(monkeypatch):
     assert client.get('/health').status_code==200
     monkeypatch.setenv('CREDENTIALS_FERNET_KEY', app.Fernet.generate_key().decode())
     monkeypatch.setenv('WORKER_TOKEN','unit-test-worker-token-not-live-0001')
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN','unit-test-worker-bootstrap-token-2026')
+    step_up_key=Ed25519PrivateKey.generate()
+    monkeypatch.setattr(app,'MANAGEMENT_STEP_UP_PUBLIC_KEY',step_up_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode())
     monkeypatch.setenv('BRIDGE_BASE_URL','https://bridge.realcop.com')
     assert client.get('/health/ready').status_code==503
     assert client.get('/health/ready').json()['detail']['code']=='NO_VERIFIED_TERMINAL_PAIRING'
@@ -2225,6 +2247,10 @@ def test_render_external_url_fallback_can_make_bridge_ready(monkeypatch):
     monkeypatch.setenv('RENDER_EXTERNAL_URL','https://destinedfx-managed-bridge.onrender.com')
     monkeypatch.setenv('CREDENTIALS_FERNET_KEY', app.Fernet.generate_key().decode())
     monkeypatch.setenv('WORKER_TOKEN','render-worker-token-test-fixture-at-least-32-chars')
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN','render-worker-bootstrap-test-fixture-2026')
+    step_up_key=Ed25519PrivateKey.generate()
+    monkeypatch.setattr(app,'MANAGEMENT_STEP_UP_PUBLIC_KEY',step_up_key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode())
     assert client.get('/health/ready').status_code==503
     assert client.get('/health/ready').json()['detail']['code']=='NO_VERIFIED_TERMINAL_PAIRING'
 
@@ -3719,3 +3745,273 @@ def test_auto_pair_on_boot_creates_and_reuses_encrypted_vault(monkeypatch):
     with app.tx() as connection:
         second=connection.execute("SELECT seed_enc FROM auto_pairing_vault WHERE vault_id='primary'").fetchone()
     assert first['seed_enc']==second['seed_enc']
+
+
+def test_codespaces_forwarded_url_validation_is_bound_to_exact_codespace():
+    expected='https://steady-celery-8000.app.github.dev'
+    assert app.validate_codespaces_bridge_url(expected,'steady-celery')==expected
+    assert app.validate_codespaces_bridge_url(expected,'other-codespace') is None
+    assert app.validate_codespaces_bridge_url('http://steady-celery-8000.app.github.dev','steady-celery') is None
+    assert app.validate_codespaces_bridge_url('https://evil.example/steady-celery-8000.app.github.dev','steady-celery') is None
+    assert app.validate_codespaces_bridge_url('https://steady-celery-8000.app.github.dev/path','steady-celery') is None
+
+
+def test_render_support_discovery_and_all_v1_writes_are_fail_closed(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',False)
+    with app._MAIN_REGISTRATION_LOCK:
+        app._MAIN_REGISTRATION_STATE.clear()
+    health=client.get('/health')
+    assert health.status_code==200
+    assert health.json()['bridge_role']=='SUPPORT'
+    assert health.json()['live_execution_enabled'] is False
+    discovery=client.get('/bridge/discovery')
+    assert discovery.status_code==200
+    body=discovery.json()
+    assert body['status']=='OFFLINE'
+    assert body['main_bridge_url']==''
+    assert body['auto_wake_status']=='AUTO_WAKE_IN_PROGRESS'
+    assert body['message']=='Main Bridge OFFLINE - Auto-wake in progress'
+    for method,path,payload in (
+        ('post','/v1/app/commands',{}),
+        ('post','/v1/worker/jobs/claim',{}),
+        ('post','/v1/terminal/claim',{}),
+        ('delete','/v1/app/pairing',None),
+        ('get','/account/live',None),
+        ('get','/host-status',None),
+        ('post','/host/shutdown-safe',{}),
+        ('get','/docs',None),
+    ):
+        response=getattr(client,method)(path,json=payload) if payload is not None else getattr(client,method)(path)
+        assert response.status_code==403
+        assert response.json()['detail']['code']=='SUPPORT_DISCOVERY_ONLY'
+        assert 'Codespaces Main' in response.json()['detail']['message']
+
+
+def test_support_health_and_discovery_never_open_account_database(monkeypatch,tmp_path):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',False)
+    def forbidden_db():
+        raise AssertionError('Render SUPPORT must never open the account database')
+    monkeypatch.setattr(app,'db',forbidden_db)
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(tmp_path/'main-registration.json'))
+    assert client.get('/health').status_code == 200
+    assert client.get('/health/live').status_code == 200
+    ready=client.get('/health/ready')
+    assert ready.status_code == 200
+    assert ready.json()['bridge_role'] == 'SUPPORT'
+    assert client.get('/bridge/discovery').status_code == 200
+
+
+def test_support_mode_never_initialises_local_pairing_vault(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')
+    calls=[]
+    monkeypatch.setattr(app,'require_durable_execution',lambda: calls.append('durability-check'))
+    assert app.auto_pair_on_boot() is False
+    assert calls==[]
+
+
+def test_main_live_execution_requires_fresh_exclusive_local_lease(monkeypatch,tmp_path):
+    lease=tmp_path/'main-bridge-lease.json'
+    monkeypatch.setattr(app,'BRIDGE_ROLE','MAIN')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',True)
+    monkeypatch.setattr(app,'MAIN_BRIDGE_LEASE_FILE',str(lease))
+    assert app.live_execution_enabled() is False
+    lease.write_text(app.json.dumps({'expires_at':time.time()+60,'last_heartbeat':'2026-12-04T12:00:00Z'}))
+    assert app.live_execution_enabled() is True
+    lease.write_text(app.json.dumps({'expires_at':time.time()-1,'last_heartbeat':'2026-12-04T12:00:00Z'}))
+    assert app.live_execution_enabled() is False
+
+
+def test_codespaces_discovery_url_is_bound_to_codespace_and_forwarded_port():
+    name='quiet-river-123'
+    good=f'https://{name}-8000.app.github.dev'
+    assert app.validate_codespaces_bridge_url(good,name)==good
+    assert app.validate_codespaces_bridge_url('https://other-8000.app.github.dev',name) is None
+    assert app.validate_codespaces_bridge_url(f'http://{name}-8000.app.github.dev',name) is None
+    assert app.validate_codespaces_bridge_url(f'https://{name}-8010.app.github.dev',name) is None
+
+
+def test_main_registration_file_restores_support_discovery_after_worker_restart(monkeypatch,tmp_path):
+    path=tmp_path/'main-registration.json'
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(path))
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_TTL_SECONDS',75)
+    row={'codespace_url':'https://quiet-river-123-8000.app.github.dev',
+         'codespace_name':'quiet-river-123','last_seen_epoch':1000.0,
+         'last_heartbeat':'2026-12-04T18:00:00Z','auto_wake_status':'ACTIVE'}
+    app._MAIN_REGISTRATION_STATE.clear()
+    app._save_main_registration_state(row)
+    restored=app.main_registration_snapshot(now_epoch=1010.0)
+    assert restored['status']=='ONLINE'
+    assert restored['main_bridge_url']==row['codespace_url']
+    assert restored['last_heartbeat']==row['last_heartbeat']
+    expired=app.main_registration_snapshot(now_epoch=1080.0)
+    assert expired['status']=='OFFLINE'
+    assert expired['main_bridge_url']==''
+
+
+def test_signed_codespaces_main_registration_updates_render_discovery(monkeypatch,tmp_path):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_TTL_SECONDS',75)
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(tmp_path/'main-registration.json'))
+    app._MAIN_REGISTRATION_STATE.clear()
+
+    class FakeMainHealthResponse:
+        status_code=200
+        def json(self):
+            return {
+                'status':'ok','bridge_role':'MAIN','live_execution_configured':True,
+                'expected_forwarded_host':'steady-celery-8000.app.github.dev',
+            }
+
+    class FakeAsyncClient:
+        def __init__(self,timeout):
+            assert timeout.connect == 3.0
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self,*args):
+            return False
+        async def get(self,url,headers=None):
+            assert url=='https://steady-celery-8000.app.github.dev/health'
+            return FakeMainHealthResponse()
+
+    monkeypatch.setattr(app.httpx,'AsyncClient',FakeAsyncClient)
+    issued=int(time.time())
+    assertion=jwt.encode({
+        'iss':'destinedfx-management','aud':'destinedfx-bridge',
+        'sub':'codespaces-main','iat':issued,'exp':issued+60,
+        'purpose':'codespaces-main-registration','codespace_name':'steady-celery',
+    },app.TEST_STEP_UP_PRIVATE_KEY,algorithm='EdDSA')
+    response=client.post('/bridge/register',headers={'Authorization':'Bearer '+assertion},json={
+        'codespace_url':'https://steady-celery-8000.app.github.dev',
+        'codespace_name':'steady-celery','status':'ONLINE','last_heartbeat':app.iso(),
+        'auto_wake_status':'ACTIVE',
+    })
+    assert response.status_code==200,response.text
+    assert response.json()['registered'] is True
+    discovery=client.get('/bridge/discovery')
+    assert discovery.status_code==200
+    body=discovery.json()
+    assert body['status']=='ONLINE'
+    assert body['main_bridge_url']=='https://steady-celery-8000.app.github.dev'
+    assert body['codespace_name']=='steady-celery'
+    assert body['auto_wake_status']=='ACTIVE'
+def test_render_support_discovery_mode_denies_all_non_discovery_routes(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    for method,path in (('post','/v1/terminal/heartbeat'),('get','/account/live'),('get','/host-status'),('post','/host/shutdown-safe')):
+        response=getattr(client,method)(path,json={} if method=='post' else None) if method=='post' else getattr(client,method)(path)
+        assert response.status_code==403
+        assert response.json()['detail']['code']=='SUPPORT_DISCOVERY_ONLY'
+
+
+def test_render_support_readiness_is_monitoring_only(monkeypatch):
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'durable_execution_enabled',lambda:False)
+    response=client.get('/health/ready')
+    assert response.status_code==200
+    assert response.json()['status']=='support-only'
+    assert response.json()['live_execution_enabled'] is False
+
+
+
+def test_account_live_returns_only_fresh_verified_mt5_heartbeat_metrics(monkeypatch):
+    managed_env(monkeypatch)
+    p, ah = managed_pair(subject='live-account-owner', tenant='live-account-owner')
+    registered = client.post('/v1/app/login', headers=ah, json={
+        'login': '99881', 'server': 'FBS-Demo', 'password': 'fixture-secret',
+        'access_type': 'MASTER', 'account_mode': 'DEMO', 'broker_brand': 'FBS', 'consent': True,
+    })
+    assert registered.status_code == 202, registered.text
+
+    worker_headers = {'Authorization': 'Bearer operator-secret-test-fixture-2026-very-long'}
+    job = client.post('/v1/worker/jobs/claim', headers=worker_headers,
+                      json={'worker_id': 'account-live-worker'})
+    assert job.status_code == 200, job.text
+    job_body = job.json()
+    terminal_account = fbs_terminal_account(login='99881', server='FBS-Demo')
+    claimed_terminal = client.post('/v1/terminal/claim', json={
+        'pairing_code': job_body['pairing_code'],
+        'terminal_instance_id': 'account-live-terminal',
+        'account': terminal_account,
+    })
+    assert claimed_terminal.status_code == 200, claimed_terminal.text
+    terminal_headers = {'Authorization': 'Bearer ' + claimed_terminal.json()['terminal_token']}
+
+    positions = [{
+        'ticket': '5001', 'position_id': '5001', 'symbol': 'EURUSD',
+        'direction': 'BUY', 'volume': 0.01, 'open_price': 1.1,
+        'stop_loss': 1.09, 'take_profit': 1.12, 'floating_profit': 1.25,
+        'swap': 0.0,
+    }]
+    orders = [{
+        'ticket': '5002', 'position_id': '0', 'symbol': 'EURUSD',
+        'direction': 'SELL', 'state': 'ORDER_STATE_PLACED',
+        'volume': 0.01, 'remaining_volume': 0.01, 'open_price': 1.11,
+        'stop_loss': 0.0, 'take_profit': 0.0,
+    }]
+    heartbeat = heartbeat_data(
+        account={
+            **terminal_account, 'balance': 12345.67, 'equity': 12340.12,
+            'margin': 100.0, 'free_margin': 12240.12,
+            'margin_level': 12340.12, 'leverage': 100,
+        },
+        open_positions=positions,
+        active_orders=orders,
+    )
+    accepted = client.post('/v1/terminal/heartbeat', headers=terminal_headers, json=heartbeat)
+    assert accepted.status_code == 200, accepted.text
+    worker_ready = client.patch(
+        f"/v1/worker/jobs/{job_body['job_id']}",
+        headers=worker_headers,
+        json={'worker_id': 'account-live-worker', 'status': 'READY'},
+    )
+    assert worker_ready.status_code == 200, worker_ready.text
+
+    response = client.get('/account/live', headers=ah)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['success'] is True
+    assert body['source'] == 'authenticated_mt5_ea_heartbeat'
+    assert body['fresh'] is True
+    assert body['login'] == '99881' and body['server'] == 'FBS-Demo'
+    assert body['account_mode'] == 'DEMO'
+    assert body['balance'] == 12345.67
+    assert body['equity'] == 12340.12
+    assert body['margin'] == 100.0 and body['free_margin'] == 12240.12
+    assert len(body['open_positions']) == 1 and len(body['active_orders']) == 1
+    assert body['open_positions'][0]['ticket'] == '5001'
+    assert body['open_positions'][0]['swap'] == 0.0
+    assert body['active_orders'][0]['ticket'] == '5002'
+    assert body['active_orders'][0]['state'] == 'ORDER_STATE_PLACED'
+    assert body['open_position_count'] == 1 and body['active_order_count'] == 1
+    assert response.headers['cache-control'] == 'no-store'
+
+    with app.tx(True) as connection:
+        connection.execute(
+            'UPDATE pairings SET heartbeat=? WHERE id=?',
+            (app.json.dumps({**heartbeat, 'timestamp': '2000-01-01T00:00:00Z'}), p['pairing_id']),
+        )
+    stale = client.get('/account/live', headers=ah)
+    assert stale.status_code == 503
+    assert stale.json()['detail']['code'] == 'MT5_HEARTBEAT_STALE'
+
+    with app.tx(True) as connection:
+        connection.execute(
+            "UPDATE worker_jobs SET status='FAILED',error_code='NO_CONNECTION',error_message='No connection to broker' WHERE pairing_id=?",
+            (p['pairing_id'],),
+        )
+    failed = client.get('/account/live', headers=ah)
+    assert failed.status_code == 409
+    assert failed.json()['detail']['code'] == 'NO_CONNECTION'
+    assert failed.json()['detail']['message'] == 'No connection to broker'
+    assert failed.json()['detail']['retryable'] is True
+
+
+def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeypatch):
+    managed_env(monkeypatch)
+    assert client.get('/account/live').status_code == 401
+    monkeypatch.setattr(app, 'BRIDGE_ROLE', 'SUPPORT')
+    response = client.get('/account/live', headers={'Authorization': 'Bearer not-used'})
+    assert response.status_code == 403
+    assert response.json()['detail']['code'] == 'SUPPORT_DISCOVERY_ONLY'

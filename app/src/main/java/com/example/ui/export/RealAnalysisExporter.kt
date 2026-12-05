@@ -115,7 +115,7 @@ object RealAnalysisExporter {
             showMessage(context, "Analysis PDF saved to Downloads/DestinedFX.")
         } catch (e: Exception) {
             android.util.Log.e("RealAnalysisExporter", "PDF export failed", e)
-            showMessage(context, "PDF export failed: ${e.message ?: e.javaClass.simpleName}")
+            showMessage(context, "PDF export could not be completed. Check storage permission and available space, then try again.")
         } finally {
             document.close()
         }
@@ -133,7 +133,7 @@ object RealAnalysisExporter {
             showMessage(context, "Analysis image saved to Pictures/DestinedFX.")
         } catch (e: Exception) {
             android.util.Log.e("RealAnalysisExporter", "PNG export failed", e)
-            showMessage(context, "Image export failed: ${e.message ?: e.javaClass.simpleName}")
+            showMessage(context, "Image export could not be completed. Check storage permission and available space, then try again.")
         } finally {
             bitmap?.recycle()
         }

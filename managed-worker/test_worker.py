@@ -257,14 +257,59 @@ class WorkerTests(unittest.TestCase):
             text = worker.ini_text(self.job, "MASTER", "EURUSD")
         self.assertIn("AllowLiveTrading=1", text)
 
-    def test_set_contains_pairing_and_bridge(self):
+    def test_set_uses_pairing_identity_without_any_bridge_url_input(self):
         text = worker.make_set_file("https://bridge.destinedfx.internal", "abcdefgh1234", self.job["account"])
-        self.assertIn("InpBridgeBaseURL=https://bridge.destinedfx.internal", text)
+        self.assertNotIn("InpBridgeBaseURL=", text)
         self.assertIn("InpPairingCode=abcdefgh1234", text)
         self.assertIn("InpExpectedLogin=123456", text)
         self.assertIn("InpExpectedServer=Demo-Server", text)
         self.assertIn("InpExpectedAccountMode=DEMO", text)
         self.assertIn("InpPollSeconds=1", text)
+
+    def test_main_bridge_discovery_requires_online_codespaces_main_health(self):
+        import json
+        import io
+
+        responses = [
+            {"main_bridge_url": "https://steady-celery-8000.app.github.dev",
+             "status": "ONLINE", "codespace_name": "steady-celery"},
+            {"status": "ok", "bridge_role": "MAIN", "live_execution_configured": True,
+             "expected_forwarded_host": "steady-celery-8000.app.github.dev"},
+        ]
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                self.close()
+
+        def fake_open(request, timeout=0):
+            payload = responses.pop(0)
+            return Response(json.dumps(payload).encode("utf-8"))
+
+        with patch.object(worker.urllib.request, "urlopen", side_effect=fake_open):
+            self.assertEqual(
+                worker.discover_main_bridge_url("https://support.destinedfx.com"),
+                "https://steady-celery-8000.app.github.dev",
+            )
+
+    def test_main_bridge_discovery_fails_closed_when_support_reports_offline(self):
+        import json
+        import io
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                self.close()
+
+        def fake_open(request, timeout=0):
+            return Response(json.dumps({"status": "OFFLINE", "main_bridge_url": ""}).encode("utf-8"))
+
+        with patch.object(worker.urllib.request, "urlopen", side_effect=fake_open):
+            with self.assertRaises(worker.ProvisionError) as error:
+                worker.discover_main_bridge_url("https://support.destinedfx.com")
+        self.assertEqual(error.exception.code, "MAIN_BRIDGE_OFFLINE_AUTO_WAKE_IN_PROGRESS")
 
     def test_unverified_registration_does_not_pin_a_mode(self):
         account = {**self.job["account"], "account_mode": "UNVERIFIED"}

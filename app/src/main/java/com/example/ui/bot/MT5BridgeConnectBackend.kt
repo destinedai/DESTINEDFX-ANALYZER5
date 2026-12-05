@@ -7,13 +7,7 @@ import com.example.data.management.ManagementFailure
 import com.example.data.trade.MT5ManagedAccountGateway
 import com.example.data.trade.MT5ManagedAccountLogin
 import com.example.data.trade.MT5RemoteBridgeClient
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import org.json.JSONObject
-
-private val mt5HostWakeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /**
  * Adapter over the actual managed bridge. The owner bootstrap code is passed only to the first
@@ -31,16 +25,14 @@ class MT5BridgeConnectBackend(
         stageListener = onStage
         onStage(ConnectStage.WAKING_ENGINE)
 
-        // Start execution-host wake separately. Broker credentials can be queued immediately
-        // through the management service while the terminal host provisions in the background.
-        mt5HostWakeScope.launch {
-            try {
-                wakeHost.invoke { stage -> stageListener(stage) }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Wake failures are surfaced by host readiness; they must not cancel login submission.
-            }
+        // Application.onCreate starts the same warm-up before the user finishes typing.
+        // Wait for its verified result here; do not forward broker credentials before readiness.
+        try {
+            wakeHost.invoke { stage -> stageListener(stage) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return "HOST_WAKE_FAILED"
         }
 
         try {

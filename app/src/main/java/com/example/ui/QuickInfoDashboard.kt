@@ -209,12 +209,12 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
                                     append(" · Equity: ").append(tested.equity?.let { String.format(Locale.US, "%.2f", it) } ?: "UNAVAILABLE")
                                     append(" · Heartbeat: ").append(if (age != Long.MAX_VALUE) "${age}s" else "MISSING")
                                     append(" · ").append(permission)
-                                    if (tested.connectionErrorCode.isNotBlank()) append(" · ").append(tested.connectionErrorCode)
-                                    if (!loginReady && tested.connectionWarning.isNotBlank()) append(" · ").append(tested.connectionWarning)
+                                    if (tested.connectionErrorCode.isNotBlank()) append(" · ").append(UiErrorMessages.brokerLogin(tested.connectionErrorCode))
+                                    if (!loginReady && tested.connectionWarning.isNotBlank()) append(" · ").append(UiErrorMessages.safeDetail(tested.connectionWarning, "Waiting for a fresh authenticated MT5 heartbeat."))
                                 }
                             } catch (error: Exception) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error
-                                actionMessage = "LOGIN NOT READY · ${error.message?.take(180) ?: error.javaClass.simpleName}"
+                                actionMessage = "LOGIN NOT READY · Broker login could not be verified. Check the account, password, server and internet connection."
                             } finally {
                                 actionBusy = false
                             }
@@ -280,7 +280,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (e: Exception) {
-                                actionMessage = "DEMO test blocked: ${e.message ?: e.javaClass.simpleName}"
+                                actionMessage = "DEMO test could not be completed. Check the broker connection and account readiness."
                             } finally {
                                 actionBusy = false
                             }

@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bridge"))
 sys.path.insert(0, str(ROOT / "deploy" / "codespaces"))
 import host_controller  # noqa: E402
+import presleep  # noqa: E402
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety  # noqa: E402
 
 STATE = Path(os.environ.get(
@@ -244,6 +245,9 @@ def save_state() -> dict[str, Any]:
 
 
 def idle_shutdown() -> dict[str, Any]:
+    closeout = presleep.close_all(timeout_seconds=5, db_path=DB_PATH)
+    if not closeout.get("success"):
+        return {"status": "CLOSEOUT_INCOMPLETE", **closeout}
     if not DB_PATH.is_file():
         return {"status": "STOP_BLOCKED", "reasons": ["BRIDGE_DATABASE_UNAVAILABLE"]}
     safety = inspect_shutdown_safety(DB_PATH, heartbeat_stale_seconds=15)

@@ -17,6 +17,7 @@ import os
 import re
 import signal
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -257,7 +258,7 @@ def supervise_terminals(settings: dict, base: str | None = None, token: str | No
     authenticated, account-matched EA heartbeat before the owning job becomes READY.
     """
     root = Path(settings["data_root"]).resolve()
-    max_retries = max(0, min(10, int(settings.get("max_restart_retries", 3))))
+    max_retries = max(0, min(3, int(settings.get("max_restart_retries", 3))))
     results = []
     for marker, record in terminal_records(root):
         terminal_home = marker.parent
@@ -527,7 +528,7 @@ def journal_failure_code(settings: dict, connect_started_at: float | None = None
 
 
 def request_json(url: str, token: str, method: str, payload: dict | None = None, timeout: int = 20) -> dict:
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"}
     access_id = os.environ.get("CF_ACCESS_CLIENT_ID", "").strip()
     access_secret = os.environ.get("CF_ACCESS_CLIENT_SECRET", "").strip()
     if access_id and access_secret:
@@ -767,7 +768,9 @@ def make_set_file(bridge_url: str, pairing_code: str, account: dict) -> str:
     if mode not in ("DEMO", "LIVE", "UNVERIFIED", ""):
         raise ProvisionError("INVALID_ACCOUNT_MODE")
     expected_mode = mode if mode in ("DEMO", "LIVE") else ""
-    return (f"InpBridgeBaseURL={bridge_url}\nInpPairingCode={pairing_code}\n"
+    # Codespaces Main is exposed to every managed terminal through the fixed loopback adapter.
+    # Keep bridge_url in the helper signature for compatibility, but never write a URL into EA inputs.
+    return (f"InpPairingCode={pairing_code}\n"
             f"InpExpectedLogin={account['login']}\nInpExpectedServer={account['server']}\n"
             f"InpExpectedAccountMode={expected_mode}\n"
             "InpSymbols=EURUSD\nInpTimeframes=M5\nInpRiskPercent=0.25\n"
@@ -967,8 +970,60 @@ def provision(job: dict, settings: dict, *, launch: bool = True) -> Path:
         raise
 
 
-def run_once(settings: dict, operator_token: str, worker_id: str) -> None:
-    base = settings["control_plane_url"].rstrip("/")
+def discover_main_bridge_url(support_url: str) -> str:
+    """Resolve and verify the current Codespaces Main URL through Render Support."""
+    support = validate_origin(support_url)
+    if support is None:
+        raise ProvisionError("SUPPORT_DISCOVERY_URL_INVALID")
+    try:
+        req = urllib.request.Request(
+            support + "/bridge/discovery",
+            headers={"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=5) as response:
+            payload = json.loads(response.read(32768).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_UNAVAILABLE") from None
+    if not isinstance(payload, dict) or payload.get("status") != "ONLINE":
+        raise ProvisionError("MAIN_BRIDGE_OFFLINE_AUTO_WAKE_IN_PROGRESS")
+    name = payload.get("codespace_name")
+    candidate = payload.get("main_bridge_url")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}", name):
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
+    main = validate_origin(candidate) if isinstance(candidate, str) else None
+    if main is None:
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
+    host = urllib.parse.urlparse(main).hostname or ""
+    if not re.fullmatch(
+        re.escape(name.lower()) + r"-8000\.(app\.github\.dev|preview\.app\.github\.dev|githubpreview\.dev)",
+        host.lower(),
+    ):
+        raise ProvisionError("MAIN_BRIDGE_DISCOVERY_INVALID")
+    try:
+        req = urllib.request.Request(main + "/health", headers={"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"})
+        with urllib.request.urlopen(req, timeout=5) as response:
+            health = json.loads(response.read(32768).decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        raise ProvisionError("MAIN_BRIDGE_HEALTH_UNAVAILABLE") from None
+    if (
+        not isinstance(health, dict)
+        or health.get("status") != "ok"
+        or health.get("bridge_role") != "MAIN"
+        or health.get("live_execution_configured") is not True
+        or health.get("expected_forwarded_host") != host
+    ):
+        raise ProvisionError("MAIN_BRIDGE_IDENTITY_MISMATCH")
+    return main
+
+
+def run_once(
+    settings: dict,
+    operator_token: str,
+    worker_id: str,
+    main_url: str | None = None,
+) -> None:
+    base = (main_url or settings["control_plane_url"]).rstrip("/")
     occupied = active_terminal_count(settings)
     capacity = int(settings.get("max_terminals", 1))
     job = request_json(f"{base}/v1/worker/jobs/claim", operator_token, "POST", {
@@ -1098,6 +1153,40 @@ def load_worker_id(environment: dict[str, str] | None = None) -> str:
     return worker_id
 
 
+def start_loopback_main_proxy(support_url: str) -> subprocess.Popen:
+    """Start the local EA endpoint; EA has no external URL input."""
+    try:
+        with socket.create_connection(("127.0.0.1", 8000), timeout=0.5):
+            raise ProvisionError("LOCAL_MAIN_PROXY_PORT_IN_USE")
+    except OSError:
+        pass
+    proxy_path = Path(__file__).with_name("main_bridge_proxy.py")
+    if not proxy_path.is_file():
+        raise ProvisionError("MAIN_BRIDGE_PROXY_MISSING")
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        process = subprocess.Popen(
+            [sys.executable, str(proxy_path), "--support-url", support_url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creation_flags,
+            close_fds=True,
+        )
+    except OSError:
+        raise ProvisionError("MAIN_BRIDGE_PROXY_START_FAILED") from None
+    for _ in range(40):
+        if process.poll() is not None:
+            raise ProvisionError("MAIN_BRIDGE_PROXY_EXITED")
+        try:
+            with socket.create_connection(("127.0.0.1", 8000), timeout=0.5):
+                return process
+        except OSError:
+            time.sleep(0.25)
+    process.terminate()
+    raise ProvisionError("MAIN_BRIDGE_PROXY_TIMEOUT")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=Path("worker.toml"))
@@ -1106,16 +1195,24 @@ def main() -> int:
     if os.name != "nt":
         LOG.error("Windows worker required")
         return 2
+    proxy_process = None
     try:
         config = load_settings(args.config)
         token = os.environ.get("DESTINEDFX_WORKER_TOKEN", "")
         if not token:
             raise ProvisionError("WORKER_TOKEN_MISSING")
         worker_id = load_worker_id()
+        support_url = config.get("support_discovery_url", config["control_plane_url"])
+        proxy_process = start_loopback_main_proxy(support_url)
+        LOG.info("Local EA adapter ready at http://127.0.0.1:8000; Main URL is discovered automatically")
         while True:
             try:
-                supervise_terminals(config, config["control_plane_url"], token, worker_id)
-                run_once(config, token, worker_id)
+                # Re-discover before every poll; a restarted Codespace may have a new forwarded URL.
+                main_url = discover_main_bridge_url(support_url)
+                active_config = dict(config)
+                active_config["control_plane_url"] = main_url
+                supervise_terminals(active_config, main_url, token, worker_id)
+                run_once(active_config, token, worker_id, main_url=main_url)
             except ProvisionError as exc:
                 LOG.error("Worker cycle failed (%s)", exc.code)
             if args.once:
@@ -1124,6 +1221,13 @@ def main() -> int:
     except ProvisionError as exc:
         LOG.error("Worker startup failed (%s)", exc.code)
         return 2
+    finally:
+        if proxy_process is not None and proxy_process.poll() is None:
+            proxy_process.terminate()
+            try:
+                proxy_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proxy_process.kill()
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@
     "cpus": 2
   },
   "postCreateCommand": "bash deploy/codespaces/post-create.sh",
-  "postStartCommand": "bash deploy/codespaces/start-demo.sh --background",
+  "postStartCommand": "bash codespaces/start-live-bridge.sh --background",
   "forwardPorts": [
     8000,
     8010,

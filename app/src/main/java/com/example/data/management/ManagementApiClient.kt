@@ -179,7 +179,7 @@ class ManagementApiClient(
             } catch (e: ManagementException) {
                 throw e
             } catch (e: IOException) {
-                if (attempt == attempts - 1) throw ManagementException(ManagementFailure.OFFLINE, "$method $path failed: ${e.message ?: e.javaClass.simpleName}")
+                if (attempt == attempts - 1) throw ManagementException(ManagementFailure.OFFLINE, "DestinedFX Management API is reconnecting. Check internet access; automatic refresh will retry.")
             }
         }
         throw ManagementException(ManagementFailure.OFFLINE)
@@ -195,7 +195,16 @@ class ManagementApiClient(
         code == 429 -> ManagementFailure.RATE_LIMITED
         code in 500..599 -> ManagementFailure.SERVICE_UNAVAILABLE
         else -> ManagementFailure.REQUEST_FAILED
-    }, "$method $path returned HTTP $code.")
+    }, when {
+        code == 401 -> "Sign in to your DestinedFX management account again."
+        code == 403 -> "This management action is not available for the current account."
+        code == 404 -> "The requested management information is not available."
+        code == 409 -> "The management request conflicts with the current account state."
+        code == 422 -> "Check the information entered and try again."
+        code == 429 -> "Management service is busy. DestinedFX will retry shortly."
+        code in 500..599 -> "Management service is reconnecting. DestinedFX will retry automatically."
+        else -> "Management request could not be completed. Check the connection and try again."
+    })
 
     private fun userFrom(json: JSONObject): ManagementUser {
         val id = json.optString("id")

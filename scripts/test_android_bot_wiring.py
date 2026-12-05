@@ -6,17 +6,18 @@ BACKEND = (ROOT / "app/src/main/java/com/example/ui/bot/MT5BridgeConnectBackend.
 APPLICATION = (ROOT / "app/src/main/java/com/example/MyApplication.kt").read_text(encoding="utf-8")
 
 
-def test_mt5_login_submits_credentials_without_waiting_for_background_host_warmup():
+def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials():
     preflight = BACKEND.split("override suspend fun preflight", 1)[1].split(
         "override suspend fun submit", 1
     )[0]
     assert "private val wakeHost: (suspend ((ConnectStage) -> Unit) -> Unit)" in BACKEND
-    assert "mt5HostWakeScope.launch" in preflight
+    assert "mt5HostWakeScope.launch" not in BACKEND
     assert "wakeHost.invoke { stage -> stageListener(stage) }" in preflight
     assert "wakeHost?.invoke" not in preflight
     assert "awaitManagedMt5Host" not in preflight
     assert "managementHealthCheck()" in preflight
-    assert preflight.index("mt5HostWakeScope.launch") < preflight.index("managementHealthCheck()")
+    assert preflight.index("wakeHost.invoke") < preflight.index("managementHealthCheck()")
+    assert 'return "HOST_WAKE_FAILED"' in preflight
     assert preflight.index("managementHealthCheck()") < preflight.index("return null")
     submit = BACKEND.split("override suspend fun submit", 1)[1].split(
         "private fun mapConfigurationFailure", 1
@@ -39,6 +40,9 @@ def test_mt5_login_submits_credentials_without_waiting_for_background_host_warmu
         "prewarmManagedMt5Host()",
     ):
         assert required in APPLICATION, required
+    assert "for (attempt in 0 until 20)" in APPLICATION
+    assert 'mt5HostWarmupStatus.value = "RECONNECTING"' in APPLICATION
+    assert "delay(3_000L)" in APPLICATION
 
 
 def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():

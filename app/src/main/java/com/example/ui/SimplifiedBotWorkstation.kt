@@ -137,7 +137,7 @@ sealed interface BotUiState {
     data object RUNNING : BotUiState { override val label = "RUNNING" }
     data object PAUSED : BotUiState { override val label = "PAUSED" }
     data object STOPPED : BotUiState { override val label = "STOPPED" }
-    data object ERROR : BotUiState { override val label = "ERROR" }
+    data object ERROR : BotUiState { override val label = "NEEDS ATTENTION" }
     data object BLOCKED : BotUiState { override val label = "BLOCKED" }
 }
 
@@ -632,7 +632,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     )
                     applySelection()
                 } catch (e: Exception) {
-                    message = "Slot switch blocked: previous MT5 account remains selected until STOP and logout are confirmed. ${e.message.orEmpty()}"
+                    message = "Slot switch is blocked. The previous account remains selected until STOP and logout are verified."
                 } finally { busy = false }
             }
         } else applySelection()
@@ -657,7 +657,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     viewModel.selectBroker(type)
                     message = null
                 } catch (e: Exception) {
-                    message = "Broker switch blocked: previous MT5 account remains selected until STOP and logout are confirmed. ${e.message.orEmpty()}"
+                    message = "Broker switch is blocked. The previous account remains selected until STOP and logout are verified."
                 } finally { busy = false }
             }
         } else { broker = type; viewModel.selectBroker(type); message = null }
@@ -967,7 +967,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 .put("max_daily_loss_percent", 2.0)
                                 .put("max_concurrent_positions", 2)
                             val result = client.command(UUID.randomUUID().toString(), "START", config)
-                            if (result.queued) "Bot start requested. Scanning up to 32 instruments from MT5 Market Watch." else result.detail
+                            if (result.queued) "Bot start requested. Scanning up to 32 instruments from MT5 Market Watch." else "The MT5 Bridge did not accept the start request. No execution is confirmed."
                         }
                         "STOP" -> stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
                         "CLOSE_POSITION_SELECTED", "CANCEL_PENDING_SELECTED" -> {
@@ -975,11 +975,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 ?: return@MetaTraderBrokerFlow "ACTION_BLOCKED: selected broker ticket is unavailable"
                             val config = JSONObject().put("tickets", JSONArray().put(target))
                             val result = client.command(UUID.randomUUID().toString(), action, config)
-                            if (result.queued) "Action queued for broker confirmation." else result.detail
+                            if (result.queued) "Action queued for broker confirmation." else "The MT5 Bridge did not accept this action. No broker change is confirmed."
                         }
                         else -> {
                             val result = client.command(UUID.randomUUID().toString(), action)
-                            if (result.queued) "$action requested; waiting for fresh broker acknowledgement." else result.detail
+                            if (result.queued) "$action requested; waiting for fresh broker acknowledgement." else "The MT5 Bridge did not accept this action. No broker change is confirmed."
                         }
                     }
                 } else if (spec.connector == LoginConnector.DERIV_OPTIONS) {
@@ -1597,7 +1597,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 }.getOrElse { "MT5 close-out not confirmed: ${it.message?.take(160) ?: "keep the terminal connected and verify broker state"}" }
                             } else "MT5 bridge not paired; Bot close-out cannot be confirmed"
                             message = "Emergency stop requested; $disarmed LIVE lease(s) disarmed. $derivResult. $mt5Result."
-                        } catch (e: Exception) { message = e.message?.take(240) ?: "Emergency stop was not confirmed; stop manually at the broker/host." }
+                         } catch (_: Exception) { message = "Emergency stop is not confirmed. Keep the host online and verify broker positions and orders." }
                         finally { commandPending = false }
                     }
                 },
@@ -1619,7 +1619,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             "starting", "creating" -> "STARTING"
             "stopping" -> "STOPPING"
             "shutdown" -> "SLEEPING"
-            "failed" -> "ERROR"
+            "failed" -> "NEEDS ATTENTION"
             else -> githubHostOperationState
         }
         val freshHostBalance = mt5Snapshot?.takeIf {
@@ -1630,7 +1630,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("CODESPACES HOST CONTROL", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                    Text(hostDisplayState, color = when (hostDisplayState) { "ACTIVE" -> ProfitGreen; "SLEEPING" -> TextSecondary; "ERROR" -> LossRed; else -> WarningAmber }, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text(hostDisplayState, color = when (hostDisplayState) { "ACTIVE" -> ProfitGreen; "SLEEPING" -> TextSecondary; "NEEDS ATTENTION" -> LossRed; else -> WarningAmber }, fontSize = 10.sp, fontWeight = FontWeight.Black)
                 }
                 Text("Host controls are separate from Bot START / STOP. STOP HOST never closes trades.", color = WarningAmber, fontSize = 9.sp)
                 Text("GitHub: ${if (githubSignedIn) "AUTHORIZED" else "NOT CONNECTED"} · Codespace: ${selectedGithubCodespace?.name ?: "discover from GitHub"}", color = TextSecondary, fontSize = 10.sp)
@@ -1698,8 +1698,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     githubHostOperationState = "ACTIVE"
                                     githubHostMessage = "Codespace is Available. Bridge and Management API both passed forwarded HTTPS, host-identity, PostgreSQL and EdDSA checks. Bridge: $discoveredBridgeOrigin · Management API: $discoveredManagementOrigin. A fresh MT5 terminal heartbeat and broker DEMO acceptance are still separate checks."
                                 } catch (error: Exception) {
-                                    githubHostOperationState = "ERROR"
-                                    githubHostMessage = error.message?.take(220) ?: "Codespace start failed."
+                                    githubHostOperationState = "DEGRADED"
+                                    githubHostMessage = "Codespace is not ready yet. DestinedFX will retry discovery and health checks automatically."
                                 } finally { hostLifecycleBusy = false }
                             }
                         },
@@ -1726,7 +1726,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     selectedGithubCodespace = if (matches.size == 1) matches.first() else null
                                     githubHostMessage = "Discovered ${matches.size} Codespace(s) matching the configured repository and branch."
                                 } catch (error: Exception) {
-                                    githubHostMessage = error.message?.take(200) ?: "Codespace discovery failed."
+                                    githubHostMessage = "Codespace discovery is temporarily unavailable. DestinedFX will check again automatically."
                                 } finally { hostLifecycleBusy = false }
                             }
                         },
@@ -1748,7 +1748,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     githubCodespacesClient.disconnectLocally()
                                     githubHostMessage = "GitHub confirmed token revocation. Device copies of the authorization were cleared."
                                 } catch (error: Exception) {
-                                    githubHostMessage = "Remote revocation was not confirmed: ${error.message?.take(130).orEmpty()}. Opening GitHub settings for manual revocation."
+                                    githubHostMessage = "Remote revocation was not confirmed. Opening GitHub settings so the grant can be checked safely."
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/settings/connections/applications")))
                                 } finally { hostLifecycleBusy = false }
                             }
@@ -1784,7 +1784,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         githubHostMessage = "GitHub App authorized. Found ${matches.size} matching Codespace(s)."
                                     }
                                 } catch (error: Exception) {
-                                    githubHostMessage = error.message?.take(220) ?: "GitHub authorization failed."
+                                    githubHostMessage = "GitHub authorization could not be verified. Check the device approval and reconnect."
                                 } finally { hostLifecycleBusy = false }
                             }
                         },
@@ -1868,7 +1868,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     } else if (currentState.equals("Available", true)) {
                                         runCatching { hostBridge?.cancelHostStop() }
                                         githubHostOperationState = "ACTIVE"
-                                        githubHostMessage = "Stop did not complete; Bridge shutdown gate cancelled. " + (error.message?.take(120) ?: "")
+                                        githubHostMessage = "Stop did not complete. The Bridge shutdown gate was cancelled; verify Codespaces status before trying again."
                                     } else {
                                         githubHostOperationState = "DEGRADED"
                                         githubHostMessage = "Stop outcome uncertain. Safety gate remains armed; verify GitHub state before retrying."
@@ -1932,11 +1932,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         }
                     }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("CHECK CONNECTION") }
                 }
-                Text("Service: ${serviceReadiness?.serviceStatus ?: if (MT5RemoteBridgeClient.validServiceOrigin(serviceUrl).isNullOrBlank()) "CONFIGURATION_REQUIRED" else "not checked"} · HTTP ${serviceReadiness?.httpStatus ?: "-"}", color = WarningAmber, fontSize = 10.sp)
+                Text("Service status: ${if (serviceReadiness?.httpReachable == true) "reachable" else "not verified"} · host status: ${serviceReadiness?.serviceStatus ?: "not checked"}", color = WarningAmber, fontSize = 10.sp)
                 Text("Durable storage: ${serviceReadiness?.database ?: "not checked"} · Execution config: ${serviceReadiness?.managedExecution ?: "not checked"}", color = TextSecondary, fontSize = 10.sp)
                 serviceReadiness?.errorCode?.takeIf { it.isNotBlank() }?.let {
                     Text(
-                        if (it == "WINE_VERSION_UNSUPPORTED") "Host Wine version is unsupported; run the guard fix" else "Readiness blocker: $it",
+                        "Host readiness is blocked by a configuration or environment check. Review Codespaces setup and retry.",
                         color = LossRed,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -2046,7 +2046,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                             "Host runtime is not ready for the broker terminal to start."
                                         }
                                     } catch (error: Exception) {
-                                        message = error.message ?: "Host health could not be verified."
+                                        message = "Host health is not verified yet. DestinedFX will retry the readiness check automatically."
                                     } finally {
                                         hostReadinessBusy = false
                                     }
@@ -2221,10 +2221,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             color = if (liveAuthorized) ProfitGreen else TextSecondary, fontSize = 10.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = {
-                                scope.launch { try { mt5Snapshot = bridge?.state() } catch (e: Exception) { message = e.message ?: "Could not refresh LIVE account state." } }
+                                scope.launch { try { mt5Snapshot = bridge?.state() } catch (_: Exception) { message = "LIVE account state is being refreshed. DestinedFX will retry automatically." } }
                             }, enabled = bridge?.managedConfigured() == true && bridge.hasPairing(), modifier = Modifier.weight(1f)) { Text("REFRESH LIVE STATE") }
                             if (liveAuthorized) OutlinedButton(onClick = {
-                                scope.launch { busy = true; try { bridge?.clearLiveAuthorization(); mt5Snapshot = bridge?.state(); message = "REAL trade confirmation revoked." } catch (e: Exception) { message = e.message ?: "LIVE revocation not confirmed." } finally { busy = false } }
+                                scope.launch { busy = true; try { bridge?.clearLiveAuthorization(); mt5Snapshot = bridge?.state(); message = "REAL trade confirmation revoked." } catch (_: Exception) { message = "LIVE revocation is not confirmed. The current account remains locked until status is verified." } finally { busy = false } }
                             }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("REVOKE LIVE") }
                         }
                         if (!liveIdentityReady) Text("LIVE is not ready: log in to the exact registered REAL MT5 account and wait for its authenticated heartbeat.", color = WarningAmber, fontSize = 9.sp)
@@ -2455,7 +2455,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         message = "Connected to Deriv account " + it.loginId + "."
                                     }.onFailure { throw it }
                                 }
-                            } catch (e: Exception) { message = e.message?.take(220) ?: "Connection failed." } finally { busy = false }
+                            } catch (_: Exception) { message = "Broker connection could not be verified. Check the login details and internet connection." } finally { busy = false }
                         }
                     },
                     enabled = !busy && !broker.usesManagedMt5Terminal,
@@ -2506,7 +2506,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     .put("max_concurrent_positions", 1)
                                 val result = client.command(UUID.randomUUID().toString(), "START", config)
                                 if (!result.queued) {
-                                    message = result.detail.ifBlank { "EA START was not accepted by the MT5 Bridge." }
+                                    message = UiErrorMessages.safeDetail(
+                                        result.detail,
+                                        "EA START was not accepted by the MT5 Bridge. No execution is confirmed."
+                                    )
                                 } else {
                                     var confirmed = false
                                     var latest: MT5RemoteBridgeClient.Snapshot? = null
@@ -2550,7 +2553,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             }
                         } catch (e: Exception) {
                             val detail = listOf(derivToken, cTraderClientSecret).filter { it.isNotBlank() }
-                                .fold(e.message ?: "Start blocked.") { safe, secret -> safe.replace(secret, "[redacted]") }
+                                .fold("Start is blocked until account, connection and safety checks pass.") { safe, secret -> safe.replace(secret, "[redacted]") }
                                 .take(240)
                             if (broker == BrokerType.DERIV) DerivDemoBotService.recordStartBlocked(context, detail)
                             message = detail
@@ -2574,7 +2577,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 message = "BOT STOP REQUESTED — Deriv is stopping new entries and checking closure of Bot-owned contracts. Broker confirmation is required."
                             }
                         } catch (e: Exception) {
-                            message = e.message?.take(240) ?: "BOT STOPPED - MT5 close-out was not confirmed."
+                            message = "BOT STOPPED was not verified. Keep the terminal connected and check broker positions and pending orders."
                         } finally { busy = false; commandPending = false }
                     }
                 },
@@ -2596,13 +2599,13 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 verifyMessage = if (fresh.connected && fresh.snapshotsValid && fresh.balance != null) {
                                     "MT5 VERIFIED · Balance ${fresh.balance} ${fresh.currency} · Open Bot trades ${botPositions.size} · Last ticket $lastTicket · Last trade profit ${lastProfit?.toString() ?: "—"}"
                                 } else {
-                                    "MT5 NOT CONNECTED · ${fresh.connectionWarning}"
+                                    "MT5 NOT CONNECTED · Waiting for a fresh authenticated broker snapshot."
                                 }
                             } else {
                                 verifyMessage = "Verify is available for the selected MT5 terminal account."
                             }
                         } catch (e: Exception) {
-                            verifyMessage = "MT5 NOT CONNECTED · ${e.message?.take(140) ?: "No fresh broker snapshot."}"
+                            verifyMessage = "MT5 NOT CONNECTED · No fresh authenticated broker snapshot is available. DestinedFX will retry."
                         } finally { commandPending = false }
                     }
                 }
@@ -2673,7 +2676,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             derivLiveTypedConfirmation = ""
                             derivMinimumStake = ""
                             message = "Deriv REAL lease armed until " + java.text.SimpleDateFormat("HH:mm:ss z", java.util.Locale.US).format(java.util.Date(lease.expiresAtMs)) + ". No order was sent."
-                        } catch (e: Exception) { message = e.message ?: "Deriv LIVE arming failed closed." }
+                        } catch (_: Exception) { message = "Deriv REAL authorization could not be verified. No order was sent; check the authenticated account session." }
                     }
                 }) { Text("ARM REAL SESSION") }
             },
@@ -2702,7 +2705,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         server = ""
                         message = "$selectedMt5Broker $mt5Mode logged out. STOP verified zero Bot positions and pending orders; the MT5 process was stopped and its isolated account data removed. Select DEMO or REAL and sign in again."
                     } catch (e: Exception) {
-                        message = e.message ?: "Pairing revocation was not confirmed."
+                        message = "Pairing revocation is not confirmed. The previous account remains selected until status is verified."
                     } finally { busy = false }
                 }
             }) { Text("STOP, VERIFY & LOG OUT") } },

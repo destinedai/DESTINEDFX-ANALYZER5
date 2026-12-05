@@ -10,6 +10,31 @@ Record the bridge base URL, worker ID, MT5 terminal build, EA source/compiled bu
 
 Confirm `DESTINEDFX_WORKER_ID` is stable and present in the Windows service environment. Confirm the bridge `/health` liveness endpoint and `/health/ready` readiness endpoint, persistent database path, worker token authentication, and database backup policy. Confirm the app's Bot → Remote MT5 EA Bridge URL or embedded `MT5_MANAGED_SERVICE_URL` is the exact HTTPS origin; never insert a placeholder URL.
 
+
+## Android login and real-balance data path
+
+The automatic pairing and account registration path is:
+
+1. Android obtains a short-lived signed assertion from the already authenticated DestinedFX Management session using POST /api/v1/auth/bridge-identity.
+2. Android creates or reuses the permanent owner/device/broker/mode pairing with POST /v1/app/auto-pair, then verifies the returned app identity with POST /v1/app/pairing/verify. The generated pairing material is stored in Android Keystore-backed encrypted preferences; the user never enters a pairing code or Bridge token.
+3. After the user selects FBS, Exness, HFM or Deriv MT5 and DEMO or LIVE, Android submits the broker-issued login, master password, exact server, access type, mode, and consent to POST /v1/app/login. This registers encrypted credentials and queues worker provisioning; HTTP 202 is **not** a successful broker login.
+4. The Windows worker claims the queued provisioning job through POST /v1/worker/jobs/claim, launches the genuine MT5 terminal, and waits for the EA. The worker supplies the EA's generated pairing code and expected account identity internally. It does not ask the phone user to paste a code, API key, or terminal token into the EA.
+5. The EA reads the actual terminal account using MT5 account APIs and sends POST /v1/terminal/heartbeat. Its account object must contain login, server, company, currency, account_mode, balance, equity, margin, free_margin, margin_level, and leverage. The account mode comes from ACCOUNT_TRADE_MODE (DEMO or REAL), not the Android mode selector.
+6. Android reads GET /v1/app/state. The Bridge accepts only a recent, authenticated heartbeat (default maximum age 15 seconds) whose login, server, company, currency, and account mode match the registered account. The balance displayed by the Bot is this terminal-reported value; Render does not calculate, seed, or substitute a balance.
+
+The critical distinction is that POST /v1/app/login queues setup, while the accepted terminal heartbeat completes broker login and supplies the real account snapshot. The Bot must remain AUTHENTICATING/waiting while the worker or EA is offline; it must not show a fake balance or treat a queued job as connected. A real broker account with an actual zero balance is still zero; the app must never invent a positive value.
+
+### Health and log evidence
+
+- GET /health: Bridge process liveness only.
+- GET /health/config: durable database and configuration; confirm status=configured, automatic_pairing_ready=true, worker_bootstrap_configured=true, a non-empty management_step_up_key_fingerprint_sha256, and no automatic_pairing_blockers.
+- GET /health/ready: durable execution and host readiness. Before a terminal is connected, NO_VERIFIED_TERMINAL_PAIRING is expected; after the worker and EA are ready, it should return status=ready.
+- Render Bridge logs: check for startup vault-initialization errors and HTTP requests for /v1/app/auto-pair, /v1/app/login, /v1/terminal/claim, /v1/terminal/heartbeat, and /v1/app/state. A rejected request's HTTP status and safe error code matter more than the service's Live badge. Do not enable request-body or Authorization-header logging.
+- Windows worker logs: expect the same job to move through PROVISIONING and AUTHENTICATING, then a message that the terminal authenticated and a fresh heartbeat was observed. Check safe failure codes such as WRONG_CREDENTIALS, SERVER_NOT_FOUND, NO_CONNECTION, WEBREQUEST_NOT_ALLOWED, or EA_OFFLINE.
+- MT5 terminal Experts and Journal tabs: confirm the EA initializes, claims the generated pairing, and reports the same login/server/company/currency/mode as the account shown in MT5. Never share raw logs if they contain account identifiers or private network details.
+
+Do not enter WORKER_BOOTSTRAP_TOKEN, DESTINEDFX_WORKER_TOKEN, the encrypted pairing secret, or a broker password into the EA. The worker handles terminal startup values and short-lived pairing internally.
+
 ## Execution checklist
 
 1. Pair the selected DEMO profile from the native Android app and submit the exact login, broker server, password, `MASTER` or `INVESTOR` access level, and DEMO consent. Confirm DEMO and LIVE credentials remain independent.
@@ -62,9 +87,12 @@ For each row, independently: (1) provision that broker's own MT5 terminal mappin
 
 CI, source audits, broker-name aliases, successful login forms, fixture tests and an EA compiler result are not DEMO acceptance. A brand remains NOT VERIFIED until its own genuine terminal and broker-side evidence exists. No credentials are requested or accepted in repository issues or chat.
 
+
 ## Current environment and shortest safe first-DEMO path
 
-The repository's `render.yaml` specifies a Free, sleeping, non-durable diagnostics service. It is not suitable for pairing, credential registration, worker provisioning, or execution. No paid resources were created. Do not submit credentials, pair a terminal, or claim worker/EA readiness until the owner deploys or authorizes a separate durable HTTPS bridge and verifies `/health/ready`.
+The Render Blueprint in this branch is deliberately **Render Free**: it has no persistent disk, stores SQLite at `/tmp/bridge.sqlite3`, sets `EXECUTION_STORAGE_DURABLE=false`, and uses `BRIDGE_HOST_PROFILE=EPHEMERAL`. Render Free storage can be lost on restart or redeploy. `/health` may report that the Bridge process is responding, but `/health/ready` correctly returns `503 NON_DURABLE_STORAGE`. Public account registration, automatic pairing, worker job claiming, terminal pairing, real MT5 balance reporting, and managed execution therefore remain disabled. Do not submit broker credentials or launch the managed worker against this Free deployment. The Windows worker, MT5 terminal, and MetaEditor remain separate and are not hosted by Render.
+
+The Management API public verification key and worker bootstrap configuration do not override the Free storage guard. The matching `MANAGEMENT_STEP_UP_PUBLIC_KEY` is a prerequisite only for a future durable deployment. A permanent pairing or real-balance acceptance must not be claimed while this branch remains on Render Free.
 
 For the shortest safe first DEMO acceptance, do not skip any gate: (1) verify service storage/backup and configure the exact HTTPS origin and MT5 WebRequest allowlist; (2) register one explicitly consented DEMO `MASTER` account in the native app using the broker-matched cost model and documented commission units; (3) let the paired Windows worker claim/provision the account, then verify the genuine terminal's identity, DEMO mode, fresh heartbeat, `READY` eligibility, trade permission, and fresh `NEWS CLEAR`; (4) verify the EA and selected strategy's closed-candle rationale and all live quote, spread, slippage, cost, stop, margin, risk, and net-2R gates before sending START once; (5) confirm any submitted order, fill, deal and reconciliation directly against broker/terminal records and the Android state; and (6) send STOP, verify no duplicate command/order, then revoke pairing. Keep the detailed checks below for every acceptance run and retain redacted evidence. Abort without placing an order whenever a required status or cost is unknown.
 
@@ -86,6 +114,12 @@ Still unavailable in this repository environment are Windows MetaEditor compilat
 
 Follow [`deriv-acceptance-runbook.md`](deriv-acceptance-runbook.md) for the direct Deriv path. It covers the exact authenticated account/session, fresh balance and portfolio, unresolved-execution gate, the 60-minute process-memory REAL lease, pre-purchase revalidation, and DEMO-only broker acceptance. Do not infer Deriv acceptance from the MT5 checks in this file.
 
-## Free Render safety gate
+## Render durable Bridge deployment and LIVE safety boundary
 
-The repository Render blueprint is intentionally a free, sleeping, ephemeral-storage configuration for smoke testing only. Its `EXECUTION_STORAGE_DURABLE=false` setting must make `/health/ready` return `503 NON_DURABLE_STORAGE`; do not pair a broker, submit credentials, or call the service execution-ready. DEMO acceptance requires the separately operated durable HTTPS bridge with backups, restrictive access, and verified readiness described in the operator setup. A successful `/health` response, a running worker, or a queued command is not execution evidence.
+The Render Blueprint on this branch stays on the Free plan: it has no disk, uses `/tmp/bridge.sqlite3`, sets `EXECUTION_STORAGE_DURABLE=false`, and reports an `EPHEMERAL` host profile. No paid plan, disk, or Render sync is part of this change. This is health/diagnostics-only: the Bridge must continue rejecting public account registration, pairing, worker claims and managed execution with `NON_DURABLE_STORAGE`. To restore permanent pairing and real-balance operation later would require durable storage and explicit owner approval; do not bypass the guard by setting the durable flag to true on ephemeral storage.
+
+The existing Render service must also receive MANAGEMENT_STEP_UP_PUBLIC_KEY from the Management API's matching Ed25519 verification-key endpoint. On an existing Render service, a newly introduced sync:false variable is not automatically populated by Blueprint sync; add it in the service's Environment dashboard. The Android APK must be built with the public Bridge origin in GitHub Actions variable MT5_MANAGED_SERVICE_URL and the matching Management origin in MANAGEMENT_API_ORIGIN.
+
+The owner-operated Windows worker and genuine MT5 terminal are still required for both DEMO and LIVE account login and actual account telemetry. This Windows worker can provision and report a LIVE account snapshot, but Windows process isolation has not been independently verified for LIVE order authorization; do not interpret LIVE login/balance visibility as permission to place real orders. LIVE arming and trading remain fail-closed until the required host isolation evidence is implemented and accepted.
+
+A successful /health response, a Render Live badge, a queued job, or a terminal process launch is not account acceptance. Require a fresh authenticated heartbeat with matching login, server, company, currency and account mode, then compare the balance shown in the app with the same account in the genuine MT5 terminal.

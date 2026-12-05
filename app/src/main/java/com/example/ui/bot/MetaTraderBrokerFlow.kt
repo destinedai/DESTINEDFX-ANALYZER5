@@ -1,5 +1,7 @@
 package com.example.ui.bot
 
+import com.example.ui.UiErrorMessages
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -135,6 +137,7 @@ fun MetaTraderBrokerFlow(
     var spotwareApprovalConfirmed by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var stillWaking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val loginScrollState = rememberScrollState()
     val rows = remember { BrokerCatalog.rows() }
@@ -154,37 +157,53 @@ fun MetaTraderBrokerFlow(
     var endpointVerificationBusy by remember { mutableStateOf(false) }
     val openUrl: (String) -> Unit = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     val connect: (BrokerLoginSpec, LoginForm) -> Unit = { spec, candidate ->
-        busy = true
-        failure = null
-        stage = null
-        scope.launch {
-            when (val outcome = onConnect(spec, candidate) { stage = it }) {
-                is ConnectOutcome.Verified -> {
-                    verifiedMode = outcome.accountMode
-                    modeMismatch = outcome.modeMismatch
-                    accountDetails = outcome.account
-                    accountTab = AccountTab.TRADE
-                    accountMessage = null
-                    page = FlowPage.ACCOUNT
-                    val brokerLabel = spec.id.removeSuffix("_MT5").removeSuffix("_OPTIONS")
-                    fun accountMetric(value: Double?): String =
-                        value?.takeIf { it.isFinite() && it >= 0.0 }
-                            ?.let { String.format(java.util.Locale.US, "%.2f", it) }
-                            ?: "UNAVAILABLE"
-                    onTelegramEvent(
-                        "$brokerLabel ${outcome.accountMode.uppercase()} Connected - Balance: ${accountMetric(outcome.account?.balance)}, Equity: ${accountMetric(outcome.account?.equity)}"
-                    )
-                }
-                is ConnectOutcome.SelectAccount -> {
-                    accountChoices = outcome.accounts
-                    page = FlowPage.PICK_ACCOUNT
-                }
-                is ConnectOutcome.Failed -> {
-                    failure = outcome.sentence
-                    onTelegramEvent(outcome.code)
+        if (!busy) {
+            busy = true
+            failure = null
+            stage = null
+            scope.launch {
+                try {
+                    when (val outcome = onConnect(spec, candidate) { stage = it }) {
+                        is ConnectOutcome.Verified -> {
+                            verifiedMode = outcome.accountMode
+                            modeMismatch = outcome.modeMismatch
+                            accountDetails = outcome.account
+                            accountTab = AccountTab.TRADE
+                            accountMessage = null
+                            page = FlowPage.ACCOUNT
+                            val brokerLabel = spec.id.removeSuffix("_MT5").removeSuffix("_OPTIONS")
+                            fun accountMetric(value: Double?): String =
+                                value?.takeIf { it.isFinite() && it >= 0.0 }
+                                    ?.let { String.format(java.util.Locale.US, "%.2f", it) }
+                                    ?: "UNAVAILABLE"
+                            onTelegramEvent("$brokerLabel ${outcome.accountMode.uppercase()} Connected - Balance: ${accountMetric(outcome.account?.balance)}, Equity: ${accountMetric(outcome.account?.equity)}")
+                        }
+                        is ConnectOutcome.SelectAccount -> {
+                            accountChoices = outcome.accounts
+                            page = FlowPage.PICK_ACCOUNT
+                        }
+                        is ConnectOutcome.Failed -> {
+                            failure = outcome.sentence
+                            onTelegramEvent(outcome.sentence)
+                        }
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    failure = ConnectFailures.exceptionSentence(error)
+                    onTelegramEvent(failure.orEmpty())
+                } finally {
+                    busy = false
                 }
             }
-            busy = false
+        }
+    }
+
+    LaunchedEffect(busy, stage) {
+        stillWaking = false
+        if (busy && stage == ConnectStage.WAKING_ENGINE) {
+            delay(15_000L)
+            stillWaking = busy && stage == ConnectStage.WAKING_ENGINE
         }
     }
     val goBack = {
@@ -565,7 +584,14 @@ fun MetaTraderBrokerFlow(
                                 color = TextSecondary, fontSize = 9.sp)
                             Text("Resolved IP: ${verification.resolvedIps.joinToString().ifBlank { "not resolved / not publicly mapped" }}",
                                 color = TextSecondary, fontSize = 9.sp)
-                            Text(verification.detail, color = if (verified) WarningAmber else LossRed, fontSize = 9.sp)
+                            Text(
+                                UiErrorMessages.safeDetail(
+                                    verification.detail,
+                                    "Broker endpoint verification could not be completed. Review the exact server name and retry."
+                                ),
+                                color = if (verified) WarningAmber else LossRed,
+                                fontSize = 9.sp
+                            )
                             Text("Pre-login DNS/TCP does not verify MT5 login, TLS certificate identity or absence of a transparent proxy.",
                                 color = WarningAmber, fontSize = 9.sp)
                         }
@@ -689,8 +715,10 @@ fun MetaTraderBrokerFlow(
                     }
                     Button(
                         onClick = {
-                            failure = onGrantAccess(spec, form)
-                                ?: "WAITING FOR SPOTWARE APPROVAL"
+                            failure = UiErrorMessages.safeDetail(
+                                onGrantAccess(spec, form),
+                                "Access approval could not be verified. Check the provider approval and retry."
+                            )
                         },
                         enabled = spotwareApprovalConfirmed && form.appId.isNotBlank() &&
                             (form.token.isNotBlank() || secrets.getCTraderClientSecret().isNotBlank()),
@@ -706,7 +734,13 @@ fun MetaTraderBrokerFlow(
                     if (!securePolicy.enabled) Text(securePolicy.reason.orEmpty(), color = WarningAmber, fontSize = 11.sp)
                 }
                 Text("Forgot password? Use your broker app", color = ElectricCyan, modifier = Modifier.fillMaxWidth().height(40.dp).clickable { openUrl(spec.passwordRecoveryUrl) }.testTag("forgot_password"))
-                stage?.let { Text("${it.label}...", color = ElectricCyan, modifier = Modifier.testTag("connect_progress")) }
+                stage?.let {
+                    Text(
+                        if (stillWaking && it == ConnectStage.WAKING_ENGINE) "Still waking, please wait..." else "${it.label}...",
+                        color = ElectricCyan,
+                        modifier = Modifier.testTag("connect_progress")
+                    )
+                }
                 failure?.let { Text(it, color = LossRed, modifier = Modifier.testTag("connect_error")) }
                 Button(
                     enabled = !busy && LoginRules.canSubmitLogin(spec, form, modeHintChosen) &&
