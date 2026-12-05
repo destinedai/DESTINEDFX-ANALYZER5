@@ -55,7 +55,10 @@ def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_s
 
 
 VIEWMODEL = (ROOT / "app/src/main/java/com/example/ui/DestinedFXViewModel.kt").read_text(encoding="utf-8")
-HOME = (ROOT / "app/src/main/java/com/example/ui/HomeDashboardTab.kt").read_text(encoding="utf-8")
+HOME_PATH = ROOT / "app/src/main/java/com/example/ui/HomeDashboardTab.kt"
+HOME = HOME_PATH.read_text(encoding="utf-8") if HOME_PATH.exists() else None
+SCREENS = (ROOT / "app/src/main/java/com/example/ui/DestinedFXScreen.kt").read_text(encoding="utf-8")
+APP_SHELL = (ROOT / "app/src/main/java/com/example/ui/DestinedFXApp.kt").read_text(encoding="utf-8")
 BRIDGE_CLIENT = (ROOT / "app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt").read_text(encoding="utf-8")
 WORKER = (ROOT / "managed-worker/worker.py").read_text(encoding="utf-8")
 EA = (ROOT / "mt5-ea/DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
@@ -116,8 +119,9 @@ def test_mt5_profile_switch_is_blocked_without_logout_and_home_has_no_bypass():
     )[0]
     assert "getMT5BridgeAccountAppToken(currentProfile).isNotBlank()" in profile_selection
     assert "getMT5BridgeAccountAppToken(currentProfile).isNotBlank()" in mode_selection
-    assert "selectedMt5ProfilePaired" in HOME
-    assert "enabled = !selectedMt5ProfilePaired" in HOME
+    if HOME is not None:
+        assert "selectedMt5ProfilePaired" in HOME
+        assert "enabled = !selectedMt5ProfilePaired" in HOME
     revoke_dialog = WORKSTATION.split("if (showPairingRevokeDialog) AlertDialog", 1)[1].split(
         "if (showLiveAuthorizationDialog)", 1
     )[0]
@@ -229,3 +233,12 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     assert "needle.length < 2" in LOGIN_MODEL
     assert "form.login.length >= 5 && form.password.length >= 4" in BROKER_FLOW
     assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
+
+
+def test_home_removed_analyzer_is_default_and_bottom_nav_has_only_four_tabs():
+    assert not HOME_PATH.exists()
+    assert "object Home" not in SCREENS
+    assert "get() = listOf(Analyzer, Watchlist, Trades, Settings)" in SCREENS
+    assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)" in VIEWMODEL
+    assert "HomeDashboardTab" not in APP_SHELL
+    assert "DestinedFXScreen.Home" not in APP_SHELL
