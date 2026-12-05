@@ -66,20 +66,20 @@ def _close_all_impl(app, timeout_seconds=5.0):
     deadline = started + max(1.0, min(5.0, float(timeout_seconds)))
     while time.monotonic() < deadline:
         complete = not errors
+        failed_tickets = []
         with app.tx() as c:
             for plan in plans:
                 row = c.execute("SELECT heartbeat FROM pairings WHERE id=?", (plan["id"],)).fetchone()
                 beat = json.loads(row["heartbeat"] or "{}") if row else {}
-                complete &= plan["planned"] and _epoch(beat.get("timestamp")) > plan["before"]
-                complete &= str(beat.get("state","")).upper() == "STOPPED" and not beat.get("open_positions") and not beat.get("active_orders")
+                complete &= plan["planned"] and _epoch(beat.get("timestamp")) > plan["before"] and str(beat.get("state","")).upper() == "STOPPED" and not beat.get("open_positions") and not beat.get("active_orders")
                 for rid in plan["requests"]:
-                    ack = c.execute("SELECT ack FROM commands WHERE pairing_id=? AND request_id=?", (plan["id"],rid)).fetchone()
-                    result = json.loads(ack["ack"] or "{}") if ack else {}; complete &= result.get("outcome") == "APPLIED"
+                    ack = c.execute("SELECT ack FROM commands WHERE pairing_id=? AND request_id=?", (plan["id"],rid)).fetchone(); result = json.loads(ack["ack"] or "{}") if ack else {}; complete &= result.get("outcome") == "APPLIED"
+                    if result.get("outcome") != "APPLIED": failed_tickets.extend([f"{plan['id']}:{rid}:{result.get('message','ACK_MISSING')}"] if not result.get("results") else [f"{plan['id']}:{x.get('ticket')}:{x.get('message','')}" for x in result.get("results",[]) if x.get("status") != "APPLIED"])
         if complete: break
         time.sleep(0.05)
     elapsed = int((time.monotonic()-started)*1000)
-    result = {"event":"PRE_SLEEP_CLOSE_ALL","success":complete,"closed_count":initial if complete else 0,"open_positions":0 if complete else None,"failed_pairings":errors,"time_ms":elapsed,"error":None if complete else "CLOSEOUT_INCOMPLETE"}
-    if not complete: LOG.critical("PRE_SLEEP_CLOSE_ALL CRITICAL: %d pairing(s) unresolved after %dms; Bridge must remain online", len(errors) or len(plans), elapsed)
+    result = {"event":"PRE_SLEEP_CLOSE_ALL","success":complete,"closed_count":initial if complete else 0,"open_positions":0 if complete else None,"failed_pairings":errors,"failed_tickets":failed_tickets,"time_ms":elapsed,"error":None if complete else "CLOSEOUT_INCOMPLETE"}
+    if not complete: LOG.critical("PRE_SLEEP_CLOSE_ALL CRITICAL: %d pairing(s) unresolved after %dms; tickets=%s; Bridge must remain online", len(errors) or len(plans), elapsed, ",".join(failed_tickets[:20]))
     else: LOG.warning("PRE_SLEEP_CLOSE_ALL closed_count=%d time_ms=%d", initial, elapsed)
     _post_event(app, result); return result
 def close_all(timeout_seconds=5.0, db_path=None):
