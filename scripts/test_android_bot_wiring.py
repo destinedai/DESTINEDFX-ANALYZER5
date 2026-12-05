@@ -49,7 +49,8 @@ def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_s
     block = WORKSTATION.split("onStart = {", 1)[1].split("onStop = {", 1)[0]
     assert 'put("symbols", JSONArray().put("AUTO"))' in block
     assert 'put("symbols", JSONArray().put(botConfig.symbol))' not in block
-    assert 'put("max_concurrent_positions", 1)' in block
+    assert 'put("max_concurrent_positions", 2)' in block
+    assert 'put("max_daily_loss_percent", 5.0)' in block
     assert 'val result = client.command(UUID.randomUUID().toString(), "START", config)' in block
     assert 'fresh.state == "RUNNING"' in block
 
