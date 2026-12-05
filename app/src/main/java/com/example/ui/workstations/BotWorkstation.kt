@@ -736,7 +736,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }) { Text(if (bridgeProbeInProgress) "CONNECTING…" else "CHECK CONNECTION") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(enabled = !bridgeBusy && bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank(), onClick = { coroutineScope.launch { bridgeBusy = true; try { bridgeClient.revoke(); bridgeSecrets.clearMT5BridgeAccountPendingCommand(bridgeProfileKey); bridgeCommandPending = false; bridgePendingId = ""; bridgePendingAction = ""; bridgeExpectedState = ""; bridgeSnapshot = null; bridgeMode = false; bridgeCode = ""; bridgeMessage = "$selectedAccountMode pairing revoked" } catch (_: Exception) { bridgeMessage = "Revoke not confirmed" }; bridgeBusy = false } }) { Text("Revoke $selectedAccountMode") }
+                        Button(enabled = !bridgeBusy && bridgeSecrets.getMT5BridgeAccountAppToken(bridgeProfileKey).isNotBlank(), onClick = { coroutineScope.launch { bridgeBusy = true; try { bridgeClient.revoke(); bridgeSecrets.clearMT5BridgeAccountPendingCommand(bridgeProfileKey); bridgeCommandPending = false; bridgePendingId = ""; bridgePendingAction = ""; bridgeExpectedState = ""; bridgeSnapshot = null; liveAccountSnapshot = null; liveAccountStatus = "$selectedAccountMode account disconnected; balance is hidden until a new verified login."; bridgeMode = false; bridgeCode = ""; bridgeMessage = "$selectedAccountMode pairing revoked" } catch (_: Exception) { bridgeMessage = "Revoke not confirmed; last verified state is retained until account status is checked." }; bridgeBusy = false } }) { Text("Revoke $selectedAccountMode") }
                     }
                     if (bridgeMessage.isNotBlank()) Text(bridgeMessage, color = WarningAmber, fontSize = 10.sp)
                     val provisioning = bridgeSnapshot?.raw?.optJSONObject("managed_execution")
@@ -1292,12 +1292,17 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             onClick = { if (actionsReady && currentPositionIds != null && verifiedActionSnapshot.activeOrders != null) showCloseAllDialog = true },
                             modifier = Modifier.fillMaxWidth().testTag("mt5_stop_all_close_all")
                         ) {
-                            if (closeoutInProgress || closeoutPendingHeartbeat.isNotBlank()) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when {
+                                closeoutInProgress -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    Text("CLOSE-OUT PENDING · VERIFYING — DO NOT RETRY", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("STOPPING AND CLOSING…", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
-                            } else Text("STOP ALL + CLOSE ALL", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                closeoutPendingHeartbeat.isNotBlank() -> Text(
+                                    "UNRESOLVED — WAITING FOR MT5 CONFIRMATION; DO NOT RETRY",
+                                    fontSize = 9.sp, fontWeight = FontWeight.Bold, color = WarningAmber
+                                )
+                                else -> Text("STOP ALL + CLOSE ALL", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     } else {
                         Text("PENDING ORDERS · UNAVAILABLE", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("mt5_pending_orders_section"))
