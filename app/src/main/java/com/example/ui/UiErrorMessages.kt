@@ -11,7 +11,7 @@ object UiErrorMessages {
 
     fun safeDetail(candidate: String?, fallback: String): String {
         val value = candidate?.trim().orEmpty()
-        if (value.isBlank() || value.any { it == '\\n' || it == '\\r' } ||
+        if (value.isBlank() || value.any { it == '\n' || it == '\r' } ||
             diagnosticText.containsMatchIn(value)) return fallback
         return value.take(180)
     }
