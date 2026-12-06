@@ -209,25 +209,16 @@ def test_bot_prices_are_biquote_but_account_and_order_commands_remain_mt5_execut
 
 
 def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresholds():
-    required = [
-        "DERIV", "EXNESS", "FTMO", "ICMARKETS", "PEPPERSTONE", "XM",
-        "TICKMILL", "OCTAFX", "ROBOFOREX", "HFM", "OANDA", "FOREXCOM",
-    ]
-    for broker in required:
+    # Broker selector is locked to exactly four brokers; anything else goes through Manual / Custom Server.
+    for broker in ("DERIV", "EXNESS", "FBS", "HFM"):
         assert f'"{broker}" to listOf(' in LOGIN_MODEL
+    for removed in ("FTMO", "ICMARKETS", "PEPPERSTONE", "XM", "TICKMILL", "OCTAFX", "ROBOFOREX", "OANDA", "FOREXCOM"):
+        assert f'"{removed}" to listOf(' not in LOGIN_MODEL
     for value in (
-        "Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real", "Deriv-Real-02",
-        "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3",
-        "FTMO-Server", "FTMO-Server-02", "FTMO-Demo", "FTMO-Live",
-        "ICMarkets-Demo", "ICMarkets-Demo02", "ICMarkets-Live", "ICMarkets-Live02", "ICMarkets-Demo03", "ICMarkets-Live03",
-        "Pepperstone-Demo", "Pepperstone-Demo02", "Pepperstone-Live", "Pepperstone-Live02",
-        "XMGlobal-Demo", "XMGlobal-Real", "XM-Demo", "XM-Real", "XMGlobal-Demo02", "XMGlobal-Real02",
-        "Tickmill-Demo", "Tickmill-Live", "Tickmill-Demo02", "Tickmill-Live02",
-        "OctaFX-Demo", "OctaFX-Real", "OctaFX-Demo02", "OctaFX-Real02",
-        "RoboForex-Demo", "RoboForex-Real", "RoboForex-Demo02", "RoboForex-Real02",
-        "HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02",
-        "OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02",
-        "FOREX.com-Demo", "FOREX.com-Live",
+        "Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Real",
+        "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-Real",
+        "FBS-Demo", "FBS-Real",
+        "HFM-Demo", "HFM-Real",
     ):
         assert value in LOGIN_MODEL
     assert "form.server.trim().length >= 4" in BROKER_FLOW
