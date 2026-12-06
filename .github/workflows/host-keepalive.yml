@@ -1,0 +1,60 @@
+name: MT5 Host Keep-Alive
+
+# Render free tier sleeps after 15 minutes idle; a 5 minute ping keeps the discovery relay warm.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mt5-host-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RENDER_ORIGIN: ${{ vars.MT5_MANAGED_SERVICE_URL != '' && vars.MT5_MANAGED_SERVICE_URL || 'https://destinedfx-managed-bridge.onrender.com' }}
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+    steps:
+      - name: Wake and check Render Support /health (up to 60s)
+        run: |
+          set -u
+          url="${RENDER_ORIGIN%/}/health"
+          for attempt in $(seq 1 12); do
+            start=$(date +%s%3N)
+            code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 45 "$url" || echo 000)
+            latency=$(( $(date +%s%3N) - start ))
+            echo "check=$attempt url=$url http=$code latency_ms=$latency"
+            if [ "$code" = "200" ]; then
+              head -c 400 /tmp/health.json; echo
+              echo "### Host UP · $url · HTTP $code · ${latency}ms" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "### Host DOWN · $url · last HTTP $code after 12 checks" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Start stopped Codespace on main (needs CODESPACES_PAT)
+        if: always()
+        run: |
+          if [ -z "${CODESPACES_PAT}" ]; then
+            echo "CODESPACES_PAT secret not set. GITHUB_TOKEN cannot call the user-scoped Codespaces API (403)."
+            echo "Codespace start skipped · Render keep-alive above still ran." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          export GH_TOKEN="$CODESPACES_PAT"
+          list=$(gh api "/repos/${GITHUB_REPOSITORY}/codespaces" --jq '.codespaces[] | select(.git_status.ref=="main" or .git_status.ref=="refs/heads/main") | "\(.name) \(.state)"' || true)
+          echo "codespaces on main: ${list:-none}"
+          echo "$list" | while read -r name state; do
+            [ -z "$name" ] && continue
+            if [ "$state" = "Shutdown" ] || [ "$state" = "Stopped" ]; then
+              echo "starting $name (was $state)"
+              gh api -X POST "/user/codespaces/$name/start" --jq '.state' || echo "start failed for $name"
+            fi
+          done

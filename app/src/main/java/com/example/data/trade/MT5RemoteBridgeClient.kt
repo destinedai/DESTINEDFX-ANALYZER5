@@ -347,11 +347,9 @@ class MT5RemoteBridgeClient(
     fun managedConfigured(): Boolean = mainDiscoveryOnline && validateBaseUrl(configuredServiceUrl()) != null
 
     suspend fun refreshMainBridgeDiscovery(): BridgeDiscovery = withContext(Dispatchers.IO) {
-        val support = validServiceOrigin(com.example.BuildConfig.MT5_MANAGED_SERVICE_URL)
-            ?: run {
-                mainDiscoveryOnline = false
-                return@withContext BridgeDiscovery("OFFLINE", message = "Render Support origin is not configured in this build.")
-            }
+        // v1.0.15 shipped with an empty MT5_MANAGED_SERVICE_URL variable, so discovery returned
+        // before any network call. Fall back to the deployed Render Support relay from render.yaml.
+        val support = renderSupportOrigin()
         try {
             val discoveryRequest = Request.Builder().url("$support/bridge/discovery")
                 .header("Accept", "application/json").get().build()
@@ -406,6 +404,29 @@ class MT5RemoteBridgeClient(
                 supportOnline = false)
         }
     }
+    data class HostHealth(val url: String, val httpStatus: Int?, val latencyMs: Long, val error: String)
+
+    /**
+     * Wakes a sleeping Render free-tier instance. A cold start measured 17.1 s on 2026-12-06,
+     * far beyond the normal 5 s call timeout, so this probe alone uses a 45 s budget.
+     */
+    suspend fun wakeRenderSupport(): HostHealth = withContext(Dispatchers.IO) {
+        val url = renderSupportOrigin() + "/health"
+        val started = System.currentTimeMillis()
+        val wakeClient = http.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS).build()
+        try {
+            wakeClient.newCall(Request.Builder().url(url).header("Accept", "application/json").get().build())
+                .execute().use { response ->
+                    HostHealth(url, response.code, System.currentTimeMillis() - started,
+                        if (response.isSuccessful) "" else "HTTP ${response.code}")
+                }
+        } catch (error: Exception) {
+            HostHealth(url, null, System.currentTimeMillis() - started, describeHostError(error))
+        }
+    }
+
     override fun hasPairing(): Boolean = secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()
     /** Pre-login configuration check. Unlike /health/ready, this does not require a paired terminal heartbeat. */
     suspend fun checkServiceConfiguration(): ServiceReadiness = withContext(Dispatchers.IO) {
@@ -1498,6 +1519,21 @@ class MT5RemoteBridgeClient(
     class BridgeHttpException(val status: Int, val safeDescription: String) : Exception(safeDescription)
 
     companion object {
+        /** Deployed Render Support relay (render.yaml DESTINEDFX_RENDER_SUPPORT_URL). Discovery only. */
+        const val RENDER_SUPPORT_DEFAULT_ORIGIN = "https://destinedfx-managed-bridge.onrender.com"
+
+        fun renderSupportOrigin(configured: String = com.example.BuildConfig.MT5_MANAGED_SERVICE_URL): String =
+            validServiceOrigin(configured) ?: RENDER_SUPPORT_DEFAULT_ORIGIN
+
+        fun describeHostError(error: Throwable): String = when (error) {
+            is SocketTimeoutException, is InterruptedIOException -> "timeout"
+            is UnknownHostException -> "DNS"
+            is ConnectException -> "connection refused"
+            is BridgeHttpException -> "HTTP ${error.status}"
+            else -> error.message?.replace(Regex("[\\r\\n|]+"), " ")?.take(160)
+                ?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+        }
+
         internal fun addOwnerBootstrapHeader(
             builder: Request.Builder,
             method: String,

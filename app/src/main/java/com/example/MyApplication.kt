@@ -263,24 +263,34 @@ class MyApplication : Application() {
             }
             val next = mt5WarmupScope.async(start = CoroutineStart.LAZY) {
                 mt5HostWarmupStatus.value = "CONNECTING"
-                var readiness: com.example.data.trade.MT5RemoteBridgeClient.ServiceReadiness? = null
                 var lastFailure: Exception? = null
-                for (attempt in 0 until 20) {
-                    try {
-                        readiness = performManagedMt5HostWarmup(secrets)
-                        break
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        lastFailure = failure
-                        mt5WarmupReadyUntilMs = 0L
-                        if (attempt < 19) {
-                            mt5HostWarmupStatus.value = "RECONNECTING"
-                            delay(3_000L)
-                        }
-                    }
+                val wakeClient = com.example.data.trade.MT5RemoteBridgeClient(
+                    secrets = secrets, profile = "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS"
+                )
+                val verifiedReadiness = try {
+                    com.example.ui.bot.HostWakePolicy.awaitHost(
+                        hostUrl = {
+                            wakeClient.baseUrl().ifBlank {
+                                com.example.data.trade.MT5RemoteBridgeClient.renderSupportOrigin()
+                            }
+                        },
+                        wake = {
+                            val health = wakeClient.wakeRenderSupport()
+                            check(health.error.isEmpty()) { health.error }
+                        },
+                        probe = { performManagedMt5HostWarmup(secrets) },
+                        describeError = com.example.data.trade.MT5RemoteBridgeClient::describeHostError,
+                        onProgress = { seconds, _ ->
+                            mt5WarmupReadyUntilMs = 0L
+                            mt5HostWarmupStatus.value = "WAKING · ${seconds}s"
+                        },
+                    )
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    lastFailure = failure
+                    null
                 }
-                val verifiedReadiness = readiness
                 if (verifiedReadiness != null) {
                     mt5WarmupReadyUntilMs = System.currentTimeMillis() + 15_000L
                     mt5HostWarmupStatus.value = "READY"
@@ -312,6 +322,8 @@ class MyApplication : Application() {
                 value.managedExecution.equals("configured", ignoreCase = true) &&
                 value.perUserTerminalIsolation.equals("VERIFIED", ignoreCase = true)
 
+        // Ask Render Support for the registered Codespaces Main URL before probing readiness.
+        bridge.refreshMainBridgeDiscovery()
         // A previously discovered healthy host is a cache hit: do not call GitHub or start it again.
         val cachedReadiness = bridge.checkServiceReadiness()
         if (ready(cachedReadiness)) return cachedReadiness
