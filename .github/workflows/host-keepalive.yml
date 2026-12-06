@@ -117,7 +117,7 @@ jobs:
         run: |
           n="${{ steps.codespace.outputs.name }}"
           for i in 1 2 3; do
-            if timeout 120 gh codespace ssh -c "$n" -- 'cd /workspaces/* && date -u && (pgrep -f register_main_bridge.py >/dev/null || bash codespaces/start-live-bridge.sh --background) && tail -n 5 ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log 2>/dev/null; true'; then
+            if timeout 120 gh codespace ssh -c "$n" -- 'cd /workspaces/* && { git pull -q --ff-only origin main || echo "git pull skipped"; } && git log -1 --oneline && date -u && (pgrep -f "[r]egister_main_bridge.py" >/dev/null || bash codespaces/start-live-bridge.sh --background) && sleep 20 && tail -n 5 ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log 2>/dev/null; true'; then
               echo "### Codespace activity OK (ssh session)" >> "$GITHUB_STEP_SUMMARY"; exit 0
             fi
             echo "ssh attempt=$i failed; retry in 20s"; sleep 20
