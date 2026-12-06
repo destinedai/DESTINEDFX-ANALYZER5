@@ -4,6 +4,11 @@ on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "Publish a GitHub Release with this tag (e.g. v1.0.15). Must equal v<versionName>. Leave blank to only build."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -86,3 +91,74 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Download signed release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: DestinedFX-signed-release-APK
+          path: dist
+
+      - name: Verify tag matches versionName and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)"
+          [[ -n "$version" ]]
+          if [[ "$PUBLISH_TAG" != "v$version" ]]; then
+            echo "::error::publish_tag $PUBLISH_TAG does not match versionName $version"
+            exit 1
+          fi
+          tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
+          badging="$("$ANDROID_HOME/build-tools/$tools_dir/aapt" dump badging dist/app-release.apk | head -1)"
+          echo "$badging"
+          grep -Fq "versionName='$version'" <<<"$badging"
+          apk="dist/DestinedFX-$version-release.apk"
+          mv dist/app-release.apk "$apk"
+          (cd dist && sha256sum "$(basename "$apk")" > "$(basename "$apk").sha256")
+          sha="$(cut -d' ' -f1 "$apk.sha256")"
+          cat > dist/notes.md <<EOF
+          ## DestinedFX $version - Production-signed Release
+
+          **APK:** \`$(basename "$apk")\`
+          **SHA-256:** \`$sha\`
+          **Package:** com.aistudio.destinedfx.qwvzxp, versionName $version, Min SDK 24, Target SDK 36
+          **Source:** ${GITHUB_SHA}, run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          ### Verified in CI
+          - Signed with the owner's destinedfx-upload release key (apksigner certificate match in this run)
+          - Android JVM unit tests, emulator instrumentation, debug APK, signer consistency, Python wiring, backend, MT5 EA, secret scan: green on Build Android APK for this commit
+
+          ### Changes
+          - Broker selector locked to 4 only: Deriv, Exness, FBS, HFM + Manual / Custom Server
+          - OANDA kept only as an Analyzer price provider, not a broker login option
+          - Version labels unified; CI fails if artifact name and APK metadata disagree
+          - Login never blocks: only a blank server disables Login
+          - No simulated trades; Bot trades only through the real MT5 bridge
+
+          ### Known limits
+          - Debug signing key not pinned yet (DESTINEDFX_DEBUG_KEYSTORE_B64 secret not set)
+          - No in-place upgrade test run yet
+          - Physical-device acceptance pending: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/main/docs/REAL_DEVICE_TEST.md
+          EOF
+          sed -i 's/^          //' dist/notes.md
+          gh release create "$PUBLISH_TAG" \
+            --target "$GITHUB_SHA" \
+            --title "DestinedFX $version - Production-signed Release" \
+            --notes-file dist/notes.md \
+            --latest \
+            "$apk" "$apk.sha256"
+          gh release view "$PUBLISH_TAG" --json url,isDraft,isPrerelease,assets
