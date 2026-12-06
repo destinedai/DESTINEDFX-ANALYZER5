@@ -25,7 +25,8 @@ if [[ "${1:-wait}" == "--background" ]]; then
   setsid bash -c '
     for i in $(seq 1 12); do
       if "$0" "$1/scripts/host/register_main_bridge.py" --support-url "$DESTINEDFX_RENDER_SUPPORT_URL" --once; then
-        echo "register attempt=$i OK"; exit 0
+        echo "register attempt=$i OK; continuous heartbeat every 20s (lease <=75s)"
+        exec "$0" "$1/scripts/host/register_main_bridge.py" --support-url "$DESTINEDFX_RENDER_SUPPORT_URL" --interval 20
       fi
       echo "register attempt=$i FAILED; retry in 15s"; sleep 15
     done
