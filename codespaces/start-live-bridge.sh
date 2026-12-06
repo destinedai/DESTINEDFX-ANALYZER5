@@ -30,7 +30,6 @@ if [[ "${1:-wait}" == "--background" ]]; then
   [[ -x "$PYTHON" ]] || PYTHON=python3
   echo "postStart: python=$PYTHON"
   "$PYTHON" -m pip --version 2>&1 | tee -a "$LOG" || echo "postStart: '$PYTHON -m pip' unavailable" | tee -a "$LOG"
-  pip3 --version 2>&1 | tee -a "$LOG" || true
   deps_ok() { "$PYTHON" -c 'import jwt, cryptography; print("jwt OK")'; }
   try_pip() { echo "postStart: try: $PYTHON -m pip install $*" | tee -a "$LOG"; "$PYTHON" -m pip install --quiet "$@" PyJWT cryptography 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}"; }
   if ! deps_ok 2>/dev/null; then

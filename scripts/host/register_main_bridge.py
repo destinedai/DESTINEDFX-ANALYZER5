@@ -89,20 +89,40 @@ def request_json(url: str, *, method: str = "GET", payload: dict | None = None,
         body = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if bearer:
         headers["Authorization"] = "Bearer " + bearer
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read(32768)
-            value = json.loads(raw.decode("utf-8"))
+    attempts = 6 if method == "GET" else 1
+    for attempt in range(1, attempts + 1):
+        request = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=max(timeout, 30)) as response:
+                status = response.status
+                ctype = response.headers.get("Content-Type", "")
+                raw = response.read(32768)
+        except urllib.error.HTTPError as exc:
+            status, ctype, raw = exc.code, exc.headers.get("Content-Type", ""), exc.read(32768)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            print(f"{method} {url} attempt={attempt} unavailable ({type(exc).__name__}: {reason})", file=sys.stderr)
+            if attempt < attempts:
+                time.sleep(10)
+                continue
+            raise RuntimeError(f"{method} {url} unavailable ({type(exc).__name__}: {reason})") from None
+        text = raw.decode("utf-8", "replace")
+        preview = text[:200].replace("\n", " ")
+        print(f"{method} {url} attempt={attempt} HTTP {status} content-type={ctype!r} body={preview!r}", file=sys.stderr)
+        if status == 200 and text.strip() and "json" in ctype.lower():
+            try:
+                value = json.loads(text)
+            except ValueError as exc:
+                raise RuntimeError(f"{method} {url} -> HTTP {status} invalid JSON ({exc}) body={preview!r}") from None
             if not isinstance(value, dict):
                 raise RuntimeError("support service returned a non-object JSON response")
             return value
-    except urllib.error.HTTPError as exc:
-        detail = exc.read(300).decode("utf-8", "replace").replace("\n", " ")
-        raise RuntimeError(f"{method} {url} -> HTTP {exc.code}: {detail}") from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise RuntimeError(f"{method} {url} unavailable ({type(exc).__name__}: {reason})") from None
+        if attempt < attempts and (status >= 500 or status in (404, 408, 429) or not text.strip() or "<html" in text.lower()[:500]):
+            print(f"discovery HTTP {status} body={preview!r}; Render may be waking, retry in 10s", file=sys.stderr)
+            time.sleep(10)
+            continue
+        raise RuntimeError(f"{method} {url} -> HTTP {status} content-type={ctype!r} body={preview!r}")
+    raise RuntimeError(f"{method} {url} unavailable after {attempts} attempts")
 
 
 def sign_registration(codespace_name: str) -> str:
