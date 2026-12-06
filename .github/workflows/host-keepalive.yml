@@ -40,7 +40,6 @@ jobs:
           echo "### Host DOWN · $url · last HTTP $code after 12 checks" >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      - name: Ensure a Codespace on main is running (needs CODESPACES_PAT)
       - name: Ensure a Codespace on main is Running (needs CODESPACES_PAT)
         id: codespace
         if: always()
