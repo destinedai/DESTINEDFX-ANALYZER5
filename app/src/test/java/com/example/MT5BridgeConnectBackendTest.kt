@@ -217,7 +217,10 @@ class MT5BridgeConnectBackendTest {
             server = "Fixture-Demo",
         )
 
-        assertEquals("HOST_WAKE_FAILED", backend.preflight(spec, form))
+        val rejection = backend.preflight(spec, form).orEmpty()
+        assertEquals("HOST_WAKE_FAILED", rejection.substringBefore('|'))
+        org.junit.Assert.assertTrue(rejection.contains("fixture wake failed"))
+        org.junit.Assert.assertFalse(rejection.contains("fixture-broker-password"))
         assertNull("A failed wake must never forward broker credentials.", gateway.submitted)
     }
 

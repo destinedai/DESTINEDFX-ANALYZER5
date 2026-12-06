@@ -858,7 +858,7 @@ jobs:
       - name: Download production-signed release APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: DestinedFX-RELEASE-APK-v1.0.15
+          name: DestinedFX-RELEASE-APK-v1.0.16
           path: incoming/release
       - name: Verify exact source SHA, APK digests, package metadata and signer consistency
         shell: bash
@@ -887,7 +887,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk="incoming/release/DestinedFX-1.0.15-release.apk"
+          apk="incoming/release/DestinedFX-1.0.16-release.apk"
           metadata="incoming/release/apk-metadata.json"
           test -s "$apk"
           test -s "$metadata"
@@ -1215,19 +1215,19 @@ jobs:
           grep -Fq "$cert_sha256" "$RUNNER_TEMP/release-signature.txt"
           metadata="$("$aapt2" dump badging "$apk")"
           grep -Fq "package: name='com.aistudio.destinedfx.qwvzxp'" <<<"$metadata"
-          mkdir -p dist/DestinedFX-RELEASE-APK-v1.0.15
+          mkdir -p dist/DestinedFX-RELEASE-APK-v1.0.16
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts --apksigner "$apksigner" --aapt "$aapt2" \
             --source-sha "$GITHUB_SHA" --expected-certificate-sha256 "$cert_sha256" --production-release \
-            --output dist/DestinedFX-RELEASE-APK-v1.0.15/apk-metadata.json
-          cp "$apk" dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk
-          sha256sum dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk > dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk.sha256
-          cat dist/DestinedFX-RELEASE-APK-v1.0.15/DestinedFX-1.0.15-release.apk.sha256
-          cat dist/DestinedFX-RELEASE-APK-v1.0.15/apk-metadata.json >> "$GITHUB_STEP_SUMMARY"
+            --output dist/DestinedFX-RELEASE-APK-v1.0.16/apk-metadata.json
+          cp "$apk" dist/DestinedFX-RELEASE-APK-v1.0.16/DestinedFX-1.0.16-release.apk
+          sha256sum dist/DestinedFX-RELEASE-APK-v1.0.16/DestinedFX-1.0.16-release.apk > dist/DestinedFX-RELEASE-APK-v1.0.16/DestinedFX-1.0.16-release.apk.sha256
+          cat dist/DestinedFX-RELEASE-APK-v1.0.16/DestinedFX-1.0.16-release.apk.sha256
+          cat dist/DestinedFX-RELEASE-APK-v1.0.16/apk-metadata.json >> "$GITHUB_STEP_SUMMARY"
       - name: Upload production-signed release APK
         if: steps.release-preflight.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DestinedFX-RELEASE-APK-v1.0.15
-          path: dist/DestinedFX-RELEASE-APK-v1.0.15/
+          name: DestinedFX-RELEASE-APK-v1.0.16
+          path: dist/DestinedFX-RELEASE-APK-v1.0.16/
           if-no-files-found: error

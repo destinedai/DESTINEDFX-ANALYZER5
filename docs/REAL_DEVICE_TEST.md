@@ -5,7 +5,7 @@ from YOUR broker. If a step shows something your broker did not report, mark it 
 
 ## Send me evidence in 4 steps (copy/paste, no adb needed)
 
-1. **Install Release APK v1.0.15 OVER your old version (upgrade test).** Do NOT uninstall first. Download `DestinedFX-1.0.15-release.apk` from https://github.com/destinedai/DESTINEDFX-ANALYZER5/releases/tag/v1.0.15 (the `.sha256` file next to it must match) and open it on the phone (allow "unknown sources").
+1. **Install Release APK v1.0.16 OVER your old version (upgrade test).** Do NOT uninstall first. Download `DestinedFX-1.0.16-release.apk` from https://github.com/destinedai/DESTINEDFX-ANALYZER5/releases/tag/v1.0.16 (the `.sha256` file next to it must match) and open it on the phone (allow "unknown sources").
    - If your old install was a production-signed Release APK, Android must say **Update**, and your saved accounts must still be there.
    - If your old install was a Debug APK, Android shows "App not installed / conflicts with existing package". That is expected because debug and release keys differ. Uninstall the Debug APK once, then install the Release APK.
    *Screenshots that prove it:* (a) the Android "Do you want to update this app?" prompt, (b) the home screen showing the DestinedFX candlestick icon with the app open on the Analyzer tab, (c) Manage Accounts still listing your saved accounts.

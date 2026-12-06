@@ -83,15 +83,56 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-private val analyzerTimeframes = listOf("M1", "M5", "M15", "H1", "H4")
+private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "MN")
 
 private fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
     "M1" -> "M5"
     "M5" -> "M15"
     "M15" -> "H1"
+    "M30" -> "H4"
     "H1" -> "H4"
-    "H4" -> "H4"
+    "H4" -> "D1"
+    "D1" -> "MN"
+    "MN" -> "MN"
     else -> "H1"
+}
+
+/** Trading session from the real UTC clock (London 07-16 UTC, New York 12-21 UTC). */
+internal fun analyzerSession(nowMs: Long): String {
+    val hour = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
+        .get(Calendar.HOUR_OF_DAY)
+    val london = hour in 7..15
+    val newYork = hour in 12..20
+    return when {
+        london && newYork -> "London + New York"
+        london -> "London"
+        newYork -> "New York"
+        hour >= 22 || hour < 7 -> "Asia"
+        else -> "Off-session"
+    }
+}
+
+/** Day range as % of mid from the real streamed high/low; null when the feed has no range. */
+internal fun analyzerVolatility(tick: BiquoteTick?): Pair<String, Double>? {
+    val t = tick ?: return null
+    val high = t.high ?: return null
+    val low = t.low ?: return null
+    if (!(high.isFinite() && low.isFinite() && t.mid > 0.0 && high > low && low > 0.0)) return null
+    val pct = (high - low) / t.mid * 100.0
+    val label = when {
+        pct >= 2.0 -> "HIGH"
+        pct >= 0.6 -> "MEDIUM"
+        else -> "LOW"
+    }
+    return label to pct
+}
+
+internal fun mergeAnalyzerBars(existing: List<AnalyzerBar>, fresh: List<AnalyzerBar>): List<AnalyzerBar> {
+    if (fresh.isEmpty()) return existing
+    val byKey = LinkedHashMap<String, AnalyzerBar>(existing.size + fresh.size)
+    existing.forEach { byKey["${it.timeframe}:${it.timestampMs}"] = it }
+    fresh.forEach { byKey["${it.timeframe}:${it.timestampMs}"] = it }
+    return byKey.values.sortedBy { it.timestampMs }
 }
 
 private fun analyzerDigits(symbol: String): Int = when {
@@ -115,8 +156,11 @@ private fun analyzerInterval(timeframe: String): String = when (timeframe.upperc
     "M1" -> "1m"
     "M5" -> "5m"
     "M15" -> "15m"
+    "M30" -> "30m"
     "H1" -> "1h"
     "H4" -> "4h"
+    "D1" -> "1d"
+    "MN" -> "1M"
     else -> "15m"
 }
 
@@ -148,11 +192,14 @@ fun SimplifiedAnalyzerTab(
     var analyzing by remember { mutableStateOf(false) }
     var analysisRevision by remember { mutableStateOf(0L) }
 
+    val streamStats by com.example.data.market.BiquoteService.streamStats.collectAsStateWithLifecycle()
+    val candleMemory = remember { mutableMapOf<String, List<AnalyzerBar>>() }
+
     LaunchedEffect(biquote, symbols) {
         val stream = biquote.connectTickHub(symbols) { tick ->
             tickUiScope.launch {
                 quotes = quotes + (tick.symbol to tick)
-                analysisRevision += 1L
+                if (tick.symbol == selectedSymbol) analysisRevision += 1L
             }
         }
         try {
@@ -162,22 +209,35 @@ fun SimplifiedAnalyzerTab(
         }
     }
 
+    // One full history load per symbol/timeframe, then small incremental merges. Switching back to
+    // a timeframe already seen is instant from memory, so the chart never blanks while it refreshes.
     LaunchedEffect(biquote, selectedSymbol, selectedTimeframe) {
-        candles = emptyList()
+        val key = "$selectedSymbol|$selectedTimeframe"
         val higher = analyzerHigherTimeframe(selectedTimeframe)
+        candles = candleMemory[key].orEmpty()
+        suspend fun fetch(timeframe: String, limit: Int): List<AnalyzerBar> =
+            biquote.getCandles(selectedSymbol, analyzerInterval(timeframe), limit)
+                .filter { it.complete }
+                .map { AnalyzerBar(timeframe, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
+        var fullyLoaded = candles.isNotEmpty()
+        var cycle = 0
         while (true) {
-            analyzing = true
+            analyzing = !fullyLoaded
             try {
-                val lowerRows = biquote.getCandles(selectedSymbol, analyzerInterval(selectedTimeframe), 300)
-                    .filter { it.complete }
-                    .map { AnalyzerBar(selectedTimeframe, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
-                val higherRows = if (higher == selectedTimeframe) lowerRows else {
-                    biquote.getCandles(selectedSymbol, analyzerInterval(higher), 300)
-                        .filter { it.complete }
-                        .map { AnalyzerBar(higher, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
+                val lowerLimit = if (fullyLoaded) 5 else 300
+                val refreshHigher = !fullyLoaded || cycle % 4 == 0
+                val lowerRows = fetch(selectedTimeframe, lowerLimit)
+                val higherRows = when {
+                    higher == selectedTimeframe -> emptyList()
+                    refreshHigher -> fetch(higher, if (fullyLoaded) 3 else 300)
+                    else -> emptyList()
                 }
-                val rows = (lowerRows + higherRows).sortedBy { it.timestampMs }
-                if (rows.isNotEmpty()) candles = rows
+                val merged = mergeAnalyzerBars(candles, lowerRows + higherRows)
+                if (merged.isNotEmpty() && merged != candles) {
+                    candles = merged.takeLast(800)
+                    candleMemory[key] = candles
+                }
+                if (lowerRows.isNotEmpty()) fullyLoaded = true
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -185,7 +245,8 @@ fun SimplifiedAnalyzerTab(
             } finally {
                 analyzing = false
             }
-            delay(5_000L)
+            cycle += 1
+            delay(if (fullyLoaded) 15_000L else 2_000L)
         }
     }
 
@@ -217,10 +278,12 @@ fun SimplifiedAnalyzerTab(
         insight.trend == "BUY" || insight.trend == "SELL" -> insight.trend
         else -> "WAIT"
     }
+    val updatedAgoSeconds = quote?.receivedAgoMs(clockNowMs)?.div(1000L)
     val statusText = when {
         marketClosed -> "Market Closed"
-        quoteLive -> "Live"
-        else -> "Reconnecting..."
+        quoteLive -> "LIVE • Updated ${updatedAgoSeconds ?: 0}s ago"
+        priceAvailable -> "Reconnecting... (no tick ${updatedAgoSeconds ?: 0}s)"
+        else -> "Connecting..."
     }
     val statusColor = when {
         marketClosed -> TextMuted
@@ -243,6 +306,10 @@ fun SimplifiedAnalyzerTab(
             statusColor = statusColor,
             onSelect = { selectedSymbol = it }
         )
+
+        Mt5ConnectionQuality(streamStats, clockNowMs)
+
+        Mt5PairBadges(selectedSymbol, quote, clockNowMs)
 
         Mt5TimeframeStrip(selectedTimeframe, analyzing) { selectedTimeframe = it }
 
@@ -283,6 +350,58 @@ fun SimplifiedAnalyzerTab(
 
 internal fun formatAnalyzerTerminalPrice(value: Double, digits: Int): String =
     String.format(Locale.US, "%.${digits.coerceIn(0, 12)}f", value)
+
+@Composable
+private fun Mt5ConnectionQuality(stats: com.example.data.market.BiquoteStreamStats, nowMs: Long) {
+    val lastTickAgo = if (stats.lastTickAtMs > 0L) ((nowMs - stats.lastTickAtMs).coerceAtLeast(0L) / 1000L) else null
+    Row(
+        Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp).testTag("mt5_connection_quality"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(7.dp).background(if (stats.hubConnected) ProfitGreen else WarningAmber, CircleShape))
+        Text(if (stats.hubConnected) "Stream" else "REST", color = TextSecondary, fontSize = 11.sp)
+        Text("Ping ${stats.handshakeRttMs?.let { "${it}ms" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text(String.format(Locale.US, "%.1f ticks/s", stats.ticksPerSecond), color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Text("Last ${lastTickAgo?.let { "${it}s" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun Mt5PairBadges(symbol: String, quote: BiquoteTick?, nowMs: Long) {
+    val spreadPoints = quote?.spread?.takeIf { it.isFinite() && it >= 0.0 }?.div(analyzerPipSize(symbol))
+    val volatility = analyzerVolatility(quote)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("mt5_pair_badges"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Mt5Badge("Spread", spreadPoints?.let { String.format(Locale.US, "%.1f", it) } ?: "—", TextPrimary)
+        Mt5Badge("Session", analyzerSession(nowMs), ElectricCyan)
+        Mt5Badge(
+            "Volatility",
+            volatility?.let { (label, pct) -> String.format(Locale.US, "%s %.2f%%", label, pct) } ?: "—",
+            when (volatility?.first) {
+                "HIGH" -> LossRed
+                "MEDIUM" -> WarningAmber
+                "LOW" -> ProfitGreen
+                else -> TextMuted
+            }
+        )
+    }
+}
+
+@Composable
+private fun Mt5Badge(label: String, value: String, color: Color) {
+    Row(
+        Modifier.background(DarkSurfaceVariant, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = TextMuted, fontSize = 10.sp)
+        Text(value, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+    }
+}
 
 @Composable
 private fun Mt5MarketWatch(

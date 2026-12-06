@@ -31,8 +31,17 @@ class MT5BridgeConnectBackend(
             wakeHost.invoke { stage -> stageListener(stage) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            return "HOST_WAKE_FAILED"
+        } catch (failure: Exception) {
+            val hostOrigin = runCatching<String?> { (client as? MT5RemoteBridgeClient)?.baseUrl() }
+                .getOrNull().orEmpty()
+                .ifBlank { "not discovered" }
+            val reason = generateSequence<Throwable>(failure) { it.cause }.take(3)
+                .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+                .joinToString(" · ")
+                .replace(Regex("[\\r\\n|]+"), " ")
+                .take(240)
+                .ifBlank { failure::class.java.simpleName }
+            return "HOST_WAKE_FAILED" + "|Host URL = $hostOrigin · Error = $reason"
         }
 
         try {
