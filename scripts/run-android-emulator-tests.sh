@@ -8,7 +8,7 @@ collect_ui_screenshots() {
   mkdir -p "$destination"
   rm -f "$destination"/*.png
   for width in 320 430; do
-    for screen in analyzer strategies calendar bot risk settings; do
+    for screen in analyzer bot trade_review strategies calendar risk; do
       local name="${screen}_${width}dp.png"
       local output="$destination/$name"
       local magic
