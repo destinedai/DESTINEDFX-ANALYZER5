@@ -348,11 +348,16 @@ class DerivDemoBotService : Service() {
             mode = com.example.data.broker.AccountMode.DEMO,
             credentialGeneration = acceptedAccount.credentialGeneration
         )
-        val checkedAtMs = System.currentTimeMillis()
+        // Capture every piece of evidence before the check time. Reading the clock first let a
+        // quote or snapshot stamped one millisecond later look "from the future" and wrongly
+        // block arming (emulator run 47634831574). Freshness windows are unchanged.
         val currentMetrics = gateway.accountMetrics.value
+        val metricsUpdatedAtMs = gateway.accountMetricsUpdatedAtMs.value
         val currentPortfolio = gateway.portfolioSnapshot.value
-        val balanceFresh = gateway.accountMetricsUpdatedAtMs.value > 0L &&
-            checkedAtMs - gateway.accountMetricsUpdatedAtMs.value in 0..8_000L &&
+        val quote = gateway.getQuote(symbol).getOrNull()
+        val checkedAtMs = System.currentTimeMillis()
+        val balanceFresh = metricsUpdatedAtMs > 0L &&
+            checkedAtMs - metricsUpdatedAtMs in 0..8_000L &&
             currentMetrics?.currency.equals(acceptedAccount.currency, ignoreCase = true) &&
             currentMetrics?.balance?.let { it.isFinite() && it >= 0.0 } == true
         val portfolioFresh = currentPortfolio?.let {
@@ -360,7 +365,6 @@ class DerivDemoBotService : Service() {
                 it.accountMode == "DEMO" && it.currency.equals(acceptedAccount.currency, true) &&
                 checkedAtMs - it.retrievedAtMs in 0..8_000L
         } == true
-        val quote = gateway.getQuote(symbol).getOrNull()
         val quoteFresh = quote?.timestampMs?.let {
             it > 0L && it <= checkedAtMs && checkedAtMs - it <= 15_000L
         } == true

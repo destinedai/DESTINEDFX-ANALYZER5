@@ -106,3 +106,33 @@ python scripts/validate-bot-lifecycle-evidence.py \
   --evidence app/build/reports/bot-lifecycle/bot-lifecycle-evidence.json \
   --test-results app/build/outputs/androidTest-results/connected
 collect_ui_screenshots
+
+run_in_place_upgrade_test() {
+  local previous="$RUNNER_TEMP/upgrade/previous.apk"
+  local current="$RUNNER_TEMP/upgrade/current.apk"
+  local pkg="com.aistudio.destinedfx.qwvzxp"
+  local marker="upgrade-marker-$GITHUB_RUN_ID"
+  test -s "$previous" || { echo "Upgrade test: previous APK missing." >&2; return 1; }
+  test -s "$current" || { echo "Upgrade test: current APK missing." >&2; return 1; }
+  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  wait_for_package_service
+  adb install "$previous"
+  adb shell run-as "$pkg" sh -c "mkdir -p files && echo $marker > files/upgrade-marker.txt"
+  wait_for_package_service
+  # -r keeps app data; a different signer fails with INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+  adb install -r "$current"
+  local preserved
+  preserved="$(adb shell run-as "$pkg" cat files/upgrade-marker.txt | tr -d '\r')"
+  if [ "$preserved" != "$marker" ]; then
+    echo "Upgrade test: app data NOT preserved (got '$preserved')." >&2
+    return 1
+  fi
+  adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
+  sleep 10
+  if ! adb shell pidof "$pkg" >/dev/null; then
+    echo "Upgrade test: upgraded app is not running 10s after launch." >&2
+    return 1
+  fi
+  echo "In-place upgrade test PASSED: same signer, install -r succeeded, data preserved, app launched." | tee -a "$GITHUB_STEP_SUMMARY"
+}
+run_in_place_upgrade_test

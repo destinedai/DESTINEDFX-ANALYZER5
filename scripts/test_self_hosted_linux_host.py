@@ -221,7 +221,7 @@ def test_codespaces_bootstrap_apk_has_independent_ci_job():
 
 
 
-def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_non_blocking():
+def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_blocking():
     workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text()
 
     jvm_start = workflow.index("  android-jvm-tests:")
@@ -248,7 +248,12 @@ def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_non_blo
 
     assert "needs: []" in bootstrap_job
     assert "needs: [python-tests, android-jvm-tests]" in emulator_job
-    assert "continue-on-error: true" in emulator_job
+    assert "\n    continue-on-error:" not in emulator_job
+    assert "keytool -genkeypair" not in workflow
+    assert "secrets.DESTINEDFX_DEBUG_KEYSTORE_B64" in emulator_job
+    assert "previous.apk" in emulator_job
+    script = (ROOT / "scripts" / "run-android-emulator-tests.sh").read_text()
+    assert "run_in_place_upgrade_test" in script and 'adb install -r "$current"' in script
     assert "if-no-files-found: warn" in emulator_job
     assert "\n    if: always()" not in emulator_job
 
