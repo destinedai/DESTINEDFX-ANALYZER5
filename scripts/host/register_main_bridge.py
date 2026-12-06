@@ -97,8 +97,12 @@ def request_json(url: str, *, method: str = "GET", payload: dict | None = None,
             if not isinstance(value, dict):
                 raise RuntimeError("support service returned a non-object JSON response")
             return value
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(300).decode("utf-8", "replace").replace("\n", " ")
+        raise RuntimeError(f"{method} {url} -> HTTP {exc.code}: {detail}") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        raise RuntimeError(f"support endpoint unavailable ({type(exc).__name__})") from None
+        reason = getattr(exc, "reason", exc)
+        raise RuntimeError(f"{method} {url} unavailable ({type(exc).__name__}: {reason})") from None
 
 
 def sign_registration(codespace_name: str) -> str:
