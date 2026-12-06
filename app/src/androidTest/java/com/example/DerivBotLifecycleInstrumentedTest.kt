@@ -86,9 +86,23 @@ class DerivBotLifecycleInstrumentedTest {
     fun setUp() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         context = instrumentation.targetContext
-        activity = instrumentation.startActivitySync(
+        // startActivitySync waits for a fully idle main looper, which the TCG emulator never
+        // reaches while Compose animates the live connection dot. The foreground service only
+        // needs the activity RESUMED, so wait for that lifecycle stage instead.
+        context.startActivity(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+        val launchDeadline = SystemClock.elapsedRealtime() + 180_000L
+        var resumed: Activity? = null
+        while (resumed == null && SystemClock.elapsedRealtime() < launchDeadline) {
+            instrumentation.runOnMainSync {
+                resumed = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+                    .firstOrNull { it is MainActivity }
+            }
+            if (resumed == null) SystemClock.sleep(500L)
+        }
+        activity = checkNotNull(resumed) { "MainActivity did not reach RESUMED within 180s" }
         val permission = instrumentation.uiAutomation.executeShellCommand(
             "pm grant " + context.packageName + " android.permission.POST_NOTIFICATIONS"
         )

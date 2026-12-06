@@ -70,8 +70,10 @@ class PythonQuantitativeSignalEngine(
         quotePrice: Double? = null,
     ): PythonSignalCandidate = withContext(Dispatchers.Default) {
         try {
+            // One-time interpreter boot is not analysis work; a cold phone can need several
+            // seconds here, which previously consumed the whole per-analysis budget.
+            PythonQuantitativeRuntime.ensureStarted(context)
             withTimeout(timeoutMs) {
-                PythonQuantitativeRuntime.ensureStarted(context)
                 val request = JSONObject()
                     .put("symbol", symbol)
                     .put("timeframe", timeframe)

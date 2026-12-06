@@ -955,7 +955,8 @@ jobs:
     continue-on-error: true
     outputs:
       live_emulator_accepted: ${{ steps.verify-instrumentation.outputs.accepted }}
-    timeout-minutes: 60
+    # TCG boot (~14m) + install + 10 tests measured 59m47s on run 47579883415; 60m cap was too tight.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5

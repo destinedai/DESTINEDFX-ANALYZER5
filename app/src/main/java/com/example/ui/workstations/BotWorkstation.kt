@@ -244,11 +244,6 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     var instantSlPips by remember { mutableStateOf("20") }
     var instantTpPips by remember { mutableStateOf("50") }
     var instantExecutionStatus by remember { mutableStateOf<String?>(null) }
-    var manualOrderSide by remember(bridgeProfileKey) { mutableStateOf("BUY") }
-    var manualOrderStopLoss by remember(bridgeProfileKey) { mutableStateOf("") }
-    var manualOrderTakeProfit by remember(bridgeProfileKey) { mutableStateOf("") }
-    var manualOrderRiskPercent by remember(bridgeProfileKey) { mutableStateOf("0.25") }
-    var manualOrderVolume by remember(bridgeProfileKey) { mutableStateOf("0.01") }
     var positionStopTicket by remember(bridgeProfileKey) { mutableStateOf("") }
     var positionStopDraft by remember(bridgeProfileKey) { mutableStateOf("") }
     var showPositionStopConfirm by remember(bridgeProfileKey) { mutableStateOf(false) }

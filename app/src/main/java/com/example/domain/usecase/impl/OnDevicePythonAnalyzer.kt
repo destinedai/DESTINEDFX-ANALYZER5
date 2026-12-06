@@ -2,7 +2,7 @@ package com.example.domain.usecase.impl
 
 import android.content.Context
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
+import com.example.domain.engine.PythonQuantitativeRuntime
 import com.destinedfx.core.marketdata.Candle
 import com.example.domain.model.PythonAnalysisReport
 import kotlinx.coroutines.Dispatchers
@@ -66,8 +66,10 @@ class ChaquopyPythonAnalyzer(context: Context) : PythonAnalyzer {
         symbol: String, timeframe: String, strategyId: String, source: String,
         retrievedAtMs: Long, nowMs: Long, intervalMs: Long,
         allowSessionGaps: Boolean, candles: List<Candle>
-    ): PythonAnalysisResult = withTimeout(5_000L) {
-        withContext(Dispatchers.IO) {
+    ): PythonAnalysisResult {
+        // Cold interpreter boot runs outside the 5s per-analysis budget (see PythonQuantitativeRuntime).
+        withContext(Dispatchers.IO) { PythonQuantitativeRuntime.ensureStarted(appContext) }
+        return withTimeout(5_000L) { withContext(Dispatchers.IO) {
             if (symbol.isBlank() || timeframe.isBlank() || strategyId.isBlank() || source.isBlank())
                 throw PythonInputUnavailableException("MISSING_SNAPSHOT_IDENTITY_OR_SOURCE")
             if (retrievedAtMs <= 0L || nowMs < retrievedAtMs || intervalMs <= 0L || candles.isEmpty())
@@ -87,13 +89,9 @@ class ChaquopyPythonAnalyzer(context: Context) : PythonAnalyzer {
                     }) }
                 })
             }.toString()
-            val py = synchronized(Python::class.java) {
-                if (!Python.isStarted()) Python.start(AndroidPlatform(appContext))
-                Python.getInstance()
-            }
-            val raw = py.getModule("quantitative").callAttr("analyze_json", payload).toString()
+            val raw = Python.getInstance().getModule("quantitative").callAttr("analyze_json", payload).toString()
             parseAndValidate(raw, symbol, timeframe, strategyId, source, retrievedAtMs, candles.last().timeMs)
-        }
+        } }
     }
 
     private fun parseAndValidate(

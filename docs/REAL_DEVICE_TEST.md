@@ -3,6 +3,19 @@
 This app has no simulated bridge, test mode, fake balance or fake trade. Every number below must come
 from YOUR broker. If a step shows something your broker did not report, mark it FAILED.
 
+## Send me evidence in 4 steps (copy/paste, no adb needed)
+
+1. **Install Release APK.** Open https://github.com/destinedai/DESTINEDFX-ANALYZER5/actions/workflows/build-apk.yml -> newest run on `main` with a green tick -> Artifacts -> download the `release` APK -> install on the phone (allow "unknown sources").
+   *Screenshot that proves it:* phone home screen showing the DestinedFX candlestick icon + app opened on the Analyzer tab.
+2. **Login DEMO.** Bot tab -> Manage Accounts -> `+` -> pick broker -> DEMO server -> account number + MT5 trading password -> LOGIN. Then scroll Bot tab to **JOURNAL · MEASUREMENTS** -> tap **Copy Login Log** -> paste into chat.
+   *Screenshot that proves it:* Bot dashboard showing Balance/Equity next to the MT5 app showing the same numbers for the same account.
+3. **Login REAL.** Same as step 2 with your REAL server -> **Copy Login Log** -> paste.
+   *Screenshot that proves it:* same pair of screenshots, REAL toggle selected; DEMO numbers must not appear.
+4. **One real trade.** Bot tab -> green **START AUTO BOT** -> wait until one trade opens and closes (TP/SL). Then tap **Copy All** in the Journal and paste. It must contain `[BOT] Bot decision: ...` lines and `[MATCH] Trade Review P/L X - Balance change Y - Match? YES`.
+   *Screenshots that prove it:* (a) MT5 app History showing the ticket, (b) Trade Review TODAY showing the same ticket and P/L, (c) the bell notification list showing OPENED and CLOSED for that ticket.
+
+Also paste the `[SPEED] Cold start`, `Warm start`, `Tab switch`, `Chart load` lines (they are in the same **Copy All** output). Those are the only real phone numbers; CI cannot measure them.
+
 Prerequisites: the DestinedFX MT5 host (Windows/Codespaces worker + `DestinedFXTraderEA.mq5`) is paired
 and online, and you have a real broker DEMO account and (optionally) a real broker REAL account.
 
