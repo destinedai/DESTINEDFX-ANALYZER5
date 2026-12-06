@@ -258,4 +258,83 @@ class MT5BridgeConnectBackendTest {
             raw = JSONObject(),
         )
     }
+
+    private class VirtualClock {
+        var now = 0L
+        val sleeps = mutableListOf<Long>()
+    }
+
+    private fun wakeForm() = LoginForm(
+        type = AccessType.TRADE,
+        mode = LoginMode.DEMO,
+        login = "40112233",
+        password = "wake-test-broker-password",
+        server = "Deriv-Demo",
+    )
+
+    @Test
+    fun sleepingHostWakesAfterThreeFailedChecksAndLoginProceeds() = runBlocking {
+        val gateway = FakeGateway()
+        val clock = VirtualClock()
+        var wakeCalls = 0
+        var probes = 0
+        val progress = mutableListOf<String>()
+        val backend = MT5BridgeConnectBackend(gateway, wakeHost = { _ ->
+            com.example.ui.bot.HostWakePolicy.awaitHost(
+                hostUrl = { MT5RemoteBridgeClient.RENDER_SUPPORT_DEFAULT_ORIGIN },
+                wake = { wakeCalls++ },
+                probe = {
+                    probes++
+                    if (probes <= 3) throw java.net.SocketTimeoutException("host asleep")
+                },
+                describeError = MT5RemoteBridgeClient::describeHostError,
+                onProgress = { s, attempt -> progress += "WAKING · ${s}s #$attempt" },
+                nowMs = { clock.now },
+                sleep = { clock.sleeps += it; clock.now += it },
+            )
+        })
+        val spec = requireNotNull(BrokerLoginSpecs.byId("DERIV_MT5"))
+        val form = wakeForm()
+
+        assertNull(backend.preflight(spec, form))
+        backend.submit(spec, form)
+
+        assertEquals(4, probes)
+        assertEquals(1, wakeCalls)
+        assertEquals(listOf(5_000L, 5_000L, 5_000L), clock.sleeps)
+        assertEquals("WAKING · 15s #4", progress.last())
+        assertEquals("40112233", gateway.submitted?.login)
+        assertEquals("wake-test-broker-password", gateway.submitted?.password)
+        assertTrue(progress.none { it.contains("wake-test-broker-password") })
+    }
+
+    @Test
+    fun hostDownForSixtySecondsReportsUrlErrorAndFixTriedWithoutPassword() = runBlocking {
+        val gateway = FakeGateway()
+        val clock = VirtualClock()
+        var wakeCalls = 0
+        val backend = MT5BridgeConnectBackend(gateway, wakeHost = { _ ->
+            com.example.ui.bot.HostWakePolicy.awaitHost(
+                hostUrl = { MT5RemoteBridgeClient.RENDER_SUPPORT_DEFAULT_ORIGIN },
+                wake = { wakeCalls++ },
+                probe = { throw java.net.SocketTimeoutException("no answer") },
+                describeError = MT5RemoteBridgeClient::describeHostError,
+                nowMs = { clock.now },
+                sleep = { clock.now += it },
+            )
+        })
+        val spec = requireNotNull(BrokerLoginSpecs.byId("DERIV_MT5"))
+
+        val result = requireNotNull(backend.preflight(spec, wakeForm()))
+
+        assertTrue(result, result.startsWith("HOST_WAKE_FAILED|"))
+        assertTrue(result, result.contains("Host URL = https://destinedfx-managed-bridge.onrender.com"))
+        assertTrue(result, result.contains("Error = timeout"))
+        assertTrue(result, result.contains("Fix tried = wake / retry / re-wake"))
+        assertTrue(result, result.contains("Waited = 55s over 12 checks"))
+        assertTrue(result, !result.contains("wake-test-broker-password"))
+        assertEquals(3, wakeCalls)
+        assertNull(gateway.submitted)
+        assertTrue(clock.now <= com.example.ui.bot.HostWakePolicy.BUDGET_MS)
+    }
 }

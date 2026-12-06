@@ -37,13 +37,6 @@ class CodespacesBridgeDiscoveryTest {
             codespaceMatchesDestinedFxTarget(
                 "destinedai/DESTINEDFX-ANALYZER5",
                 1409048108L,
-                "refs/heads/feat/self-hosted-linux-host-runtime"
-            )
-        )
-        assertFalse(
-            codespaceMatchesDestinedFxTarget(
-                "destinedai/DESTINEDFX-ANALYZER5",
-                1409048108L,
                 "refs/heads/main"
             )
         )
@@ -51,21 +44,28 @@ class CodespacesBridgeDiscoveryTest {
             codespaceMatchesDestinedFxTarget(
                 "destinedai/DESTINEDFX-ANALYZER5",
                 1409048108L,
-                "feat/self-hosted-linux-host-runtime"
-            )
-        )
-        assertFalse(
-            codespaceMatchesDestinedFxTarget(
-                "attacker/fork",
-                1409048108L,
                 "refs/heads/feat/self-hosted-linux-host-runtime"
             )
         )
         assertFalse(
             codespaceMatchesDestinedFxTarget(
                 "destinedai/DESTINEDFX-ANALYZER5",
+                1409048108L,
+                "main"
+            )
+        )
+        assertFalse(
+            codespaceMatchesDestinedFxTarget(
+                "attacker/fork",
+                1409048108L,
+                "refs/heads/main"
+            )
+        )
+        assertFalse(
+            codespaceMatchesDestinedFxTarget(
+                "destinedai/DESTINEDFX-ANALYZER5",
                 1L,
-                "refs/heads/feat/self-hosted-linux-host-runtime"
+                "refs/heads/main"
             )
         )
     }

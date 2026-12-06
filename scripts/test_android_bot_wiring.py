@@ -40,9 +40,13 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
         "prewarmManagedMt5Host()",
     ):
         assert required in APPLICATION, required
-    assert "for (attempt in 0 until 20)" in APPLICATION
-    assert 'mt5HostWarmupStatus.value = "RECONNECTING"' in APPLICATION
-    assert "delay(3_000L)" in APPLICATION
+    assert "for (attempt in 0 until 20)" not in APPLICATION
+    assert "com.example.ui.bot.HostWakePolicy.awaitHost(" in APPLICATION
+    assert "wakeClient.wakeRenderSupport()" in APPLICATION
+    assert 'mt5HostWarmupStatus.value = "WAKING · ${seconds}s"' in APPLICATION
+    assert "const val BUDGET_MS = 60_000L" in BACKEND
+    assert "const val INTERVAL_MS = 5_000L" in BACKEND
+    assert "const val MAX_ATTEMPTS = 12" in BACKEND
 
 
 def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():

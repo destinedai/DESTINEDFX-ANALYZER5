@@ -9,6 +9,65 @@ import com.example.data.trade.MT5ManagedAccountLogin
 import com.example.data.trade.MT5RemoteBridgeClient
 import org.json.JSONObject
 
+/** Raised only after the full wake budget is spent. Never carries broker credentials. */
+class HostWakeFailure(
+    val hostUrl: String,
+    val lastError: String,
+    val fixTried: List<String>,
+    val attempts: Int,
+    val elapsedMs: Long,
+) : IllegalStateException("Host wake failed after ${elapsedMs / 1000}s") {
+    fun userMessage(): String =
+        "Host URL = $hostUrl · Error = $lastError · Fix tried = ${fixTried.joinToString(" / ")} · " +
+            "Waited = ${elapsedMs / 1000}s over $attempts checks. No broker password was sent."
+}
+
+/**
+ * A sleeping host needs time, not 20 fast retries. Wake, then probe every 5 s for up to 60 s
+ * (12 checks), re-sending the wake signal every 4th check. Fails only after the budget.
+ */
+object HostWakePolicy {
+    const val BUDGET_MS = 60_000L
+    const val INTERVAL_MS = 5_000L
+    const val MAX_ATTEMPTS = 12
+
+    suspend fun <T> awaitHost(
+        hostUrl: () -> String,
+        wake: suspend () -> Unit,
+        probe: suspend () -> T,
+        describeError: (Throwable) -> String = { it.message ?: it::class.java.simpleName },
+        onProgress: (elapsedSeconds: Long, attempt: Int) -> Unit = { _, _ -> },
+        nowMs: () -> Long = System::currentTimeMillis,
+        sleep: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    ): T {
+        val started = nowMs()
+        val fixTried = linkedSetOf<String>()
+        var lastError = "no response"
+        var attempt = 0
+        while (attempt < MAX_ATTEMPTS) {
+            attempt++
+            if (attempt == 1 || attempt % 4 == 1) {
+                fixTried += if (attempt == 1) "wake" else "re-wake"
+                try { wake() } catch (c: kotlinx.coroutines.CancellationException) { throw c } catch (e: Exception) {
+                    lastError = describeError(e)
+                }
+            }
+            onProgress((nowMs() - started) / 1000, attempt)
+            try {
+                return probe()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                lastError = describeError(e)
+            }
+            if (attempt >= MAX_ATTEMPTS || nowMs() - started + INTERVAL_MS > BUDGET_MS) break
+            fixTried += "retry"
+            sleep(INTERVAL_MS)
+        }
+        throw HostWakeFailure(hostUrl().ifBlank { "not discovered" }, lastError, fixTried.toList(), attempt, nowMs() - started)
+    }
+}
+
 /**
  * Adapter over the actual managed bridge. The owner bootstrap code is passed only to the first
  * pairing request; it is never stored with the broker password or retained for observation.
@@ -31,6 +90,8 @@ class MT5BridgeConnectBackend(
             wakeHost.invoke { stage -> stageListener(stage) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
+        } catch (failure: HostWakeFailure) {
+            return "HOST_WAKE_FAILED|" + failure.userMessage()
         } catch (failure: Exception) {
             val hostOrigin = runCatching<String?> { (client as? MT5RemoteBridgeClient)?.baseUrl() }
                 .getOrNull().orEmpty()

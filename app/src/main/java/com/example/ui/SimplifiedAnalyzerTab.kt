@@ -97,19 +97,26 @@ private fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe
     else -> "H1"
 }
 
-/** Trading session from the real UTC clock (London 07-16 UTC, New York 12-21 UTC). */
-internal fun analyzerSession(nowMs: Long): String {
-    val hour = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
-        .get(Calendar.HOUR_OF_DAY)
-    val london = hour in 7..15
-    val newYork = hour in 12..20
-    return when {
-        london && newYork -> "London + New York"
-        london -> "London"
-        newYork -> "New York"
-        hour >= 22 || hour < 7 -> "Asia"
-        else -> "Off-session"
+/**
+ * Active FX sessions from the real UTC clock: Sydney 21-06, Tokyo 00-09, London 07-16,
+ * New York 12-21. FX/metals close Fri 21:00 UTC to Sun 21:00 UTC; crypto trades 24/7.
+ */
+internal fun analyzerSession(nowMs: Long, symbol: String = ""): String {
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
+    val hour = cal.get(Calendar.HOUR_OF_DAY)
+    val day = cal.get(Calendar.DAY_OF_WEEK)
+    val crypto = symbol.startsWith("BTC", true) || symbol.startsWith("ETH", true)
+    val weekendClosed = day == Calendar.SATURDAY ||
+        (day == Calendar.FRIDAY && hour >= 21) ||
+        (day == Calendar.SUNDAY && hour < 21)
+    if (weekendClosed) return if (crypto) "Crypto 24/7" else "Closed (weekend)"
+    val active = buildList {
+        if (hour >= 21 || hour < 6) add("Sydney")
+        if (hour < 9) add("Tokyo")
+        if (hour in 7..15) add("London")
+        if (hour in 12..20) add("New York")
     }
+    return active.joinToString(" + ").ifEmpty { "Off-session" }
 }
 
 /** Day range as % of mid from the real streamed high/low; null when the feed has no range. */
@@ -377,7 +384,7 @@ private fun Mt5PairBadges(symbol: String, quote: BiquoteTick?, nowMs: Long) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Mt5Badge("Spread", spreadPoints?.let { String.format(Locale.US, "%.1f", it) } ?: "—", TextPrimary)
-        Mt5Badge("Session", analyzerSession(nowMs), ElectricCyan)
+        Mt5Badge("Session", analyzerSession(nowMs, symbol), ElectricCyan)
         Mt5Badge(
             "Volatility",
             volatility?.let { (label, pct) -> String.format(Locale.US, "%s %.2f%%", label, pct) } ?: "—",

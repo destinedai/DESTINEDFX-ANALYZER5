@@ -1,0 +1,102 @@
+name: MT5 Host Keep-Alive
+
+# Render free tier sleeps after 15 minutes idle; a 5 minute ping keeps the discovery relay warm.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mt5-host-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RENDER_ORIGIN: ${{ vars.MT5_MANAGED_SERVICE_URL != '' && vars.MT5_MANAGED_SERVICE_URL || 'https://destinedfx-managed-bridge.onrender.com' }}
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+    steps:
+      - name: Wake and check Render Support /health (up to 60s)
+        run: |
+          set -u
+          url="${RENDER_ORIGIN%/}/health"
+          for attempt in $(seq 1 12); do
+            start=$(date +%s%3N)
+            code=$(curl -sS -o /tmp/health.json -w '%{http_code}' --max-time 45 "$url" || echo 000)
+            latency=$(( $(date +%s%3N) - start ))
+            echo "check=$attempt url=$url http=$code latency_ms=$latency"
+            if [ "$code" = "200" ]; then
+              head -c 400 /tmp/health.json; echo
+              echo "### Host UP · $url · HTTP $code · ${latency}ms" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "### Host DOWN · $url · last HTTP $code after 12 checks" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Ensure a Codespace on main is running (needs CODESPACES_PAT)
+        id: codespace
+        if: always()
+        run: |
+          set -u
+          summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          if [ -z "${CODESPACES_PAT}" ]; then
+            summary "CODESPACES_PAT secret not set · GITHUB_TOKEN cannot call the user-scoped Codespaces API (403) · Codespace start skipped."
+            exit 0
+          fi
+          export GH_TOKEN="$CODESPACES_PAT"
+
+          discovery=$(curl -sS --max-time 20 "${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
+          if echo "$discovery" | jq -e '.status=="ONLINE" and (.main_bridge_url|length>0)' >/dev/null 2>&1; then
+            summary "Main Bridge already ONLINE · $(echo "$discovery" | jq -r '.main_bridge_url') · no Codespace action needed."
+            exit 0
+          fi
+
+          if ! list_json=$(gh api "/repos/${GITHUB_REPOSITORY}/codespaces" 2>/tmp/list.err); then
+            summary "Codespaces list FAILED · $(head -c 300 /tmp/list.err)"
+            summary "Fix: CODESPACES_PAT must be a fine-grained token for ${GITHUB_REPOSITORY} with Codespaces = Read and write AND Codespaces lifecycle admin = Read and write."
+            exit 1
+          fi
+          name=$(echo "$list_json" | jq -r '[.codespaces[] | select(.git_status.ref=="main" or .git_status.ref=="refs/heads/main")] | sort_by(.last_used_at) | reverse | .[0].name // empty')
+          state=$(echo "$list_json" | jq -r --arg n "$name" '.codespaces[] | select(.name==$n) | .state')
+
+          if [ -z "$name" ]; then
+            summary "No Codespace on main · creating one."
+            if ! created=$(gh api -X POST "/repos/${GITHUB_REPOSITORY}/codespaces" -f ref=main -F idle_timeout_minutes=240 2>/tmp/create.err); then
+              summary "Codespace create FAILED · $(head -c 300 /tmp/create.err)"
+              summary "Fix: CODESPACES_PAT needs Codespaces = Read and write for ${GITHUB_REPOSITORY}."
+              exit 1
+            fi
+            name=$(echo "$created" | jq -r '.name'); state=$(echo "$created" | jq -r '.state')
+          elif [ "$state" != "Available" ] && [ "$state" != "Starting" ] && [ "$state" != "Provisioning" ]; then
+            summary "Starting Codespace $name (was $state)."
+            if ! gh api -X POST "/user/codespaces/$name/start" --jq '.state' 2>/tmp/start.err; then
+              summary "Codespace start FAILED · $(head -c 300 /tmp/start.err)"
+              summary "Fix: CODESPACES_PAT needs Codespaces lifecycle admin = Read and write for ${GITHUB_REPOSITORY}."
+              exit 1
+            fi
+          fi
+          summary "Codespace $name · state $state"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for Main Bridge to register with Render (up to 4 min)
+        if: steps.codespace.outputs.name != ''
+        run: |
+          for attempt in $(seq 1 24); do
+            body=$(curl -sS --max-time 20 "${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
+            status=$(echo "$body" | jq -r '.status // "UNKNOWN"')
+            echo "check=$attempt discovery_status=$status"
+            if [ "$status" = "ONLINE" ]; then
+              echo "### Main Bridge ONLINE · $(echo "$body" | jq -r '.main_bridge_url')" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "### Main Bridge still OFFLINE 4 min after Codespace start · check Codespace log codespaces/start-live-bridge.sh" >> "$GITHUB_STEP_SUMMARY"
+          exit 1

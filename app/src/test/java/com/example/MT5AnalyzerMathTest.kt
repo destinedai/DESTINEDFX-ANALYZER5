@@ -80,4 +80,25 @@ class MT5AnalyzerMathTest {
         assertEquals("RANGING", result.marketState)
         assertEquals("NEUTRAL", result.trend)
     }
+
+    private fun utc(year: Int, month: Int, day: Int, hour: Int): Long =
+        java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear(); set(year, month - 1, day, hour, 30, 0)
+        }.timeInMillis
+
+    @Test fun sessionBadgeNamesAllFourFxSessionsFromUtcClock() {
+        // 2026-12-07 is a Monday.
+        assertEquals("Sydney + Tokyo", com.example.ui.analyzerSession(utc(2026, 12, 7, 2), "EURUSD"))
+        assertEquals("Tokyo + London", com.example.ui.analyzerSession(utc(2026, 12, 7, 8), "EURUSD"))
+        assertEquals("London + New York", com.example.ui.analyzerSession(utc(2026, 12, 7, 13), "EURUSD"))
+        assertEquals("New York", com.example.ui.analyzerSession(utc(2026, 12, 7, 18), "EURUSD"))
+        assertEquals("Sydney", com.example.ui.analyzerSession(utc(2026, 12, 7, 22), "EURUSD"))
+    }
+
+    @Test fun weekendShowsFxClosedButCryptoStaysLive() {
+        // 2026-12-06 is a Sunday before the 21:00 UTC reopen.
+        assertEquals("Closed (weekend)", com.example.ui.analyzerSession(utc(2026, 12, 6, 14), "XAUUSD"))
+        assertEquals("Crypto 24/7", com.example.ui.analyzerSession(utc(2026, 12, 6, 14), "BTCUSD"))
+        assertEquals("Sydney", com.example.ui.analyzerSession(utc(2026, 12, 6, 21), "EURUSD"))
+    }
 }
