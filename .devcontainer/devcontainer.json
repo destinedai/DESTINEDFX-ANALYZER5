@@ -4,6 +4,9 @@
     "dockerfile": "Dockerfile",
     "context": ".."
   },
+  "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {}
+  },
   "hostRequirements": {
     "cpus": 2
   },
