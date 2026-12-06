@@ -71,7 +71,7 @@ def discover_bridge(codespace_name: str) -> str:
 
     # Fallback: construct the documented GitHub Codespaces hostname only from
     # the environment-provided forwarding domain, then prove it with live health.
-    domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "").lower()
+    domain = (os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN") or "app.github.dev").lower()
     if domain not in FORWARDING_DOMAINS:
         raise RuntimeError("GitHub forwarded-port manifest unavailable and fallback domain not trusted")
     candidate = f"https://{codespace_name}-8000.{domain}"

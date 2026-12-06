@@ -29,7 +29,8 @@ if [[ ! "$CODESPACE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,127}$ ]]; then
   fail 'CODESPACE_NAME is malformed; no endpoint was constructed.'
   exit 1
 fi
-FORWARD_DOMAIN="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}"
+FORWARD_DOMAIN="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+export GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN="$FORWARD_DOMAIN"
 case "$FORWARD_DOMAIN" in
   app.github.dev|preview.app.github.dev|githubpreview.dev) ;;
   *) fail 'GitHub did not provide a supported Codespaces forwarding domain.'; exit 1 ;;
