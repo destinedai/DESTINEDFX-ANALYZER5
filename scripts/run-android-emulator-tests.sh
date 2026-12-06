@@ -117,12 +117,13 @@ run_in_place_upgrade_test() {
   adb uninstall "$pkg" >/dev/null 2>&1 || true
   wait_for_package_service
   adb install "$previous"
-  adb shell run-as "$pkg" sh -c "mkdir -p files && echo $marker > files/upgrade-marker.txt"
+  # adb shell re-splits its arguments on the device, so the remote command must be one quoted string.
+  adb shell "run-as $pkg sh -c 'mkdir -p files && echo $marker > files/upgrade-marker.txt'"
   wait_for_package_service
   # -r keeps app data; a different signer fails with INSTALL_FAILED_UPDATE_INCOMPATIBLE.
   adb install -r "$current"
   local preserved
-  preserved="$(adb shell run-as "$pkg" cat files/upgrade-marker.txt | tr -d '\r')"
+  preserved="$(adb shell "run-as $pkg cat files/upgrade-marker.txt" | tr -d '\r')"
   if [ "$preserved" != "$marker" ]; then
     echo "Upgrade test: app data NOT preserved (got '$preserved')." >&2
     return 1
