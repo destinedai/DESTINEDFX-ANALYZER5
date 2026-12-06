@@ -115,8 +115,10 @@ internal fun analyzerSession(nowMs: Long): String {
 /** Day range as % of mid from the real streamed high/low; null when the feed has no range. */
 internal fun analyzerVolatility(tick: BiquoteTick?): Pair<String, Double>? {
     val t = tick ?: return null
-    if (!(t.high.isFinite() && t.low.isFinite() && t.mid > 0.0 && t.high > t.low && t.low > 0.0)) return null
-    val pct = (t.high - t.low) / t.mid * 100.0
+    val high = t.high ?: return null
+    val low = t.low ?: return null
+    if (!(high.isFinite() && low.isFinite() && t.mid > 0.0 && high > low && low > 0.0)) return null
+    val pct = (high - low) / t.mid * 100.0
     val label = when {
         pct >= 2.0 -> "HIGH"
         pct >= 0.6 -> "MEDIUM"

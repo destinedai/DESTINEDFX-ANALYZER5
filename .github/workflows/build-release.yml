@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: "Publish a GitHub Release with this tag (e.g. v1.0.15). Must equal v<versionName>. Leave blank to only build."
+        description: "Publish a GitHub Release with this tag (e.g. v1.0.16). Must equal v<versionName>. Leave blank to only build."
         required: false
         default: ""
 
