@@ -2775,6 +2775,9 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     val results = remember(brokerSearchQuery) {
                                         com.example.data.broker.BrokerDirectory.searchBrokers(brokerSearchQuery)
                                     }
+                                    if (results.isEmpty()) {
+                                        Text(com.example.data.broker.BrokerDirectory.NOT_SUPPORTED, fontSize = 12.sp, color = WarningAmber)
+                                    }
                                     LazyColumn(modifier = Modifier.height(260.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         items(results) { broker ->
                                             Card(

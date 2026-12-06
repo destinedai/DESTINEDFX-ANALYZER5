@@ -195,3 +195,9 @@ No license has been selected. All rights and licensing choices remain with the r
 DestinedFX's Android workstation controls a separately provisioned MT5 terminal through the authenticated Bridge and EA on a supported host. The persistent Linux per-pairing runtime is the production target; the Windows owner-worker is a separate, limited path. The app supports broker-quote-bound manual market BUY/SELL through the Bridge and EA, as well as the existing managed start/stop and position/order management actions. It is not yet full MT5 Android feature parity: pending-order placement, full TP/SL editing (only tighten-only SL protection is available), broker-native chart/timeframe/indicator controls, Market Depth and the MT5 mailbox/news stream remain unimplemented or unverified. See [the MT5 remote-controller capability matrix](docs/mt5-phone-remote-controller-matrix.md).
 
 Run the read-only Python source preflight with `python scripts/mt5_remote_controller_preflight.py`. After deploying services, add `--management-url` and `--bridge-url` to check management readiness, public-key/Bridge fingerprint parity, persistent-host/news configuration, terminal readiness and per-user isolation. It uses GET only and never reads broker credentials or submits trades.
+
+## Branch status
+
+Feature branch `feat/self-hosted-linux-host-runtime` is archived. `main` is the source of truth. DO NOT merge the feature branch. See [docs/BRANCH_STATUS.md](docs/BRANCH_STATUS.md).
+
+Broker selector: Deriv, Exness, FBS, HFM only, plus Manual / Custom Server.

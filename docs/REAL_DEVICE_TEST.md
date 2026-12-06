@@ -5,8 +5,16 @@ from YOUR broker. If a step shows something your broker did not report, mark it 
 
 ## Send me evidence in 4 steps (copy/paste, no adb needed)
 
-1. **Install Release APK.** Open https://github.com/destinedai/DESTINEDFX-ANALYZER5/actions/workflows/build-apk.yml -> newest run on `main` with a green tick -> Artifacts -> download the `release` APK -> install on the phone (allow "unknown sources").
-   *Screenshot that proves it:* phone home screen showing the DestinedFX candlestick icon + app opened on the Analyzer tab.
+1. **Install Release APK v1.0.15 OVER your old version (upgrade test).** Do NOT uninstall first. Download `DestinedFX-1.0.15-release.apk` from https://github.com/destinedai/DESTINEDFX-ANALYZER5/releases/tag/v1.0.15 (the `.sha256` file next to it must match) and open it on the phone (allow "unknown sources").
+   - If your old install was a production-signed Release APK, Android must say **Update**, and your saved accounts must still be there.
+   - If your old install was a Debug APK, Android shows "App not installed / conflicts with existing package". That is expected because debug and release keys differ. Uninstall the Debug APK once, then install the Release APK.
+   *Screenshots that prove it:* (a) the Android "Do you want to update this app?" prompt, (b) the home screen showing the DestinedFX candlestick icon with the app open on the Analyzer tab, (c) Manage Accounts still listing your saved accounts.
+
+**Broker list = 4 only:** Deriv, Exness, FBS, HFM, in that order, plus **Manual / Custom Server** (free text for any other broker). Typing `OANDA` or `XM` shows "Not supported - Use Deriv / Exness / FBS / HFM or Manual Custom Server".
+Servers: Deriv `Deriv-Demo`, `Deriv-Demo-02`, `Deriv-Server`, `Deriv-Real` · Exness `Exness-MT5Trial`, `Exness-MT5Demo`, `Exness-MT5Real`, `Exness-Real` · FBS `FBS-Demo`, `FBS-Real` · HFM `HFM-Demo`, `HFM-Real`.
+
+5. **Analyzer price check.** Analyzer tab with no MT5 login -> screenshot the XAUUSD Bid/Ask next to the MT5 app showing XAUUSD at the same moment. Repeat after logging in (prices now come from LIVE MT5).
+6. **Network drop.** While logged in, turn on Airplane mode for 20s and then turn it off. *Screenshots that prove it:* (a) Balance area showing "MT5 reconnecting..." while the Analyzer chart keeps showing cached/Biquote prices, (b) the bell list showing Disconnected and then Reconnected, (c) Balance back to the broker value.
 2. **Login DEMO.** Bot tab -> Manage Accounts -> `+` -> pick broker -> DEMO server -> account number + MT5 trading password -> LOGIN. Then scroll Bot tab to **JOURNAL · MEASUREMENTS** -> tap **Copy Login Log** -> paste into chat.
    *Screenshot that proves it:* Bot dashboard showing Balance/Equity next to the MT5 app showing the same numbers for the same account.
 3. **Login REAL.** Same as step 2 with your REAL server -> **Copy Login Log** -> paste.
@@ -22,7 +30,7 @@ and online, and you have a real broker DEMO account and (optionally) a real brok
 | # | Step | Expected | Tick |
 |---|------|----------|------|
 | 1 | Install the Debug or Release APK from the latest green `Build Android APK` run. | App opens on the Analyzer tab with the DestinedFX candlestick icon. | [ ] |
-| 2 | Bot tab -> Manage Accounts -> `+` -> type 2 letters of your broker (e.g. `De`). | List filters instantly; "Manual / Custom server" is always available. | [ ] |
+| 2 | Bot tab -> Manage Accounts -> `+` -> type 2 letters of your broker (e.g. `De`). | List shows ONLY Deriv, Exness, FBS, HFM and filters instantly; "Manual / Custom server" is always available; `XM` shows "Not supported". | [ ] |
 | 3 | Type your DEMO account number (paste with spaces is fine), MT5 trading password, server (e.g. `Deriv-Demo`). Do NOT tap DEMO/REAL first. | LOGIN button is enabled immediately. No "save server first", no "pick mode first", no email/password-strength popup. | [ ] |
 | 4 | Tap LOGIN. | Progress text shows each stage; Verified in under ~5 s when host is warm (first wake of a sleeping host can take longer and shows "Still waking"). | [ ] |
 | 5 | Check Balance / Equity / Free margin. | Exactly match the MT5 app for the same account. | [ ] |

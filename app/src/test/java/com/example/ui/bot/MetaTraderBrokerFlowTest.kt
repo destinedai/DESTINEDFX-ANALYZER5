@@ -235,16 +235,8 @@ class MetaTraderBrokerFlowTest {
         listOf(
             "DERIV" to "Deriv-Demo",
             "EXNESS" to "Exness-MT5Demo",
-            "FTMO" to "FTMO-Demo",
-            "ICMARKETS" to "ICMarkets-Demo",
-            "PEPPERSTONE" to "Pepperstone-Demo",
-            "XM" to "XM-Demo",
-            "TICKMILL" to "Tickmill-Demo",
-            "OCTAFX" to "OctaFX-Demo",
-            "ROBOFOREX" to "RoboForex-Demo",
+            "FBS" to "FBS-Demo",
             "HFM" to "HFM-Demo",
-            "OANDA" to "OANDA-Demo",
-            "FOREXCOM" to "FOREX.com-Demo",
         ).forEach { (brand, exactServer) ->
             composeRule.onNodeWithTag("broker_list").performScrollToNode(hasTestTag("broker_${brand}_MT5"))
             composeRule.onNodeWithTag("broker_${brand}_MT5").performClick()

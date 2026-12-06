@@ -56,7 +56,7 @@ object SavedLoginAccounts {
 }
 
 object BrokerCatalog {
-    const val EMPTY_STATE = "Use search to find a company"
+    const val EMPTY_STATE = com.example.data.broker.BrokerDirectory.NOT_SUPPORTED
     const val CAUTION = "Log in only with an account issued by your own broker. Never share your password."
     const val CANT_FIND = "CAN'T FIND YOUR BROKER?"
     const val UNVERIFIED_STATUS = "unverified broker"
@@ -64,7 +64,7 @@ object BrokerCatalog {
     /** Verified from the owner's MetaTrader 5 screenshots. Never extended by guessing. */
     private val verifiedCompanyNames = mapOf("DERIV_MT5" to "Deriv.com Limited", "FBS_MT5" to "FBS Markets Inc.")
 
-    fun rows(specs: List<BrokerLoginSpec> = BrokerLoginSpecs.all): List<BrokerRow> = specs.map { spec ->
+    fun rows(specs: List<BrokerLoginSpec> = BrokerLoginSpecs.selector): List<BrokerRow> = specs.map { spec ->
         val verified = verifiedCompanyNames[spec.id]
         BrokerRow(
             specId = spec.id,
@@ -166,20 +166,13 @@ sealed interface ServerOption {
 
 object OfflineMt5ServerCatalog {
     private val serversByBroker = linkedMapOf(
-        "DERIV" to listOf("Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real", "Deriv-Real-02"),
-        "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3"),
-        "FTMO" to listOf("FTMO-Server", "FTMO-Server-02", "FTMO-Demo", "FTMO-Live"),
-        "ICMARKETS" to listOf("ICMarkets-Demo", "ICMarkets-Demo02", "ICMarkets-Live", "ICMarkets-Live02", "ICMarkets-Demo03", "ICMarkets-Live03"),
-        "PEPPERSTONE" to listOf("Pepperstone-Demo", "Pepperstone-Demo02", "Pepperstone-Live", "Pepperstone-Live02"),
-        "XM" to listOf("XMGlobal-Demo", "XMGlobal-Real", "XM-Demo", "XM-Real", "XMGlobal-Demo02", "XMGlobal-Real02"),
-        "TICKMILL" to listOf("Tickmill-Demo", "Tickmill-Live", "Tickmill-Demo02", "Tickmill-Live02"),
-        "OCTAFX" to listOf("OctaFX-Demo", "OctaFX-Real", "OctaFX-Demo02", "OctaFX-Real02"),
-        "ROBOFOREX" to listOf("RoboForex-Demo", "RoboForex-Real", "RoboForex-Demo02", "RoboForex-Real02"),
-        "HFM" to listOf("HFM-Demo", "HFM-Real", "HFM-Demo02", "HFM-Real02"),
-        "OANDA" to listOf("OANDA-Demo", "OANDA-Live", "OANDA-Demo02", "OANDA-Live02"),
-        "FOREXCOM" to listOf("FOREX.com-Demo", "FOREX.com-Live"),
+        "DERIV" to listOf("Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real"),
+        "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3", "Exness-Real"),
         "FBS" to listOf("FBS-Demo", "FBS-Real"),
+        "HFM" to listOf("HFM-Demo", "HFM-Real"),
     )
+
+    fun forBroker(brand: String): List<String> = serversByBroker[brand.trim().uppercase()].orEmpty()
 
     fun search(mode: LoginMode, query: String): List<String> {
         val needle = query.trim().lowercase()

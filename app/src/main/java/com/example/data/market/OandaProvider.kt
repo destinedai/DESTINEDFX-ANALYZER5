@@ -11,6 +11,10 @@ import org.json.JSONObject
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
+/**
+ * Price provider only for Analyzer quotes/candles. NOT a broker login option and NOT in the broker
+ * selector (the selector is Deriv, Exness, FBS, HFM + Manual / Custom Server).
+ */
 class OandaProvider(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)

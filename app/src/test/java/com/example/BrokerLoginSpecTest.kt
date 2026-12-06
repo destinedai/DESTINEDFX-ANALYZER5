@@ -17,12 +17,10 @@ class BrokerLoginSpecTest {
         assertEquals(
             setOf(
                 "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER",
-                "FTMO_MT5", "ICMARKETS_MT5", "PEPPERSTONE_MT5", "XM_MT5", "TICKMILL_MT5", "OCTAFX_MT5",
-                "ROBOFOREX_MT5", "OANDA_MT5", "FOREXCOM_MT5",
             ),
             BrokerLoginSpecs.all.map { it.id }.toSet(),
         )
-        assertEquals(16, BrokerLoginSpecs.all.size)
+        assertEquals(7, BrokerLoginSpecs.all.size)
     }
 
     @Test
@@ -74,7 +72,7 @@ class BrokerLoginSpecTest {
         BrokerLoginSpecs.all.forEach { spec ->
             assertEquals(1, BrokerLoginSpecs.forConnector(spec.connector).count { it.id == spec.id })
         }
-        assertEquals(13, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
+        assertEquals(4, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
         assertEquals(2, BrokerLoginSpecs.forConnector(LoginConnector.CTRADER).size)
     }
 
