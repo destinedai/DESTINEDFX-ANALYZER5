@@ -21,6 +21,7 @@ echo "postStart: root=$ROOT support=$DESTINEDFX_RENDER_SUPPORT_URL codespace=$CO
 if [[ "${1:-wait}" == "--background" ]]; then
   bash "$ROOT/deploy/codespaces/start-demo.sh" --background
   PYTHON="$STATE/venv/bin/python"; [[ -x "$PYTHON" ]] || PYTHON=python3
+  "$PYTHON" -c 'import jwt, cryptography' 2>/dev/null || "$PYTHON" -m pip install --quiet PyJWT cryptography || "$PYTHON" -m pip install --quiet --user PyJWT cryptography || echo "postStart: pip install PyJWT FAILED"
   # Detached registration retry (12 x 15s) so the Bridge appears in /bridge/discovery without manual commands.
   setsid bash -c '
     for i in $(seq 1 12); do
