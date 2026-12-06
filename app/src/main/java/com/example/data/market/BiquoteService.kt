@@ -45,10 +45,33 @@ data class BiquoteTick(
     fun ageMs(nowMs: Long = System.currentTimeMillis()): Long =
         max(0L, nowMs - max(timestampMs, receivedAtMs.takeIf { timestampMs <= 0L } ?: timestampMs))
 
+    /**
+     * Liveness uses the phone's own receive clock, never the server's second-truncated quote
+     * timestamp. Comparing server time with the phone clock made any 1-3 s clock skew flip the
+     * UI to "Reconnecting..." while ticks were streaming normally.
+     */
     fun isLive(nowMs: Long = System.currentTimeMillis()): Boolean =
-        !stale && marketState.equals("open", true) && timestampMs > 0L &&
-            timestampMs <= nowMs && nowMs - timestampMs < 3_000L &&
+        !stale && marketState.equals("open", true) &&
+            receivedAtMs > 0L && nowMs - receivedAtMs in -LIVE_SKEW_MS..LIVE_WINDOW_MS &&
             bid.isFinite() && ask.isFinite() && bid > 0.0 && ask > 0.0
+
+    fun receivedAgoMs(nowMs: Long = System.currentTimeMillis()): Long = max(0L, nowMs - receivedAtMs)
+
+    companion object {
+        const val LIVE_WINDOW_MS = 10_000L
+        private const val LIVE_SKEW_MS = 1_000L
+    }
+}
+
+/** Real stream counters observed by this process; nothing here is estimated. */
+data class BiquoteStreamStats(
+    val hubConnected: Boolean = false,
+    val handshakeRttMs: Long? = null,
+    val lastTickAtMs: Long = 0L,
+    val ticksLast60s: Int = 0,
+    val reconnects: Int = 0,
+) {
+    val ticksPerSecond: Double get() = ticksLast60s / 60.0
 }
 
 data class BiquoteCandle(
@@ -152,8 +175,10 @@ class BiquoteService(
                 val closed = CompletableDeferred<Unit>()
                 var socket: WebSocket? = null
                 val request = Request.Builder().url("$directOrigin/hubs/tick").build()
+                val handshakeSentAtMs = java.util.concurrent.atomic.AtomicLong(0L)
                 socket = http.newWebSocket(request, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
+                        handshakeSentAtMs.set(System.currentTimeMillis())
                         webSocket.send("{\"protocol\":\"json\",\"version\":1}\u001e")
                     }
 
@@ -169,15 +194,27 @@ class BiquoteService(
                                             .toString() + "\u001e"
                                     )
                                     connected.set(true)
+                                    val rtt = System.currentTimeMillis() - handshakeSentAtMs.get()
+                                    updateStream { it.copy(hubConnected = true, handshakeRttMs = rtt.coerceAtLeast(0L)) }
                                 }
+                                return@forEach
+                            }
+                            // SignalR keep-alive: answer server pings so the one socket stays open.
+                            if (message.optInt("type") == 6) {
+                                webSocket.send("{\"type\":6}\u001e")
                                 return@forEach
                             }
                             if (message.optInt("type") == 1 &&
                                 message.optString("target").equals("ReceiveTick", true)) {
                                 val args = message.optJSONArray("arguments")
                                 val tickJson = args?.optJSONObject(0) ?: return@forEach
-                                lastHubTickAtMs.set(System.currentTimeMillis())
-                                parseTick(tickJson, System.currentTimeMillis())?.let(onTick)
+                                val now = System.currentTimeMillis()
+                                lastHubTickAtMs.set(now)
+                                parseTick(tickJson, now)?.let { tick ->
+                                    quoteCache[tick.symbol] = tick
+                                    recordTick(now)
+                                    onTick(tick)
+                                }
                             }
                         }
                     }
@@ -210,9 +247,12 @@ class BiquoteService(
                 handshakeTimeout.cancel()
                 pollJob.cancelAndJoin()
                 socket?.cancel()
+                updateStream { it.copy(hubConnected = false, reconnects = it.reconnects + 1) }
+                // Background resume: 1 s, 2 s, 4 s ... capped at 8 s. The UI keeps the cached
+                // prices and the REST fallback keeps them fresh, so nothing flickers meanwhile.
                 if (connected.get()) backoffMs = 1_000L
                 delay(backoffMs)
-                backoffMs = (backoffMs * 2L).coerceAtMost(30_000L)
+                backoffMs = (backoffMs * 2L).coerceAtMost(8_000L)
             }
         }
     }
@@ -305,9 +345,11 @@ class BiquoteService(
         val ask = if (hasTwoSidedQuote) rawAsk else mid
         val timestampText = row.optString("timestamp").ifBlank { row.optString("lastQuoteAt").ifBlank { row.optString("time") } }
         val timestamp = parseTimestampMs(timestampText)
-        val ageSeconds = row.optLong("quoteAgeSeconds", if (timestamp > 0L) max(0L, (receivedAtMs - timestamp) / 1000L) else Long.MAX_VALUE)
-        val ageMs = if (ageSeconds == Long.MAX_VALUE) Long.MAX_VALUE else ageSeconds * 1000L
-        val stale = row.optBoolean("stale", false) || ageMs >= 3_000L || timestamp <= 0L || !hasTwoSidedQuote
+        // Server-reported age is clock-independent. A hub push without that field is fresh by
+        // definition: the server just emitted it. Never derive staleness from the phone clock.
+        val ageSeconds = if (row.has("quoteAgeSeconds")) row.optLong("quoteAgeSeconds", 0L).coerceAtLeast(0L) else 0L
+        val stale = row.optBoolean("stale", false) ||
+            ageSeconds * 1000L >= BiquoteTick.LIVE_WINDOW_MS || timestamp <= 0L || !hasTwoSidedQuote
         return BiquoteTick(
             symbol = symbol,
             bid = bid,
@@ -364,6 +406,19 @@ class BiquoteService(
         private const val QUOTE_CACHE_TTL_MS = 500L
         private const val HUB_FALLBACK_AFTER_MS = 1_500L
         private val quoteCache = ConcurrentHashMap<String, BiquoteTick>()
+        private val tickTimes = java.util.concurrent.ConcurrentLinkedDeque<Long>()
+        private val _streamStats = kotlinx.coroutines.flow.MutableStateFlow(BiquoteStreamStats())
+        val streamStats: kotlinx.coroutines.flow.StateFlow<BiquoteStreamStats> = _streamStats
+
+        internal fun recordTick(nowMs: Long) {
+            tickTimes.addLast(nowMs)
+            while ((tickTimes.peekFirst() ?: nowMs) < nowMs - 60_000L) tickTimes.pollFirst()
+            _streamStats.value = _streamStats.value.copy(lastTickAtMs = nowMs, ticksLast60s = tickTimes.size)
+        }
+
+        internal fun updateStream(transform: (BiquoteStreamStats) -> BiquoteStreamStats) {
+            _streamStats.value = transform(_streamStats.value)
+        }
         val DEFAULT_SYMBOLS = listOf(
             "EURUSD", "XAUUSD", "GBPUSD", "USDJPY", "AUDUSD",
             "BTCUSD", "ETHUSD", "US30", "US100"
@@ -383,9 +438,12 @@ class BiquoteService(
             "M1", "1M", "1" -> "1m"
             "M5", "5M", "5" -> "5m"
             "M15", "15M", "15" -> "15m"
+            "M30", "30M", "30" -> "30m"
             "H1", "1H", "60" -> "1h"
             "H4", "4H", "240" -> "4h"
             "D1", "1D", "D" -> "1d"
+            // Biquote verified live: interval=1M returns monthly bars; 1w/w1 return HTTP 400.
+            "MN", "MN1" -> "1M"
             else -> throw IllegalArgumentException("Unsupported candle interval")
         }
     }

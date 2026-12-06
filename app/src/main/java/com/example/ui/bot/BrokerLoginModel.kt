@@ -236,7 +236,7 @@ object ConnectFailures {
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
         "MANAGEMENT_SERVICE_UNAVAILABLE" to "DestinedFX is reconnecting. Check your internet connection; your broker password has not been sent.",
         "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL Codespaces host can disconnect during LIVE use. Reconnect the host and verify the MT5 account again.",
-        "HOST_WAKE_FAILED" to "Codespace could not be verified. No broker password was sent. Check the GitHub connection and host setup, then retry.",
+        "HOST_WAKE_FAILED" to "MT5 host did not answer after 20 automatic retries. No broker password was sent.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
         "PROVIDER_AUTH_FAILED" to "Provider authorization failed. Check the grant and try again.",
         "ACCOUNT_IDENTITY_MISMATCH" to "Provider account identity did not match the selected authorized account.",
@@ -279,7 +279,7 @@ object ConnectFailures {
 }
 
 enum class ConnectStage(val label: String) {
-    WAKING_ENGINE("Waking Codespace"),
+    WAKING_ENGINE("Connecting to MT5 host"),
     ENGINE_READY("ENGINE READY"),
     PAIRING("PAIRING"),
     SENT("Sent"),
@@ -385,7 +385,12 @@ class ConnectUseCase(
     suspend fun connect(spec: BrokerLoginSpec, form: LoginForm, onStage: (ConnectStage) -> Unit = {}): ConnectOutcome {
         if (!LoginRules.loginEnabled(spec, form)) return failed("FORM_INCOMPLETE")
         try {
-            backend.preflight(spec, form, onStage)?.let { return failed(it) }
+            backend.preflight(spec, form, onStage)?.let { rejection ->
+                val code = rejection.substringBefore('|')
+                val detail = rejection.substringAfter('|', "").trim()
+                val base = failed(code)
+                return if (detail.isEmpty()) base else base.copy(sentence = "${base.sentence} $detail")
+            }
             backend.submit(spec, form)
             onStage(ConnectStage.SENT)
             var reached = ConnectStage.SENT
