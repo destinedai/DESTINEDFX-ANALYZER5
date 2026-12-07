@@ -128,7 +128,7 @@ grep -Fq 'codespaces_gh codespace ports visibility' "$ROOT/deploy/codespaces/sta
 grep -Fq 'GH_TOKEN="$token" gh "$@"' "$ROOT/deploy/codespaces/start.sh" || fail 'GitHub token must be scoped to the short-lived CLI process'
 grep -Fq 'run_public_endpoint_discovery "$endpoint_manifest"' "$ROOT/deploy/codespaces/start.sh" || fail 'public endpoint discovery must inherit the scoped token'
 grep -Fq 'cleanup_codespaces_gh_token' "$ROOT/deploy/codespaces/start.sh" || fail 'temporary Codespaces credential must be removed at exit'
-if grep -Fq 'gh codespace ports visibility "8000:' "$ROOT/deploy/codespaces/start.sh"; then fail 'port visibility command must not bypass the scoped credential wrapper'; fi
+if grep -Eq '^[[:space:]]*gh codespace ports visibility "8000:' "$ROOT/deploy/codespaces/start.sh"; then fail 'port visibility command must not bypass the scoped credential wrapper'; fi
 
 grep -Fq 'Codespaces port-visibility detail:' "$ROOT/deploy/codespaces/start.sh" || fail 'port-visibility failures must print redacted GitHub CLI diagnostics'
 grep -Fq 'refusing a half-ready host' "$ROOT/deploy/codespaces/start.sh" || fail 'failed public endpoint setup must stop the incomplete host promptly'
