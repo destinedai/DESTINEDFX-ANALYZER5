@@ -65,6 +65,81 @@ permissions:
   contents: read
 
 jobs:
+  codespaces-port-visibility-diagnostic:
+    if: github.ref == 'refs/heads/fix/codespaces-metaeditor-terminal-root-fallback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+    steps:
+      - name: Read GitHub Codespaces port inventory and remote CLI diagnostics
+        run: |
+          set -euo pipefail
+          if [[ -z "$CODESPACES_PAT" ]]; then
+            echo "BLOCKED: CODESPACES_PAT is missing."
+            exit 1
+          fi
+          export GH_TOKEN="$CODESPACES_PAT"
+          name="$TARGET_CODESPACE_NAME"
+          details="$(gh api "/user/codespaces/$name")"
+          repo="$(jq -r '.repository.full_name // ""' <<<"$details")"
+          owner="$(jq -r '.owner.login // ""' <<<"$details")"
+          state="$(jq -r '.state // "UNKNOWN"' <<<"$details")"
+          if [[ "$repo" != "$GITHUB_REPOSITORY" || "$owner" != "destinedai" ]]; then
+            echo "BLOCKED: Codespace ownership/repository check failed."
+            exit 1
+          fi
+          echo "CODESPACE state=$state repository=$repo owner=$owner"
+          echo "GITHUB_PORT_INVENTORY:"
+          gh api "/user/codespaces/$name/ports" --jq '[.[] | {port: .source_port, visibility: .visibility, label: .label, url: .web_url}]' || true
+          echo "RUNNER_PORTS_CLI:"
+          gh codespace ports -c "$name" --json sourcePort,visibility,browseUrl || true
+
+          remote_script="$(cat <<'REMOTE'
+          set +e
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_IDENTITY: user=$(id -un) uid=$(id -u) codespace=${CODESPACE_NAME:-missing}"
+          echo "REMOTE_GH_AUTH_STATUS:"
+          gh auth status 2>&1 | tail -n 12
+          echo "REMOTE_GH_API_USER:"
+          gh api user --jq '.login' 2>&1 | tail -n 5
+          echo "REMOTE_PORTS_CLI:"
+          gh codespace ports -c "$CODESPACE_NAME" --json sourcePort,visibility,browseUrl 2>&1 | tail -n 20
+          for f in ports-public.log ports-private.log; do
+            p="$R/$f"
+            echo "DIAG_FILE=$f"
+            if [[ -s "$p" ]]; then
+              sed -E \
+                -e 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \
+                -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+                -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+                "$p" | tail -n 20
+            else
+              echo "FILE_MISSING_OR_EMPTY"
+            fi
+          done
+          echo "CURRENT_HOST_STATUS:"
+          jq -c '{status,reason,exit_code,updated_at,start_pid}' "$R/host-status.json" 2>/dev/null || echo "HOST_STATUS_MISSING"
+          echo "CURRENT_SUPERVISOR_STATUS:"
+          jq -c '{pid,start_ticks,uid,exe,cmdline}' "$R/supervisor.json" 2>/dev/null || echo "SUPERVISOR_RECORD_MISSING"
+          echo "CURRENT_LISTENERS:"
+          ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)\\b' || true
+          echo "CURRENT_MANAGED_PROCESSES:"
+          ps -eo pid,ppid,uid,stat,comm,args | grep -E '[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py|[s]tart.sh' | tail -n 20
+          REMOTE
+          )"
+          output="$(mktemp)"
+          set +e
+          timeout 45 gh codespace ssh -c "$name" -- bash -lc "$remote_script" >"$output" 2>&1
+          rc=$?
+          set -e
+          grep -E '^(REMOTE_|DIAG_FILE=|FILE_MISSING|CURRENT_|CODESPACE|GITHUB_PORT|RUNNER_PORTS|REMOTE_PORTS|[0-9]+ |gh:|HTTP |not logged|You are not|error:|Error:|failed|warning:|No such)' "$output" || true
+          if [[ "$rc" -ne 0 ]]; then
+            echo "REMOTE_DIAGNOSTICS_EXIT=$rc"
+          fi
+          rm -f "$output"
+
   offline-codespaces-contract:
     runs-on: ubuntu-24.04
     env:
