@@ -64,6 +64,23 @@ jobs:
             summary "Refusing to start unexpected Codespace $name · repo=$repo_of"
             exit 1
           fi
+
+          # This PAT is the principal that owns /user/codespaces/$name.
+          # Resolve its login here, where GH_TOKEN is explicitly authenticated,
+          # then pass only the verified non-secret login into the remote process.
+          owner_login="$(gh api user --jq '.login // empty' 2>/tmp/owner.err || true)"
+          if [[ ! "$owner_login" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+            summary "Could not verify the Codespace owner login from the configured PAT · $(head -c 200 /tmp/owner.err)"
+            exit 1
+          fi
+          codespace_owner="$(echo "$details" | jq -r '.owner.login // ""')"
+          if [[ -n "$codespace_owner" && "$codespace_owner" != "$owner_login" ]]; then
+            summary "Authenticated Codespace owner does not match the returned Codespace owner · refusing startup."
+            exit 1
+          fi
+          echo "owner=$owner_login" >> "$GITHUB_OUTPUT"
+          echo "Verified Codespaces owner identity through the configured GitHub token."
+
           state=$(echo "$details" | jq -r '.state // "UNKNOWN"')
           echo "target=$name repository=$repo_of state=$state"
           case "$state" in
@@ -113,9 +130,15 @@ jobs:
         if: steps.codespace.outputs.name != ''
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
+          TARGET_CODESPACE_OWNER: ${{ steps.codespace.outputs.owner }}
         run: |
           set -euo pipefail
           n="${{ steps.codespace.outputs.name }}"
+          owner="${TARGET_CODESPACE_OWNER:-}"
+          if [[ ! "$owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+            echo "Refusing host startup without a verified Codespace owner identity." >&2
+            exit 1
+          fi
           remote_script=$(cat <<'REMOTE'
           set -euo pipefail
           set +x
@@ -165,6 +188,10 @@ jobs:
           fi
           REMOTE
           )
+          # Username has been strictly allow-listed above; inject it as a
+          # shell-quoted environment assignment for the remote supervisor tree.
+          printf -v owner_assignment 'export GITHUB_USER=%q\n' "$owner"
+          remote_script="${owner_assignment}${remote_script}"
 
           ssh_output="$(mktemp)"
           set +e
