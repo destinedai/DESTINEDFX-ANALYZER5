@@ -77,6 +77,8 @@ if [[ -s "$RUNTIME/vnc.pass" ]]; then
   python3 "$DISPLAY_HELPER" cleanup-managed-x11vnc --password-file "$RUNTIME/vnc.pass" \
     || STOP_FAILURES=$((STOP_FAILURES + 1))
 fi
+python3 "$DISPLAY_HELPER" cleanup-managed-websockify \
+  || STOP_FAILURES=$((STOP_FAILURES + 1))
 python3 "$DISPLAY_HELPER" cleanup-legacy || STOP_FAILURES=$((STOP_FAILURES + 1))
 
 # Xvfb adopted from the devcontainer is borrowed. A service-owned Xvfb is
