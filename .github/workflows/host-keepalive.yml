@@ -7,7 +7,6 @@ on:
       - fix/codespaces-metaeditor-terminal-root-fallback
     paths:
       - '.github/workflows/host-keepalive.yml'
-      - '.github/workflows/codespaces-deployment.yml'
       - 'deploy/codespaces/start.sh'
       - 'deploy/codespaces/stop.sh'
       - 'deploy/codespaces/test-codespaces.sh'
@@ -25,6 +24,9 @@ concurrency:
 
 jobs:
   keepalive:
+    # Start the host only when the owner explicitly dispatches this workflow.
+    # Pushes to deployment diagnostics must never wake the broker host.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
