@@ -248,7 +248,9 @@ grep -Fq 'Existing host-agent readiness endpoint responds' "$ROOT/deploy/codespa
 grep -Fq 'host_agent_port_is_free' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must fail closed when an unhealthy listener occupies host-agent port 8787'
 grep -Fq 'host_agent_listener_owned_by_pid "$HOST_AGENT_PID"' "$ROOT/deploy/codespaces/start.sh" || fail 'host-agent readiness must be tied to its exact root process and loopback listener'
 grep -Fq 'exec "$STATE/venv/bin/python" -m uvicorn asgi:app' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge Uvicorn must replace the tracked launcher shell with the exact server process'
-grep -Fq 'track_pid "$!" "uvicorn asgi:app"' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge process identity must match the actual asgi:app Uvicorn command'
+grep -Fq 'bridge_listener_pid()' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge startup must discover an existing port-8000 process by exact identity'
+grep -Fq 'bridge_process.py' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge startup must use the dedicated listener identity checker'
+grep -Fq 'track_pid "$BRIDGE_PID" "uvicorn asgi:app"' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge process identity must match the actual asgi:app Uvicorn command'
 if grep -Fq 'track_pid "$!" "uvicorn app:app"' "$ROOT/deploy/codespaces/start.sh"; then fail 'Bridge process identity must not use the mismatched app:app command'; fi
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must validate full process identity records'
 grep -Fq 'check-pid --record "$record" --expected-pid "$pid"' "$ROOT/deploy/codespaces/stop.sh" || fail 'root host-agent PID ledger must be checked through the privileged identity reader'
@@ -296,4 +298,5 @@ if kill -0 "$HOST_AGENT_FIXTURE_PID" 2>/dev/null; then
 fi
 grep -Fq 'stop completed using recorded process identities' "$TMP/host-agent-stop.out" || fail 'host-agent identity stop did not complete'
 pass 'shutdown accepts only PID-matched host-agent identity records and stops through full identity verification'
+grep -Fq 'Forwarded Management API EdDSA response metadata' "$ROOT/deploy/codespaces/start.sh" || fail 'failed public key checks must report safe response metadata'
 printf 'PASS: Codespaces K1 shell tests completed.\n'
