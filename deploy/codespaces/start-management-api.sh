@@ -108,17 +108,24 @@ else:
         os.chmod(public, 0o644)
 PY
 
-GH_API_OWNER="$(gh api user --jq .login 2>/dev/null || true)"
+OWNER_IDENTITY_FILE="$RUNTIME/verified-github-owner"
+FILE_OWNER="$(cat "$OWNER_IDENTITY_FILE" 2>/dev/null || true)"
 CODESPACE_ENV_OWNER="${GITHUB_USER:-}"
-if [[ "$GH_API_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ &&
-      "$CODESPACE_ENV_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ &&
-      "$GH_API_OWNER" != "$CODESPACE_ENV_OWNER" ]]; then
-  fail "GitHub CLI owner and Codespaces-provided owner identity do not match."
+[[ -z "$FILE_OWNER" || "$FILE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Persisted Codespaces owner identity is invalid."
+[[ -z "$CODESPACE_ENV_OWNER" || "$CODESPACE_ENV_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Codespaces GITHUB_USER is invalid."
+if [[ -n "$FILE_OWNER" && -n "$CODESPACE_ENV_OWNER" && "$FILE_OWNER" != "$CODESPACE_ENV_OWNER" ]]; then
+  fail "Persisted and in-memory Codespaces owner identities do not match."
 fi
+
+GH_API_OWNER="$(gh api user --jq .login 2>/dev/null || true)"
 if [[ "$GH_API_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+  [[ -z "$FILE_OWNER" || "$GH_API_OWNER" == "$FILE_OWNER" ]] || fail "GitHub CLI owner and persisted Codespaces owner identity do not match."
+  [[ -z "$CODESPACE_ENV_OWNER" || "$GH_API_OWNER" == "$CODESPACE_ENV_OWNER" ]] || fail "GitHub CLI owner and Codespaces-provided owner identity do not match."
   CODESPACE_OWNER="$GH_API_OWNER"
-else
+elif [[ "$CODESPACE_ENV_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
   CODESPACE_OWNER="$CODESPACE_ENV_OWNER"
+else
+  CODESPACE_OWNER="$FILE_OWNER"
 fi
 [[ "$CODESPACE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Codespaces owner identity is unavailable or invalid; provide a verified GITHUB_USER."
 pass "Codespaces owner identity validated."
