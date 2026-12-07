@@ -20,6 +20,8 @@ jobs:
     env:
       RENDER_ORIGIN: ${{ vars.MT5_MANAGED_SERVICE_URL != '' && vars.MT5_MANAGED_SERVICE_URL || 'https://destinedfx-managed-bridge.onrender.com' }}
       CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+      TARGET_BRANCH: fix/codespaces-metaeditor-terminal-root-fallback
     steps:
       - name: Wake and check Render Support /health (up to 60s)
         run: |
@@ -40,89 +42,110 @@ jobs:
           echo "### Host DOWN · $url · last HTTP $code after 12 checks" >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      - name: Ensure a Codespace on main is Running (needs CODESPACES_PAT)
+      - name: Ensure the designated Codespace is Running (never delete or recreate it)
         id: codespace
         if: always()
         run: |
-          set -u
+          set -euo pipefail
           summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           if [ -z "${CODESPACES_PAT}" ]; then
-            summary "CODESPACES_PAT secret not set · Codespace start skipped."
-            exit 0
+            summary "CODESPACES_PAT secret is missing · refusing to skip Codespace wake."
+            exit 1
           fi
           export GH_TOKEN="$CODESPACES_PAT"
-          state_of() { gh api "/user/codespaces/$1" --jq '.state' 2>/tmp/state.err || echo "ERROR:$(head -c 200 /tmp/state.err)"; }
-          # Poll up to 5 min (30 x 10s) for Available; report true state, never claim "started" on Shutdown.
-          wait_running() {
-            local n="$1" s=""
-            for i in $(seq 1 30); do
-              s=$(state_of "$n"); echo "poll=$i codespace=$n state=$s"
-              [ "$s" = "Available" ] && return 0
-              case "$s" in Shutdown|Failed|Unavailable|ShuttingDown) [ "$i" -ge 3 ] && return 1 ;; esac
-              sleep 10
-            done
-            return 1
-          }
-          create_fresh() {
-            if ! created=$(gh api -X POST "/repos/${GITHUB_REPOSITORY}/codespaces" -f ref=main -F idle_timeout_minutes=240 -F retention_period_minutes=1440 2>/tmp/create.err); then
-              summary "Codespace create FAILED · $(head -c 300 /tmp/create.err)"; return 1
-            fi
-            name=$(echo "$created" | jq -r '.name'); summary "Created fresh Codespace $name on main."
-          }
-
-          if ! list_json=$(gh api "/repos/${GITHUB_REPOSITORY}/codespaces" 2>/tmp/list.err); then
-            summary "Codespaces list FAILED · $(head -c 300 /tmp/list.err)"; exit 1
+          name="$TARGET_CODESPACE_NAME"
+          if ! details=$(gh api "/user/codespaces/$name" 2>/tmp/codespace.err); then
+            summary "Codespace lookup FAILED · $(head -c 300 /tmp/codespace.err)"
+            exit 1
           fi
-          name=$(echo "$list_json" | jq -r '[.codespaces[] | select(.git_status.ref=="main" or .git_status.ref=="refs/heads/main")] | sort_by(.last_used_at) | reverse | .[0].name // empty')
-
-          if [ -z "$name" ]; then
-            summary "No Codespace on main · creating one."; create_fresh || exit 1
+          repo_of=$(echo "$details" | jq -r '.repository.full_name // ""')
+          if [ "$repo_of" != "$GITHUB_REPOSITORY" ]; then
+            summary "Refusing to start unexpected Codespace $name · repo=$repo_of"
+            exit 1
           fi
+          state=$(echo "$details" | jq -r '.state // "UNKNOWN"')
+          echo "target=$name repository=$repo_of state=$state"
+          case "$state" in
+            Available)
+              ;;
+            Shutdown|Failed|Unavailable)
+              if ! gh api -X POST "/user/codespaces/$name/start" --jq '.state // "START_REQUESTED"' 2>/tmp/start.err; then
+                summary "Codespace start request FAILED · $(head -c 300 /tmp/start.err)"
+                exit 1
+              fi
+              ;;
+            Starting|Provisioning|Queued|Awaiting|ShuttingDown)
+              echo "Codespace is already transitioning: $state"
+              ;;
+            *)
+              summary "Unexpected Codespace state '$state' · refusing destructive recovery."
+              exit 1
+              ;;
+          esac
 
           ok=0
-          for try in 1 2; do
-            s=$(state_of "$name")
-            if [ "$s" = "Available" ]; then ok=1; break; fi
-            if [ "$s" != "Starting" ] && [ "$s" != "Provisioning" ] && [ "$s" != "Queued" ] && [ "$s" != "Awaiting" ]; then
-              echo "start try=$try codespace=$name was=$s"
-              gh api -X POST "/user/codespaces/$name/start" --jq '.state' 2>/tmp/start.err || echo "start error: $(head -c 300 /tmp/start.err)"
+          for i in $(seq 1 30); do
+            if ! state=$(gh api "/user/codespaces/$name" --jq '.state // "UNKNOWN"' 2>/tmp/state.err); then
+              summary "Codespace state check FAILED · $(head -c 300 /tmp/state.err)"
+              exit 1
             fi
-            if wait_running "$name"; then ok=1; break; fi
+            echo "poll=$i codespace=$name state=$state"
+            if [ "$state" = "Available" ]; then ok=1; break; fi
+            case "$state" in
+              Failed|Unavailable)
+                summary "Codespace $name entered terminal state $state · no delete/recreate attempted."
+                exit 1
+                ;;
+            esac
+            sleep 10
           done
 
-          if [ "$ok" != 1 ]; then
-            summary "Codespace $name stuck in $(state_of "$name") after 2 start tries · deleting stale Codespace (this repo only) and creating fresh."
-            repo_of=$(gh api "/user/codespaces/$name" --jq '.repository.full_name' 2>/dev/null || echo "")
-            if [ "$repo_of" = "$GITHUB_REPOSITORY" ]; then
-              gh api -X DELETE "/user/codespaces/$name" 2>/tmp/del.err || summary "Delete FAILED · $(head -c 300 /tmp/del.err)"
-              sleep 15
-            else
-              summary "Refusing delete: $name repo=$repo_of is not $GITHUB_REPOSITORY"
-            fi
-            create_fresh || exit 1
-            wait_running "$name" && ok=1
+          final=$(gh api "/user/codespaces/$name" --jq '.state // "UNKNOWN')
+          if [ "$ok" != 1 ] || [ "$final" != "Available" ]; then
+            summary "### Codespace $name NOT Running · state $final · no destructive recovery attempted."
+            exit 1
           fi
-
-          final=$(state_of "$name")
-          if [ "$ok" != 1 ]; then
-            summary "### Codespace $name NOT Running · state $final"; exit 1
-          fi
-          summary "### Codespace $name · state Running ($final)"
+          summary "### Existing Codespace $name · state Available · no replacement created."
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      - name: Real activity in Codespace (reset idle timer + ensure bridge started)
+      - name: Refresh approved branch and request supervised host startup
         if: steps.codespace.outputs.name != ''
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
         run: |
+          set -euo pipefail
           n="${{ steps.codespace.outputs.name }}"
+          target_branch="$TARGET_BRANCH"
+          remote_script=$(cat <<'REMOTE'
+          set -euo pipefail
+          cd /workspaces/DESTINEDFX-ANALYZER5
+          expected='fix/codespaces-metaeditor-terminal-root-fallback'
+          actual="$(git branch --show-current)"
+          if [ "$actual" != "$expected" ]; then
+            echo "Refusing to modify wrong branch: expected=$expected actual=$actual" >&2
+            exit 41
+          fi
+          git pull --ff-only origin "$expected"
+          echo "branch=$actual commit=$(git rev-parse --short HEAD)"
+          date -u
+          CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' bash deploy/codespaces/start-demo.sh --background
+          if ! pgrep -f '[r]egister_main_bridge.py' >/dev/null; then
+            CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' bash codespaces/start-live-bridge.sh --background
+          fi
+          sleep 20
+          tail -n 8 ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log 2>/dev/null || true
+          REMOTE
+          )
           for i in 1 2 3; do
-            if timeout 120 gh codespace ssh -c "$n" -- 'cd /workspaces/* && { git pull -q --ff-only origin main || echo "git pull skipped"; } && git log -1 --oneline && date -u && (pgrep -f "[r]egister_main_bridge.py" >/dev/null || CODESPACES=true CODESPACE_NAME='"$n"' bash codespaces/start-live-bridge.sh --background) && sleep 20 && tail -n 5 ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log 2>/dev/null; true'; then
-              echo "### Codespace activity OK (ssh session)" >> "$GITHUB_STEP_SUMMARY"; exit 0
+            if timeout 120 gh codespace ssh -c "$n" -- bash -lc "$remote_script"; then
+              echo "### Codespace SSH activity and supervised startup request OK" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
-            echo "ssh attempt=$i failed; retry in 20s"; sleep 20
+            echo "ssh attempt=$i failed; retry in 20s"
+            sleep 20
           done
-          echo "### Codespace ssh activity FAILED (bridge discovery below still decides)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Codespace SSH activity FAILED · check Codespaces SSH access and supervisor logs" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Wait for Main Bridge to register with Render (up to 4 min)
         if: steps.codespace.outputs.name != ''
@@ -137,5 +160,5 @@ jobs:
             fi
             sleep 10
           done
-          echo "### Main Bridge still OFFLINE 4 min after Codespace Running · see ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Main Bridge still OFFLINE after 4 min · see ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log" >> "$GITHUB_STEP_SUMMARY"
           exit 1
