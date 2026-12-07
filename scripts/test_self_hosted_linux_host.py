@@ -318,8 +318,19 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "Existing Bridge-only Codespaces runtime detected" in start
     assert 'curl -fsS --max-time 3 http://127.0.0.1:8010/ready' in start
     assert 'track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"' in start
-    assert 'cleanup() { "$ROOT/deploy/codespaces/stop.sh" >/dev/null 2>&1 || true; }' in start
-    assert 'trap cleanup EXIT INT TERM' in start
+    assert 'cleanup.log' in start
+    assert 'startup cleanup could not verify every service shutdown' in start
+    assert 'trap cleanup EXIT' in start
+    assert "trap 'exit 130' INT" in start
+    assert '>/dev/null 2>&1 || true' not in start
+    assert 'cleanup-managed-x11vnc' in stop
+    assert 'cleanup-legacy' in stop
+    workflow = (ROOT / ".github" / "workflows" / "host-keepalive.yml").read_text()
+    assert 'if [[ -f "$R/$f" ]]; then' in workflow
+    assert 'LOG_OFFSETS["$f"]=0' in workflow
+    assert 'cleanup.log; do' in workflow
+    assert 'INFO:' in workflow
+    assert 'INFO: Codespaces host supervisor request accepted' in starter
 
     stop = (ROOT / "deploy" / "codespaces" / "stop.sh").read_text()
     assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
