@@ -264,4 +264,27 @@ grep -Fq 'legacy PID-only record found; no signal was sent' "$TMP/legacy-stop.ou
 kill "$LEGACY_PID" 2>/dev/null || true
 wait "$LEGACY_PID" 2>/dev/null || true
 pass 'shutdown rejects legacy PID-only records without signalling unrelated processes'
+
+# The root host-agent is captured after sudo starts it, so its full identity
+# record has a stable filename rather than process-<pid>.identity.json.
+mkdir -p "$TMP/host-agent-state/runtime"
+sleep 60 &
+HOST_AGENT_FIXTURE_PID="$!"
+python3 "$ROOT/deploy/codespaces/process_identity.py" capture \
+  --pid "$HOST_AGENT_FIXTURE_PID" \
+  --record "$TMP/host-agent-state/runtime/process-host-agent.identity.json" \
+  --expected-uid "$EUID" \
+  --expected-fragment "sleep 60" >/dev/null || fail 'could not capture host-agent-shaped full process identity'
+printf '%s|process-host-agent.identity.json\n' "$HOST_AGENT_FIXTURE_PID" > "$TMP/host-agent-state/runtime/pids"
+DESTINEDFX_CODESPACES_STATE_DIR="$TMP/host-agent-state" "$ROOT/deploy/codespaces/stop.sh" >"$TMP/host-agent-stop.out" 2>&1 || {
+  cat "$TMP/host-agent-stop.out" >&2
+  kill "$HOST_AGENT_FIXTURE_PID" 2>/dev/null || true
+  fail 'exact host-agent identity ledger entry was not stopped'
+}
+if kill -0 "$HOST_AGENT_FIXTURE_PID" 2>/dev/null; then
+  kill "$HOST_AGENT_FIXTURE_PID" 2>/dev/null || true
+  fail 'host-agent special identity entry remained running after verified stop'
+fi
+grep -Fq 'stop completed using recorded process identities' "$TMP/host-agent-stop.out" || fail 'host-agent identity stop did not complete'
+pass 'shutdown accepts only PID-matched host-agent identity records and stops through full identity verification'
 printf 'PASS: Codespaces K1 shell tests completed.\n'
