@@ -329,6 +329,10 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert 'cleanup-legacy' in stop
     assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
     assert "legacy PID-only record found; no signal was sent." in stop
+    codespaces_shell_test = (ROOT / "deploy" / "codespaces" / "test-codespaces.sh").read_text()
+    assert 'STOP_OUTPUT="$(DESTINEDFX_CODESPACES_STATE_DIR="$TMP/state" "$ROOT/deploy/codespaces/stop.sh")"' in codespaces_shell_test
+    assert 'grep -Fq \'PASS:\' <<<"$STOP_OUTPUT"' in codespaces_shell_test
+    assert '"$ROOT/deploy/codespaces/stop.sh" | grep -q' not in codespaces_shell_test
 
     workflow = (ROOT / ".github" / "workflows" / "host-keepalive.yml").read_text()
     assert 'if [[ -f "$R/$f" ]]; then' in workflow
