@@ -200,7 +200,7 @@ jobs:
             sleep 2
           done
           if [[ -s "$R/supervisor.json" ]]; then
-            echo "HOST_RECOVERY_BLOCKED: existing verified supervisor did not finish its safe shutdown."
+            echo "HOST_RECOVERY_BLOCKED: existing verified supervisor PID ${existing_supervisor_pid:-unknown} did not finish its safe shutdown."
             echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at,safety_reasons}' "$R/host-status.json" 2>/dev/null || echo '{}')"
             if [[ -s "$R/host-stop.log" ]]; then tail -n 25 "$R/host-stop.log" | sed 's/^/DIAG: /'; fi
             exit 46
