@@ -140,6 +140,67 @@ jobs:
           fi
           rm -f "$output"
 
+  codespaces-runtime-diagnostic:
+    if: github.ref == 'refs/heads/fix/codespaces-metaeditor-terminal-root-fallback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+    steps:
+      - name: Inspect live credentials and supervisor shutdown blockers
+        run: |
+          set -euo pipefail
+          [[ -n "$CODESPACES_PAT" ]] || { echo "BLOCKED: CODESPACES_PAT missing"; exit 1; }
+          export GH_TOKEN="$CODESPACES_PAT"
+          n="$TARGET_CODESPACE_NAME"
+          details="$(gh api "/user/codespaces/$n")"
+          [[ "$(jq -r '.repository.full_name' <<<"$details")" == "$GITHUB_REPOSITORY" ]] || exit 2
+          echo "CODESPACE_STATE=$(jq -r '.state' <<<"$details")"
+          echo "RUNNER_PORTS:"
+          gh codespace ports -c "$n" --json sourcePort,visibility,browseUrl
+          remote_script="$(cat <<'REMOTE'
+          set +e
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_GITHUB_TOKEN_PRESENT=$([[ -n "${GITHUB_TOKEN:-}" ]] && echo yes || echo no)"
+          echo "REMOTE_GH_TOKEN_PRESENT=$([[ -n "${GH_TOKEN:-}" ]] && echo yes || echo no)"
+          if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+            echo "REMOTE_TOKEN_API:"
+            GH_TOKEN="$GITHUB_TOKEN" gh api user --jq '.login' 2>&1
+            echo "REMOTE_TOKEN_PORTS:"
+            GH_TOKEN="$GITHUB_TOKEN" gh codespace ports -c musical-fortnight-qvx6j47q9p246gg --json sourcePort,visibility,browseUrl 2>&1
+          fi
+          for f in supervisor.log host-stop.log supervisor-start.log cleanup.log ports-public.log ports-private.log; do
+            echo "LOG=$f"
+            if [[ -s "$R/$f" ]]; then tail -n 60 "$R/$f"; else echo "MISSING_OR_EMPTY"; fi
+          done
+          echo "HOST_STATUS:"
+          cat "$R/host-status.json" 2>/dev/null || true
+          echo "SUPERVISOR:"
+          cat "$R/supervisor.json" 2>/dev/null || true
+          echo "START_MANAGER:"
+          cat "$R/start-manager.json" 2>/dev/null || true
+          echo "SHUTDOWN_SAFETY:"
+          cd /workspaces/DESTINEDFX-ANALYZER5
+          BRIDGE_DB_PATH=/workspaces/DESTINEDFX-ANALYZER5/data/bridge.db python3 - <<'PY'
+          import sys,json
+          sys.path.insert(0,"bridge")
+          from host_lifecycle import inspect_shutdown_safety
+          print(json.dumps(inspect_shutdown_safety("data/bridge.db", heartbeat_stale_seconds=15), sort_keys=True))
+          PY
+          echo "LISTENERS:"
+          sudo -n ss -ltnp 2>/dev/null
+          echo "PROCESSES:"
+          ps -eo pid,ppid,uid,stat,comm,args | grep -E '[h]ost_controller.py|[s]tart.sh|[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py'
+          REMOTE
+          )"
+          set +e
+          timeout 60 gh codespace ssh -c "$n" -- bash -c "$remote_script"
+          rc=$?
+          set -e
+          echo "REMOTE_DIAGNOSTIC_EXIT=$rc"
+          [[ "$rc" -eq 0 ]] || exit "$rc"
+
   offline-codespaces-contract:
     runs-on: ubuntu-24.04
     env:
