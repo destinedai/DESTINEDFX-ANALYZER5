@@ -112,10 +112,10 @@ jobs:
       - name: Refresh approved branch and wait for verified host readiness
         if: steps.codespace.outputs.name != ''
         env:
-          GH_TOKEN: \${{ secrets.CODESPACES_PAT }}
+          GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
         run: |
           set -euo pipefail
-          n="\${{ steps.codespace.outputs.name }}"
+          n="${{ steps.codespace.outputs.name }}"
           remote_script=$(cat <<'REMOTE'
           set -euo pipefail
           set +x
@@ -183,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 24); do
-            body=$(curl -sS --max-time 20 "\${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
+            body=$(curl -sS --max-time 20 "${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
             status=$(echo "$body" | jq -r '.status // "UNKNOWN"')
             echo "check=$attempt discovery_status=$status main_bridge_url=$(echo "$body" | jq -r '.main_bridge_url // ""')"
             if [ "$status" = "ONLINE" ]; then
@@ -198,7 +198,7 @@ jobs:
       - name: Capture safe Main Bridge registration diagnostics
         if: failure() && steps.codespace.outputs.name != ''
         env:
-          GH_TOKEN: \${{ secrets.CODESPACES_PAT }}
+          GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
         run: |
           set -euo pipefail
           n="$TARGET_CODESPACE_NAME"
@@ -225,6 +225,6 @@ jobs:
           timeout 90 gh codespace ssh -c "$n" -- bash -lc "$remote_diag" >"$diag_output" 2>&1
           diag_rc=$?
           set -e
-          grep -E '^(REMOTE_HOST_STATUS=|DIAG_LOG=|DIAG:|\\{"status":)' "$diag_output" || true
+          grep -E '^(REMOTE_HOST_STATUS=|DIAG_LOG=|DIAG:|\{"status":)' "$diag_output" || true
           rm -f "$diag_output"
           echo "Registration diagnostics collected (remote SSH exit=$diag_rc)."
