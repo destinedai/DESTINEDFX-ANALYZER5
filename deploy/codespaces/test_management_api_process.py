@@ -27,6 +27,8 @@ def _fixture(tmp_path: Path, *, pid: int = 501, uid: int = 1000,
     bin_dir.mkdir(parents=True)
     python = bin_dir / "python"
     uvicorn = bin_dir / "uvicorn"
+    backend = tmp_path / "backend"
+    backend.mkdir()
     python.write_text("#!/bin/sh\n", encoding="utf-8")
     uvicorn.write_text("#!/bin/sh\n", encoding="utf-8")
     process = proc_root / str(pid)
@@ -42,6 +44,7 @@ def _fixture(tmp_path: Path, *, pid: int = 501, uid: int = 1000,
     ]
     (process / "cmdline").write_bytes(b"\0".join(x.encode() for x in argv) + b"\0")
     (process / "exe").symlink_to(python)
+    (process / "cwd").symlink_to(backend)
     (process / "fd" / "7").symlink_to(f"socket:[{inode}]")
     return proc_root, python, uvicorn
 
@@ -51,6 +54,7 @@ def test_existing_management_api_listener_is_adopted_only_with_exact_identity(tm
     assert management.find_management_api_listener(
         proc_root, expected_uid=1000,
         expected_python=python, expected_uvicorn=uvicorn,
+        expected_cwd=tmp_path / "backend",
     ) == 501
 
 
@@ -119,6 +123,7 @@ def test_multiple_owners_of_port_8010_are_rejected(tmp_path):
     ]
     (second / "cmdline").write_bytes(b"\0".join(x.encode() for x in argv) + b"\0")
     (second / "exe").symlink_to(python)
+    (second / "cwd").symlink_to(tmp_path / "backend")
     (second / "fd" / "8").symlink_to("socket:[12345]")
     try:
         management.find_management_api_listener(
