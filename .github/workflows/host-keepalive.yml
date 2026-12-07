@@ -2,6 +2,15 @@ name: MT5 Host Keep-Alive
 
 # Render free tier sleeps after 15 minutes idle; a 5 minute ping keeps the discovery relay warm.
 on:
+  push:
+    branches:
+      - fix/codespaces-metaeditor-terminal-root-fallback
+    paths:
+      - '.github/workflows/host-keepalive.yml'
+      - 'deploy/codespaces/start.sh'
+      - 'deploy/codespaces/stop.sh'
+      - 'deploy/codespaces/test-codespaces.sh'
+      - 'scripts/linux-host/public-endpoints.py'
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -142,6 +151,8 @@ jobs:
           remote_script=$(cat <<'REMOTE'
           set -euo pipefail
           set +x
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          trap 'rm -f "$R/codespaces-gh-token"' EXIT
           cd /workspaces/DESTINEDFX-ANALYZER5
           expected='fix/codespaces-metaeditor-terminal-root-fallback'
           actual="$(git branch --show-current)"
@@ -153,8 +164,6 @@ jobs:
           echo "branch=$actual commit=$(git rev-parse --short HEAD)"
           date -u
 
-          R="$HOME/.local/share/destinedfx-codespaces/runtime"
-          trap 'rm -f "$R/codespaces-gh-token"' EXIT
           verified_owner=OWNER_LOGIN_FROM_WORKFLOW
           if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
             echo "OWNER_HANDOFF_ERROR: verified GITHUB_USER is missing or invalid." >&2
@@ -259,6 +268,7 @@ jobs:
           umask 077
           mkdir -p "$R"
           chmod 700 "$R"
+          rm -f "$R/codespaces-gh-token"
           IFS= read -r token || true
           if [[ -z "$token" || "${#token}" -lt 20 ]]; then
             echo "CODESPACES_GH_TOKEN_HANDOFF=FAILED"
