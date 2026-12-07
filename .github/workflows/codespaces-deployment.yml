@@ -206,8 +206,15 @@ jobs:
           remote_script="$(cat <<'REMOTE'
           set +e
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_GITHUB_CODESPACE_TOKEN_PRESENT=$([[ -n "${GITHUB_CODESPACE_TOKEN:-}" ]] && echo yes || echo no)"
           echo "REMOTE_GITHUB_TOKEN_PRESENT=$([[ -n "${GITHUB_TOKEN:-}" ]] && echo yes || echo no)"
           echo "REMOTE_GH_TOKEN_PRESENT=$([[ -n "${GH_TOKEN:-}" ]] && echo yes || echo no)"
+          if [[ -n "${GITHUB_CODESPACE_TOKEN:-}" ]]; then
+            echo "REMOTE_CODESPACE_TOKEN_API_USER:"
+            GH_TOKEN="$GITHUB_CODESPACE_TOKEN" gh api user --jq '.login' 2>&1
+            echo "REMOTE_CODESPACE_TOKEN_PORTS:"
+            GH_TOKEN="$GITHUB_CODESPACE_TOKEN" gh codespace ports -c musical-fortnight-qvx6j47q9p246gg --json sourcePort,visibility,browseUrl 2>&1
+          fi
           if [[ -n "${GITHUB_TOKEN:-}" ]]; then
             echo "REMOTE_TOKEN_API:"
             GH_TOKEN="$GITHUB_TOKEN" gh api user --jq '.login' 2>&1
