@@ -180,6 +180,35 @@ jobs:
           cat "$R/supervisor.json" 2>/dev/null || true
           echo "START_MANAGER:"
           cat "$R/start-manager.json" 2>/dev/null || true
+          echo "PID_LEDGER:"
+          if [[ -s "$R/pids" ]]; then
+            nl -ba "$R/pids"
+            while IFS='|' read -r pid recorded; do
+              [[ "$pid" =~ ^[0-9]+$ ]] || continue
+              echo "PID_DETAIL pid=$pid recorded=$recorded"
+              if [[ -r "/proc/$pid/stat" ]]; then
+                python3 - "$pid" <<'PY'
+          import os,sys,json
+          from pathlib import Path
+          p=int(sys.argv[1]); b=Path("/proc")/str(p)
+          try:
+              stat=(b/"stat").read_text()
+              status=(b/"status").read_text()
+              args=[x.decode("utf-8","replace") for x in (b/"cmdline").read_bytes().split(bytes([0])) if x]
+              uid=next(x for x in status.splitlines() if x.startswith("Uid:")).split()[2]
+              print(json.dumps({"pid":p,"state":stat[stat.rfind(")")+2:].split()[0],"uid":uid,"exe":os.path.realpath(b/"exe"),"argv":args},sort_keys=True))
+          except Exception as e:
+              print(json.dumps({"pid":p,"inspection_error":type(e).__name__}))
+          PY
+              else
+                echo "PID_NOT_PRESENT"
+              fi
+            done < "$R/pids"
+          else
+            echo "PID_LEDGER_MISSING_OR_EMPTY"
+          fi
+          echo "IDENTITY_RECORDS:"
+          find "$R" -maxdepth 1 -type f -name 'process-*.identity.json' -printf '%f\\n' | sort | tail -n 30
           echo "SHUTDOWN_SAFETY:"
           cd /workspaces/DESTINEDFX-ANALYZER5
           BRIDGE_DB_PATH=/workspaces/DESTINEDFX-ANALYZER5/data/bridge.db python3 - <<'PY'
