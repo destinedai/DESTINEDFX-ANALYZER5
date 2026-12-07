@@ -43,7 +43,7 @@ chmod 700 "$STATE" "$RUNTIME"
 START_REQUESTED_AT="$(python3 -c 'import time; print(time.time())')"
 # The adapter is the single lifecycle entry point; it delegates to host_controller.py.
 START_RESULT="$(python3 "$ROOT/scripts/host/destinedfx_trigger_host.py" start_all)"
-pass "Codespaces host supervisor requested ($START_RESULT)."
+printf 'INFO: Codespaces host supervisor request accepted (%s); host readiness is still pending.\n' "$START_RESULT"
 
 if [[ "$MODE" == "--background" ]]; then
   pass 'Automatic Codespaces open/start hook accepted; readiness checks continue under the host supervisor.'
