@@ -154,8 +154,9 @@ jobs:
           date -u
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
-          verified_owner="${GITHUB_USER:-}"
-          printf 'OWNER_HANDOFF: received=%s\n' "${verified_owner:-<missing>}"
+          verified_owner=OWNER_LOGIN_FROM_WORKFLOW
+          export GITHUB_USER="$verified_owner"
+          printf 'OWNER_HANDOFF: received=%s\\n' "$verified_owner"
           if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
             echo "OWNER_HANDOFF_ERROR: verified GITHUB_USER is missing or invalid." >&2
             exit 1
@@ -173,7 +174,7 @@ jobs:
             echo "OWNER_HANDOFF_ERROR: could not create temporary owner file." >&2
             exit 1
           fi
-          if ! printf '%s\n' "$verified_owner" > "$owner_tmp"; then
+          if ! printf '%s\\n' "$verified_owner" > "$owner_tmp"; then
             rm -f "$owner_tmp"
             echo "OWNER_HANDOFF_ERROR: could not write temporary owner file." >&2
             exit 1
@@ -223,10 +224,9 @@ jobs:
           fi
           REMOTE
           )
-          # Username has been strictly allow-listed above; inject it as a
-          # shell-quoted environment assignment for the remote supervisor tree.
-          printf -v owner_assignment 'export GITHUB_USER=%q\n' "$owner"
-          remote_script="${owner_assignment}${remote_script}"
+          # The username was authenticated and allow-listed in the Codespaces
+          # step. Substitute it only after the remote shell script is assembled.
+          remote_script="${remote_script/OWNER_LOGIN_FROM_WORKFLOW/$owner}"
 
           ssh_output="$(mktemp)"
           set +e
