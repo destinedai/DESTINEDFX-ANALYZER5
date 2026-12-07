@@ -335,7 +335,7 @@ management_api_process_matches() {
   [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/status" && -r "/proc/$pid/cmdline" ]] || return 1
   current_uid="$(awk '/^Uid:/{print $2; exit}' "/proc/$pid/status")"
   process_state="$(awk '/^State:/{print $2; exit}' "/proc/$pid/status")"
-  args="$(tr '\\0' ' ' < "/proc/$pid/cmdline")"
+  args="$(tr '\0' ' ' < "/proc/$pid/cmdline")"
   [[ "$current_uid" == "$expected_uid" &&
      "$process_state" != "Z" && "$process_state" != "X" &&
      "$args" == *"uvicorn app.main:app"* ]]
