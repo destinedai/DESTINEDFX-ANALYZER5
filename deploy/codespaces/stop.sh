@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROCESS_IDENTITY="$ROOT/deploy/codespaces/process_identity.py"
+DISPLAY_HELPER="$ROOT/deploy/codespaces/display_processes.py"
 STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}"
 RUNTIME="$STATE/runtime"
 BRIDGE_DB="$STATE/bridge.sqlite3"
@@ -68,6 +69,15 @@ for spec in "x11vnc.pid|x11vnc" "novnc.pid|websockify"; do
     STOP_FAILURES=$((STOP_FAILURES + 1))
   fi
 done
+
+# Recover only a known DestinedFX authenticated x11vnc orphan from a prior
+# interrupted generation. The helper requires the exact command, owner-only
+# password file, same UID and pidfd revalidation; unrelated listeners are never killed.
+if [[ -s "$RUNTIME/vnc.pass" ]]; then
+  python3 "$DISPLAY_HELPER" cleanup-managed-x11vnc --password-file "$RUNTIME/vnc.pass" \
+    || STOP_FAILURES=$((STOP_FAILURES + 1))
+fi
+python3 "$DISPLAY_HELPER" cleanup-legacy || STOP_FAILURES=$((STOP_FAILURES + 1))
 
 # Xvfb adopted from the devcontainer is borrowed. A service-owned Xvfb is
 # stopped only by its complete record; PID-only legacy ownership is not trusted.
