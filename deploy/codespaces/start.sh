@@ -431,8 +431,18 @@ PY
 fi
 : > "$RUNTIME/pids"
 chmod 600 "$RUNTIME/pids"
-cleanup() { "$ROOT/deploy/codespaces/stop.sh" >/dev/null 2>&1 || true; }
-trap cleanup EXIT INT TERM
+cleanup() {
+  local exit_code=$?
+  trap - EXIT INT TERM
+  if ! "$ROOT/deploy/codespaces/stop.sh" >>"$RUNTIME/cleanup.log" 2>&1; then
+    printf 'FAIL: startup cleanup could not verify every service shutdown; inspect %s/cleanup.log.\n' "$RUNTIME" >&2
+    if (( exit_code == 0 )); then exit_code=1; fi
+  fi
+  exit "$exit_code"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Start the existing PostgreSQL-backed Management API beside the Bridge.
 (
