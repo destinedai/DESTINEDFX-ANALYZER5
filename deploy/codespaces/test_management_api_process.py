@@ -67,6 +67,7 @@ def test_no_listener_returns_none_without_starting_a_duplicate(tmp_path):
     assert management.find_management_api_listener(
         proc_root, expected_uid=1000,
         expected_python=python, expected_uvicorn=uvicorn,
+            expected_cwd=tmp_path / "backend",
     ) is None
 
 
@@ -76,6 +77,7 @@ def test_unrelated_listener_on_8010_is_never_adopted(tmp_path):
         management.find_management_api_listener(
             proc_root, expected_uid=1000,
             expected_python=python, expected_uvicorn=uvicorn,
+            expected_cwd=tmp_path / "backend",
         )
     except management.ListenerOwnershipError as exc:
         assert "not this Codespaces Management API" in str(exc)
@@ -89,6 +91,7 @@ def test_management_api_owner_and_bind_address_are_verified(tmp_path):
         management.find_management_api_listener(
             proc_root, expected_uid=1000,
             expected_python=python, expected_uvicorn=uvicorn,
+            expected_cwd=tmp_path / "backend",
         )
     except management.ListenerOwnershipError:
         pass
@@ -102,6 +105,7 @@ def test_management_api_owner_and_bind_address_are_verified(tmp_path):
         management.find_management_api_listener(
             proc_root, expected_uid=1000,
             expected_python=python, expected_uvicorn=uvicorn,
+            expected_cwd=tmp_path / "backend",
         )
     except management.ListenerOwnershipError:
         pass
@@ -129,6 +133,7 @@ def test_multiple_owners_of_port_8010_are_rejected(tmp_path):
         management.find_management_api_listener(
             proc_root, expected_uid=1000,
             expected_python=python, expected_uvicorn=uvicorn,
+            expected_cwd=tmp_path / "backend",
         )
     except management.ListenerOwnershipError as exc:
         assert "multiple listener owners" in str(exc)
