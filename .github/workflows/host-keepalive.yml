@@ -190,6 +190,23 @@ jobs:
             exit 1
           fi
           echo "OWNER_HANDOFF: persisted verified identity."
+
+          # The previous supervisor can own a half-started runtime from an
+          # earlier generation. Let its existing safe idle-shutdown path use
+          # the updated stop.sh; never kill or duplicate it.
+          existing_supervisor_pid="$(jq -r '.pid // empty' "$R/supervisor.json" 2>/dev/null || true)"
+          for attempt in $(seq 1 30); do
+            if [[ ! -s "$R/supervisor.json" ]]; then break; fi
+            sleep 2
+          done
+          if [[ -s "$R/supervisor.json" ]]; then
+            echo "HOST_RECOVERY_BLOCKED: existing verified supervisor did not finish its safe shutdown."
+            echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at,safety_reasons}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+            if [[ -s "$R/host-stop.log" ]]; then tail -n 25 "$R/host-stop.log" | sed 's/^/DIAG: /'; fi
+            exit 46
+          fi
+          echo "HOST_RECOVERY: prior supervisor exited through its safe shutdown path."
+
           declare -A LOG_OFFSETS=()
           for f in supervisor-start.log supervisor.log management-api.log management-api-discovery.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
             if [[ -f "$R/$f" ]]; then
@@ -231,6 +248,41 @@ jobs:
           # The username was authenticated and allow-listed in the Codespaces
           # step. Substitute it only after the remote shell script is assembled.
           remote_script="${remote_script/OWNER_LOGIN_FROM_WORKFLOW/$owner}"
+
+          # Hand the owner-authenticated token to the existing Codespace through
+          # SSH stdin. It is stored only in a mode-0600 private runtime file and
+          # consumed by short-lived gh commands, never exported to the services.
+          token_handoff_script=$(cat <<'HANDOFF'
+          set -euo pipefail
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          umask 077
+          mkdir -p "$R"
+          chmod 700 "$R"
+          IFS= read -r token || true
+          if [[ -z "$token" || "${#token}" -lt 20 ]]; then
+            echo "CODESPACES_GH_TOKEN_HANDOFF=FAILED"
+            exit 45
+          fi
+          tmp="$(mktemp "$R/.codespaces-gh-token.XXXXXX")"
+          printf '%s\\n' "$token" > "$tmp"
+          chmod 600 "$tmp"
+          mv -f "$tmp" "$R/codespaces-gh-token"
+          unset token
+          echo "CODESPACES_GH_TOKEN_HANDOFF=READY"
+          HANDOFF
+          )
+          token_handoff_output="$(mktemp)"
+          set +e
+          printf '%s\\n' "$GH_TOKEN" | timeout 45 gh codespace ssh -c "$n" -- bash -lc "$token_handoff_script" >"$token_handoff_output" 2>&1
+          token_handoff_rc=$?
+          set -e
+          if [[ "$token_handoff_rc" -ne 0 ]] || ! grep -Fq 'CODESPACES_GH_TOKEN_HANDOFF=READY' "$token_handoff_output"; then
+            echo "CODESPACES_GH_TOKEN_HANDOFF=FAILED"
+            rm -f "$token_handoff_output"
+            exit 1
+          fi
+          rm -f "$token_handoff_output"
+          echo "CODESPACES_GH_TOKEN_HANDOFF=READY"
 
           ssh_output="$(mktemp)"
           set +e
