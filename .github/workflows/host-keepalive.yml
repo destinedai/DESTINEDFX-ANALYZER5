@@ -154,6 +154,7 @@ jobs:
           date -u
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          trap 'rm -f "$R/codespaces-gh-token"' EXIT
           verified_owner=OWNER_LOGIN_FROM_WORKFLOW
           if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
             echo "OWNER_HANDOFF_ERROR: verified GITHUB_USER is missing or invalid." >&2
