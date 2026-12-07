@@ -109,7 +109,7 @@ def test_only_exact_loopback_managed_websockify_is_selected_for_recovery():
     assert not display.matches_managed_websockify("/usr/bin/python3.12", wrong_target, 1000, 1000)
 
 
-def test_orphaned_managed_websockify_cleanup_uses_verified_pidfd():
+def test_orphaned_managed_websockify_cleanup_uses_verified_pidfd(tmp_path):
     from unittest.mock import patch
     import os
 
@@ -121,7 +121,8 @@ def test_orphaned_managed_websockify_cleanup_uses_verified_pidfd():
         "pid": 4322, "uid": os.getuid(), "args": args,
         "exe": "/usr/bin/python3.12", "state": "S", "start_ticks": 502,
     }
-    proc_root = Path("/tmp/destinedfx-test-proc")
+    proc_root = tmp_path / "proc"
+    (proc_root / "4322").mkdir(parents=True)
     with patch.object(display, "_snapshot", return_value=item), \
          patch.object(display, "_terminate_verified", return_value=True) as terminate:
         assert display.cleanup_orphan_managed_websockify(proc_root, os.getuid()) == ["websockify:4322"]
