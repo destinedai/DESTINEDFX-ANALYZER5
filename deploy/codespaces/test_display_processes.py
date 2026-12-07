@@ -91,6 +91,13 @@ def test_orphaned_authenticated_x11vnc_cleanup_requires_private_password_file(tm
             raise AssertionError("insecure password file must block orphan cleanup")
 
 
+def test_vnc_selfcheck_uses_positional_loopback_bind_contract():
+    source = Path(__file__).with_name("vnc-selfcheck.py").read_text(encoding="utf-8")
+    assert "DISPLAY_MODULE.matches_managed_websockify" in source
+    assert 'args.index("--listen")' not in source
+    assert "127.0.0.1:6080" in Path(__file__).with_name("display_processes.py").read_text(encoding="utf-8")
+
+
 def test_only_exact_loopback_managed_websockify_is_selected_for_recovery():
     args = [
         "/usr/bin/python3", "/usr/bin/websockify", "--web=/usr/share/novnc",
