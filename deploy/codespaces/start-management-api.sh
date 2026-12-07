@@ -132,6 +132,46 @@ set -a
 source "$ENV_FILE"
 set +a
 cd "$ROOT/backend"
+
+# Override backend/.env with the Codespaces-local PostgreSQL credentials.
+# Read the protected password file and URL-encode credentials in memory.
+DATABASE_URL="$("$VENV/bin/python" <<'PY'
+import os
+from urllib.parse import quote
+from app.config import _read_systemd_credential
+
+password = _read_systemd_credential("POSTGRES_PASSWORD_FILE")
+username = os.environ["POSTGRES_USER"].strip()
+database = os.environ["POSTGRES_DB"].strip()
+host = os.environ["POSTGRES_HOST"].strip()
+port = os.environ["POSTGRES_PORT"].strip()
+
+if (
+    not password
+    or not username
+    or not database
+    or not host
+    or not port.isdigit()
+    or not 1 <= int(port) <= 65535
+):
+    raise SystemExit("Codespaces PostgreSQL connection settings are invalid.")
+
+print(
+    "postgresql+psycopg://"
+    + quote(username, safe="")
+    + ":"
+    + quote(password, safe="")
+    + "@"
+    + host
+    + ":"
+    + port
+    + "/"
+    + quote(database, safe="")
+)
+PY
+)"
+export DATABASE_URL
+
 "$VENV/bin/alembic" upgrade head
 pass "Management API PostgreSQL migrations are current."
 
