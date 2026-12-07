@@ -333,7 +333,11 @@ def main() -> int:
     find_capture.add_argument("--record", required=True, type=Path)
     find_capture.add_argument("--expected-uid", type=int, required=True)
     find_capture.add_argument("--expected-exe", required=True)
-    find_capture.add_argument("--expected-args", nargs="+", required=True)
+    # This must be the final find-capture option. The expected process argv
+    # commonly includes flags such as --host/--port; REMAINDER keeps those
+    # flags as literal target-process arguments instead of parsing them as
+    # options belonging to this helper CLI.
+    find_capture.add_argument("--expected-args", nargs=argparse.REMAINDER, required=True)
     args = parser.parse_args()
     try:
         if args.command == "capture":
