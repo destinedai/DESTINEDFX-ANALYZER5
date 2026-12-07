@@ -73,7 +73,7 @@ grep -Fq 'check-xvfb "$XVFB_PID"' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'e
 grep -Fq 'prior_ownership' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'repeated VNC startup must preserve verified Xvfb ownership'
 grep -Fq 'previously owned Xvfb lacks a matching complete process identity record' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'incomplete prior Xvfb ownership must fail closed'
 grep -Fq 'cleanup-legacy' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'legacy unauthenticated VNC services must be safely reconciled'
-grep -Fq -- '--listen 127.0.0.1' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'noVNC websocket must bind to loopback only'
+grep -Fq '127.0.0.1:6080 127.0.0.1:5900' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'noVNC websocket listen and target addresses must both be loopback'
 grep -Fq 'xvfb.ownership' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must distinguish owned and adopted Xvfb'
 grep -Fq 'MetaEditor64.exe' "$ROOT/deploy/codespaces/start.sh" || fail 'MetaEditor filename case fallback missing'
 grep -Fq 'not_loopback_only' "$ROOT/deploy/codespaces/vnc-selfcheck.py" || fail 'VNC self-check must reject wildcard noVNC listeners'
