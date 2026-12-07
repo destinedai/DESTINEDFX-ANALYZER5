@@ -228,6 +228,25 @@ else:
 PY
 )"
 
+  if [[ "$api_key_valid" != 0 ]]; then
+    key_metadata="$(python3 - "$api_key" <<'PY'
+import json,sys
+try:
+    value=json.loads(sys.argv[1])
+    pem=value.get("public_key_pem", "")
+    print(json.dumps({
+        "json": True, "algorithm": value.get("algorithm"),
+        "issuer": value.get("issuer"), "audience": value.get("audience"),
+        "pem_type": type(pem).__name__, "pem_length": len(pem) if isinstance(pem,str) else None,
+        "pem_begin": isinstance(pem,str) and pem.strip().startswith("-----BEGIN PUBLIC KEY-----"),
+        "pem_end": isinstance(pem,str) and pem.strip().endswith("-----END PUBLIC KEY-----"),
+    }, sort_keys=True))
+except Exception as exc:
+    print(json.dumps({"json": False, "error": type(exc).__name__, "body_length": len(sys.argv[1])}))
+PY
+)"
+    fail "Forwarded Management API EdDSA response metadata: $key_metadata"
+  fi
   if [[ "$live" != 200 || "$bad" != 401 || "$none" != 401 ||
         "$api_health" != 200 || "$api_ready" != 200 || "$api_key_valid" != 0 ]]; then
     set_port_visibility private || true
@@ -458,6 +477,11 @@ management_api_listener_pid() {
     --python "$STATE/management-venv/bin/python" \
     --uvicorn "$STATE/management-venv/bin/uvicorn" \
     --cwd "$ROOT/backend"
+}
+
+bridge_listener_pid() {
+  "$STATE/venv/bin/python" "$ROOT/deploy/codespaces/bridge_process.py" find \
+    --uid "$EUID" --python "$STATE/venv/bin/python" --cwd "$ROOT/bridge"
 }
 
 if [[ -f "$RUNTIME/pids" && -s "$RUNTIME/pids" ]]; then
@@ -721,11 +745,44 @@ export HOST_AGENT_TOKEN HOST_AGENT_URL=http://127.0.0.1:8787/health/ready
 export BRIDGE_DB_PATH="$ROOT/data/bridge.db" BRIDGE_BASE_URL=http://127.0.0.1:8000 ALLOW_LOOPBACK_HTTP=true BRIDGE_HOST_MODE=linux-host
 if [[ "$PUBLIC_READY" == true ]]; then export BRIDGE_PUBLIC_EXPOSURE=true EXPECTED_FORWARDED_HOST="$PUBLIC_HOST"; fi
 export BRIDGE_HOST_PROFILE=EPHEMERAL EXECUTION_STORAGE_DURABLE=true BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json" DESTINEDFX_RENDER_SUPPORT_URL HOST_GENERATION HOST_IDLE_TIMEOUT_SECONDS="$((IDLE_TIMEOUT_MINUTES * 60))" HOST_STARTED_AT_EPOCH_SECONDS HOST_MAX_LIFETIME_SECONDS=43200 HOST_WARNING_SECONDS=3600 HOST_EMERGENCY_STOP_LEAD_SECONDS=600
-(
-  cd "$ROOT/bridge"
-  exec "$STATE/venv/bin/python" -m uvicorn asgi:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
-) >>"$RUNTIME/bridge.log" 2>&1 &
-track_pid "$!" "uvicorn asgi:app"
+BRIDGE_PID=""
+set +e
+EXISTING_BRIDGE_PID="$(bridge_listener_pid 2>>"$RUNTIME/bridge-discovery.log")"
+BRIDGE_DISCOVERY_RC=$?
+set -e
+if [[ "$BRIDGE_DISCOVERY_RC" -eq 0 ]]; then
+  BRIDGE_PID="$EXISTING_BRIDGE_PID"
+  pass "Adopting verified existing Bridge listener PID $BRIDGE_PID on loopback port 8000."
+elif [[ "$BRIDGE_DISCOVERY_RC" -eq 1 ]]; then
+  (
+    cd "$ROOT/bridge"
+    exec "$STATE/venv/bin/python" -m uvicorn asgi:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
+  ) >>"$RUNTIME/bridge.log" 2>&1 &
+  BRIDGE_PID="$!"
+  track_pid "$BRIDGE_PID" "uvicorn asgi:app"
+  for _ in $(seq 1 30); do
+    set +e
+    discovered_bridge_pid="$(bridge_listener_pid 2>>"$RUNTIME/bridge-discovery.log")"
+    bridge_discovery_rc=$?
+    set -e
+    if [[ "$bridge_discovery_rc" -eq 0 && "$discovered_bridge_pid" == "$BRIDGE_PID" ]]; then break; fi
+    if [[ "$bridge_discovery_rc" -gt 1 ]]; then
+      fail 'Port 8000 became occupied by a process that cannot be verified as this Codespaces Bridge; refusing duplicate startup.'
+      exit 1
+    fi
+    sleep 1
+  done
+  if [[ "$(bridge_listener_pid 2>>"$RUNTIME/bridge-discovery.log" || true)" != "$BRIDGE_PID" ]]; then
+    fail 'The new Bridge did not acquire a uniquely verified loopback port-8000 listener.'
+    exit 1
+  fi
+else
+  fail 'Port 8000 is occupied, but its listener is not the verified DestinedFX Bridge; refusing to start a duplicate.'
+  exit 1
+fi
+if [[ "$BRIDGE_DISCOVERY_RC" -eq 0 ]]; then
+  track_pid "$BRIDGE_PID" "uvicorn asgi:app"
+fi
 for _ in $(seq 1 30); do
   if curl -fs --max-time 2 http://127.0.0.1:8000/health/live >/dev/null 2>&1; then break; fi
   sleep 1
