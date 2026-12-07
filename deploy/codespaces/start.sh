@@ -100,12 +100,12 @@ set_port_visibility() {
     if [[ -s "$log_file" ]]; then
       while IFS= read -r detail; do
         [[ -n "$detail" ]] || continue
-        printf 'FAIL: Codespaces port-visibility detail: %s\\n' "$detail" >&2
+        printf 'FAIL: Codespaces port-visibility detail: %s\n' "$detail" >&2
       done < <(
-        sed -E \\
-          -e 's/(gh[a-z]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \\
-          -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\\1[REDACTED]/Ig' \\
-          -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\\1[REDACTED]/Ig' \\
+        sed -E \
+          -e 's/(gh[a-z]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \
+          -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+          -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
           "$log_file" | tail -n 8
       )
     else
