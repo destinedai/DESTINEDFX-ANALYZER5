@@ -133,44 +133,17 @@ source "$ENV_FILE"
 set +a
 cd "$ROOT/backend"
 
-# Override backend/.env with the Codespaces-local PostgreSQL credentials.
-# Read the protected password file and URL-encode credentials in memory.
-DATABASE_URL="$("$VENV/bin/python" <<'PY'
-import os
-from urllib.parse import quote
-from app.config import _read_systemd_credential
-
-password = _read_systemd_credential("POSTGRES_PASSWORD_FILE")
-username = os.environ["POSTGRES_USER"].strip()
-database = os.environ["POSTGRES_DB"].strip()
-host = os.environ["POSTGRES_HOST"].strip()
-port = os.environ["POSTGRES_PORT"].strip()
-
-if (
-    not password
-    or not username
-    or not database
-    or not host
-    or not port.isdigit()
-    or not 1 <= int(port) <= 65535
-):
-    raise SystemExit("Codespaces PostgreSQL connection settings are invalid.")
-
-print(
-    "postgresql+psycopg://"
-    + quote(username, safe="")
-    + ":"
-    + quote(password, safe="")
-    + "@"
-    + host
-    + ":"
-    + port
-    + "/"
-    + quote(database, safe="")
-)
-PY
-)"
-export DATABASE_URL
+# Explicit TCP DATABASE_URL overrides backend/.env and any stale libpq PG*
+# variables (e.g. PGHOST=/tmp/pgdata). The password is the same 64-hex value
+# applied to the destinedfx_api role above, so it needs no URL-encoding.
+unset PGHOST PGHOSTADDR PGPORT PGUSER PGPASSWORD PGDATABASE PGSERVICE
+DB_PASSWORD="$(cat "$PASS_FILE")"
+[[ "$DB_PASSWORD" =~ ^[0-9a-f]{64}$ ]] || fail "Local PostgreSQL credential file is invalid."
+PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -p 5432 -U destinedfx_api -d destinedfx_management -tAc 'SELECT 1' >/dev/null \
+  || fail "destinedfx_api cannot log in to 127.0.0.1:5432; DATABASE_URL not exported."
+export DATABASE_URL="postgresql+psycopg://destinedfx_api:${DB_PASSWORD}@127.0.0.1:5432/destinedfx_management"
+unset DB_PASSWORD
+pass "DATABASE_URL exported (TCP 127.0.0.1:5432, role destinedfx_api)."
 
 "$VENV/bin/alembic" upgrade head
 pass "Management API PostgreSQL migrations are current."
