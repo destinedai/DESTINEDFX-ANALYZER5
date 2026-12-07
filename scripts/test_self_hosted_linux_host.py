@@ -295,6 +295,8 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "TARGET_CODESPACE_OWNER: ${{ steps.codespace.outputs.owner }}" in workflow
     assert "export GITHUB_USER=%q" in workflow
     assert 'verified_owner="${GITHUB_USER:-}"' in workflow
+    assert 'owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"' in workflow
+    assert "printf '%s\\n' \"$verified_owner\" > \"$owner_tmp\"" in workflow
     assert 'mv -f "$owner_tmp" "$R/verified-github-owner"' in workflow
     assert 'OWNER_IDENTITY_FILE="$RUNTIME/verified-github-owner"' in starter
     assert 'CODESPACE_OWNER="$FILE_OWNER"' in starter
