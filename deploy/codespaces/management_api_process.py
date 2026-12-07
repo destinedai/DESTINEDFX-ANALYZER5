@@ -75,6 +75,7 @@ def _matches_management_api(
     expected_uid: int,
     expected_python: Path,
     expected_uvicorn: Path,
+    expected_cwd: Path,
 ) -> bool:
     pid = process_dir.name
     if not pid.isdigit() or _process_uid(process_dir / "status") != expected_uid:
@@ -86,12 +87,14 @@ def _matches_management_api(
         executable = os.path.realpath(process_dir / "exe")
         python_arg = os.path.realpath(args[0])
         uvicorn_arg = os.path.realpath(args[1])
+        process_cwd = os.path.realpath(process_dir / "cwd")
     except (OSError, ValueError):
         return False
     if (
         executable != os.path.realpath(expected_python)
         or python_arg != os.path.realpath(expected_python)
         or uvicorn_arg != os.path.realpath(expected_uvicorn)
+        or process_cwd != os.path.realpath(expected_cwd)
         or args[2] != "app.main:app"
     ):
         return False
@@ -112,6 +115,7 @@ def find_management_api_listener(
     expected_uid: int,
     expected_python: Path,
     expected_uvicorn: Path,
+    expected_cwd: Path,
 ) -> int | None:
     """Return the only verified listener PID, None if the port is free.
 
@@ -138,7 +142,8 @@ def find_management_api_listener(
     matched = [
         pid for pid in owners
         if _matches_management_api(
-            proc_root / str(pid), expected_uid, expected_python, expected_uvicorn
+            proc_root / str(pid), expected_uid, expected_python, expected_uvicorn,
+            expected_cwd,
         )
     ]
     if len(matched) == 1 and len(owners) == 1:
@@ -164,6 +169,7 @@ def main() -> int:
     find.add_argument("--uid", type=int, required=True)
     find.add_argument("--python", type=Path, required=True)
     find.add_argument("--uvicorn", type=Path, required=True)
+    find.add_argument("--cwd", type=Path, required=True)
     find.add_argument("--proc-root", type=Path, default=Path("/proc"))
     args = parser.parse_args()
 
@@ -174,6 +180,7 @@ def main() -> int:
             expected_uid=args.uid,
             expected_python=args.python,
             expected_uvicorn=args.uvicorn,
+            expected_cwd=args.cwd,
         )
     except (OSError, ListenerOwnershipError, ValueError) as exc:
         print(f"FAIL: Management API listener verification ({exc})", file=__import__("sys").stderr)
