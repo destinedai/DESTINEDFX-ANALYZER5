@@ -89,6 +89,8 @@ def test_management_api_readiness_adopts_only_the_verified_existing_listener():
     assert 'args[2] != "app.main:app"' in helper
     assert 'option_value("--host") == "127.0.0.1"' in helper
     assert 'option_value("--port") == "8010"' in helper
+    assert 'process_cwd != os.path.realpath(expected_cwd)' in helper
+    assert '--cwd "$ROOT/backend"' in start
     assert 'kill "$MANAGEMENT_API_PID"' not in start
 
 
