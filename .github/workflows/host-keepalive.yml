@@ -132,6 +132,19 @@ jobs:
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
           declare -A LOG_OFFSETS=()
+          for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log; do
+            LOG_OFFSETS["$f"]="$(wc -c < "$R/$f" 2>/dev/null || printf '0')"
+          done
+          if CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' \
+             DESTINEDFX_CODESPACES_START_TIMEOUT_SECONDS=900 \
+             bash deploy/codespaces/start-demo.sh; then
+            echo "HOST_START_RESULT=READY"
+          else
+            rc=$?
+            echo "HOST_START_RESULT=FAILED rc=$rc"
+            if [ -s "$R/host-status.json" ]; then
+              echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+            fi
             echo "DIAG_ACTIVE_LISTENERS"
             sudo ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)\b' | sed 's/^/DIAG: /' || true
             echo "DIAG_SERVICE_PROCESSES"
