@@ -154,6 +154,18 @@ jobs:
           date -u
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          verified_owner="${GITHUB_USER:-}"
+          if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+            echo "Verified Codespaces owner identity is missing before host startup." >&2
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$R"
+          chmod 700 "$R"
+          owner_tmp="$R/.verified-github-owner.$"
+          printf '%s\\n' "$verified_owner" > "$owner_tmp"
+          chmod 600 "$owner_tmp"
+          mv -f "$owner_tmp" "$R/verified-github-owner"
           declare -A LOG_OFFSETS=()
           for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log; do
             LOG_OFFSETS["$f"]="$(wc -c < "$R/$f" 2>/dev/null || printf '0')"
