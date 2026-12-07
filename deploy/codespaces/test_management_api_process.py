@@ -105,7 +105,7 @@ def test_management_api_owner_and_bind_address_are_verified(tmp_path):
         management.find_management_api_listener(
             proc_root, expected_uid=1000,
             expected_python=python, expected_uvicorn=uvicorn,
-            expected_cwd=tmp_path / "backend",
+            expected_cwd=tmp_path / "other-host" / "backend",
         )
     except management.ListenerOwnershipError:
         pass
