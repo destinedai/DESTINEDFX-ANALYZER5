@@ -108,8 +108,20 @@ else:
         os.chmod(public, 0o644)
 PY
 
-CODESPACE_OWNER="$(gh api user --jq .login 2>/dev/null || true)"
-[[ "$CODESPACE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "GitHub CLI could not verify the Codespace owner identity with gh api user."
+GH_API_OWNER="$(gh api user --jq .login 2>/dev/null || true)"
+CODESPACE_ENV_OWNER="${GITHUB_USER:-}"
+if [[ "$GH_API_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ &&
+      "$CODESPACE_ENV_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ &&
+      "$GH_API_OWNER" != "$CODESPACE_ENV_OWNER" ]]; then
+  fail "GitHub CLI owner and Codespaces-provided owner identity do not match."
+fi
+if [[ "$GH_API_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+  CODESPACE_OWNER="$GH_API_OWNER"
+else
+  CODESPACE_OWNER="$CODESPACE_ENV_OWNER"
+fi
+[[ "$CODESPACE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Codespaces owner identity is unavailable or invalid; provide a verified GITHUB_USER."
+pass "Codespaces owner identity validated."
 cat > "$ENV_FILE" <<EOF
 POSTGRES_PASSWORD_FILE=$PASS_FILE
 POSTGRES_USER=destinedfx_api
