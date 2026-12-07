@@ -323,18 +323,20 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert 'trap cleanup EXIT' in start
     assert "trap 'exit 130' INT" in start
     assert '>/dev/null 2>&1 || true' not in start
+
+    stop = (ROOT / "deploy" / "codespaces" / "stop.sh").read_text()
     assert 'cleanup-managed-x11vnc' in stop
     assert 'cleanup-legacy' in stop
+    assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
+    assert "legacy PID-only record found; no signal was sent." in stop
+
     workflow = (ROOT / ".github" / "workflows" / "host-keepalive.yml").read_text()
     assert 'if [[ -f "$R/$f" ]]; then' in workflow
     assert 'LOG_OFFSETS["$f"]=0' in workflow
     assert 'cleanup.log; do' in workflow
     assert 'INFO:' in workflow
-    assert 'INFO: Codespaces host supervisor request accepted' in starter
-
-    stop = (ROOT / "deploy" / "codespaces" / "stop.sh").read_text()
-    assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
-    assert "legacy PID-only record found; no signal was sent." in stop
+    demo = (ROOT / "deploy" / "codespaces" / "start-demo.sh").read_text()
+    assert 'INFO: Codespaces host supervisor request accepted' in demo
     assert 'kill "$MANAGEMENT_API_PID"' not in start
 
 
