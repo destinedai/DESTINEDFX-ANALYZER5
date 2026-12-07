@@ -276,12 +276,25 @@ clean_wine_env=(env
 
 capture_installer_baseline
 
+# MetaQuotes' mt5setup.exe is a 32-bit program. Ubuntu's wine/wine64 packages have no 32-bit
+# support unless wine32:i386 is installed, and wineboot then leaves syswow64 without rundll32.exe
+# ("wine: failed to open C:\\windows\\syswow64\\rundll32.exe"). Prove WoW64 before running setup.
+require_wow64_prefix() {
+  local rundll="$WINEPREFIX_VALUE/drive_c/windows/syswow64/rundll32.exe"
+  if [[ ! -s "$rundll" ]]; then
+    echo "BLOCKED: the Wine prefix has no 32-bit (WoW64) support: syswow64/rundll32.exe is missing." >&2
+    echo "FIX: on the host run 'sudo bash scripts/linux-host/wine-guard.sh --fix' (installs wine32:i386), then rerun this installer." >&2
+    exit 30
+  fi
+}
+
 if [[ "$GUI" == "1" ]]; then
   [[ -n "${DISPLAY:-}" ]] || { echo "BLOCKED: GUI mode needs DISPLAY. Run deploy/codespaces/gui.sh." >&2; exit 28; }
   echo "INFO: initializing Wine prefix at $WINEPREFIX_VALUE before opening the installer."
   "${clean_wine_env[@]}" wineboot -u
   "${clean_wine_env[@]}" winecfg -v win10
   record_prefix_configuration
+  require_wow64_prefix
   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
   echo "INFO: installer completion is recorded only if the wizard exits successfully and the terminal/MetaEditor binaries are created or updated."
   if "${clean_wine_env[@]}" wine "$setup"; then
@@ -303,6 +316,7 @@ xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
 xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
   "${clean_wine_env[@]}" winecfg -v win10
 record_prefix_configuration
+require_wow64_prefix
 if xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
   "${clean_wine_env[@]}" wine "$setup" /auto /path:"$INSTALL_PATH"; then
   installer_exit_code=0
