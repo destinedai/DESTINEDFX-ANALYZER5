@@ -289,6 +289,12 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "GitHub CLI owner and Codespaces-provided owner identity do not match." in starter
     assert "--port 8010" in starter
 
+    workflow = (ROOT / ".github" / "workflows" / "host-keepalive.yml").read_text()
+    assert "owner_login=\"$(gh api user --jq '.login // empty'" in workflow
+    assert 'echo "owner=$owner_login" >> "$GITHUB_OUTPUT"' in workflow
+    assert "TARGET_CODESPACE_OWNER: ${{ steps.codespace.outputs.owner }}" in workflow
+    assert "export GITHUB_USER=%q" in workflow
+
     start = (ROOT / "deploy" / "codespaces" / "start.sh").read_text()
     assert "start-management-api.sh" in start
     assert "http://127.0.0.1:8010/ready" in start
