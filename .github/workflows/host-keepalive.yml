@@ -264,7 +264,7 @@ jobs:
             exit 45
           fi
           tmp="$(mktemp "$R/.codespaces-gh-token.XXXXXX")"
-          printf '%s\\n' "$token" > "$tmp"
+          echo "$token" > "$tmp"
           chmod 600 "$tmp"
           mv -f "$tmp" "$R/codespaces-gh-token"
           unset token
@@ -273,7 +273,7 @@ jobs:
           )
           token_handoff_output="$(mktemp)"
           set +e
-          printf '%s\\n' "$GH_TOKEN" | timeout 45 gh codespace ssh -c "$n" -- bash -lc "$token_handoff_script" >"$token_handoff_output" 2>&1
+          printf '%s' "$GH_TOKEN" | timeout 45 gh codespace ssh -c "$n" -- bash -lc "$token_handoff_script" >"$token_handoff_output" 2>&1
           token_handoff_rc=$?
           set -e
           if [[ "$token_handoff_rc" -ne 0 ]] || ! grep -Fq 'CODESPACES_GH_TOKEN_HANDOFF=READY' "$token_handoff_output"; then
