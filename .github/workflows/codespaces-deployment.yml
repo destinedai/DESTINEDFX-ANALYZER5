@@ -140,6 +140,49 @@ jobs:
           fi
           rm -f "$output"
 
+      - name: Probe the exact forwarded Management API URL safely
+        run: |
+          set -euo pipefail
+          [[ -n "$CODESPACES_PAT" ]] || { echo "BLOCKED: CODESPACES_PAT missing"; exit 1; }
+          export GH_TOKEN="$CODESPACES_PAT"
+          name="$TARGET_CODESPACE_NAME"
+          ports="$(gh codespace ports -c "$name" --json sourcePort,visibility,browseUrl)"
+          url="$(jq -r '.[] | select(.sourcePort == 8010) | .browseUrl' <<<"$ports" | head -n 1)"
+          [[ "$url" == https://* ]] || { echo "BLOCKED: no GitHub-provided HTTPS browseUrl for port 8010"; exit 1; }
+          echo "FORWARDED_MANAGEMENT_URL=$url"
+          tmp="$(mktemp -d)"
+          cleanup() {
+            gh codespace ports visibility "8010:private" -c "$name" >/dev/null 2>&1 || true
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          gh codespace ports visibility "8010:public" -c "$name"
+          for path in /health /ready /api/v1/auth/bridge-verification-key; do
+            safe_name="$(printf '%s' "$path" | tr '/-' '__')"
+            status="$(curl --silent --show-error --max-time 12 -D "$tmp/$safe_name.headers" -o "$tmp/$safe_name.body" -w '%{http_code}' -H 'Accept: application/json' -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "$url$path" || true)"
+            content_type="$(awk 'BEGIN{IGNORECASE=1} /^content-type:/{sub(/^[^:]*:[[:space:]]*/,""); gsub("\\r",""); value=$0} END{print value}' "$tmp/$safe_name.headers" 2>/dev/null || true)"
+            location="$(awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/^[^:]*:[[:space:]]*/,""); gsub("\\r",""); value=$0} END{print value}' "$tmp/$safe_name.headers" 2>/dev/null || true)"
+            bytes="$(wc -c < "$tmp/$safe_name.body" 2>/dev/null || echo 0)"
+            echo "FORWARDED_PROBE path=$path status=$status content_type=$content_type bytes=$bytes location=$location"
+            if [[ "$path" == "/api/v1/auth/bridge-verification-key" ]]; then
+              python3 - "$tmp/$safe_name.body" <<'PY'
+          import json,sys
+          try:
+              value=json.load(open(sys.argv[1], encoding="utf-8"))
+              pem=value.get("public_key_pem", "")
+              print(json.dumps({"json":True,"keys":sorted(value.keys()),"algorithm":value.get("algorithm"),"issuer":value.get("issuer"),"audience":value.get("audience"),"pem_length":len(pem) if isinstance(pem,str) else None,"pem_begin":isinstance(pem,str) and pem.strip().startswith("-----BEGIN PUBLIC KEY-----"),"pem_end":isinstance(pem,str) and pem.strip().endswith("-----END PUBLIC KEY-----")},sort_keys=True))
+          except Exception as exc:
+              print(json.dumps({"json":False,"error":type(exc).__name__}))
+          PY
+            fi
+          done
+          echo "LOCAL_MANAGEMENT_API:"
+          remote='for p in /health /ready /api/v1/auth/bridge-verification-key; do s=$(curl -sS -o /tmp/df-probe -w "%{http_code}" --max-time 5 "http://127.0.0.1:8010$p" || true); echo "LOCAL_PROBE path=$p status=$s bytes=$(wc -c </tmp/df-probe 2>/dev/null || echo 0)"; done'
+          timeout 20 gh codespace ssh -c "$name" -- bash -lc "$remote" || true
+          gh codespace ports visibility "8010:private" -c "$name"
+          trap - EXIT
+          rm -rf "$tmp"
+
   codespaces-runtime-diagnostic:
     if: github.ref == 'refs/heads/fix/codespaces-metaeditor-terminal-root-fallback'
     runs-on: ubuntu-latest
