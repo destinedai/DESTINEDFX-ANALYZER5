@@ -334,7 +334,7 @@ def test_find_capture_cli_accepts_service_argv_flags_after_expected_args(tmp_pat
     import time
 
     target = tmp_path / "host-agent-fixture.py"
-    target.write_text("import time\\ntime.sleep(60)\\n", encoding="utf-8")
+    target.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
     runtime = tmp_path / "runtime"
     runtime.mkdir(mode=0o700)
     runtime.chmod(0o700)
