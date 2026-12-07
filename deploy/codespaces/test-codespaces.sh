@@ -251,6 +251,9 @@ grep -Fq 'exec "$STATE/venv/bin/python" -m uvicorn asgi:app' "$ROOT/deploy/codes
 grep -Fq 'track_pid "$!" "uvicorn asgi:app"' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge process identity must match the actual asgi:app Uvicorn command'
 if grep -Fq 'track_pid "$!" "uvicorn app:app"' "$ROOT/deploy/codespaces/start.sh"; then fail 'Bridge process identity must not use the mismatched app:app command'; fi
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must validate full process identity records'
+grep -Fq 'check-pid --record "$record" --expected-pid "$pid"' "$ROOT/deploy/codespaces/stop.sh" || fail 'root host-agent PID ledger must be checked through the privileged identity reader'
+if grep -Fq 'jq -r' "$ROOT/deploy/codespaces/stop.sh"; then fail 'shutdown must not read root-owned process identity JSON as the unprivileged Codespaces user'; fi
+grep -Fq 'def verify_record_pid' "$ROOT/deploy/codespaces/process_identity.py" || fail 'privileged protected-record PID verifier missing'
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'VNC lifecycle must use complete process identity records'
 grep -Fq 'start_ticks' "$ROOT/deploy/codespaces/process_identity.py" || fail 'process identity must include kernel start ticks'
 grep -Fq 'SIGTERM' "$ROOT/deploy/codespaces/process_identity.py" || fail 'process identity shutdown must use SIGTERM'
