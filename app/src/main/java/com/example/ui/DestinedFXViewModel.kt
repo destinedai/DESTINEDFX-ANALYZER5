@@ -2337,7 +2337,7 @@ open class DestinedFXViewModel(
         if (isPreview) MutableStateFlow(com.example.data.broker.BrokerType.DERIV) else app.brokerManager.selectedBrokerType
 
     val activeBrokerGateway: StateFlow<com.example.data.broker.BrokerGateway> =
-        if (isPreview) MutableStateFlow(com.example.data.broker.PreviewBrokerGateway()) else app.brokerManager.activeBroker
+        app.brokerManager.activeBroker
 
     fun getMT5Login(): String = if (isPreview) "" else app.secretsManager.getMT5Login()
     fun getMT5Password(): String = "••••••••"
