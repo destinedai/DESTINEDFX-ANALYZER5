@@ -91,6 +91,43 @@ def test_orphaned_authenticated_x11vnc_cleanup_requires_private_password_file(tm
             raise AssertionError("insecure password file must block orphan cleanup")
 
 
+def test_only_exact_loopback_managed_websockify_is_selected_for_recovery():
+    args = [
+        "/usr/bin/python3", "/usr/bin/websockify", "--web=/usr/share/novnc",
+        "--heartbeat=30", "--idle-timeout=0", "127.0.0.1:6080", "127.0.0.1:5900",
+    ]
+    assert display.matches_managed_websockify("/usr/bin/python3.12", args, 1000, 1000)
+    assert not display.matches_managed_websockify("/usr/bin/python3.12", args, 0, 1000)
+    wildcard = args.copy()
+    wildcard[-2] = "6080"
+    assert not display.matches_managed_websockify("/usr/bin/python3.12", wildcard, 1000, 1000)
+    exposed = args.copy()
+    exposed.insert(2, "--listen=0.0.0.0")
+    assert not display.matches_managed_websockify("/usr/bin/python3.12", exposed, 1000, 1000)
+    wrong_target = args.copy()
+    wrong_target[-1] = "127.0.0.1:5901"
+    assert not display.matches_managed_websockify("/usr/bin/python3.12", wrong_target, 1000, 1000)
+
+
+def test_orphaned_managed_websockify_cleanup_uses_verified_pidfd():
+    from unittest.mock import patch
+    import os
+
+    args = [
+        "/usr/bin/python3", "/usr/bin/websockify", "--web=/usr/share/novnc",
+        "--heartbeat=30", "--idle-timeout=0", "127.0.0.1:6080", "127.0.0.1:5900",
+    ]
+    item = {
+        "pid": 4322, "uid": os.getuid(), "args": args,
+        "exe": "/usr/bin/python3.12", "state": "S", "start_ticks": 502,
+    }
+    proc_root = Path("/tmp/destinedfx-test-proc")
+    with patch.object(display, "_snapshot", return_value=item), \
+         patch.object(display, "_terminate_verified", return_value=True) as terminate:
+        assert display.cleanup_orphan_managed_websockify(proc_root, os.getuid()) == ["websockify:4322"]
+    terminate.assert_called_once_with(item, os.getuid())
+
+
 def test_only_wildcard_legacy_websockify_is_selected_for_replacement():
     legacy = [
         "/usr/bin/python3", "/usr/bin/websockify", "--web=/usr/share/novnc",
@@ -115,6 +152,7 @@ if __name__ == "__main__":
     test_xvfb_adoption_requires_exact_owner_executable_and_arguments()
     test_only_unauthenticated_legacy_x11vnc_is_selected_for_replacement()
     test_only_exact_authenticated_loopback_x11vnc_is_selected_for_recovery(Path("/tmp"))
+    test_only_exact_loopback_managed_websockify_is_selected_for_recovery()
     test_only_wildcard_legacy_websockify_is_selected_for_replacement()
     test_websockify_must_be_python_runner_for_known_system_service()
     print("PASS: display process identity regressions")
