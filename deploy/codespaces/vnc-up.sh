@@ -156,6 +156,11 @@ wait_alive Xvfb "$RUNTIME/xvfb.pid" "Xvfb :99"
 stop_recorded "$RUNTIME/x11vnc.pid" "x11vnc"
 stop_recorded "$RUNTIME/novnc.pid" "websockify"
 python3 "$DISPLAY_HELPER" cleanup-legacy || fail 'legacy VNC process recovery was not safe'
+# A prior host generation may have exited after spawning the authenticated
+# x11vnc daemon but before its identity record was committed. Retire only the
+# exact DestinedFX command using this runtime's private password file and pidfd.
+python3 "$DISPLAY_HELPER" cleanup-managed-x11vnc --password-file "$PASSWORD_FILE" \
+  || fail 'orphaned authenticated DestinedFX x11vnc recovery was not safe'
 require_port_free 5900
 require_port_free 6080
 
