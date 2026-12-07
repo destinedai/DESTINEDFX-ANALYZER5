@@ -38,6 +38,9 @@ esac
 
 mkdir -p "$RUNTIME"
 chmod 700 "$STATE" "$RUNTIME"
+# Ignore a stale FAILED status left by an earlier supervisor generation.
+# Only treat a failure written after this start request as current.
+START_REQUESTED_AT="$(python3 -c 'import time; print(time.time())')"
 # The adapter is the single lifecycle entry point; it delegates to host_controller.py.
 START_RESULT="$(python3 "$ROOT/scripts/host/destinedfx_trigger_host.py" start_all)"
 pass "Codespaces host supervisor requested ($START_RESULT)."
@@ -85,8 +88,21 @@ except Exception:
     print("UNKNOWN")
 PY
 )"
+  CONTROLLER_FAILURE_IS_CURRENT="$(python3 - "$STATUS_FILE" "$START_REQUESTED_AT" <<'PY'
+import json,sys
+try:
+    status=json.loads(open(sys.argv[1], encoding="utf-8").read())
+    updated=float(status.get("updated_at",0))
+    requested=float(sys.argv[2])
+except (OSError,ValueError,TypeError):
+    print("false")
+else:
+    failed=status.get("status") in {"FAILED","STOP_FAILED","STOP_BLOCKED"}
+    print("true" if failed and updated >= requested else "false")
+PY
+)"
 
-  if [[ "$CONTROLLER_STATUS" == "FAILED" || "$CONTROLLER_STATUS" == "STOP_FAILED" || "$CONTROLLER_STATUS" == "STOP_BLOCKED" ]]; then
+  if [[ "$CONTROLLER_FAILURE_IS_CURRENT" == "true" ]]; then
     fail "Codespaces startup stopped in state $CONTROLLER_STATUS. Private diagnostics are in $RUNTIME/supervisor-start.log and $RUNTIME/supervisor.log."
     exit 1
   fi
