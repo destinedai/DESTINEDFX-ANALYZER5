@@ -215,6 +215,15 @@ if ! TERMINAL_EXE="$(find_terminal)"; then
   fail 'MT5 terminal template is missing; install the official terminal before enabling managed account sessions.'; exit 1
 fi
 TERMINAL_ROOT="$(dirname "$TERMINAL_EXE")"
+if [[ ! -f "$TERMINAL_ROOT/metaeditor64.exe" &&
+      ! -f "$TERMINAL_ROOT/MetaEditor64.exe" &&
+      ! -f "$TERMINAL_ROOT/MetaEditor.exe" ]]; then
+  FALLBACK_TERMINAL="$HOME/.mt5/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+  if [[ -f "$FALLBACK_TERMINAL" ]]; then
+    TERMINAL_EXE="$FALLBACK_TERMINAL"
+    TERMINAL_ROOT="$(dirname "$TERMINAL_EXE")"
+  fi
+fi
 find_metaeditor() {
   local candidate
   for candidate in \
