@@ -122,12 +122,27 @@ if [[ ! -f "$RUNTIME/pids" ]]; then
 fi
 
 while IFS='|' read -r pid identity_file; do
-  if [[ ! "$pid" =~ ^[0-9]+$ || "$identity_file" != "process-$pid.identity.json" ]]; then
-    printf 'WARN: legacy PID-only record found; no signal was sent.\n' >&2
+  if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+    printf 'WARN: invalid PID ledger entry; no process was signalled.\\n' >&2
     STOP_FAILURES=$((STOP_FAILURES + 1))
     continue
   fi
   record="$RUNTIME/$identity_file"
+  if [[ "$identity_file" == "process-host-agent.identity.json" ]]; then
+    # The root host-agent uses one stable record filename because its PID is
+    # discovered after sudo launches it. Accept that one explicit exception
+    # only when the protected identity record itself contains this exact PID.
+    recorded_pid="$(jq -r '.pid // empty' "$record" 2>/dev/null || true)"
+    if [[ "$recorded_pid" != "$pid" ]]; then
+      printf 'WARN: root host-agent identity record does not match PID %s; no signal was sent.\\n' "$pid" >&2
+      STOP_FAILURES=$((STOP_FAILURES + 1))
+      continue
+    fi
+  elif [[ "$identity_file" != "process-$pid.identity.json" ]]; then
+    printf 'WARN: legacy PID-only record found; no signal was sent.\\n' >&2
+    STOP_FAILURES=$((STOP_FAILURES + 1))
+    continue
+  fi
   [[ -s "$record" ]] || continue
   if ! sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5; then
     STOP_FAILURES=$((STOP_FAILURES + 1))
