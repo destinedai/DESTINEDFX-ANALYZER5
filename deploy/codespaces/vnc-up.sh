@@ -165,8 +165,8 @@ x11vnc -display :99 -localhost -forever -shared -repeat -noxdamage -noxfixes -no
 X11VNC_PID="$!"
 write_pid x11vnc "$X11VNC_PID"
 track_started_pid "$X11VNC_PID" "x11vnc"
-websockify --listen 127.0.0.1 --web=/usr/share/novnc --heartbeat=30 --idle-timeout=0 \
-  6080 127.0.0.1:5900 >>"$RUNTIME/novnc.log" 2>&1 &
+websockify --web=/usr/share/novnc --heartbeat=30 --idle-timeout=0 \
+  127.0.0.1:6080 127.0.0.1:5900 >>"$RUNTIME/novnc.log" 2>&1 &
 NOVNC_PID="$!"
 write_pid novnc "$NOVNC_PID"
 track_started_pid "$NOVNC_PID" "websockify"
