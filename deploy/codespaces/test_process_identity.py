@@ -300,6 +300,28 @@ def test_privileged_writer_refuses_symlinked_runtime_directory(tmp_path):
     assert not (target / "root-agent.identity.json").exists()
 
 
+def test_verify_record_pid_checks_protected_record_without_trusting_ledger_only(tmp_path):
+    path = record(tmp_path)
+    assert identity.verify_record_pid(path, 4242) is True
+    try:
+        identity.verify_record_pid(path, 4243)
+    except identity.IdentityError as exc:
+        assert "ledger PID does not match" in str(exc)
+    else:
+        raise AssertionError("PID ledger mismatch must fail closed")
+
+
+def test_verify_record_pid_rejects_invalid_expected_pid(tmp_path):
+    path = record(tmp_path)
+    for bad_pid in (0, 1, -1):
+        try:
+            identity.verify_record_pid(path, bad_pid)
+        except identity.IdentityError as exc:
+            assert "expected ledger PID is invalid" in str(exc)
+        else:
+            raise AssertionError("invalid PID ledger entry must fail closed")
+
+
 def test_retire_only_removes_record_after_exact_process_is_gone(tmp_path):
     path = record(tmp_path)
     with patch.object(identity, "snapshot", return_value=None):
