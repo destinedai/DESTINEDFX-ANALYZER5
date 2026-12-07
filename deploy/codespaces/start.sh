@@ -97,6 +97,20 @@ set_port_visibility() {
       -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
     chmod 600 "$log_file" 2>/dev/null || true
     fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
+    if [[ -s "$log_file" ]]; then
+      while IFS= read -r detail; do
+        [[ -n "$detail" ]] || continue
+        printf 'FAIL: Codespaces port-visibility detail: %s\\n' "$detail" >&2
+      done < <(
+        sed -E \\
+          -e 's/(gh[a-z]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \\
+          -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\\1[REDACTED]/Ig' \\
+          -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\\1[REDACTED]/Ig' \\
+          "$log_file" | tail -n 8
+      )
+    else
+      fail "Codespaces port visibility command returned no diagnostic output ($visibility)."
+    fi
     return 1
   fi
   chmod 600 "$log_file"
@@ -708,6 +722,9 @@ PY
   printf 'PAIRING CODE: %s\n' "$owner_code"
   printf 'The phone app and EA discover Main through Render Support; no URL is manually pasted.\n'
   start_main_registration
+else
+  fail 'Guarded public-endpoint verification failed; refusing a half-ready host. The supervisor must report startup failure rather than wait indefinitely.'
+  exit 1
 fi
 LEASE_ACTIVE="$(python3 - "$MAIN_BRIDGE_LEASE_FILE" <<'PY'
 import json,sys,time
