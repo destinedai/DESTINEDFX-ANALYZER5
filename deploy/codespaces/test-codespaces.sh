@@ -299,4 +299,6 @@ fi
 grep -Fq 'stop completed using recorded process identities' "$TMP/host-agent-stop.out" || fail 'host-agent identity stop did not complete'
 pass 'shutdown accepts only PID-matched host-agent identity records and stops through full identity verification'
 grep -Fq 'Forwarded Management API EdDSA response metadata' "$ROOT/deploy/codespaces/start.sh" || fail 'failed public key checks must report safe response metadata'
+grep -Fq 'for key_attempt in $(seq 1 8)' "$ROOT/deploy/codespaces/start.sh" || fail 'forwarded Management API readiness/key checks must tolerate tunnel startup propagation'
+grep -Fq -- '--max-time 4' "$ROOT/deploy/codespaces/start.sh" || fail 'forwarded Management API retries must remain bounded per request'
 printf 'PASS: Codespaces K1 shell tests completed.\n'
