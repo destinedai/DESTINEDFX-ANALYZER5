@@ -283,7 +283,10 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "destinedfx_api" in starter and "destinedfx_management" in starter
     assert "STEP_UP_PRIVATE_KEY_PEM_FILE" in starter
     assert "OWNER_SETUP_TOKEN_FILE" in starter
-    assert "gh api user --jq .login" in starter
+    assert 'GH_API_OWNER="$(gh api user --jq .login 2>/dev/null || true)"' in starter
+    assert 'CODESPACE_ENV_OWNER="${GITHUB_USER:-}"' in starter
+    assert 'CODESPACE_OWNER="$CODESPACE_ENV_OWNER"' in starter
+    assert "GitHub CLI owner and Codespaces-provided owner identity do not match." in starter
     assert "--port 8010" in starter
 
     start = (ROOT / "deploy" / "codespaces" / "start.sh").read_text()
