@@ -160,7 +160,7 @@ jobs:
             exit 1
           fi
           export GITHUB_USER="$verified_owner"
-          printf 'OWNER_HANDOFF: received=%s\\n' "$verified_owner"
+          printf 'OWNER_HANDOFF: received=%s\n' "$verified_owner"
           umask 077
           if ! mkdir -p "$R"; then
             echo "OWNER_HANDOFF_ERROR: could not create runtime directory." >&2
@@ -174,7 +174,7 @@ jobs:
             echo "OWNER_HANDOFF_ERROR: could not create temporary owner file." >&2
             exit 1
           fi
-          if ! printf '%s\\n' "$verified_owner" > "$owner_tmp"; then
+          if ! printf '%s\n' "$verified_owner" > "$owner_tmp"; then
             rm -f "$owner_tmp"
             echo "OWNER_HANDOFF_ERROR: could not write temporary owner file." >&2
             exit 1
