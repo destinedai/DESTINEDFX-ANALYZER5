@@ -383,7 +383,8 @@ management_api_listener_pid() {
   "$STATE/management-venv/bin/python" "$ROOT/deploy/codespaces/management_api_process.py" find \
     --port 8010 --uid "$EUID" \
     --python "$STATE/management-venv/bin/python" \
-    --uvicorn "$STATE/management-venv/bin/uvicorn"
+    --uvicorn "$STATE/management-venv/bin/uvicorn" \
+    --cwd "$ROOT/backend"
 }
 
 if [[ -f "$RUNTIME/pids" && -s "$RUNTIME/pids" ]]; then
