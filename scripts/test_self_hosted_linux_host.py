@@ -317,7 +317,14 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "management_key_valid" in start
     assert "Existing Bridge-only Codespaces runtime detected" in start
     assert 'curl -fsS --max-time 3 http://127.0.0.1:8010/ready' in start
-    assert 'kill "$MANAGEMENT_API_PID"' in start
+    assert 'track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"' in start
+    assert 'cleanup() { "$ROOT/deploy/codespaces/stop.sh" >/dev/null 2>&1 || true; }' in start
+    assert 'trap cleanup EXIT INT TERM' in start
+
+    stop = (ROOT / "deploy" / "codespaces" / "stop.sh").read_text()
+    assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
+    assert "legacy PID-only record found; no signal was sent." in stop
+    assert 'kill "$MANAGEMENT_API_PID"' not in start
 
 
 def test_codespaces_owner_bootstrap_is_github_owner_verified_and_non_cacheable():
