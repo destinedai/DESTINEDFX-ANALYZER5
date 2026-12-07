@@ -147,6 +147,7 @@ run_public_endpoint_discovery() {
   fi
 }
 
+# Adopt the verified older Bridge listener if Codespaces postStart or an earlier host generation left it running.
 # Android START HOST starts the Codespace; this guarded path exposes ports only
 # after the hardening marker and service health contracts pass.
 set_port_visibility() {
