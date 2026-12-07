@@ -294,6 +294,11 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert 'echo "owner=$owner_login" >> "$GITHUB_OUTPUT"' in workflow
     assert "TARGET_CODESPACE_OWNER: ${{ steps.codespace.outputs.owner }}" in workflow
     assert "export GITHUB_USER=%q" in workflow
+    assert 'verified_owner="${GITHUB_USER:-}"' in workflow
+    assert 'mv -f "$owner_tmp" "$R/verified-github-owner"' in workflow
+    assert 'OWNER_IDENTITY_FILE="$RUNTIME/verified-github-owner"' in starter
+    assert 'CODESPACE_OWNER="$FILE_OWNER"' in starter
+    assert "Persisted and in-memory Codespaces owner identities do not match." in starter
 
     start = (ROOT / "deploy" / "codespaces" / "start.sh").read_text()
     assert "start-management-api.sh" in start
