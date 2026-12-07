@@ -90,17 +90,42 @@ printf 'PASS: bridge binding remains restricted to 127.0.0.1.\n'
 
 # Android START HOST starts the Codespace; this guarded path exposes ports only
 # after the hardening marker and service health contracts pass.
+# Wait until the loopback listeners exist. GitHub's tunnel registry answers
+# "error getting tunnel port ... 404 Not Found" for a port nothing is listening on yet.
+wait_for_local_listeners() {
+  local deadline=$((SECONDS + ${PORT_LISTENER_WAIT_SECONDS:-90})) port missing
+  while :; do
+    missing=''
+    for port in 8000 8010; do
+      (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || missing="$missing $port"
+    done
+    [[ -z "$missing" ]] && return 0
+    if (( SECONDS >= deadline )); then
+      fail "Nothing is listening on loopback port(s):${missing}; refusing to change Codespaces port visibility."
+      return 1
+    fi
+    sleep 2
+  done
+}
+
+# Retry only the transient tunnel-registration 404; any other CLI error stops at once.
 set_port_visibility() {
   local visibility="$1"
+  local attempts="${2:-3}" delay="${PORT_VISIBILITY_RETRY_SECONDS:-5}" attempt
   local log_file="$RUNTIME/ports-${visibility}.log"
-  if ! gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
-      -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
+        -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
+      chmod 600 "$log_file"
+      pass "GitHub Codespaces ports 8000 and 8010 set to ${visibility} (attempt ${attempt}/${attempts})."
+      return 0
+    fi
     chmod 600 "$log_file" 2>/dev/null || true
-    fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
-    return 1
-  fi
-  chmod 600 "$log_file"
-  pass "GitHub Codespaces ports 8000 and 8010 set to ${visibility}."
+    grep -qiE 'tunnel port|404|not found' "$log_file" || break
+    (( attempt < attempts )) && sleep "$delay"
+  done
+  fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
+  return 1
 }
 
 http_code() {
@@ -121,7 +146,7 @@ configure_public_endpoints() {
     return 1
   fi
 
-  if ! set_port_visibility public; then
+  if ! wait_for_local_listeners || ! set_port_visibility public 12; then
     set_port_visibility private || true
     rm -f "$endpoint_manifest"
     return 1
