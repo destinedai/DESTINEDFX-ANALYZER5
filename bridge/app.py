@@ -1840,9 +1840,23 @@ def require_live_risk_evidence(beat):
         })
     return evidence
 
+LIVE_LEASE_SECONDS=900
+
+
+def require_live_persistent_host():
+    """LIVE is permitted only on a host explicitly configured as PERSISTENT."""
+    if HOST_PROFILE != 'PERSISTENT':
+        raise HTTPException(409, detail={
+            'code': 'LIVE_REQUIRES_PERSISTENT_HOST',
+            'message': 'LIVE trading is available only on a persistent owner-operated host; this host is EPHEMERAL',
+        })
+
+
 def live_authorization_valid(p, managed, beat, now_epoch=None):
-    """LIVE is authorized by one explicit confirmation bound to the active REAL MT5 login."""
+    """LIVE needs a persistent host, a bounded unexpired lease bound to the active REAL MT5 login, and clear risk evidence."""
     now_epoch = time.time() if now_epoch is None else now_epoch
+    if HOST_PROFILE != 'PERSISTENT':
+        return False
     if not p or not managed or managed['revoked'] or managed['access_type'] != 'MASTER':
         return False
     if managed['account_mode'] != 'LIVE' or not beat:
@@ -1851,10 +1865,13 @@ def live_authorization_valid(p, managed, beat, now_epoch=None):
         return False
     if not terminal_identity_matches(p, 'LIVE', beat):
         return False
+    if not live_risk_controls(beat)['authorized']:
+        return False
     account = beat.get('account') or {}
     return bool(
         p['live_authorized_until'] is not None
         and p['live_authorized_until'] > now_epoch
+        and p['live_authorized_until'] <= now_epoch + LIVE_LEASE_SECONDS + 5
         and p['live_authorized_login'] == account.get('login')
         and p['live_authorized_server'] == account.get('server')
         and account.get('account_mode') == 'LIVE'
@@ -3877,6 +3894,7 @@ def revoke_demo_acceptance(authorization:str|None=Header(default=None)):
 
 @app.post('/v1/app/live-challenge')
 def create_live_challenge(authorization:str|None=Header(default=None)):
+    require_live_persistent_host()
     require_durable_execution()
     require_live_host_isolation(minimum_active_slots=1)
     p=auth(authorization,'app')
@@ -3908,6 +3926,7 @@ def create_live_challenge(authorization:str|None=Header(default=None)):
 
 @app.post('/v1/app/live-authorization')
 def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=None)):
+    require_live_persistent_host()
     require_durable_execution()
     require_live_host_isolation(minimum_active_slots=1)
     p=auth(authorization,'app')
@@ -3922,6 +3941,7 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
     managed,job,worker,beat=_current_ready_context(p,'LIVE')
     if managed['account_mode']!='LIVE' or managed['access_type']!='MASTER':
         raise HTTPException(409,detail={'code':'REAL_MT5_SESSION_REQUIRED','message':'The active terminal is not a REAL MASTER MT5 session'})
+    require_live_risk_evidence(beat)
     account=beat.get('account') or {}
     if any((
         managed['broker_brand'] != challenge['broker_brand'],
@@ -3942,10 +3962,10 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
                           (x.challenge_id,now_epoch))
         if changed.rowcount!=1:
             raise HTTPException(409,detail={'code':'LIVE_CHALLENGE_REPLAY','message':'REAL trade confirmation was already consumed'})
-        until=253402300799.0
+        until=now_epoch+LIVE_LEASE_SECONDS
         c.execute('UPDATE pairings SET live_authorized_until=?,live_authorized_login=?,live_authorized_server=? WHERE id=?',
                   (until,account['login'],account['server'],p['id']))
-    return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':None}
+    return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':LIVE_LEASE_SECONDS}
 @app.delete('/v1/app/live-authorization')
 def revoke_live_authorization(authorization:str|None=Header(default=None)):
     p=auth(authorization,'app')

@@ -1,3 +1,4 @@
+import time
 import io, os, time, uuid
 import jwt
 from concurrent.futures import ThreadPoolExecutor
@@ -609,10 +610,10 @@ def test_linux_live_enrollment_needs_one_isolated_slot_not_two(monkeypatch):
     assert job['requested_account_mode'] == 'LIVE'
 
 
-def test_live_challenge_uses_one_isolated_terminal_slot(monkeypatch):
+def test_live_challenge_on_persistent_host_uses_one_isolated_terminal_slot(monkeypatch):
     pairing, headers, _worker, _job, _terminal, _actual = live_ready(monkeypatch)
     monkeypatch.setattr(app, 'LINUX_HOST_MODE', True)
-    monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
+    monkeypatch.setattr(app, 'HOST_PROFILE', 'PERSISTENT')
     monkeypatch.setattr(app, 'linux_host_report', lambda: {
         'healthy': True, 'slot_isolation': {'enabled': True, 'ready': True, 'active_slots': 1, 'max_slots': 1},
     })
@@ -1562,6 +1563,7 @@ def _ready_test_profile(pairing, headers, worker_headers, worker_id, login, serv
 
 def live_ready(monkeypatch, access_type='MASTER', login='700001', server='Broker-Live'):
     managed_env(monkeypatch)
+    monkeypatch.setattr(app,'HOST_PROFILE','PERSISTENT')
     live_pairing, live_headers = managed_pair()
     demo_pairing, _demo_headers = managed_pair()
     live_pairing.update({
@@ -1790,7 +1792,7 @@ def test_real_live_profile_authorizes_without_a_demo_pair_or_management_step_up(
     authorized = authorize_live_fixture(pairing, headers, _job, _actual)
     assert authorized.status_code == 200, authorized.text
     assert authorized.json()['authorized'] is True
-    assert authorized.json()['duration_seconds'] is None
+    assert authorized.json()['duration_seconds'] == app.LIVE_LEASE_SECONDS
     state = client.get('/v1/app/state', headers=headers).json()
     assert state['managed_execution']['account_mode'] == 'LIVE'
     assert state['managed_execution']['live_authorized'] is True
@@ -1802,7 +1804,7 @@ def test_live_master_requires_explicit_current_authorization(monkeypatch):
     no_auth=client.post('/v1/app/commands',headers=ah,json=command_req('START'))
     assert no_auth.status_code==409
     authorized=authorize_live_fixture(p,ah,job,actual)
-    assert authorized.status_code==200 and authorized.json()['duration_seconds'] is None
+    assert authorized.status_code==200 and authorized.json()['duration_seconds'] == app.LIVE_LEASE_SECONDS
 
 def test_live_authorization_requires_exact_phrase_and_rejects_replay(monkeypatch):
     pairing, headers, _worker, _job, _terminal, _actual = live_ready(monkeypatch)
@@ -1826,7 +1828,7 @@ def test_live_authorization_requires_exact_phrase_and_rejects_replay(monkeypatch
 def test_live_master_authorization_updates_state(monkeypatch):
     p,ah,wh,job,th,actual=live_ready(monkeypatch)
     authorized=authorize_live_fixture(p,ah,job,actual)
-    assert authorized.status_code==200 and authorized.json()['duration_seconds'] is None
+    assert authorized.status_code==200 and authorized.json()['duration_seconds'] == app.LIVE_LEASE_SECONDS
     state=client.get('/v1/app/state',headers=ah).json()
     assert state['account_identity_verified'] is True
     assert state['managed_execution']['account_mode']=='LIVE' and state['managed_execution']['live_authorized'] is True
@@ -2527,7 +2529,7 @@ def test_host_profile_health_and_state_contract(monkeypatch):
     assert state['host_started_at_epoch_seconds']==health['host_started_at_epoch_seconds']
 
 
-def test_ephemeral_codespaces_allows_live_authorization_and_start_with_one_isolated_slot(monkeypatch):
+def test_ephemeral_host_blocks_live_challenge_and_authorization(monkeypatch):
     p,ah,wh,job,th,actual=live_ready(monkeypatch)
     monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
     monkeypatch.setattr(app,'LINUX_HOST_MODE',True)
@@ -2535,15 +2537,29 @@ def test_ephemeral_codespaces_allows_live_authorization_and_start_with_one_isola
         'healthy':True,'slot_isolation':{'enabled':True,'ready':True,'active_slots':1,'max_slots':1}
     })
     monkeypatch.setattr(app,'durable_execution_enabled',lambda:True)
-    authorization=authorize_live_fixture(p,ah,job,actual)
-    assert authorization.status_code==200, authorization.text
-    for action in ('START','RESUME'):
-        response=client.post('/v1/app/commands',headers=ah,json=command_req(action))
-        assert response.status_code==202, response.text
-    delivered=client.get('/v1/terminal/commands?cursor=0',headers=th)
-    assert delivered.status_code==200
-    assert {row['action'] for row in delivered.json()['commands']} >= {'START','RESUME'}
-    assert client.get('/v1/app/state',headers=ah).json()['host_profile']=='EPHEMERAL'
+    challenge=client.post('/v1/app/live-challenge',headers=ah)
+    assert challenge.status_code==409
+    assert challenge.json()['detail']['code']=='LIVE_REQUIRES_PERSISTENT_HOST'
+    auth=client.post('/v1/app/live-authorization',headers=ah,json={'challenge_id':'x','typed_confirmation':'CONFIRM REAL TRADE'})
+    assert auth.status_code==409
+    assert auth.json()['detail']['code']=='LIVE_REQUIRES_PERSISTENT_HOST'
+
+
+def test_live_authorization_is_bounded_and_never_valid_on_ephemeral_host(monkeypatch):
+    p,ah,wh,job,th,actual=live_ready(monkeypatch)
+    monkeypatch.setattr(app,'linux_host_report',lambda:{'healthy':True,'slot_isolation':{'enabled':True,'ready':True,'active_slots':1,'max_slots':1}})
+    monkeypatch.setattr(app,'LINUX_HOST_MODE',True)
+    monkeypatch.setattr(app,'durable_execution_enabled',lambda:True)
+    authorized=authorize_live_fixture(p,ah,job,actual)
+    assert authorized.status_code==200, authorized.text
+    with app.tx() as c:
+        row=c.execute('SELECT live_authorized_until FROM pairings WHERE id=?',(p['pairing_id'],)).fetchone()
+    remaining=row['live_authorized_until']-time.time()
+    assert 0 < remaining <= app.LIVE_LEASE_SECONDS
+    assert client.get('/v1/app/state',headers=ah).json()['managed_execution']['live_authorized'] is True
+    # Same stored lease must fail closed the moment the host is not PERSISTENT.
+    monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
+    assert client.get('/v1/app/state',headers=ah).json()['managed_execution']['live_authorized'] is False
 
 
 def test_ephemeral_allows_demo_start(monkeypatch):
@@ -3195,9 +3211,9 @@ def test_phone_market_order_rejects_volume_above_fresh_ea_ceiling(monkeypatch):
     assert response.json()['detail']['code'] == 'MARKET_ORDER_VOLUME_CAP_EXCEEDED'
 
 
-def test_live_phone_market_order_runs_on_ephemeral_codespaces_after_live_authorization(monkeypatch):
+def test_live_phone_market_order_runs_on_persistent_host_after_live_authorization(monkeypatch):
     pairing, headers, worker, job, terminal_headers, actual = _market_order_ready_profile(monkeypatch, 'LIVE')
-    monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
+    monkeypatch.setattr(app,'HOST_PROFILE','PERSISTENT')
     monkeypatch.setattr(app,'LINUX_HOST_MODE',True)
     monkeypatch.setattr(app,'linux_host_report',lambda:{
         'healthy':True,'slot_isolation':{'enabled':True,'ready':True,'active_slots':1,'max_slots':1}
