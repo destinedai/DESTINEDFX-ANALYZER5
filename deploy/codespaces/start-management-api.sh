@@ -21,6 +21,7 @@ command -v sudo >/dev/null && sudo -n true >/dev/null 2>&1 || fail "Passwordless
 command -v pg_ctlcluster >/dev/null || fail "PostgreSQL server packages are missing from this Codespaces image."
 command -v pg_lsclusters >/dev/null || fail "PostgreSQL cluster tools are missing."
 command -v psql >/dev/null || fail "PostgreSQL client is missing."
+command -v runuser >/dev/null || fail "util-linux runuser is missing."
 
 install -d -m 0700 "$STATE" "$MANAGEMENT_DIR" "$RUNTIME"
 if [[ ! -s "$PASS_FILE" ]]; then
@@ -47,7 +48,7 @@ pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || fail "Local PostgreSQL is not
 DB_PASSWORD="$(cat "$PASS_FILE")"
 [[ "$DB_PASSWORD" =~ ^[0-9a-f]{64}$ ]] || fail "Local PostgreSQL credential file is invalid."
 # Password is supplied to psql over stdin, never on its process command line.
-sudo -n -u postgres psql -v ON_ERROR_STOP=1 <<SQL
+sudo -n "$(command -v runuser)" -u postgres -- "$(command -v psql)" -v ON_ERROR_STOP=1 <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'destinedfx_api') THEN
