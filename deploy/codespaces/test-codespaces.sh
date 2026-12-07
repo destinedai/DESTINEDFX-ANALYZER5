@@ -73,6 +73,8 @@ grep -Fq 'check-xvfb "$XVFB_PID"' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'e
 grep -Fq 'prior_ownership' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'repeated VNC startup must preserve verified Xvfb ownership'
 grep -Fq 'previously owned Xvfb lacks a matching complete process identity record' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'incomplete prior Xvfb ownership must fail closed'
 grep -Fq 'cleanup-legacy' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'legacy unauthenticated VNC services must be safely reconciled'
+grep -Fq 'cleanup-managed-x11vnc' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'orphaned authenticated DestinedFX VNC must be safely reconciled'
+grep -Fq 'cleanup-managed-x11vnc' "$ROOT/deploy/codespaces/stop.sh" || fail 'host stop must reconcile orphaned authenticated DestinedFX VNC'
 grep -Fq '127.0.0.1:6080 127.0.0.1:5900' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'noVNC websocket listen and target addresses must both be loopback'
 grep -Fq 'xvfb.ownership' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must distinguish owned and adopted Xvfb'
 grep -Fq 'MetaEditor64.exe' "$ROOT/deploy/codespaces/start.sh" || fail 'MetaEditor filename case fallback missing'
