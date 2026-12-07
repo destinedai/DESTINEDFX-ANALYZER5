@@ -379,6 +379,13 @@ raise SystemExit(1)
 PY
 }
 
+management_api_listener_pid() {
+  "$STATE/management-venv/bin/python" "$ROOT/deploy/codespaces/management_api_process.py" find \
+    --port 8010 --uid "$EUID" \
+    --python "$STATE/management-venv/bin/python" \
+    --uvicorn "$STATE/management-venv/bin/uvicorn"
+}
+
 if [[ -f "$RUNTIME/pids" && -s "$RUNTIME/pids" ]]; then
   all_running=true
   while IFS='|' read -r pid identity_file; do
@@ -444,38 +451,72 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Start the existing PostgreSQL-backed Management API beside the Bridge.
-(
-  exec bash "$ROOT/deploy/codespaces/start-management-api.sh"
-) >>"$RUNTIME/management-api.log" 2>&1 &
-MANAGEMENT_API_PID="$!"
-MANAGEMENT_API_TRACKED=false
+# Adopt the PostgreSQL-backed Management API when an exact prior generation
+# still owns port 8010. A failed launch must never leave an invisible Uvicorn
+# process behind and cause every retry to launch a duplicate listener.
+MANAGEMENT_API_PID=""
+MANAGEMENT_API_LAUNCHER_PID=""
 MANAGEMENT_API_READY=false
-for _ in $(seq 1 60); do
-  if management_api_process_matches "$MANAGEMENT_API_PID" "$EUID" \
-     && management_api_listener_owned_by_pid "$MANAGEMENT_API_PID"; then
-    if [[ "$MANAGEMENT_API_TRACKED" != true ]]; then
-      track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"
-      MANAGEMENT_API_TRACKED=true
-    fi
-    if curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1 \
-       && curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
-      MANAGEMENT_API_READY=true
+set +e
+EXISTING_MANAGEMENT_API_PID="$(management_api_listener_pid 2>>"$RUNTIME/management-api-discovery.log")"
+MANAGEMENT_DISCOVERY_RC=$?
+set -e
+if [[ "$MANAGEMENT_DISCOVERY_RC" -eq 0 ]]; then
+  MANAGEMENT_API_PID="$EXISTING_MANAGEMENT_API_PID"
+  pass "Adopting verified existing Management API listener PID $MANAGEMENT_API_PID on loopback port 8010."
+elif [[ "$MANAGEMENT_DISCOVERY_RC" -eq 1 ]]; then
+  # No process owns port 8010; start one new API generation.
+  (
+    exec bash "$ROOT/deploy/codespaces/start-management-api.sh"
+  ) >>"$RUNTIME/management-api.log" 2>&1 &
+  MANAGEMENT_API_LAUNCHER_PID="$!"
+  for _ in $(seq 1 60); do
+    set +e
+    discovered_pid="$(management_api_listener_pid 2>>"$RUNTIME/management-api-discovery.log")"
+    discovery_rc=$?
+    set -e
+    if [[ "$discovery_rc" -eq 0 ]]; then
+      MANAGEMENT_API_PID="$discovered_pid"
       break
+    elif [[ "$discovery_rc" -gt 1 ]]; then
+      fail "Port 8010 became occupied by a process that cannot be verified as this Management API; refusing duplicate startup."
+      exit 1
     fi
-  elif ! kill -0 "$MANAGEMENT_API_PID" >/dev/null 2>&1; then
+    if ! kill -0 "$MANAGEMENT_API_LAUNCHER_PID" >/dev/null 2>&1; then
+      # The launcher may have exec'd Uvicorn and changed argv in place; the
+      # listener scanner remains authoritative, so continue polling to timeout.
+      :
+    fi
+    sleep 1
+  done
+  if [[ -z "$MANAGEMENT_API_PID" ]]; then
+    fail "The new Management API did not acquire an identifiable loopback port-8010 listener; inspect $RUNTIME/management-api.log."
+    exit 1
+  fi
+else
+  fail "Port 8010 is occupied, but its existing listener is not the verified DestinedFX Management API; refusing to kill or replace it."
+  exit 1
+fi
+
+if ! management_api_process_matches "$MANAGEMENT_API_PID" "$EUID" \
+   || ! management_api_listener_owned_by_pid "$MANAGEMENT_API_PID"; then
+  fail "Management API listener PID $MANAGEMENT_API_PID failed the process and socket ownership checks."
+  exit 1
+fi
+track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"
+for _ in $(seq 1 30); do
+  if curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1 \
+     && curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
+    MANAGEMENT_API_READY=true
+    break
+  fi
+  if ! kill -0 "$MANAGEMENT_API_PID" >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
 if [[ "$MANAGEMENT_API_READY" != true ]]; then
-  if [[ "$MANAGEMENT_API_TRACKED" == true ]]; then
-    fail "The launched Management API owns no ready port-8010 listener or failed its EdDSA readiness contract."
-  elif kill -0 "$MANAGEMENT_API_PID" >/dev/null 2>&1; then
-    fail "The Management API launcher remained alive but never became the expected port-8010 Uvicorn process."
-  else
-    fail "The launched Management API process exited before it owned port 8010; inspect $RUNTIME/management-api.log."
-  fi
+  fail "Verified Management API PID $MANAGEMENT_API_PID does not satisfy PostgreSQL readiness and EdDSA key checks; inspect $RUNTIME/management-api.log."
   exit 1
 fi
 export MANAGEMENT_STEP_UP_PUBLIC_KEY_FILE="$STATE/management/step-up-public.pem"
