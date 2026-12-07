@@ -205,29 +205,42 @@ configure_public_endpoints() {
   live="$(http_code /health/live)"
   bad="$(http_code /v1/app/state -H "$BAD_AUTH")"
   none="$(http_code /v1/app/state)"
-  api_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 \
+  api_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
     -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/health" || true)"
-  api_ready="$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 \
-    -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/ready" || true)"
-  api_key="$(curl -fs --max-time 12 -H 'X-Tunnel-Skip-AntiPhishing-Page: true' \
-    "https://$MANAGEMENT_HOST/api/v1/auth/bridge-verification-key" 2>/dev/null || true)"
-  api_key_valid="$(python3 - "$api_key" <<'PY'
+  api_ready="000"
+  api_key=""
+  api_key_valid="1"
+  # GitHub's public port tunnel can return a transient 404/empty body just
+  # after visibility changes. Retry readiness and the public verification key
+  # before failing the guarded exposure check.
+  for key_attempt in $(seq 1 8); do
+    api_ready="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 \
+      -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/ready" || true)"
+    if [[ "$api_ready" == "200" ]]; then
+      api_key="$(curl -fs --max-time 4 -H 'X-Tunnel-Skip-AntiPhishing-Page: true' \
+        "https://$MANAGEMENT_HOST/api/v1/auth/bridge-verification-key" 2>/dev/null || true)"
+      api_key_valid="$(python3 - "$api_key" <<'PY'
 import json,sys
 try:
     d=json.loads(sys.argv[1])
 except Exception:
     print("1")
 else:
+    pem=str(d.get("public_key_pem","")).strip()
     valid = (
         d.get("algorithm") == "EdDSA"
         and d.get("issuer") == "destinedfx-management"
         and d.get("audience") == "destinedfx-bridge"
-        and str(d.get("public_key_pem","")).startswith("-----BEGIN PUBLIC KEY-----")
-        and str(d.get("public_key_pem","")).strip().endswith("-----END PUBLIC KEY-----")
+        and pem.startswith("-----BEGIN PUBLIC KEY-----")
+        and pem.endswith("-----END PUBLIC KEY-----")
     )
     print("0" if valid else "1")
 PY
 )"
+      if [[ "$api_key_valid" == "0" ]]; then break; fi
+    fi
+    sleep 1
+  done
 
   if [[ "$api_key_valid" != 0 ]]; then
     key_metadata="$(python3 - "$api_key" <<'PY'
