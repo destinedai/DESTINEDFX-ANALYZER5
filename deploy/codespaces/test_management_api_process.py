@@ -113,10 +113,11 @@ def test_multiple_owners_of_port_8010_are_rejected(tmp_path):
         "Name:\tpython\nUid:\t1000\t1000\t1000\t1000\n",
         encoding="ascii",
     )
-    (second / "cmdline").write_bytes(
-        (str(python) + "\0" + str(uvicorn) + "\0app.main:app\0"
-         "--host\0127.0.0.1\0--port\08010\0").encode()
-    )
+    argv = [
+        str(python), str(uvicorn), "app.main:app",
+        "--host", "127.0.0.1", "--port", "8010",
+    ]
+    (second / "cmdline").write_bytes(b"\0".join(x.encode() for x in argv) + b"\0")
     (second / "exe").symlink_to(python)
     (second / "fd" / "8").symlink_to("socket:[12345]")
     try:
