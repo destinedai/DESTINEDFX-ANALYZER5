@@ -24,6 +24,7 @@ jobs:
       TARGET_BRANCH: fix/codespaces-metaeditor-terminal-root-fallback
     steps:
       - name: Wake and check Render Support /health (up to 60s)
+        continue-on-error: true
         run: |
           set -u
           url="${RENDER_ORIGIN%/}/health"
