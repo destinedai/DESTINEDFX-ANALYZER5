@@ -153,6 +153,47 @@ def cleanup_orphan_managed_x11vnc(
         raise RuntimeError("orphaned authenticated DestinedFX x11vnc process did not stop after SIGTERM")
     return [f"x11vnc:{item['pid']}"]
 
+def matches_managed_websockify(
+    exe: str, args: list[str], uid: int, expected_uid: int
+) -> bool:
+    """Match only the exact authenticated-bridge, loopback-bound noVNC command."""
+    expected_tail = [
+        "/usr/bin/websockify", "--web=/usr/share/novnc", "--heartbeat=30",
+        "--idle-timeout=0", "127.0.0.1:6080", "127.0.0.1:5900",
+    ]
+    return (
+        uid == expected_uid
+        and Path(exe).name.startswith("python")
+        and len(args) == len(expected_tail) + 1
+        and Path(args[0]).name.startswith("python")
+        and os.path.realpath(args[1]) == "/usr/bin/websockify"
+        and args[1:] == expected_tail
+    )
+
+
+def cleanup_orphan_managed_websockify(
+    proc_root: Path = Path("/proc"), expected_uid: int | None = None
+) -> list[str]:
+    """Stop only an unrecorded instance of our exact loopback websockify command."""
+    uid = os.getuid() if expected_uid is None else expected_uid
+    found: list[dict[str, Any]] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        item = _snapshot(int(entry.name), proc_root)
+        if item and matches_managed_websockify(
+            item["exe"], item["args"], item["uid"], uid
+        ):
+            found.append(item)
+    if len(found) > 1:
+        raise RuntimeError("multiple orphaned DestinedFX loopback websockify processes; refusing ambiguous cleanup")
+    if not found:
+        return []
+    item = found[0]
+    if not _terminate_verified(item, uid):
+        raise RuntimeError("orphaned DestinedFX loopback websockify process did not stop after SIGTERM")
+    return [f"websockify:{item['pid']}"]
+
 
 def _terminate_verified(item: dict[str, Any], expected_uid: int) -> bool:
     """Send TERM only through a pidfd pinned to the complete discovered identity."""
@@ -262,6 +303,7 @@ def main() -> int:
     sub.add_parser("cleanup-legacy")
     managed = sub.add_parser("cleanup-managed-x11vnc")
     managed.add_argument("--password-file", required=True, type=Path)
+    sub.add_parser("cleanup-managed-websockify")
     args = parser.parse_args()
     try:
         if args.command == "check-xvfb":
@@ -274,6 +316,13 @@ def main() -> int:
                     print(f"PASS: safely stopped exact orphaned authenticated DestinedFX process {item}")
             else:
                 print("PASS: no orphaned authenticated DestinedFX x11vnc process found")
+        elif args.command == "cleanup-managed-websockify":
+            stopped = cleanup_orphan_managed_websockify()
+            if stopped:
+                for item in stopped:
+                    print(f"PASS: safely stopped exact orphaned loopback DestinedFX process {item}")
+            else:
+                print("PASS: no orphaned loopback DestinedFX websockify process found")
         else:
             stopped = cleanup_legacy()
             if stopped:
