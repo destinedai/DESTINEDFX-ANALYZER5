@@ -526,16 +526,105 @@ pass "Management API and PostgreSQL are ready on loopback port 8010; readiness i
 # vnc-up.sh is the single owner of Xvfb creation/adoption and PID tracking.
 export DISPLAY=:99
 bash "$ROOT/deploy/codespaces/vnc-up.sh"
-sudo -n env PATH="$PATH" HOST_AGENT_TOKEN_FILE="$HOST_AGENT_TOKEN_FILE" \
-  DESTINEDFX_ISOLATED_SLOTS=true DESTINEDFX_SLOT_ROOT="$DESTINEDFX_SLOT_ROOT" \
-  DESTINEDFX_SLOT_RUNTIME="$DESTINEDFX_SLOT_RUNTIME" DESTINEDFX_HOST_OWNER_UID="$DESTINEDFX_HOST_OWNER_UID" \
-  DESTINEDFX_SLOT_MAX_TERMINALS="$DESTINEDFX_SLOT_MAX_TERMINALS" WINE_BIN="$WINE_BIN" \
-  python3 "$ROOT/scripts/linux-host/host-agent.py" --host 127.0.0.1 --port 8787 >>"$RUNTIME/host-agent.log" 2>&1 &
-for _ in $(seq 1 20); do
-  if curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-if ! curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then
+
+host_agent_port_is_free() {
+  python3 - <<'PY'
+from pathlib import Path
+
+for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+    try:
+        rows = table.read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        continue
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 4 or fields[3] != "0A":
+            continue
+        try:
+            port = int(fields[1].rsplit(":", 1)[1], 16)
+        except (ValueError, IndexError):
+            continue
+        if port == 8787:
+            raise SystemExit(1)
+raise SystemExit(0)
+PY
+}
+
+host_agent_listener_owned_by_pid() {
+  sudo -n python3 - "$1" <<'PY'
+import os
+import socket
+import sys
+from pathlib import Path
+
+pid = int(sys.argv[1])
+listeners = set()
+for table, family in (("/proc/net/tcp", socket.AF_INET), ("/proc/net/tcp6", socket.AF_INET6)):
+    try:
+        rows = Path(table).read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        continue
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 10 or fields[3] != "0A":
+            continue
+        try:
+            address, port_hex = fields[1].split(":")
+            if int(port_hex, 16) != 8787:
+                continue
+            raw = bytes.fromhex(address)
+            if family == socket.AF_INET:
+                host = socket.inet_ntop(family, raw[::-1])
+            else:
+                host = socket.inet_ntop(
+                    family, b"".join(raw[i:i + 4][::-1] for i in range(0, 16, 4))
+                )
+        except (ValueError, IndexError, OSError):
+            raise SystemExit(1)
+        if host not in {"127.0.0.1", "::1"}:
+            raise SystemExit(1)
+        listeners.add(fields[9])
+
+if not listeners:
+    raise SystemExit(1)
+owned = set()
+try:
+    for fd in (Path("/proc") / str(pid) / "fd").iterdir():
+        try:
+            target = os.readlink(fd)
+        except OSError:
+            continue
+        if target.startswith("socket:["):
+            owned.add(target[8:-1])
+except OSError:
+    raise SystemExit(1)
+raise SystemExit(0 if listeners.issubset(owned) else 1)
+PY
+}
+
+HOST_AGENT_READY=false
+if curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then
+  HOST_AGENT_READY=true
+  pass 'Existing host-agent readiness endpoint responds; exact process and listener ownership will be verified before reuse.'
+else
+  if ! host_agent_port_is_free; then
+    fail 'Host-agent port 8787 is occupied but its readiness endpoint is not healthy; refusing to launch a duplicate.'
+    exit 1
+  fi
+  sudo -n env PATH="$PATH" HOST_AGENT_TOKEN_FILE="$HOST_AGENT_TOKEN_FILE" \
+    DESTINEDFX_ISOLATED_SLOTS=true DESTINEDFX_SLOT_ROOT="$DESTINEDFX_SLOT_ROOT" \
+    DESTINEDFX_SLOT_RUNTIME="$DESTINEDFX_SLOT_RUNTIME" DESTINEDFX_HOST_OWNER_UID="$DESTINEDFX_HOST_OWNER_UID" \
+    DESTINEDFX_SLOT_MAX_TERMINALS="$DESTINEDFX_SLOT_MAX_TERMINALS" WINE_BIN="$WINE_BIN" \
+    python3 "$ROOT/scripts/linux-host/host-agent.py" --host 127.0.0.1 --port 8787 >>"$RUNTIME/host-agent.log" 2>&1 &
+  for _ in $(seq 1 20); do
+    if curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then
+      HOST_AGENT_READY=true
+      break
+    fi
+    sleep 1
+  done
+fi
+if [[ "$HOST_AGENT_READY" != true ]]; then
   fail 'Root host agent failed its isolated-slot readiness check.'; exit 1
 fi
 HOST_AGENT_IDENTITY="$RUNTIME/process-host-agent.identity.json"
@@ -547,6 +636,11 @@ HOST_AGENT_PID="$(sudo -n python3 "$PROCESS_IDENTITY" find-capture \
   }
 printf '%s|%s\n' "$HOST_AGENT_PID" "${HOST_AGENT_IDENTITY##*/}" >>"$RUNTIME/pids"
 chmod 600 "$RUNTIME/pids"
+if ! host_agent_listener_owned_by_pid "$HOST_AGENT_PID"; then
+  fail 'Verified root host-agent process does not own the loopback port-8787 listener; refusing host startup.'
+  exit 1
+fi
+pass "Root host agent PID $HOST_AGENT_PID is identity-verified and owns the loopback readiness listener."
 HOST_STARTED_AT_EPOCH_SECONDS="$(date +%s)"
 export HOST_AGENT_TOKEN HOST_AGENT_URL=http://127.0.0.1:8787/health/ready
 export BRIDGE_DB_PATH="$ROOT/data/bridge.db" BRIDGE_BASE_URL=http://127.0.0.1:8000 ALLOW_LOOPBACK_HTTP=true BRIDGE_HOST_MODE=linux-host
