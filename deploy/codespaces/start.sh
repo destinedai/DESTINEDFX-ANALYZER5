@@ -330,6 +330,55 @@ track_pid() {
   printf '%s|%s\n' "$pid" "${record##*/}" >>"$RUNTIME/pids"
   chmod 600 "$RUNTIME/pids"
 }
+management_api_process_matches() {
+  local pid="$1" expected_uid="$2" current_uid process_state args
+  [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/status" && -r "/proc/$pid/cmdline" ]] || return 1
+  current_uid="$(awk '/^Uid:/{print $2; exit}' "/proc/$pid/status")"
+  process_state="$(awk '/^State:/{print $2; exit}' "/proc/$pid/status")"
+  args="$(tr '\\0' ' ' < "/proc/$pid/cmdline")"
+  [[ "$current_uid" == "$expected_uid" &&
+     "$process_state" != "Z" && "$process_state" != "X" &&
+     "$args" == *"uvicorn app.main:app"* ]]
+}
+
+management_api_listener_owned_by_pid() {
+  python3 - "$1" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+try:
+    pid = int(sys.argv[1])
+    listeners = set()
+    for proc_net in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+        try:
+            rows = proc_net.read_text(encoding="ascii").splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            columns = row.split()
+            if len(columns) <= 9 or columns[3] != "0A":
+                continue
+            try:
+                port = int(columns[1].rsplit(":", 1)[1], 16)
+            except (ValueError, IndexError):
+                continue
+            if port == 8010:
+                listeners.add(columns[9])
+    if listeners:
+        for fd in (Path("/proc") / str(pid) / "fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in listeners:
+                raise SystemExit(0)
+except (OSError, ValueError, IndexError):
+    pass
+raise SystemExit(1)
+PY
+}
+
 if [[ -f "$RUNTIME/pids" && -s "$RUNTIME/pids" ]]; then
   all_running=true
   while IFS='|' read -r pid identity_file; do
@@ -390,28 +439,37 @@ trap cleanup EXIT INT TERM
   exec bash "$ROOT/deploy/codespaces/start-management-api.sh"
 ) >>"$RUNTIME/management-api.log" 2>&1 &
 MANAGEMENT_API_PID="$!"
+MANAGEMENT_API_TRACKED=false
+MANAGEMENT_API_READY=false
 for _ in $(seq 1 60); do
-  if curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1 \
-     && curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
+  if management_api_process_matches "$MANAGEMENT_API_PID" "$EUID" \
+     && management_api_listener_owned_by_pid "$MANAGEMENT_API_PID"; then
+    if [[ "$MANAGEMENT_API_TRACKED" != true ]]; then
+      track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"
+      MANAGEMENT_API_TRACKED=true
+    fi
+    if curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1 \
+       && curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
+      MANAGEMENT_API_READY=true
+      break
+    fi
+  elif ! kill -0 "$MANAGEMENT_API_PID" >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
-if ! curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1; then
-  kill "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  wait "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  fail "Management API/PostgreSQL failed loopback readiness. Bridge and MT5 provisioning will not start."
+if [[ "$MANAGEMENT_API_READY" != true ]]; then
+  if [[ "$MANAGEMENT_API_TRACKED" == true ]]; then
+    fail "The launched Management API owns no ready port-8010 listener or failed its EdDSA readiness contract."
+  elif kill -0 "$MANAGEMENT_API_PID" >/dev/null 2>&1; then
+    fail "The Management API launcher remained alive but never became the expected port-8010 Uvicorn process."
+  else
+    fail "The launched Management API process exited before it owned port 8010; inspect $RUNTIME/management-api.log."
+  fi
   exit 1
 fi
-if ! curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
-  kill "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  wait "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  fail "Management API did not publish its EdDSA Bridge verification key."
-  exit 1
-fi
-track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"
 export MANAGEMENT_STEP_UP_PUBLIC_KEY_FILE="$STATE/management/step-up-public.pem"
-pass "Management API and PostgreSQL are ready on loopback port 8010."
+pass "Management API and PostgreSQL are ready on loopback port 8010; readiness is owned by the tracked Uvicorn process."
 
 # vnc-up.sh is the single owner of Xvfb creation/adoption and PID tracking.
 export DISPLAY=:99
