@@ -298,6 +298,9 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert 'owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"' in workflow
     assert "printf '%s\\n' \"$verified_owner\" > \"$owner_tmp\"" in workflow
     assert 'mv -f "$owner_tmp" "$R/verified-github-owner"' in workflow
+    assert "OWNER_HANDOFF: received=%s" in workflow
+    assert "OWNER_HANDOFF_ERROR: could not create temporary owner file." in workflow
+    assert "OWNER_HANDOFF: persisted verified identity." in workflow
     assert 'OWNER_IDENTITY_FILE="$RUNTIME/verified-github-owner"' in starter
     assert 'CODESPACE_OWNER="$FILE_OWNER"' in starter
     assert "Persisted and in-memory Codespaces owner identities do not match." in starter
