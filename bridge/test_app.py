@@ -4031,3 +4031,13 @@ def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeyp
     response = client.get('/account/live', headers={'Authorization': 'Bearer not-used'})
     assert response.status_code == 403
     assert response.json()['detail']['code'] == 'SUPPORT_DISCOVERY_ONLY'
+
+
+def test_deriv_mt5_identity_is_bound_to_company_and_exact_server():
+    assert app.broker_company_matches('DERIV', 'Deriv.com Limited')
+    assert app.broker_company_matches('DERIV', 'Deriv (SVG) LLC')
+    assert not app.broker_company_matches('DERIV', 'Exness Technologies Ltd')
+    assert not app.broker_company_matches('FBS', 'Deriv.com Limited')
+    assert app.broker_server_matches('DERIV', 'DerivDemo-Server', 'DerivDemo-Server')
+    assert not app.broker_server_matches('DERIV', 'DerivDemo-Server', 'DerivReal-Server')
+    assert not app.broker_company_matches('OANDA', 'OANDA Corporation')
