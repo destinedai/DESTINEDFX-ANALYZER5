@@ -30,6 +30,8 @@ on:
       - 'scripts/test_destinedfx_readiness_audit.py'
       - 'README.md'
       - '.github/workflows/codespaces-deployment.yml'
+      - '.github/workflows/host-keepalive.yml'
+      - 'scripts/test_self_hosted_linux_host.py'
   pull_request:
     paths:
       - '.devcontainer/**'
@@ -95,3 +97,5 @@ jobs:
         run: pytest -q deploy/codespaces/test_display_processes.py scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/host/test_destinedfx_trigger_host.py bridge/test_app.py
       - name: Run offline Codespaces shell contract
         run: bash deploy/codespaces/test-codespaces.sh
+      - name: Run Codespaces owner identity regression tests
+        run: pytest -q scripts/test_self_hosted_linux_host.py
