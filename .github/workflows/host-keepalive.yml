@@ -191,7 +191,7 @@ jobs:
           fi
           echo "OWNER_HANDOFF: persisted verified identity."
           declare -A LOG_OFFSETS=()
-          for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
+          for f in supervisor-start.log supervisor.log management-api.log management-api-discovery.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
             if [[ -f "$R/$f" ]]; then
               LOG_OFFSETS["$f"]="$(wc -c < "$R/$f")"
             else
@@ -212,7 +212,7 @@ jobs:
             sudo ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)\b' | sed 's/^/DIAG: /' || true
             echo "DIAG_SERVICE_PROCESSES"
             ps -eo pid,ppid,uid,stat,comm,args | grep -E '[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py' | sed 's/^/DIAG: /' || true
-            for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
+            for f in supervisor-start.log supervisor.log management-api.log management-api-discovery.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
               [ -s "$R/$f" ] || continue
               offset="${LOG_OFFSETS[$f]:-0}"
               size="$(wc -c < "$R/$f")"
