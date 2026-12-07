@@ -6,6 +6,13 @@ export BRIDGE_DB_PATH="$ROOT/data/bridge.db"
 export BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true
 STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}"
 RUNTIME="$STATE/runtime"
+CODESPACES_GH_TOKEN_FILE="$RUNTIME/codespaces-gh-token"
+cleanup_codespaces_gh_token() {
+  rm -f "$CODESPACES_GH_TOKEN_FILE"
+}
+# The keepalive workflow installs a short-lived, owner-authenticated GitHub
+# token here. A startup EXIT trap removes it on every failure path.
+trap cleanup_codespaces_gh_token EXIT
 export MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json"
 export DESTINEDFX_RENDER_SUPPORT_URL="${DESTINEDFX_RENDER_SUPPORT_URL:-https://destinedfx-managed-bridge.onrender.com}"
 mkdir -p "$STATE" "$RUNTIME"
@@ -88,12 +95,64 @@ PUBLIC_HOST="${CODESPACE_NAME}-8000.${FORWARD_DOMAIN}"
 MANAGEMENT_HOST="${CODESPACE_NAME}-8010.${FORWARD_DOMAIN}"
 printf 'PASS: bridge binding remains restricted to 127.0.0.1.\n'
 
+codespaces_gh() {
+  local token="" owner mode
+  if [[ -e "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+    if [[ ! -f "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+      fail 'Temporary Codespaces credential is not a regular file; refusing GitHub CLI operation.'
+      return 1
+    fi
+    owner="$(stat -c '%u' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    mode="$(stat -c '%a' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    if [[ "$owner" != "$EUID" || "$mode" != "600" ]]; then
+      fail 'Temporary Codespaces credential must be owned by the current user with mode 0600.'
+      return 1
+    fi
+    IFS= read -r token < "$CODESPACES_GH_TOKEN_FILE" || true
+  elif [[ -n "${GH_TOKEN:-}" ]]; then
+    token="$GH_TOKEN"
+  elif [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    token="$GITHUB_TOKEN"
+  fi
+  if [[ -n "$token" ]]; then
+    GH_TOKEN="$token" gh "$@"
+  else
+    gh "$@"
+  fi
+}
+
+run_public_endpoint_discovery() {
+  local output="$1" token="" owner mode
+  if [[ -e "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+    if [[ ! -f "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+      fail 'Temporary Codespaces credential is not a regular file; refusing endpoint discovery.'
+      return 1
+    fi
+    owner="$(stat -c '%u' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    mode="$(stat -c '%a' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    if [[ "$owner" != "$EUID" || "$mode" != "600" ]]; then
+      fail 'Temporary Codespaces credential must be owned by the current user with mode 0600.'
+      return 1
+    fi
+    IFS= read -r token < "$CODESPACES_GH_TOKEN_FILE" || true
+  elif [[ -n "${GH_TOKEN:-}" ]]; then
+    token="$GH_TOKEN"
+  elif [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    token="$GITHUB_TOKEN"
+  fi
+  if [[ -n "$token" ]]; then
+    GH_TOKEN="$token" python3 "$ROOT/scripts/linux-host/public-endpoints.py" --codespaces --output "$output"
+  else
+    python3 "$ROOT/scripts/linux-host/public-endpoints.py" --codespaces --output "$output"
+  fi
+}
+
 # Android START HOST starts the Codespace; this guarded path exposes ports only
 # after the hardening marker and service health contracts pass.
 set_port_visibility() {
   local visibility="$1"
   local log_file="$RUNTIME/ports-${visibility}.log"
-  if ! gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
+  if ! codespaces_gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
       -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
     chmod 600 "$log_file" 2>/dev/null || true
     fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
@@ -177,7 +236,7 @@ PY
     return 1
   fi
 
-  if ! python3 "$ROOT/scripts/linux-host/public-endpoints.py" --codespaces --output "$endpoint_manifest"; then
+  if ! run_public_endpoint_discovery "$endpoint_manifest"; then
     set_port_visibility private || true
     rm -f "$endpoint_manifest"
     fail 'Could not verify actual GitHub forwarded-port URLs and visibility; both ports were returned to private.'
@@ -441,6 +500,7 @@ PY
         exit 1
       fi
       start_main_registration
+      cleanup_codespaces_gh_token
       python3 "$ROOT/scripts/linux-host/mt5_diagnostics.py" || true
       exit 0
     fi
@@ -456,6 +516,7 @@ chmod 600 "$RUNTIME/pids"
 cleanup() {
   local exit_code=$?
   trap - EXIT INT TERM
+  cleanup_codespaces_gh_token
   if ! "$ROOT/deploy/codespaces/stop.sh" >>"$RUNTIME/cleanup.log" 2>&1; then
     printf 'FAIL: startup cleanup could not verify every service shutdown; inspect %s/cleanup.log.\n' "$RUNTIME" >&2
     if (( exit_code == 0 )); then exit_code=1; fi
@@ -722,6 +783,7 @@ PY
   printf 'PAIRING CODE: %s\n' "$owner_code"
   printf 'The phone app and EA discover Main through Render Support; no URL is manually pasted.\n'
   start_main_registration
+  cleanup_codespaces_gh_token
 else
   fail 'Guarded public-endpoint verification failed; refusing a half-ready host. The supervisor must report startup failure rather than wait indefinitely.'
   exit 1
