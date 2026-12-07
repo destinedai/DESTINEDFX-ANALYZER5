@@ -132,9 +132,8 @@ while IFS='|' read -r pid identity_file; do
     # The root host-agent uses one stable record filename because its PID is
     # discovered after sudo launches it. Accept that one explicit exception
     # only when the protected identity record itself contains this exact PID.
-    recorded_pid="$(jq -r '.pid // empty' "$record" 2>/dev/null || true)"
-    if [[ "$recorded_pid" != "$pid" ]]; then
-      printf 'WARN: root host-agent identity record does not match PID %s; no signal was sent.\n' "$pid" >&2
+    if ! sudo -n python3 "$PROCESS_IDENTITY" check-pid --record "$record" --expected-pid "$pid" >/dev/null; then
+      printf 'WARN: root host-agent identity record does not match PID %s or cannot be read safely; no signal was sent.\\n' "$pid" >&2
       STOP_FAILURES=$((STOP_FAILURES + 1))
       continue
     fi
