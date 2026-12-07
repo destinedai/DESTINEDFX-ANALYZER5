@@ -109,16 +109,16 @@ jobs:
           summary "### Existing Codespace $name · state Available · no replacement created."
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      - name: Refresh approved branch and request supervised host startup
+      - name: Refresh approved branch and wait for verified host readiness
         if: steps.codespace.outputs.name != ''
         env:
-          GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
+          GH_TOKEN: \${{ secrets.CODESPACES_PAT }}
         run: |
           set -euo pipefail
-          n="${{ steps.codespace.outputs.name }}"
-          target_branch="$TARGET_BRANCH"
+          n="\${{ steps.codespace.outputs.name }}"
           remote_script=$(cat <<'REMOTE'
           set -euo pipefail
+          set +x
           cd /workspaces/DESTINEDFX-ANALYZER5
           expected='fix/codespaces-metaeditor-terminal-root-fallback'
           actual="$(git branch --show-current)"
@@ -129,30 +129,61 @@ jobs:
           git pull --ff-only origin "$expected"
           echo "branch=$actual commit=$(git rev-parse --short HEAD)"
           date -u
-          CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' bash deploy/codespaces/start-demo.sh --background
-          if ! pgrep -f '[r]egister_main_bridge.py' >/dev/null; then
-            CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' bash codespaces/start-live-bridge.sh --background
+
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          if CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' \
+             DESTINEDFX_CODESPACES_START_TIMEOUT_SECONDS=900 \
+             bash deploy/codespaces/start-demo.sh; then
+            echo "HOST_START_RESULT=READY"
+          else
+            rc=$?
+            echo "HOST_START_RESULT=FAILED rc=$rc"
+            if [ -s "$R/host-status.json" ]; then
+              echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+            fi
+            for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log; do
+              [ -s "$R/$f" ] || continue
+              echo "DIAG_LOG=$f"
+              grep -Ei '(^FAIL:|^BLOCKED:|FATAL|error:|ERROR|Traceback|Exception|did not become ready|address already in use|could not|failed)' "$R/$f" \
+                | tail -n 20 \
+                | sed -E \
+                    -e 's/((GITHUB_CODESPACE_TOKEN|GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+                    -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+                | sed 's/^/DIAG: /' || true
+            done
+            exit "$rc"
           fi
-          sleep 20
-          tail -n 8 ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log 2>/dev/null || true
           REMOTE
           )
-          for i in 1 2 3; do
-            if timeout 120 gh codespace ssh -c "$n" -- bash -lc "$remote_script"; then
-              echo "### Codespace SSH activity and supervised startup request OK" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "ssh attempt=$i failed; retry in 20s"
-            sleep 20
-          done
-          echo "### Codespace SSH activity FAILED · check Codespaces SSH access and supervisor logs" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+
+          ssh_output="$(mktemp)"
+          set +e
+          timeout 960 gh codespace ssh -c "$n" -- bash -lc "$remote_script" >"$ssh_output" 2>&1
+          ssh_rc=$?
+          set -e
+
+          # gh codespace ssh bootstraps its remote shell by dumping "set";
+          # never print that environment dump because it contains session tokens.
+          grep -E '^(branch=|Mon |Tue |Wed |Thu |Fri |Sat |Sun |PASS:|FAIL:|BLOCKED:|HOST_START_RESULT=|HOST_STATUS=|DIAG_LOG=|DIAG:|postStart:|Already up to date\.)' "$ssh_output" || true
+          if [ "$ssh_rc" -ne 0 ]; then
+            rm -f "$ssh_output"
+            echo "### Codespaces foreground host readiness FAILED · SSH exit=$ssh_rc" >> "$GITHUB_STEP_SUMMARY"
+            exit "$ssh_rc"
+          fi
+          if ! grep -Fq 'HOST_START_RESULT=READY' "$ssh_output"; then
+            rm -f "$ssh_output"
+            echo "### Codespaces SSH returned without verified host readiness" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          rm -f "$ssh_output"
+          echo "### Codespaces Bridge, Management API, host agent and guarded HTTPS readiness PASSED" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Wait for Main Bridge to register with Render (up to 4 min)
         if: steps.codespace.outputs.name != ''
         run: |
+          set -euo pipefail
           for attempt in $(seq 1 24); do
-            body=$(curl -sS --max-time 20 "${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
+            body=$(curl -sS --max-time 20 "\${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
             status=$(echo "$body" | jq -r '.status // "UNKNOWN"')
             echo "check=$attempt discovery_status=$status main_bridge_url=$(echo "$body" | jq -r '.main_bridge_url // ""')"
             if [ "$status" = "ONLINE" ]; then
@@ -161,5 +192,39 @@ jobs:
             fi
             sleep 10
           done
-          echo "### Main Bridge still OFFLINE after 4 min · see ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Main Bridge still OFFLINE after 4 min · collect private registration diagnostics" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: Capture safe Main Bridge registration diagnostics
+        if: failure() && steps.codespace.outputs.name != ''
+        env:
+          GH_TOKEN: \${{ secrets.CODESPACES_PAT }}
+        run: |
+          set -euo pipefail
+          n="$TARGET_CODESPACE_NAME"
+          remote_diag=$(cat <<'REMOTE'
+          set -euo pipefail
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+          curl -sS --max-time 10 https://destinedfx-managed-bridge.onrender.com/bridge/discovery \
+            | jq -c '{status,main_bridge_url,last_heartbeat}' 2>/dev/null || true
+          for f in main-registration.log supervisor-start.log novnc.log x11vnc.log host-agent.log bridge.log; do
+            [ -s "$R/$f" ] || continue
+            echo "DIAG_LOG=$f"
+            grep -Ei '(^FAIL:|^BLOCKED:|FATAL|error:|ERROR|Traceback|Exception|did not become ready|address already in use|could not|failed)' "$R/$f" \
+              | tail -n 20 \
+              | sed -E \
+                  -e 's/((GITHUB_CODESPACE_TOKEN|GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+                  -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+              | sed 's/^/DIAG: /' || true
+          done
+          REMOTE
+          )
+          diag_output="$(mktemp)"
+          set +e
+          timeout 90 gh codespace ssh -c "$n" -- bash -lc "$remote_diag" >"$diag_output" 2>&1
+          diag_rc=$?
+          set -e
+          grep -E '^(REMOTE_HOST_STATUS=|DIAG_LOG=|DIAG:|\\{"status":)' "$diag_output" || true
+          rm -f "$diag_output"
+          echo "Registration diagnostics collected (remote SSH exit=$diag_rc)."
