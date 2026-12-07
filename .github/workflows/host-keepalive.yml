@@ -131,21 +131,18 @@ jobs:
           date -u
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
-          if CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' \
-             DESTINEDFX_CODESPACES_START_TIMEOUT_SECONDS=900 \
-             bash deploy/codespaces/start-demo.sh; then
-            echo "HOST_START_RESULT=READY"
-          else
-            rc=$?
-            echo "HOST_START_RESULT=FAILED rc=$rc"
-            if [ -s "$R/host-status.json" ]; then
-              echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at}' "$R/host-status.json" 2>/dev/null || echo '{}')"
-            fi
+          declare -A LOG_OFFSETS=()
+            echo "DIAG_ACTIVE_LISTENERS"
+            sudo ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)\b' | sed 's/^/DIAG: /' || true
+            echo "DIAG_SERVICE_PROCESSES"
+            ps -eo pid,ppid,uid,stat,comm,args | grep -E '[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py' | sed 's/^/DIAG: /' || true
             for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log; do
               [ -s "$R/$f" ] || continue
-              echo "DIAG_LOG=$f"
-              grep -Ei '(^FAIL:|^BLOCKED:|FATAL|error:|ERROR|Traceback|Exception|did not become ready|address already in use|could not|failed)' "$R/$f" \
-                | tail -n 20 \
+              offset="\${LOG_OFFSETS[$f]:-0}"
+              size="$(wc -c < "$R/$f")"
+              if (( size <= offset )); then continue; fi
+              echo "DIAG_LOG=$f (new lines only)"
+              tail -c "+$((offset + 1))" "$R/$f" | tail -n 80 \
                 | sed -E \
                     -e 's/((GITHUB_CODESPACE_TOKEN|GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
                     -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
