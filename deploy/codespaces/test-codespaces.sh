@@ -236,6 +236,9 @@ grep -Fq 'PASS:' <<<"$STOP_OUTPUT" || fail 'stop without state did not report su
 pass 'stop safely handles empty private state'
 grep -Fq -- 'x11vnc.pid' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must clean stale VNC process'
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must record complete service process identities'
+grep -Fq 'Existing host-agent readiness endpoint responds' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must reuse a ready existing host agent instead of launching a duplicate'
+grep -Fq 'host_agent_port_is_free' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must fail closed when an unhealthy listener occupies host-agent port 8787'
+grep -Fq 'host_agent_listener_owned_by_pid "$HOST_AGENT_PID"' "$ROOT/deploy/codespaces/start.sh" || fail 'host-agent readiness must be tied to its exact root process and loopback listener'
 grep -Fq 'exec "$STATE/venv/bin/python" -m uvicorn asgi:app' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge Uvicorn must replace the tracked launcher shell with the exact server process'
 grep -Fq 'track_pid "$!" "uvicorn asgi:app"' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge process identity must match the actual asgi:app Uvicorn command'
 if grep -Fq 'track_pid "$!" "uvicorn app:app"' "$ROOT/deploy/codespaces/start.sh"; then fail 'Bridge process identity must not use the mismatched app:app command'; fi
