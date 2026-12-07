@@ -155,12 +155,12 @@ jobs:
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
           verified_owner=OWNER_LOGIN_FROM_WORKFLOW
-          export GITHUB_USER="$verified_owner"
-          printf 'OWNER_HANDOFF: received=%s\\n' "$verified_owner"
           if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
             echo "OWNER_HANDOFF_ERROR: verified GITHUB_USER is missing or invalid." >&2
             exit 1
           fi
+          export GITHUB_USER="$verified_owner"
+          printf 'OWNER_HANDOFF: received=%s\\n' "$verified_owner"
           umask 077
           if ! mkdir -p "$R"; then
             echo "OWNER_HANDOFF_ERROR: could not create runtime directory." >&2
