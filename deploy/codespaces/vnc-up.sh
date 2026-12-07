@@ -161,6 +161,8 @@ python3 "$DISPLAY_HELPER" cleanup-legacy || fail 'legacy VNC process recovery wa
 # exact DestinedFX command using this runtime's private password file and pidfd.
 python3 "$DISPLAY_HELPER" cleanup-managed-x11vnc --password-file "$PASSWORD_FILE" \
   || fail 'orphaned authenticated DestinedFX x11vnc recovery was not safe'
+python3 "$DISPLAY_HELPER" cleanup-managed-websockify \
+  || fail 'orphaned loopback DestinedFX websockify recovery was not safe'
 require_port_free 5900
 require_port_free 6080
 
