@@ -162,8 +162,8 @@ jobs:
           umask 077
           mkdir -p "$R"
           chmod 700 "$R"
-          owner_tmp="$R/.verified-github-owner.$"
-          printf '%s\\n' "$verified_owner" > "$owner_tmp"
+          owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"
+          printf '%s\n' "$verified_owner" > "$owner_tmp"
           chmod 600 "$owner_tmp"
           mv -f "$owner_tmp" "$R/verified-github-owner"
           declare -A LOG_OFFSETS=()
