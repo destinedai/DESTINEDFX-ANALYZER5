@@ -326,7 +326,16 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
 
     stop = (ROOT / "deploy" / "codespaces" / "stop.sh").read_text()
     assert 'cleanup-managed-x11vnc' in stop
+    assert 'cleanup-managed-websockify' in stop
     assert 'cleanup-legacy' in stop
+    vnc_up = (ROOT / "deploy" / "codespaces" / "vnc-up.sh").read_text()
+    display_processes = (ROOT / "deploy" / "codespaces" / "display_processes.py").read_text()
+    assert 'cleanup-managed-websockify' in vnc_up
+    assert 'matches_managed_websockify' in display_processes
+    assert 'management_api_listener_pid()' in start
+    assert 'management_api_process.py' in start
+    assert 'Adopting verified existing Management API listener PID' in start
+    assert 'refusing to kill or replace it' in start
     assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
     assert "legacy PID-only record found; no signal was sent." in stop
     codespaces_shell_test = (ROOT / "deploy" / "codespaces" / "test-codespaces.sh").read_text()
