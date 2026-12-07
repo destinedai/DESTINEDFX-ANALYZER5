@@ -236,6 +236,21 @@ def verify_record(path: Path, proc_root: Path = Path("/proc")) -> bool:
     return same_identity(record, snapshot(int(record["pid"]), proc_root))
 
 
+def verify_record_pid(path: Path, expected_pid: int) -> bool:
+    """Confirm the protected identity record belongs to the PID in the ledger.
+
+    read_record() opens with O_NOFOLLOW and verifies file mode, owner UID,
+    schema and recorded fields. Process liveness is handled separately by
+    stop_record(), which can safely retire an already-exited process record.
+    """
+    if expected_pid <= 1:
+        raise IdentityError("expected ledger PID is invalid")
+    record = read_record(path)
+    if int(record["pid"]) != expected_pid:
+        raise IdentityError("ledger PID does not match the protected identity record")
+    return True
+
+
 def _pidfd_send_term(pid: int, record: dict[str, Any], proc_root: Path) -> None:
     """Signal the process pinned by pidfd, after rechecking the complete identity."""
     if proc_root != Path("/proc"):
@@ -324,6 +339,9 @@ def main() -> int:
     capture.add_argument("--expected-exe", default="")
     verify = commands.add_parser("verify")
     verify.add_argument("--record", required=True, type=Path)
+    check_pid = commands.add_parser("check-pid")
+    check_pid.add_argument("--record", required=True, type=Path)
+    check_pid.add_argument("--expected-pid", required=True, type=int)
     stop = commands.add_parser("stop")
     stop.add_argument("--record", required=True, type=Path)
     stop.add_argument("--timeout", type=float, default=5.0)
@@ -360,6 +378,9 @@ def main() -> int:
             if not verify_record(args.record):
                 raise IdentityError("recorded PID/start-time/UID/executable/argv does not match")
             print("PASS: complete process identity verified")
+        elif args.command == "check-pid":
+            verify_record_pid(args.record, args.expected_pid)
+            print("PASS: ledger PID matches the protected identity record")
         elif args.command == "retire":
             retire_record_if_gone(args.record)
             print("PASS: exited process identity record retired without signalling")
