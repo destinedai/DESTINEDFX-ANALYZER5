@@ -141,6 +141,7 @@ jobs:
           rm -f "$output"
 
       - name: Probe the exact forwarded Management API URL safely
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
           [[ -n "$CODESPACES_PAT" ]] || { echo "BLOCKED: CODESPACES_PAT missing"; exit 1; }
