@@ -100,7 +100,7 @@ jobs:
             sleep 10
           done
 
-          final=$(gh api "/user/codespaces/$name" --jq '.state // "UNKNOWN')
+          final=$(gh api "/user/codespaces/$name" --jq '.state // "UNKNOWN"')
           if [ "$ok" != 1 ] || [ "$final" != "Available" ]; then
             summary "### Codespace $name NOT Running · state $final · no destructive recovery attempted."
             exit 1
