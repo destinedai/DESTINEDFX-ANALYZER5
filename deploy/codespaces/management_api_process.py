@@ -65,7 +65,7 @@ def _owns_inode(fd_dir: Path, inodes: set[str]) -> bool:
 def _argv(path: Path) -> list[str]:
     try:
         return [x.decode("utf-8", "replace")
-                for x in path.read_bytes().split(b"\\0") if x]
+                for x in path.read_bytes().split(b"\0") if x]
     except OSError:
         return []
 
