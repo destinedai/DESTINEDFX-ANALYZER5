@@ -236,6 +236,9 @@ grep -Fq 'PASS:' <<<"$STOP_OUTPUT" || fail 'stop without state did not report su
 pass 'stop safely handles empty private state'
 grep -Fq -- 'x11vnc.pid' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must clean stale VNC process'
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must record complete service process identities'
+grep -Fq 'exec "$STATE/venv/bin/python" -m uvicorn asgi:app' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge Uvicorn must replace the tracked launcher shell with the exact server process'
+grep -Fq 'track_pid "$!" "uvicorn asgi:app"' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge process identity must match the actual asgi:app Uvicorn command'
+if grep -Fq 'track_pid "$!" "uvicorn app:app"' "$ROOT/deploy/codespaces/start.sh"; then fail 'Bridge process identity must not use the mismatched app:app command'; fi
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must validate full process identity records'
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'VNC lifecycle must use complete process identity records'
 grep -Fq 'start_ticks' "$ROOT/deploy/codespaces/process_identity.py" || fail 'process identity must include kernel start ticks'
