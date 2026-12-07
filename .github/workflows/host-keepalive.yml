@@ -7,6 +7,7 @@ on:
       - fix/codespaces-metaeditor-terminal-root-fallback
     paths:
       - '.github/workflows/host-keepalive.yml'
+      - '.github/workflows/codespaces-deployment.yml'
       - 'deploy/codespaces/start.sh'
       - 'deploy/codespaces/stop.sh'
       - 'deploy/codespaces/test-codespaces.sh'
