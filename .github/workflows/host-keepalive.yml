@@ -155,17 +155,40 @@ jobs:
 
           R="$HOME/.local/share/destinedfx-codespaces/runtime"
           verified_owner="${GITHUB_USER:-}"
+          printf 'OWNER_HANDOFF: received=%s\\n' "${verified_owner:-<missing>}"
           if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
-            echo "Verified Codespaces owner identity is missing before host startup." >&2
+            echo "OWNER_HANDOFF_ERROR: verified GITHUB_USER is missing or invalid." >&2
             exit 1
           fi
           umask 077
-          mkdir -p "$R"
-          chmod 700 "$R"
-          owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"
-          printf '%s\n' "$verified_owner" > "$owner_tmp"
-          chmod 600 "$owner_tmp"
-          mv -f "$owner_tmp" "$R/verified-github-owner"
+          if ! mkdir -p "$R"; then
+            echo "OWNER_HANDOFF_ERROR: could not create runtime directory." >&2
+            exit 1
+          fi
+          if ! chmod 700 "$R"; then
+            echo "OWNER_HANDOFF_ERROR: could not secure runtime directory." >&2
+            exit 1
+          fi
+          if ! owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"; then
+            echo "OWNER_HANDOFF_ERROR: could not create temporary owner file." >&2
+            exit 1
+          fi
+          if ! printf '%s\\n' "$verified_owner" > "$owner_tmp"; then
+            rm -f "$owner_tmp"
+            echo "OWNER_HANDOFF_ERROR: could not write temporary owner file." >&2
+            exit 1
+          fi
+          if ! chmod 600 "$owner_tmp"; then
+            rm -f "$owner_tmp"
+            echo "OWNER_HANDOFF_ERROR: could not set owner file permissions." >&2
+            exit 1
+          fi
+          if ! mv -f "$owner_tmp" "$R/verified-github-owner"; then
+            rm -f "$owner_tmp"
+            echo "OWNER_HANDOFF_ERROR: could not install verified owner file." >&2
+            exit 1
+          fi
+          echo "OWNER_HANDOFF: persisted verified identity."
           declare -A LOG_OFFSETS=()
           for f in supervisor-start.log supervisor.log management-api.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log; do
             LOG_OFFSETS["$f"]="$(wc -c < "$R/$f" 2>/dev/null || printf '0')"
@@ -213,7 +236,7 @@ jobs:
 
           # gh codespace ssh bootstraps its remote shell by dumping "set";
           # never print that environment dump because it contains session tokens.
-          grep -E '^(branch=|Mon |Tue |Wed |Thu |Fri |Sat |Sun |PASS:|FAIL:|BLOCKED:|HOST_START_RESULT=|HOST_STATUS=|DIAG_LOG=|DIAG:|postStart:|Already up to date\.)' "$ssh_output" || true
+          grep -E '^(branch=|Mon |Tue |Wed |Thu |Fri |Sat |Sun |PASS:|FAIL:|BLOCKED:|OWNER_HANDOFF:|OWNER_HANDOFF_ERROR:|HOST_START_RESULT=|HOST_STATUS=|DIAG_LOG=|DIAG:|postStart:|Already up to date\\.)|^(mktemp|mkdir|chmod|mv|printf|bash):|Permission denied|No such file or directory|Read-only file system' "$ssh_output" || true
           if [ "$ssh_rc" -ne 0 ]; then
             rm -f "$ssh_output"
             echo "### Codespaces foreground host readiness FAILED · SSH exit=$ssh_rc" >> "$GITHUB_STEP_SUMMARY"
