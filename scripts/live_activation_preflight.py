@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """DestinedFX REAL MT5 session preflight and explicit trade confirmation.
 
-This owner tool never submits an order. LIVE authorization is bound to the
-currently authenticated REAL MT5 MASTER login and the exact phrase
-CONFIRM REAL TRADE. It does not require a PERSISTENT host, a DEMO pairing,
-database backup checks, Management password step-up, or two MT5 terminals.
-Per-user process isolation and durable order storage remain platform security
-requirements; order submission still uses the current broker quote and risk data.
+This owner tool never submits an order. LIVE authorization mirrors the Bridge
+and Android policy: a PERSISTENT host, verified per-user terminal isolation with
+one active isolated slot, durable order storage, fresh EA risk evidence, the
+exact phrase CONFIRM REAL TRADE for the authenticated REAL MT5 MASTER login, and a
+bounded lease of at most LIVE_LEASE_SECONDS that must be renewed. An EPHEMERAL
+host (Codespaces) is DEMO-only and is reported BLOCKED for LIVE.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from typing import Any, Callable
 BROKERS = ("FBS", "EXNESS", "HFM", "DERIV")
 MAX_BYTES = 65536
 CONFIRMATION = "CONFIRM REAL TRADE"
+LIVE_LEASE_SECONDS = 900
 
 
 class PreflightError(RuntimeError):
@@ -142,10 +143,11 @@ def run(management_url: str = "", bridge_url: str = "", *, brokers: tuple[str, .
             "max_slots": max_slots if capacity else 0,
         })
         profile = config.get("host_profile", "UNKNOWN")
+        persistent = profile == "PERSISTENT"
         checks.append({
             "name": "host_profile",
-            "status": "PASS",
-            "code": "PERSISTENT_OR_EPHEMERAL_ACCEPTED",
+            "status": "PASS" if persistent else "BLOCKED",
+            "code": "PERSISTENT_HOST_VERIFIED" if persistent else "LIVE_REQUIRES_PERSISTENT_HOST",
             "value": profile,
         })
     except PreflightError as error:
@@ -154,6 +156,7 @@ def run(management_url: str = "", bridge_url: str = "", *, brokers: tuple[str, .
             {"name": "durable_order_storage", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
             {"name": "per_user_terminal_isolation", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
             {"name": "one_live_terminal_slot", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
+            {"name": "host_profile", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
         ])
 
     terminal_ready = False
@@ -200,6 +203,7 @@ def run(management_url: str = "", bridge_url: str = "", *, brokers: tuple[str, .
             "The selected account logs in to the exact REAL MT5 broker server with MASTER/TRADE access",
             "The active terminal heartbeat reports that same REAL login and server",
             "The owner presses CONFIRM REAL TRADE in the Bot START flow",
+            f"The lease lasts at most {LIVE_LEASE_SECONDS} seconds and must be renewed",
         ],
         "order_safety": [
             "Each order still needs a fresh broker quote, supported symbol, valid size and protective stop/target",
@@ -249,6 +253,9 @@ def arm_live(bridge_url: str, *, credential_provider: Callable[[], Any],
         raise PreflightError(error_code(result))
     if result.get("authorized") is not True:
         raise PreflightError("LIVE_AUTHORIZATION_NOT_CONFIRMED")
+    duration = result.get("duration_seconds")
+    if not isinstance(duration, int) or isinstance(duration, bool) or not 0 < duration <= LIVE_LEASE_SECONDS:
+        raise PreflightError("LIVE_LEASE_NOT_BOUNDED")
     return {
         "authorized": True,
         "expires_at": result.get("expires_at"),

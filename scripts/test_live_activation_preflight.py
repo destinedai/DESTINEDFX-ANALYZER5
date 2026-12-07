@@ -5,7 +5,7 @@ def fixture_responses():
     return {
         "https://bridge.owner.ts.net/health/config": (200, {
             "status": "configured",
-            "host_profile": "EPHEMERAL",
+            "host_profile": "PERSISTENT",
             "database": "ok",
             "managed_execution": "configured",
             "multi_user_terminal_isolation": "VERIFIED",
@@ -20,13 +20,13 @@ def fixture_responses():
     }
 
 
-def test_preflight_accepts_ephemeral_single_slot_without_backup_or_demo_pair(monkeypatch):
+def test_preflight_accepts_persistent_single_slot_without_demo_pair(monkeypatch):
     data = fixture_responses()
     monkeypatch.setattr(preflight, "get_json", lambda url: data[url])
     result = preflight.run("", "https://bridge.owner.ts.net")
     assert result["overall_status"] == "READY_FOR_REAL_CONFIRMATION"
     assert all(row["status"] == "PASS" for row in result["checks"])
-    assert result["host_profile"] == "EPHEMERAL"
+    assert result["host_profile"] == "PERSISTENT"
     assert any("CONFIRM REAL TRADE" in item for item in result["required_for_REAL"])
 
 
@@ -70,7 +70,7 @@ def test_arm_live_uses_only_app_bearer_and_exact_confirmation(monkeypatch):
             "typed_confirmation": "CONFIRM REAL TRADE", "broker_brand": "FBS",
             "login": "700001", "server": "Broker-Live", "account_mode": "LIVE",
         }),
-        (200, {"authorized": True, "duration_seconds": None, "expires_at": "2099-01-01T00:00:00Z"}),
+        (200, {"authorized": True, "duration_seconds": 900, "expires_at": "2099-01-01T00:00:00Z"}),
     ]
     monkeypatch.setattr(preflight, "authenticated_json",
         lambda url, method, payload=None, bearer=None, timeout=8.0:
@@ -81,7 +81,7 @@ def test_arm_live_uses_only_app_bearer_and_exact_confirmation(monkeypatch):
         confirm_typed_phrase=lambda phrase: phrase == "CONFIRM REAL TRADE",
     )
     assert result["authorized"] is True
-    assert result["duration_seconds"] is None
+    assert result["duration_seconds"] == 900
     assert [call[0].rsplit("/", 2)[-2:] for call in calls] == [
         ["v1", "app"], ["v1", "app"]
     ] or len(calls) == 2
@@ -133,3 +133,27 @@ def test_urls_require_https_and_no_credentials():
         preflight.base_url("http://bridge.example", "BRIDGE")
     with pytest.raises(preflight.PreflightError):
         preflight.base_url("https://user:secret@bridge.example", "BRIDGE")
+
+
+def test_preflight_blocks_ephemeral_host_for_live(monkeypatch):
+    data = fixture_responses()
+    data["https://bridge.owner.ts.net/health/config"][1]["host_profile"] = "EPHEMERAL"
+    monkeypatch.setattr(preflight, "get_json", lambda url: data[url])
+    result = preflight.run("", "https://bridge.owner.ts.net")
+    row = next(row for row in result["checks"] if row["name"] == "host_profile")
+    assert row["status"] == "BLOCKED" and row["code"] == "LIVE_REQUIRES_PERSISTENT_HOST"
+    assert result["overall_status"] == "BLOCKED"
+
+
+def test_arm_live_rejects_unbounded_lease(monkeypatch):
+    import pytest
+    responses = [
+        (200, {"challenge_id": "c", "typed_confirmation": "CONFIRM REAL TRADE", "broker_brand": "FBS",
+               "login": "700001", "server": "Broker-Live", "account_mode": "LIVE"}),
+        (200, {"authorized": True, "duration_seconds": None, "expires_at": "9999-12-31T23:59:59Z"}),
+    ]
+    monkeypatch.setattr(preflight, "authenticated_json",
+        lambda url, method, payload=None, bearer=None, timeout=8.0: responses.pop(0))
+    with pytest.raises(preflight.PreflightError, match="LIVE_LEASE_NOT_BOUNDED"):
+        preflight.arm_live("https://bridge.owner.ts.net", credential_provider=lambda: "tok",
+                           confirm_typed_phrase=lambda phrase: True)

@@ -164,7 +164,13 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and '!verification.accountIdentityMatched' in arming
         and 'request.typedConfirmation != "CONFIRM REAL TRADE"' in arming
         and 'audit(identity, "LIVE_ARMED", true, "EXPLICIT_REAL_TRADE_CONFIRMATION", now)' in arming
-        and 'return ModeDecision(true, "LIVE_ARMED", "Explicit REAL trade confirmation is active for this exact MT5 account.")' in arming
+        and 'request.hostProfile != HostProfile.PERSISTENT -> "LIVE_REQUIRES_PERSISTENT_HOST"' in arming
+        and '!request.dailyRiskClear -> "DAILY_LOSS_LOCK_OR_RISK_DATA_BLOCKED"' in arming
+        and 'ModeLiveLease(identity, now, Long.MAX_VALUE)' not in arming
+        and 'return ModeDecision(true, "LIVE_ARMED", "Account-bound MT5 lease active until " + lease.expiresAtMs)' in arming
+        and 'def require_live_persistent_host():' in bridge
+        and 'until=now_epoch+LIVE_LEASE_SECONDS' in bridge
+        and '253402300799' not in bridge
         and 'allow_trade = "1" if access_type == "MASTER" else "0"' in live_worker
         and "AllowLiveTrading={allow_trade}" in live_worker
     )
@@ -172,7 +178,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         checks,
         "MT5 LIVE identity-bound confirmation policy",
         mt5_live_policy_ok,
-        "MT5 LIVE requires the exact account identity, a fresh authenticated session and account data, a fresh quote or heartbeat, exact CONFIRM REAL TRADE, and MASTER-only worker trading. It does not require a persistent host.",
+        "MT5 LIVE requires a PERSISTENT host, the exact account identity, a fresh authenticated session and account data, a fresh quote or heartbeat, clear risk evidence, exact CONFIRM REAL TRADE, MASTER-only worker trading, and a bounded 15-minute lease in Android and Bridge alike.",
     )
 
     bridge_defaults_fail_closed = (

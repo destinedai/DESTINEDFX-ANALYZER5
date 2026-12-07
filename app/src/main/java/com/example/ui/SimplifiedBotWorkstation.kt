@@ -2211,7 +2211,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 color = if (liveIdentityReady) ProfitGreen else WarningAmber, fontSize = 10.sp
                             )
                             Text(
-                                "Host profile: ${serviceReadiness?.hostProfile ?: "not checked"} · no PERSISTENT-host or backup requirement",
+                                "Host profile: ${serviceReadiness?.hostProfile ?: "not checked"} · LIVE requires a PERSISTENT host",
                                 color = TextSecondary, fontSize = 9.sp
                             )
                         }

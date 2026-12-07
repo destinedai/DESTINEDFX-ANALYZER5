@@ -161,6 +161,7 @@ class ModeArmingPolicy(
             val reason = when {
                 identity.mode != AccountMode.LIVE -> "LIVE_PROFILE_REQUIRED"
                 !identity.isValid() -> "LIVE_ACCOUNT_IDENTITY_INCOMPLETE"
+                request.hostProfile != HostProfile.PERSISTENT -> "LIVE_REQUIRES_PERSISTENT_HOST"
                 verification.identity != identity -> "LIVE_VERIFICATION_IDENTITY_MISMATCH"
                 !isFresh(verification.checkedAtMs, now, freshnessLimit(identity.path)) -> "LIVE_VERIFICATION_STALE"
                 !verification.authenticatedSession -> "LIVE_AUTHENTICATED_SESSION_REQUIRED"
@@ -168,13 +169,15 @@ class ModeArmingPolicy(
                 !(verification.freshQuote || verification.freshHeartbeat) -> "LIVE_QUOTE_OR_HEARTBEAT_REQUIRED"
                 !verification.accountIdentityMatched -> "LIVE_ACCOUNT_IDENTITY_MISMATCH"
                 request.typedConfirmation != "CONFIRM REAL TRADE" -> "REAL_TRADE_CONFIRMATION_REQUIRED"
+                !request.dailyRiskClear -> "DAILY_LOSS_LOCK_OR_RISK_DATA_BLOCKED"
+                !request.riskCapsClear -> "RISK_CAPS_NOT_VERIFIED"
                 else -> null
             }
             if (reason != null) {
                 audit(identity, "LIVE_ARM_BLOCKED", false, reason, now)
                 return Result.failure(IllegalStateException(reason))
             }
-            val lease = ModeLiveLease(identity, now, Long.MAX_VALUE)
+            val lease = ModeLiveLease(identity, now, now + identity.path.leaseDurationMs)
             if (!audit(identity, "LIVE_ARMED", true, "EXPLICIT_REAL_TRADE_CONFIRMATION", now)) {
                 return Result.failure(IllegalStateException("MODE_AUDIT_WRITE_FAILED"))
             }
@@ -226,14 +229,19 @@ class ModeArmingPolicy(
         val isMt5 = identity.path in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5)
         if (isMt5) {
             if (!identity.isValid()) return ModeDecision(false, "BLOCKED", "LIVE_ACCOUNT_IDENTITY_INCOMPLETE")
+            if (hostProfile != HostProfile.PERSISTENT) {
+                liveLeases.remove(identity.fingerprint())
+                audit(identity, "LIVE_DISARMED", false, "LIVE_REQUIRES_PERSISTENT_HOST", now)
+                return ModeDecision(false, "LIVE_LOCKED", "LIVE_REQUIRES_PERSISTENT_HOST")
+            }
             val lease = liveLeases[identity.fingerprint()]
                 ?: return ModeDecision(false, "LIVE_LOCKED", "LIVE_CONFIRMATION_REQUIRED")
-            if (lease.identity != identity || now < lease.armedAtMs) {
+            if (lease.identity != identity || now < lease.armedAtMs || now >= lease.expiresAtMs) {
                 liveLeases.remove(identity.fingerprint())
-                audit(identity, "LIVE_DISARMED", false, "LIVE_ACCOUNT_IDENTITY_CHANGED", now)
-                return ModeDecision(false, "LIVE_LOCKED", "LIVE_ACCOUNT_IDENTITY_CHANGED")
+                audit(identity, "LIVE_LEASE_EXPIRED", false, "LEASE_EXPIRED_OR_IDENTITY_CHANGED", now)
+                return ModeDecision(false, "LIVE_LOCKED", "LIVE_LEASE_EXPIRED_OR_IDENTITY_CHANGED")
             }
-            return ModeDecision(true, "LIVE_ARMED", "Explicit REAL trade confirmation is active for this exact MT5 account.")
+            return ModeDecision(true, "LIVE_ARMED", "Account-bound MT5 lease active until " + lease.expiresAtMs)
         }
         if (hostProfile != HostProfile.PERSISTENT) {
             liveLeases.remove(identity.fingerprint())

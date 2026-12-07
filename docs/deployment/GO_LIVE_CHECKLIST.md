@@ -65,13 +65,13 @@ python scripts/live_activation_preflight.py \
   --arm-live
 ```
 
-The script refuses to request credentials unless Management readiness, the Ed25519 public-key match, a persistent durable host, configured news provider, verified per-user terminal isolation, two simultaneously active isolated DEMO/LIVE terminal slots, and fresh authenticated MT5 readiness all pass.
+The script refuses to request credentials unless Management readiness, the Ed25519 public-key match, a persistent durable host, configured news provider, verified per-user terminal isolation, one active root-attested isolated terminal slot for the LIVE account, and fresh authenticated MT5 readiness all pass.
 
-A persistent Linux host may use the root-attested per-pairing slot runtime: each pairing is launched under its own non-login Unix identity, private Wine prefix, terminal tree, Xauthority cookie and display. The Bridge and slot worker allow LIVE only when `BRIDGE_HOST_PROFILE=PERSISTENT`, `BRIDGE_HOST_MODE=linux-host`, the root agent reports verified isolation, and the linked DEMO and LIVE terminals are both active. Codespaces remains explicitly `EPHEMERAL` and is DEMO-only. Do not change its host profile or bypass its expiry gate.
+A persistent Linux host may use the root-attested per-pairing slot runtime: each pairing is launched under its own non-login Unix identity, private Wine prefix, terminal tree, Xauthority cookie and display. The Bridge and slot worker allow LIVE only when `BRIDGE_HOST_PROFILE=PERSISTENT`, `BRIDGE_HOST_MODE=linux-host`, the root agent reports verified isolation, and the exact LIVE terminal's isolated slot is active. A separate DEMO pairing is not a LIVE gate. Codespaces remains explicitly `EPHEMERAL` and is DEMO-only. Do not change its host profile or bypass its expiry gate.
 
 The current Windows owner-worker still creates separate `/portable` directories but launches all accounts under the same Windows identity; this does not prove OS-level isolation. Windows LIVE remains blocked until process SIDs/tokens and account-specific ACLs are independently verified. The script then asks for Management account email, hidden password reauthentication, and the exact account-specific `ARM LIVE <BROKER> <LOGIN>` phrase.
 
-On success it reports only the 15-minute account-bound lease expiry and a Management-session logout result. Tokens, passwords and signed assertions remain in memory; authenticated redirects are refused. The script does not submit, retry, close, cancel, or modify any broker order. An unsuccessful Management logout is reported as a warning because the already-issued lease can remain active until its 15-minute expiry.
+On success it reports only the 15-minute account-bound lease expiry (900 seconds, renewed by repeating the confirmation). Tokens, passwords and signed assertions remain in memory; authenticated redirects are refused. The script does not submit, retry, close, cancel, or modify any broker order. 
 
 Do not mark LIVE production-ready merely because this command succeeds: the broker account's own acceptance, risk/news freshness, actual order lifecycle, and operational recovery still need owner verification.
 
@@ -88,3 +88,11 @@ Do not create or push a `host-v*` tag and do not publish a GitHub Release at thi
 For repository work, remain on `feat/self-hosted-linux-host-runtime` and verify its current remote HEAD before changing anything. `free/phone-only-v1` is a separate divergent branch: do not switch to it, merge it, or use it as the deployment source.
 
 A debug APK, compiled EA, Windows worker archive, green CI run, or packaging job is not a production release and does not prove a deployed service or broker connection. Revisit release publication only after owner acceptance and a separate review of the production signing/release workflow.
+
+## Canonical LIVE policy (identical in Android, Bridge and preflight)
+
+- Host: `BRIDGE_HOST_PROFILE=PERSISTENT`. EPHEMERAL hosts (Codespaces) are DEMO-only; the Bridge returns `LIVE_REQUIRES_PERSISTENT_HOST` and a stored lease is treated as invalid there.
+- Terminal: verified per-user isolation with one active isolated slot for the exact LIVE login and server.
+- Evidence: authenticated REAL MASTER session, matching identity, fresh heartbeat, and clear EA risk telemetry (risk per trade at most 1 percent, daily loss cap at most 2 percent, at most 2 concurrent positions, daily status not locked).
+- Confirmation: exact phrase `CONFIRM REAL TRADE` against a single-use 120-second challenge.
+- Lease: 900 seconds, account-bound, never indefinite. Credential change, account switch, emergency stop, risk breach or host change revokes it.
