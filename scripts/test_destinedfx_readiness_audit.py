@@ -346,6 +346,39 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertFalse(result["account_ready"])
         self.assertIn("APP_STATE_HTTP_NOT_OK", result["blockers"])
 
+    def test_authenticated_state_requires_bridge_url(self):
+        with self.assertRaises(SystemExit) as raised:
+            audit.main(["--authenticated-state"])
+        self.assertEqual(2, raised.exception.code)
+
+    def test_oversized_json_integer_is_rejected_as_invalid_numeric_data(self):
+        self.assertFalse(audit._finite_number(10 ** 10000))
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 10 ** 10000, "equity": 99.0,
+                "margin": 0.0, "free_margin": 99.0,
+            },
+        }
+        result = audit.assess_authenticated_account_state(200, valid)
+        self.assertFalse(result["account_ready"])
+        self.assertIn("ACCOUNT_SNAPSHOT_INCOMPLETE", result["blockers"])
+
     def test_app_token_is_sent_only_to_authenticated_state_route(self):
         requests = []
 
