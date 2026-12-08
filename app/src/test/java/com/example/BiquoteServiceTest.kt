@@ -142,4 +142,16 @@ class BiquoteServiceTest {
         assertFalse(quote.isLive(quote.receivedAtMs))
     }
 
+    @Test
+    fun fractionalProviderAgeIsPreservedInsteadOfRoundedDown() = runBlocking {
+        val quote = serviceReturning(
+            openTick("FRACTIONALAGE", "\"quoteAgeSeconds\":9.9,\"stale\":false")
+        ).getLatest("FRACTIONALAGE") ?: throw AssertionError("Expected parsed quote")
+
+        assertEquals(9_900L, quote.ageMs(quote.receivedAtMs))
+        assertTrue(quote.isLive(quote.receivedAtMs))
+        assertEquals(10_000L, quote.ageMs(quote.receivedAtMs + 100L))
+        assertFalse(quote.isLive(quote.receivedAtMs + 100L))
+    }
+
 }
