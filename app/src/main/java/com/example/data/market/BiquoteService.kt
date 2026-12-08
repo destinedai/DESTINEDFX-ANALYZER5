@@ -42,17 +42,33 @@ data class BiquoteTick(
     val low: Double?,
     val direction: String
 ) {
-    /** Age since this process received the quote; provider event time remains in timestampMs. */
-    fun ageMs(nowMs: Long = System.currentTimeMillis()): Long = receivedAgoMs(nowMs)
+    /**
+     * Effective quote age combines the provider-reported age at receipt with elapsed local time.
+     * The provider event timestamp remains available separately as timestampMs.
+     */
+    fun ageMs(nowMs: Long = System.currentTimeMillis()): Long {
+        val providerAgeSeconds = quoteAgeSeconds.coerceAtLeast(0L)
+        val providerAgeMs = if (providerAgeSeconds > Long.MAX_VALUE / 1_000L) {
+            Long.MAX_VALUE
+        } else {
+            providerAgeSeconds * 1_000L
+        }
+        val receivedAgeMs = receivedAgoMs(nowMs)
+        return if (Long.MAX_VALUE - providerAgeMs < receivedAgeMs) {
+            Long.MAX_VALUE
+        } else {
+            providerAgeMs + receivedAgeMs
+        }
+    }
 
     /**
-     * Liveness uses the phone's own receive clock, never the server's second-truncated quote
-     * timestamp. Comparing server time with the phone clock made any 1-3 s clock skew flip the
-     * UI to "Reconnecting..." while ticks were streaming normally.
+     * Freshness uses the provider's age plus local receive time, not server-vs-phone timestamp
+     * comparison. Small local clock skew is tolerated, but cannot reset an already old quote.
      */
     fun isLive(nowMs: Long = System.currentTimeMillis()): Boolean =
         !stale && marketState.equals("open", true) &&
             receivedAtMs > 0L && nowMs - receivedAtMs in -LIVE_SKEW_MS..LIVE_WINDOW_MS &&
+            ageMs(nowMs) < LIVE_WINDOW_MS &&
             bid.isFinite() && ask.isFinite() && bid > 0.0 && ask > 0.0
 
     fun receivedAgoMs(nowMs: Long = System.currentTimeMillis()): Long = max(0L, nowMs - receivedAtMs)
