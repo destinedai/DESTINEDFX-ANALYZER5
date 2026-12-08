@@ -162,6 +162,14 @@ def test_mt5_server_catalog_accepts_any_valid_broker_name_without_a_whitelist(mo
     assert calls == [(broker, 'DEMO', broker) for broker in catalogue]
 
 
+@pytest.fixture(autouse=True)
+def _stub_host_storage_verification(monkeypatch):
+    """Legacy tests patch HOST_PROFILE directly. Real storage verification is covered in
+    test_host_identity.py and test_host_attestation_endpoints.py; here it is stubbed explicitly."""
+    monkeypatch.setattr(app.host_identity,'verify_storage',lambda *a,**k:object())
+    app._HOST_PROFILE_CHECK.update(at=0.0,profile='PERSISTENT')
+
+
 def test_unspecified_bridge_host_and_storage_defaults_fail_closed(monkeypatch):
     monkeypatch.delenv('BRIDGE_HOST_PROFILE', raising=False)
     monkeypatch.delenv('EXECUTION_STORAGE_DURABLE', raising=False)
@@ -4049,6 +4057,14 @@ def test_persistent_profile_requires_durable_storage_and_refuses_codespaces(monk
     with pytest.raises(ValueError, match='EXECUTION_STORAGE_DURABLE'):
         app.configured_host_profile('PERSISTENT')
     monkeypatch.setenv('EXECUTION_STORAGE_DURABLE', 'true')
+    # The environment flag alone must NOT confer PERSISTENT: enrolled storage identity is required,
+    # and omitting db_path must not bypass the check (the default DB path is verified).
+    monkeypatch.setattr(app.host_identity,'verify_storage',lambda *a,**k:(_ for _ in ()).throw(app.host_identity.IdentityError('ENROLMENT_MISSING')))
+    with pytest.raises(ValueError, match='storage identity not verified'):
+        app.configured_host_profile('PERSISTENT')
+    with pytest.raises(ValueError, match='storage identity not verified'):
+        app.configured_host_profile('PERSISTENT', db_path='/tmp/x/bridge.sqlite3')
+    monkeypatch.setattr(app.host_identity,'verify_storage',lambda *a,**k:object())
     assert app.configured_host_profile('PERSISTENT') == 'PERSISTENT'
     monkeypatch.setenv('CODESPACES', 'true')
     with pytest.raises(ValueError, match='Codespaces'):
