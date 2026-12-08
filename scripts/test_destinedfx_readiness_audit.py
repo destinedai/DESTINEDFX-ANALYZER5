@@ -112,6 +112,8 @@ class ReadinessAuditTests(unittest.TestCase):
             "account_identity_verified": True,
             "broker_identity_verified": True,
             "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
                 "account_mode": "LIVE",
                 "requested_login": "987654321",
                 "requested_server": "Broker-Live",
@@ -148,6 +150,8 @@ class ReadinessAuditTests(unittest.TestCase):
             "account_identity_verified": True,
             "broker_identity_verified": True,
             "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
                 "account_mode": "DEMO",
                 "requested_login": "123456",
                 "requested_server": "Broker-Demo",
@@ -179,6 +183,8 @@ class ReadinessAuditTests(unittest.TestCase):
             "account_identity_verified": True,
             "broker_identity_verified": True,
             "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
                 "account_mode": "DEMO",
                 "requested_login": "123456",
                 "requested_server": "Broker-Demo",
@@ -210,6 +216,8 @@ class ReadinessAuditTests(unittest.TestCase):
             "account_identity_verified": True,
             "broker_identity_verified": True,
             "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
                 "account_mode": "DEMO",
                 "requested_login": "123456",
                 "requested_server": "Broker-Demo",
@@ -228,6 +236,44 @@ class ReadinessAuditTests(unittest.TestCase):
                 self.assertFalse(result["account_ready"])
                 self.assertIn("ACCOUNT_BALANCE_OR_EQUITY_NON_POSITIVE", result["blockers"])
 
+    def test_read_only_account_state_requires_managed_and_worker_ready(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+                "margin": 10.0, "free_margin": 89.0,
+            },
+        }
+        self.assertTrue(audit.assess_authenticated_account_state(200, valid)["account_ready"])
+
+        cases = (
+            ("managed status", {"status": "AUTHENTICATING"}, "MANAGED_ACCOUNT_NOT_READY"),
+            ("worker status", {"worker_status": "FAILED"}, "MT5_WORKER_NOT_READY"),
+        )
+        for label, changes, blocker in cases:
+            with self.subTest(component=label):
+                managed = {**valid["managed_execution"], **changes}
+                result = audit.assess_authenticated_account_state(
+                    200, {**valid, "managed_execution": managed}
+                )
+                self.assertFalse(result["account_ready"])
+                self.assertIn(blocker, result["blockers"])
+
     def test_read_only_account_state_rejects_registered_profile_mismatches(self):
         valid = {
             "pairing_status": "PAIRED",
@@ -238,6 +284,8 @@ class ReadinessAuditTests(unittest.TestCase):
             "account_identity_verified": True,
             "broker_identity_verified": True,
             "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
                 "account_mode": "DEMO",
                 "requested_login": "123456",
                 "requested_server": "Broker-Demo",
@@ -281,6 +329,8 @@ class ReadinessAuditTests(unittest.TestCase):
             "account_identity_verified": True,
             "broker_identity_verified": True,
             "managed_execution": {
+                "status": "READY",
+                "worker_status": "READY",
                 "account_mode": "DEMO",
                 "requested_login": "123456",
                 "requested_server": "Broker-Demo",
@@ -319,7 +369,7 @@ class ReadinessAuditTests(unittest.TestCase):
                     "account_identity_verified": True,
                     "broker_identity_verified": True,
                     "managed_execution": {
-                        "state": "READY", "worker_status": "READY",
+                        "status": "READY", "worker_status": "READY",
                         "account_mode": "DEMO",
                         "requested_login": "12345678",
                         "requested_server": "Broker-Demo",
@@ -340,6 +390,9 @@ class ReadinessAuditTests(unittest.TestCase):
         )
         self.assertTrue(result["ready"])
         self.assertEqual("READY", result["authenticated_state"]["managed_state"])
+        self.assertTrue(result["authenticated_state"]["managed_state_ready"])
+        self.assertTrue(result["authenticated_state"]["worker_ready"])
+        self.assertEqual("READY", result["authenticated_state"]["worker_status"])
         self.assertEqual("DEMO", result["authenticated_state"]["account_mode"])
         self.assertTrue(result["authenticated_state"]["account_ready"])
         self.assertTrue(result["authenticated_state"]["heartbeat_fresh"])
