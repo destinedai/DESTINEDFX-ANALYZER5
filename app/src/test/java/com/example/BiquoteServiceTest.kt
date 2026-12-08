@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -13,6 +14,21 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 
 class BiquoteServiceTest {
+    private fun serviceReturning(payload: String): BiquoteService {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(payload.toResponseBody("application/json".toMediaType()))
+                .build()
+        }.build()
+        return BiquoteService(directBaseUrl = "https://market.example", http = http)
+    }
+
+    private fun openTick(symbol: String, metadata: String): String =
+        """{"symbol":"$symbol","bid":1.1,"ask":1.1002,"mid":1.1001,"marketState":"open","timestamp":"${Instant.now()}",$metadata}"""
     @Test
     fun normalizesPrefixedSymbolsAndSupportsOnlyDocumentedCandleIntervals() {
         assertEquals("EURUSD", BiquoteService.normalizeSymbol("OANDA:EUR/USD"))
@@ -50,4 +66,37 @@ class BiquoteServiceTest {
         assertEquals("closed", quote?.marketState)
         assertFalse(quote?.isLive() ?: true)
     }
+
+    @Test
+    fun freshQuotesRequireBothProviderFreshnessFields() = runBlocking {
+        val missingAge = serviceReturning(openTick("NOAGE", "\"stale\":false"))
+            .getLatest("NOAGE")
+        assertEquals(true, missingAge?.stale)
+        assertFalse(missingAge?.isLive() ?: true)
+
+        val missingStale = serviceReturning(openTick("NOSTALE", "\"quoteAgeSeconds\":0"))
+            .getLatest("NOSTALE")
+        assertEquals(true, missingStale?.stale)
+        assertFalse(missingStale?.isLive() ?: true)
+
+        val malformedAge = serviceReturning(openTick("BADAGE", "\"quoteAgeSeconds\":-1,\"stale\":false"))
+            .getLatest("BADAGE")
+        assertEquals(true, malformedAge?.stale)
+
+        val oversizedAge = serviceReturning(
+            openTick("HUGEAGE", "\"quoteAgeSeconds\":9223372036854775807,\"stale\":false")
+        ).getLatest("HUGEAGE")
+        assertEquals(true, oversizedAge?.stale)
+    }
+
+    @Test
+    fun acceptsFreshQuoteWhenProviderFreshnessContractIsComplete() = runBlocking {
+        val quote = serviceReturning(
+            openTick("FRESHAGE", "\"quoteAgeSeconds\":0,\"stale\":false")
+        ).getLatest("FRESHAGE")
+
+        assertEquals(false, quote?.stale)
+        assertTrue(quote?.isLive() == true)
+    }
+
 }
