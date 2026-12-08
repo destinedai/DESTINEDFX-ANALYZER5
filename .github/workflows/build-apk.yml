@@ -59,6 +59,8 @@ jobs:
           docker run --rm -e BRIDGE_HOST=bridge.ci.example.ts.net \
             -v "$GITHUB_WORKSPACE/bridge/Caddyfile.owner:/etc/caddy/Caddyfile:ro" \
             caddy:2.10-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+      - name: Enrol and attest through the owner Docker Compose stack
+        run: bash scripts/smoke_owner_compose_enrolment.sh
       - name: Run managed-worker tests
         run: |
           python -m pytest -q managed-worker --junitxml=/tmp/managed-worker-junit.xml

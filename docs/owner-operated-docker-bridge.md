@@ -143,8 +143,13 @@ docker compose -f compose.owner.yaml run --rm --no-deps -v /etc/destinedfx/host-
   --entrypoint python bridge enrol_host.py pairing-uri --enrolment-dir /enrol --https-url "$BRIDGE_BASE_URL"
 ```
 
+This needs a Linux Docker host with the data volume on a local Linux filesystem. A Windows folder mounted into
+Docker Desktop cannot provide root-owned enrolment files and is not supported. The Windows owner stack
+(`managed-worker/windows`) therefore runs as EPHEMERAL: DEMO and read-only only.
+
 ### What this does and does not prove
-Verified at runtime: the enrolled marker is present in the data volume and matches the root-owned record; the filesystem
+Verified at runtime: the root-owned marker is present in the data volume and matches the root-owned record (and, on
+ext4/btrfs, the filesystem id pinned at enrolment); the signing key is protected and matches the enrolled key; the filesystem
 backing the data directory is a local allow-listed type (ext4, xfs, btrfs, zfs, f2fs) and writable; the host is not
 Codespaces; the host key signs a fresh single-use challenge. **Not proven:** that the disk survives power loss or is
 backed up, that a VM or volume snapshot will not be rolled back, or that Docker Desktop/WSL2 storage is durable.

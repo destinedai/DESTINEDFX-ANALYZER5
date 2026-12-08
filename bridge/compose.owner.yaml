@@ -45,6 +45,14 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    # Needed only by the root entrypoint (prepare /data, drop to uid 10001) and the one-shot enrolment.
+    # The uvicorn process runs as uid 10001 and holds none of these.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
 
