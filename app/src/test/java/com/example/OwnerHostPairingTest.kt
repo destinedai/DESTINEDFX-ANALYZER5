@@ -10,11 +10,14 @@ import com.example.data.host.PairingRecord
 import com.example.data.broker.HostProfile
 import com.example.data.broker.HostProfileTrustPolicy
 import kotlinx.coroutines.runBlocking
+import java.io.IOException
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,14 +37,14 @@ class OwnerHostPairingTest {
     private val t = 1800000000L
     private val hostId = "4a6fe1e1bf57aeabb7161cbc96a1282b"
     private val storageId = "476e6976f27c0f9fc6555e3b4b5929d7"
-    private val key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW9zr0kWHfTXGQxm0bP0ZwrGLKOeqECVm8TyFMAfN1bOcPatXxuxbYtNIr4vGFSLwq60cXat6vYeNKCpD7vaJYA"
+    private val key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW9zr0kWHfTXGQxm0bP0ZwrGLKOeqECVm8TyFMAfN1bOcPatXxuxbYtNIr4vGFSLwq60cXat6vYeNKCpD7vaJYA" // gitleaks:allow (public key test vector)
     private val fingerprint = "5112d8f9656c999a983391b8f4ca6807aa96fc9de5b3ed37b22fd523b1103586"
     private val challenge = "ecVGwVkm_HtfT86sWgMMjQ8VmZ_UdsxFZ9WJxO_ch1I"
     private val valid = "{\"statement_b64u\": \"eyJjaGFsbGVuZ2UiOiJlY1ZHd1ZrbV9IdGZUODZzV2dNTWpROFZtWl9VZHN4Rlo5V0p4T19jaDFJIiwiaG9zdF9pZCI6IjRhNmZlMWUxYmY1N2FlYWJiNzE2MWNiYzk2YTEyODJiIiwiaG9zdF9wcm9maWxlIjoiUEVSU0lTVEVOVCIsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwia2V5X2ZpbmdlcnByaW50IjoiNTExMmQ4Zjk2NTZjOTk5YTk4MzM5MWI4ZjRjYTY4MDdhYTk2ZmM5ZGU1YjNlZDM3YjIyZmQ1MjNiMTEwMzU4NiIsInN0b3JhZ2VfaWQiOiI0NzZlNjk3NmYyN2MwZjlmYzY1NTVlM2I0YjU5MjlkNyIsInZhbGlkX2Zvcl9zZWNvbmRzIjo2MCwidmVyc2lvbiI6ImRlc3RpbmVkZngtaG9zdC1hdHRlc3RhdGlvbi12MSJ9\", \"signature_b64u\": \"MEYCIQD5QENuDBnrEtZ4FVJ9rjqIByCEvk9xvqtZWxCBdqbF8QIhAOP81SBJQeUmBGuFomfMDCTYFIbrbl8WVKf068UoQxm9\"}"
     private val storageChanged = "{\"statement_b64u\": \"eyJjaGFsbGVuZ2UiOiJlY1ZHd1ZrbV9IdGZUODZzV2dNTWpROFZtWl9VZHN4Rlo5V0p4T19jaDFJIiwiaG9zdF9pZCI6IjRhNmZlMWUxYmY1N2FlYWJiNzE2MWNiYzk2YTEyODJiIiwiaG9zdF9wcm9maWxlIjoiUEVSU0lTVEVOVCIsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwia2V5X2ZpbmdlcnByaW50IjoiNTExMmQ4Zjk2NTZjOTk5YTk4MzM5MWI4ZjRjYTY4MDdhYTk2ZmM5ZGU1YjNlZDM3YjIyZmQ1MjNiMTEwMzU4NiIsInN0b3JhZ2VfaWQiOiJlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZSIsInZhbGlkX2Zvcl9zZWNvbmRzIjo2MCwidmVyc2lvbiI6ImRlc3RpbmVkZngtaG9zdC1hdHRlc3RhdGlvbi12MSJ9\", \"signature_b64u\": \"MEYCIQCF_aC-WpRcx0uqUpj9ZUDyR9m5qWcgogC9fIfHIvZwWwIhAN_ftvwQFtNqpUQY9pU0FM5e4BNgP4ArqQGB3NXhQje8\"}"
     private val otherHost = "{\"statement_b64u\": \"eyJjaGFsbGVuZ2UiOiIwWl9ST3dBRWVvSDhzcFZZcE9WRlZ2QWpsMW5Gb1ZWMkZ0d3FuUUJ1dGlrIiwiaG9zdF9pZCI6ImZhMTA2NTBiMDcyYTkyYTNlM2EwNjliZjU2OWE4NzcwIiwiaG9zdF9wcm9maWxlIjoiUEVSU0lTVEVOVCIsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwia2V5X2ZpbmdlcnByaW50IjoiYTQ4M2QxZmIyMDQ0MmI3OGIxNmYyMTZkYmYzMzY5MTI0MWZhOTRmMjE4ZTAxOWZlNTUxZTg0NmIwYjFhNzcyZiIsInN0b3JhZ2VfaWQiOiI3YjBhNWQxN2RjMDY5NWVmOWQ0MWNjYWYyYjJmYjY4ZSIsInZhbGlkX2Zvcl9zZWNvbmRzIjo2MCwidmVyc2lvbiI6ImRlc3RpbmVkZngtaG9zdC1hdHRlc3RhdGlvbi12MSJ9\", \"signature_b64u\": \"MEUCIBTTXYZ4GyvkhX0prn3Zn5nAggpj1ULFqolPkNLa2vitAiEA8pcqMa0Xu9FJxxQk46viUpWdRVcB4vgnoVEeVkPNh-0\"}"
     private val otherChallenge = "0Z_ROwAEeoH8spVYpOVFVvAjl1nFoVV2FtwqnQButik"
-    private val uri = "destinedfx://pair?v=1&url=https%3A%2F%2Fbridge.myhost.net&host=4a6fe1e1bf57aeabb7161cbc96a1282b&storage=476e6976f27c0f9fc6555e3b4b5929d7&key=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW9zr0kWHfTXGQxm0bP0ZwrGLKOeqECVm8TyFMAfN1bOcPatXxuxbYtNIr4vGFSLwq60cXat6vYeNKCpD7vaJYA"
+    private val uri = "destinedfx://pair?v=1&url=https%3A%2F%2Fbridge.myhost.net&host=4a6fe1e1bf57aeabb7161cbc96a1282b&storage=476e6976f27c0f9fc6555e3b4b5929d7&key=MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW9zr0kWHfTXGQxm0bP0ZwrGLKOeqECVm8TyFMAfN1bOcPatXxuxbYtNIr4vGFSLwq60cXat6vYeNKCpD7vaJYA" // gitleaks:allow (public key test vector)
 
     private fun record(origin: String = "https://bridge.myhost.net", paired: Long = t * 1000) =
         PairingRecord(origin, hostId, storageId, key, paired)
@@ -119,67 +122,71 @@ class OwnerHostPairingTest {
         override fun clear(): Boolean { value = null; return true }
     }
 
-    private fun serve(challengeCode: Int = 200, attestCode: Int = 200, issuedChallenge: String = challenge, body: String = valid): MockWebServer {
-        val server = MockWebServer()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                "/v1/host/challenge" -> MockResponse().setResponseCode(challengeCode).setBody("{\"challenge\":\"" + issuedChallenge + "\",\"expires_in_seconds\":60}")
-                "/v1/host/attest" -> MockResponse().setResponseCode(attestCode).setBody(body)
-                else -> MockResponse().setResponseCode(404)
-            }
-        }
-        server.start()
-        return server
+    /** In-process HTTPS host: answers through an interceptor, so no socket and no cleartext exception. */
+    private class FakeHost(var respond: (Request) -> Pair<Int, String>) {
+        var online = true
+        val requests = mutableListOf<Request>()
+        val client: OkHttpClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val request = chain.request()
+            if (!online) throw IOException("offline")
+            requests += request
+            val (code, body) = respond(request)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("fake")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }).build()
     }
 
-    private fun manager(store: OwnerHostPairingStore, clockMs: Long = t * 1000) =
-        OwnerHostPairingManager(store, OkHttpClient(), clockMs = { clockMs })
+    private val origin = "https://bridge.myhost.net"
 
-    private fun originOf(server: MockWebServer) = "http://127.0.0.1:" + server.port   // loopback http is the only non-https origin the app allows
+    private fun challengeBody(value: String) = "{\"challenge\":\"" + value + "\",\"expires_in_seconds\":60}"
+
+    private fun serve(challengeCode: Int = 200, attestCode: Int = 200, issuedChallenge: String = challenge, body: String = valid) =
+        FakeHost { request ->
+            if (request.url.encodedPath == "/v1/host/challenge") challengeCode to challengeBody(issuedChallenge)
+            else attestCode to body
+        }
+
+    private fun manager(store: OwnerHostPairingStore, host: FakeHost = serve(), clockMs: Long = t * 1000) =
+        OwnerHostPairingManager(store, host.client, clockMs = { clockMs })
 
     @Test fun verifiedHostSurvivesRestartAndIsReverified() = runBlocking {
-        val server = serve()
-        val store = MemoryStore(record(originOf(server)).toJson())
-        val restarted = manager(store)                       // new manager instance == app restart
+        val host = serve()
+        val store = MemoryStore(record(origin).toJson())
+        val restarted = manager(store, host)                 // new manager instance == app restart
         val status = restarted.verify()
         assertTrue(status.toString(), status is OwnerHostStatus.Verified)
-        assertTrue(restarted.verifiedOrigin(originOf(server)))
+        assertTrue(restarted.verifiedOrigin(origin))
         assertEquals(hostId, restarted.record()!!.hostId)
-        server.shutdown()
     }
 
     @Test fun unenrolledOrEphemeralHostIsNeverVerified() = runBlocking {
-        val server = serve(challengeCode = 404)
-        val m = manager(MemoryStore(record(originOf(server)).toJson()))
+        val host = serve(challengeCode = 404)
+        val m = manager(MemoryStore(record(origin).toJson()), host)
         assertTrue(m.verify() is OwnerHostStatus.NotPersistent)
-        assertFalse(m.verifiedOrigin(originOf(server)))
-        server.shutdown()
+        assertFalse(m.verifiedOrigin(origin))
     }
 
     @Test fun hostRefusingBecauseStorageUnverifiedIsNotPersistent() = runBlocking {
-        val server = serve(attestCode = 503, body = "{\"detail\":{\"code\":\"STORAGE_MARKER_MISSING\"}}")
-        val status = manager(MemoryStore(record(originOf(server)).toJson())).verify()
+        val host = serve(attestCode = 503, body = "{\"detail\":{\"code\":\"STORAGE_MARKER_MISSING\"}}")
+        val status = manager(MemoryStore(record(origin).toJson()), host).verify()
         assertTrue(status is OwnerHostStatus.NotPersistent)
         assertTrue((status as OwnerHostStatus.NotPersistent).detail.contains("STORAGE_MARKER_MISSING"))
-        server.shutdown()
     }
 
     @Test fun hostPresentingNewKeyIsIdentityChangedAndPinIsKept() = runBlocking {
-        val server = serve(issuedChallenge = otherChallenge, body = otherHost)
-        val store = MemoryStore(record(originOf(server)).toJson())
-        val m = manager(store)
+        val host = serve(issuedChallenge = otherChallenge, body = otherHost)
+        val store = MemoryStore(record(origin).toJson())
+        val m = manager(store, host)
         val status = m.verify()
         assertTrue(status.toString(), status is OwnerHostStatus.IdentityChanged)
         assertEquals(key, m.record()!!.publicKeySpkiB64u)      // never silently re-pinned
-        assertFalse(m.verifiedOrigin(originOf(server)))
-        server.shutdown()
+        assertFalse(m.verifiedOrigin(origin))
     }
 
     @Test fun replayedResponseForAnotherChallengeIsRejected() = runBlocking {
-        val server = serve(issuedChallenge = otherChallenge)  // server hands out a new challenge, replays old signed statement
-        val status = manager(MemoryStore(record(originOf(server)).toJson())).verify()
+        val host = serve(issuedChallenge = otherChallenge)  // server hands out a new challenge, replays old signed statement
+        val status = manager(MemoryStore(record(origin).toJson()), host).verify()
         assertTrue(status.toString(), status is OwnerHostStatus.Failed && (status as OwnerHostStatus.Failed).code == "CHALLENGE_MISMATCH")
-        server.shutdown()
     }
 
     @Test fun expiredPairingRequiresRepairingWithoutNetwork() = runBlocking {
@@ -190,27 +197,25 @@ class OwnerHostPairingTest {
     }
 
     @Test fun unreachableHostIsReportedActionablyNotReady() = runBlocking {
-        val server = serve(); val origin = originOf(server); server.shutdown()
-        val status = manager(MemoryStore(record(origin).toJson())).verify()
+        val host = serve().apply { online = false }
+        val status = manager(MemoryStore(record(origin).toJson()), host).verify()
         assertTrue(status is OwnerHostStatus.Unreachable)
         assertFalse(status.verifiedPersistent)
     }
 
     @Test fun forgetRemovesPairingAndTrust() = runBlocking {
-        val server = serve()
-        val store = MemoryStore(record(originOf(server)).toJson())
-        val m = manager(store)
-        assertTrue(m.verifiedOrigin(originOf(server)))
+        val host = serve()
+        val store = MemoryStore(record(origin).toJson())
+        val m = manager(store, host)
+        assertTrue(m.verifiedOrigin(origin))
         assertTrue(m.forget())
-        assertNull(store.value); assertFalse(m.verifiedOrigin(originOf(server))); assertTrue(m.verify() is OwnerHostStatus.NotPaired)
-        server.shutdown()
+        assertNull(store.value); assertFalse(m.verifiedOrigin(origin)); assertTrue(m.verify() is OwnerHostStatus.NotPaired)
     }
 
     @Test fun otherOriginIsNotTrustedEvenIfAnotherHostIsPaired() = runBlocking {
-        val server = serve()
-        val m = manager(MemoryStore(record(originOf(server)).toJson()))
+        val host = serve()
+        val m = manager(MemoryStore(record(origin).toJson()), host)
         assertFalse(m.verifiedOrigin("https://some-other-host.net"))
-        server.shutdown()
     }
 
     @Test fun recordJsonRoundTripsAndRejectsCorruptStorage() {
@@ -251,37 +256,43 @@ class OwnerHostPairingTest {
     }
 
     @Test fun forgetDuringVerificationDoesNotRestoreTrust() = runBlocking {
-        val server = serve()
-        val store = MemoryStore(record(originOf(server)).toJson())
-        val m = manager(store)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.path == "/v1/host/challenge") MockResponse().setBody("{\"challenge\":\"" + challenge + "\"}")
-                else { m.forget(); MockResponse().setBody(valid) }
+        val store = MemoryStore(record(origin).toJson())
+        val host = serve()
+        val m = manager(store, host)
+        host.respond = { request ->
+            if (request.url.encodedPath == "/v1/host/challenge") 200 to challengeBody(challenge)
+            else { m.forget(); 200 to valid }
         }
         assertFalse(m.verify().verifiedPersistent)
         assertNull(store.value)
-        assertFalse(m.isVerifiedCached(originOf(server)))
-        server.shutdown()
+        assertFalse(m.isVerifiedCached(origin))
     }
 
     @Test fun freshVerificationIgnoresTheReuseWindow() = runBlocking {
-        val server = serve()
-        val origin = originOf(server)
-        val m = manager(MemoryStore(record(origin).toJson()))
+        val host = serve()
+        val m = manager(MemoryStore(record(origin).toJson()), host)
         assertTrue(m.verifiedOrigin(origin))
-        server.shutdown()
+        host.online = false
         assertTrue(m.verifiedOrigin(origin))
         assertFalse(m.verifiedOrigin(origin, fresh = true))
         assertFalse(m.verifiedOrigin(origin))
     }
 
+    @Test fun pairingSavesThePinOnlyAfterTheHostProvesItsKey() = runBlocking {
+        val refused = MemoryStore()
+        assertFalse(manager(refused, serve(attestCode = 503, body = "{}")).pair(uri).verifiedPersistent)
+        assertNull(refused.value)
+        val accepted = MemoryStore()
+        val status = manager(accepted, serve()).pair(uri)
+        assertTrue(status.toString(), status is OwnerHostStatus.Verified)
+        assertEquals(record(), PairingRecord.fromJson(accepted.value))
+    }
+
     @Test fun configuredAccessHeadersAreSentWithBothAttestationRequests() = runBlocking {
-        val server = serve()
-        val m = OwnerHostPairingManager(MemoryStore(record(originOf(server)).toJson()), OkHttpClient(),
+        val host = serve()
+        val m = OwnerHostPairingManager(MemoryStore(record(origin).toJson()), host.client,
             accessHeaders = { mapOf("CF-Access-Client-Id" to "id-value") }, clockMs = { t * 1000 })
         assertTrue(m.verify().verifiedPersistent)
-        repeat(2) { assertEquals("id-value", server.takeRequest().getHeader("CF-Access-Client-Id")) }
-        server.shutdown()
+        assertEquals(listOf("id-value", "id-value"), host.requests.map { it.header("CF-Access-Client-Id") })
     }
 }
