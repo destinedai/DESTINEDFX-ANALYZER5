@@ -89,6 +89,12 @@ def configured_host_profile(value=None):
     profile=str(configured).strip().upper()
     if profile not in ('PERSISTENT','EPHEMERAL'):
         raise ValueError('BRIDGE_HOST_PROFILE must be PERSISTENT or EPHEMERAL')
+    if profile=='PERSISTENT':
+        # The profile gates LIVE trading, so an environment variable alone must never confer it.
+        if os.getenv('CODESPACES','').strip().lower()=='true' or os.getenv('CODESPACE_NAME','').strip():
+            raise ValueError('BRIDGE_HOST_PROFILE=PERSISTENT is refused inside GitHub Codespaces, which is EPHEMERAL')
+        if os.getenv('EXECUTION_STORAGE_DURABLE','false').strip().lower()!='true':
+            raise ValueError('BRIDGE_HOST_PROFILE=PERSISTENT requires EXECUTION_STORAGE_DURABLE=true on durable storage')
     return profile
 
 HOST_PROFILE=configured_host_profile()
