@@ -304,7 +304,7 @@ fun SimplifiedAnalyzerTab(
             onSelect = { selectedSymbol = it }
         )
 
-        Mt5ConnectionQuality(streamStats, clockNowMs)
+        MarketDataConnectionQuality(streamStats, clockNowMs)
         Text(
             "Indicative third-party prices may be delayed, incomplete, or differ from your broker's quotes.",
             color = TextMuted,
@@ -354,19 +354,30 @@ internal fun formatAnalyzerTerminalPrice(value: Double, digits: Int): String =
     String.format(Locale.US, "%.${digits.coerceIn(0, 12)}f", value)
 
 @Composable
-private fun Mt5ConnectionQuality(stats: com.example.data.market.BiquoteStreamStats, nowMs: Long) {
-    val lastTickAgo = if (stats.lastTickAtMs > 0L) ((nowMs - stats.lastTickAtMs).coerceAtLeast(0L) / 1000L) else null
+private fun MarketDataConnectionQuality(stats: com.example.data.market.BiquoteStreamStats, nowMs: Long) {
+    val streamFresh = com.example.data.market.isSignalRStreamFresh(
+        stats.hubConnected, stats.lastTickAtMs, nowMs
+    )
+    val lastTickAgo = if (stats.lastTickAtMs > 0L && nowMs >= stats.lastTickAtMs) {
+        (nowMs - stats.lastTickAtMs) / 1000L
+    } else null
     Row(
         Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(6.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp).testTag("mt5_connection_quality"),
+            .padding(horizontal = 10.dp, vertical = 6.dp).testTag("market_data_connection_quality"),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(7.dp).background(if (stats.hubConnected) ProfitGreen else WarningAmber, CircleShape))
-        Text(if (stats.hubConnected) "Stream" else "REST", color = TextSecondary, fontSize = 11.sp)
-        Text("Ping ${stats.handshakeRttMs?.let { "${it}ms" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        Text(String.format(Locale.US, "%.1f ticks/s", stats.ticksPerSecond), color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        Text("Last ${lastTickAgo?.let { "${it}s" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Box(Modifier.size(7.dp).background(if (streamFresh) ProfitGreen else WarningAmber, CircleShape))
+        Text(if (streamFresh) "SignalR stream" else "REST fallback", color = TextSecondary, fontSize = 11.sp)
+        Text(
+            "Handshake RTT ${stats.handshakeRttMs?.takeIf { stats.hubConnected }?.let { "${it}ms" } ?: "—"}",
+            color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+        )
+        Text(
+            if (streamFresh) String.format(Locale.US, "%.1f hub ticks/s", stats.ticksPerSecond) else "— hub ticks/s",
+            color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+        )
+        Text("Last hub tick ${lastTickAgo?.let { "${it}s" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
     }
 }
 
