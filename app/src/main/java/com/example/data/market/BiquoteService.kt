@@ -36,7 +36,7 @@ data class BiquoteTick(
     val receivedAtMs: Long,
     val marketState: String,
     val stale: Boolean,
-    val quoteAgeSeconds: Long,
+    val quoteAgeSeconds: Double,
     val dayDiffPercent: Double?,
     val high: Double?,
     val low: Double?,
@@ -47,11 +47,12 @@ data class BiquoteTick(
      * The provider event timestamp remains available separately as timestampMs.
      */
     fun ageMs(nowMs: Long = System.currentTimeMillis()): Long {
-        val providerAgeSeconds = quoteAgeSeconds.coerceAtLeast(0L)
-        val providerAgeMs = if (providerAgeSeconds > Long.MAX_VALUE / 1_000L) {
+        val providerAgeSeconds = quoteAgeSeconds.coerceAtLeast(0.0)
+        val providerAgeMs = if (!providerAgeSeconds.isFinite() ||
+            providerAgeSeconds >= Long.MAX_VALUE.toDouble() / 1_000.0) {
             Long.MAX_VALUE
         } else {
-            providerAgeSeconds * 1_000L
+            (providerAgeSeconds * 1_000.0).toLong()
         }
         val receivedAgeMs = receivedAgoMs(nowMs)
         return if (Long.MAX_VALUE - providerAgeMs < receivedAgeMs) {
@@ -366,7 +367,7 @@ class BiquoteService(
         // Missing or malformed metadata must never be silently upgraded to a live quote.
         val ageSecondsValue = (row.opt("quoteAgeSeconds") as? Number)?.toDouble()
         val validAge = ageSecondsValue != null && ageSecondsValue.isFinite() && ageSecondsValue >= 0.0
-        val ageSeconds = if (validAge) ageSecondsValue!!.toLong() else 0L
+        val ageSeconds = if (validAge) ageSecondsValue!! else 0.0
         val providerStale = row.opt("stale") as? Boolean
         val stale = providerStale != false || !validAge ||
             ageSecondsValue!! >= BiquoteTick.LIVE_WINDOW_MS / 1_000.0 ||
