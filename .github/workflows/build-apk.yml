@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ "main", "feat/self-hosted-linux-host-runtime", "feat/server-managed-auto-pairing", "fix/login-real-balance", "fix/real-only-login-never-blocks" ]
+    branches: [ "main", "feat/self-hosted-linux-host-runtime", "feat/server-managed-auto-pairing", "fix/login-real-balance", "fix/real-only-login-never-blocks", "feat/read-only-account-state-audit" ]
     tags: [ "host-v*" ]
   pull_request:
     branches: [ "main" ]
