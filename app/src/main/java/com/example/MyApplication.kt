@@ -144,8 +144,9 @@ class MyApplication : Application() {
     }
 
     /**
-     * On startup, silently reuse saved Bridge identities or obtain the selected profile's
-     * permanent identity through the signed Management session. No pairing UI is involved.
+     * On startup, validate saved DEMO Bridge identities.
+     * LIVE profiles are excluded from background pairing and recovery so startup cannot
+     * silently create or re-establish a production-account trust relationship.
      */
     private fun validateSavedBridgePairingsOnStartup(secrets: SecretsManager) {
         if (!secrets.isSecureStorageAvailable) {
@@ -176,7 +177,12 @@ class MyApplication : Application() {
                     val pieces = profile.split("_")
                     val mode = pieces.lastOrNull().orEmpty()
                     val brand = pieces.dropLast(1).joinToString("_")
-                    if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV") || mode !in setOf("DEMO", "LIVE")) continue
+                    if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV")) continue
+                    if (mode == "LIVE") {
+                        results += "$brand LIVE: startup pairing is disabled by policy."
+                        continue
+                    }
+                    if (mode != "DEMO") continue
                     val client = runCatching {
                         com.example.data.trade.MT5RemoteBridgeClient(
                             secrets, profile, accountMode = mode, brokerBrand = brand,
