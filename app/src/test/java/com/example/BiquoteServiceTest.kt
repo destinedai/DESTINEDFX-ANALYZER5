@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -29,6 +30,7 @@ class BiquoteServiceTest {
 
     private fun openTick(symbol: String, metadata: String): String =
         """{"symbol":"$symbol","bid":1.1,"ask":1.1002,"mid":1.1001,"marketState":"open","timestamp":"${Instant.now()}",$metadata}"""
+
     @Test
     fun normalizesPrefixedSymbolsAndSupportsOnlyDocumentedCandleIntervals() {
         assertEquals("EURUSD", BiquoteService.normalizeSymbol("OANDA:EUR/USD"))
