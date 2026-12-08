@@ -119,4 +119,27 @@ class BiquoteServiceTest {
         assertTrue(quote.isLive(oneSecondAfterReceipt))
     }
 
+    @Test
+    fun providerReportedAgeCountsTowardLiveExpiry() = runBlocking {
+        val quote = serviceReturning(
+            openTick("AGEDTICK", "\"quoteAgeSeconds\":9,\"stale\":false")
+        ).getLatest("AGEDTICK") ?: throw AssertionError("Expected parsed quote")
+
+        assertEquals(9_000L, quote.ageMs(quote.receivedAtMs))
+        assertTrue(quote.isLive(quote.receivedAtMs))
+        assertEquals(10_000L, quote.ageMs(quote.receivedAtMs + 1_000L))
+        assertFalse(quote.isLive(quote.receivedAtMs + 1_000L))
+    }
+
+    @Test
+    fun oversizedProviderAgeSaturatesInsteadOfOverflowing() = runBlocking {
+        val quote = serviceReturning(
+            openTick("MAXAGE", "\"quoteAgeSeconds\":9223372036854775807,\"stale\":false")
+        ).getLatest("MAXAGE") ?: throw AssertionError("Expected parsed quote")
+
+        assertTrue(quote.stale)
+        assertEquals(Long.MAX_VALUE, quote.ageMs(quote.receivedAtMs))
+        assertFalse(quote.isLive(quote.receivedAtMs))
+    }
+
 }
