@@ -949,6 +949,11 @@ class MT5RemoteBridgeClient(
             }
             val reason = tradeActionFailure(fresh, action, config)
             if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
+            // Only new exposure is gated: closing and tightening stay available if attestation fails.
+            if (accountMode == "LIVE" && action in OPENING_ACTIONS && freshOwnerHostProfile() != HostProfile.PERSISTENT) {
+                return CommandResult(requestId, false,
+                    "LIVE_REQUIRES_PERSISTENT_HOST: the paired owner host did not pass verification.", rejected = true)
+            }
         } else if (action == "SET_ANALYZER_CHART") {
             val symbol = config.optString("symbol").trim()
             val timeframe = config.optString("timeframe").trim().uppercase(Locale.ROOT)
