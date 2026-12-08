@@ -4041,3 +4041,20 @@ def test_deriv_mt5_identity_is_bound_to_company_and_exact_server():
     assert app.broker_server_matches('DERIV', 'DerivDemo-Server', 'DerivDemo-Server')
     assert not app.broker_server_matches('DERIV', 'DerivDemo-Server', 'DerivReal-Server')
     assert not app.broker_company_matches('OANDA', 'OANDA Corporation')
+
+ 
+def test_persistent_profile_requires_durable_storage_and_refuses_codespaces(monkeypatch):
+    for name in ('CODESPACES','CODESPACE_NAME','EXECUTION_STORAGE_DURABLE'):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match='EXECUTION_STORAGE_DURABLE'):
+        app.configured_host_profile('PERSISTENT')
+    monkeypatch.setenv('EXECUTION_STORAGE_DURABLE', 'true')
+    assert app.configured_host_profile('PERSISTENT') == 'PERSISTENT'
+    monkeypatch.setenv('CODESPACES', 'true')
+    with pytest.raises(ValueError, match='Codespaces'):
+        app.configured_host_profile('PERSISTENT')
+    monkeypatch.delenv('CODESPACES')
+    monkeypatch.setenv('CODESPACE_NAME', 'my-codespace')
+    with pytest.raises(ValueError, match='Codespaces'):
+        app.configured_host_profile('PERSISTENT')
+    assert app.configured_host_profile('EPHEMERAL') == 'EPHEMERAL'
