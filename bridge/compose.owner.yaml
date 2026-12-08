@@ -8,6 +8,7 @@ services:
       PORT: "8000"
       BRIDGE_DB_PATH: /data/bridge.sqlite3
       BRIDGE_HOST_PROFILE: PERSISTENT
+      HOST_ENROLMENT_DIR: /enrolment
       EXECUTION_STORAGE_DURABLE: "true"
       HOST_GENERATION: ${HOST_GENERATION:?Set a unique generation ID for this host}
       BRIDGE_BASE_URL: ${BRIDGE_BASE_URL:?Set the exact private HTTPS origin}
@@ -29,6 +30,8 @@ services:
       - "8000"
     volumes:
       - bridge-data:/data
+      # Root-owned on the host, mounted READ-ONLY: the Bridge (uid 10001) can read but never alter it.
+      - ${HOST_ENROLMENT_HOST_DIR:-/etc/destinedfx/host-enrolment}:/enrolment:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
       interval: 30s

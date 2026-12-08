@@ -9,6 +9,7 @@ COPY pairing_client.py .
 COPY mt5_server_catalog.py .
 COPY quantitative.py .
 COPY host_lifecycle.py .
+COPY host_identity.py enrol_host.py .
 COPY discovery.py guards.py asgi.py .
 RUN apt-get update && apt-get install -y --no-install-recommends gosu \
     && rm -rf /var/lib/apt/lists/* \

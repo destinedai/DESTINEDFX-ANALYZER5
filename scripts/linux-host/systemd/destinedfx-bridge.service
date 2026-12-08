@@ -3,6 +3,8 @@ Description=DestinedFX FastAPI bridge for the self-hosted Linux execution host
 After=network-online.target destinedfx-host-agent.service
 Requires=destinedfx-host-agent.service
 Wants=network-online.target
+# Never run (and never report PERSISTENT) without an owner-enrolled host identity.
+ConditionPathExists=/etc/destinedfx/host-enrolment/host-enrolment.json
 
 [Service]
 Type=simple
@@ -12,6 +14,7 @@ WorkingDirectory=/opt/destinedfx/bridge
 EnvironmentFile=-/etc/destinedfx/host.env
 EnvironmentFile=-/etc/destinedfx/bridge.env
 Environment=BRIDGE_HOST_PROFILE=PERSISTENT
+Environment=HOST_ENROLMENT_DIR=/etc/destinedfx/host-enrolment
 Environment=BRIDGE_HOST_MODE=linux-host
 Environment=HOST_AGENT_URL=http://127.0.0.1:8787/health/ready
 Environment=HOST_AGENT_TOKEN_FILE=%d/host-agent-token

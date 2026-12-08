@@ -18,7 +18,7 @@ say() { printf 'DestinedFX self-hosted host: %s\n' "$*"; }
 block() { printf 'BLOCKED: %s\n' "$*" >&2; exit 1; }
 
 for rel in \
-  bridge/app.py bridge/host_lifecycle.py bridge/quantitative.py bridge/owner_ctl.py bridge/requirements-production.txt \
+  bridge/app.py bridge/host_identity.py bridge/enrol_host.py bridge/host_lifecycle.py bridge/quantitative.py bridge/owner_ctl.py bridge/requirements-production.txt \
   backend/app/config.py backend/app/main.py backend/app/db.py backend/app/models.py backend/app/schemas.py \
   backend/alembic/env.py backend/alembic.ini backend/requirements.txt \
   managed-worker/worker.py managed-worker/mt5_journal.py mt5-ea/DestinedFXTraderEA.mq5 \
@@ -50,7 +50,7 @@ import re
 import sys
 root = pathlib.Path(sys.argv[1])
 for item in [
-    "bridge/app.py", "bridge/host_lifecycle.py", "bridge/quantitative.py", "bridge/owner_ctl.py",
+    "bridge/app.py", "bridge/host_identity.py", "bridge/enrol_host.py", "bridge/host_lifecycle.py", "bridge/quantitative.py", "bridge/owner_ctl.py",
     "backend/app/config.py", "backend/app/main.py", "backend/app/db.py", "backend/app/models.py",
     "backend/app/schemas.py", "backend/alembic/env.py",
     "managed-worker/worker.py", "managed-worker/mt5_journal.py",
@@ -261,6 +261,7 @@ install -d -o "$OWNER_UID" -g "$OWNER_GID" -m 0700 /var/lib/destinedfx /var/lib/
   /var/lib/destinedfx/host-runtime/runtime /var/lib/destinedfx/host-runtime/runtime/slot-runtime \
   /var/lib/destinedfx/host-runtime/isolated-slots /var/lib/destinedfx/backups
 install -d -o "$OWNER_UID" -g "$OWNER_GID" -m 0750 /var/lib/destinedfx-caddy /var/lib/destinedfx-caddy/data /var/lib/destinedfx-caddy/config
+install -d -o root -g root -m 0755 /etc/destinedfx/host-enrolment   # root-owned, outside the Bridge data volume, read-only to the service (ProtectSystem=strict)
 install -d -o root -g root -m 0711 /home/destinedfx-slots
 chown "$OWNER_UID:$OWNER_GID" "$TEMPLATE"
 chmod 0750 "$TEMPLATE"
@@ -269,7 +270,7 @@ chmod 0750 "$TEMPLATE"
 "$DEST_ROOT/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r "$SOURCE_ROOT/bridge/requirements-production.txt"
 "$PYTHON" -m venv "$DEST_ROOT/management/venv" || block "Management API Python virtual environment creation failed."
 "$DEST_ROOT/management/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r "$SOURCE_ROOT/backend/requirements.txt"
-for rel in app.py host_lifecycle.py quantitative.py owner_ctl.py; do
+for rel in app.py host_identity.py enrol_host.py host_lifecycle.py quantitative.py owner_ctl.py; do
   install -o root -g root -m 0644 "$SOURCE_ROOT/bridge/$rel" "$DEST_ROOT/bridge/$rel"
 done
 for rel in worker.py mt5_journal.py; do
@@ -299,6 +300,21 @@ chmod 0640 "$BRIDGE_ENV"
 chown root:root "$HOST_ENV"
 chmod 0600 "$HOST_ENV"
 
+# --- Host identity: enrolment is an explicit owner action; the Bridge is never started without it. ---
+ENROL_DIR=/etc/destinedfx/host-enrolment
+if [[ ! -f "$ENROL_DIR/host-enrolment.json" ]]; then
+  ENROL_CMD="$DEST_ROOT/venv/bin/python $DEST_ROOT/bridge/enrol_host.py enrol --data-dir /var/lib/destinedfx --enrolment-dir $ENROL_DIR --bridge-gid $OWNER_GID"
+  if [[ "${DESTINEDFX_ENROL_HOST_IDENTITY:-}" == "yes" ]]; then
+    ( cd "$DEST_ROOT/bridge" && $ENROL_CMD ) || block "host identity enrolment failed; nothing was started."
+  else
+    block "Host identity is not enrolled, so this host cannot be PERSISTENT. Review, then run as root: (cd $DEST_ROOT/bridge && $ENROL_CMD)  -- or re-run this installer with DESTINEDFX_ENROL_HOST_IDENTITY=yes. The Bridge was not started."
+  fi
+fi
+# Prove the unprivileged Bridge user can verify the enrolment (and cannot rewrite it) before starting anything.
+runuser -u destinedfx -- env HOST_ENROLMENT_DIR="$ENROL_DIR" PYTHONPATH="$DEST_ROOT/bridge" "$DEST_ROOT/venv/bin/python" -c "
+import pathlib, host_identity as hi
+hi.verify_storage(pathlib.Path('$ENROL_DIR'), pathlib.Path('/var/lib/destinedfx'))
+" || block "the Bridge service user could not verify the enrolled host and storage identity (see enrol_host.py output); nothing was started."
 for unit in destinedfx-host-agent.service destinedfx-postgres.service destinedfx-management-api.service destinedfx-bridge.service destinedfx-provision-linux-worker.service destinedfx-linux-slot-worker.service destinedfx-caddy.service destinedfx-management-postgres-backup.service destinedfx-management-postgres-backup.timer destinedfx-bridge-backup.service destinedfx-bridge-backup.timer destinedfx-ddns-update.service destinedfx-ddns-update.timer; do
   install -o root -g root -m 0644 "$SCRIPT_DIR/systemd/$unit" "$UNIT_DIR/$unit"
 done
