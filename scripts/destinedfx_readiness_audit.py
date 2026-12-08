@@ -499,9 +499,11 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         isinstance(account.get(field), str) and bool(account[field].strip())
         for field in identity_fields
     )
+    # Keep this contract aligned with Android's account snapshot validation:
+    # balance/equity plus finite margin and free-margin values must be present.
     financial_snapshot_present = all(
         _finite_number(account.get(field))
-        for field in ("balance", "equity")
+        for field in ("balance", "equity", "margin", "free_margin")
     )
     financial_snapshot_positive = (
         financial_snapshot_present
