@@ -167,6 +167,33 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertFalse(result["account_ready"])
         self.assertIn("ACCOUNT_MODE_UNKNOWN", result["blockers"])
 
+    def test_read_only_account_state_rejects_non_positive_balance_or_equity(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "managed_execution": {
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+            },
+        }
+        for field, value in (("balance", 0.0), ("equity", 0.0), ("balance", -1.0), ("equity", -1.0)):
+            with self.subTest(field=field, value=value):
+                account = {**valid["account"], field: value}
+                result = audit.assess_authenticated_account_state(200, {**valid, "account": account})
+                self.assertFalse(result["account_ready"])
+                self.assertIn("ACCOUNT_BALANCE_OR_EQUITY_NON_POSITIVE", result["blockers"])
+
     def test_read_only_account_state_rejects_registered_profile_mismatches(self):
         valid = {
             "pairing_status": "PAIRED",
