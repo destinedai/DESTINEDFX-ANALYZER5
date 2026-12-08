@@ -347,9 +347,15 @@ class BiquoteService(
         val timestamp = parseTimestampMs(timestampText)
         // Server-reported age is clock-independent. A hub push without that field is fresh by
         // definition: the server just emitted it. Never derive staleness from the phone clock.
-        val ageSeconds = if (row.has("quoteAgeSeconds")) row.optLong("quoteAgeSeconds", 0L).coerceAtLeast(0L) else 0L
-        val stale = row.optBoolean("stale", false) ||
-            ageSeconds * 1000L >= BiquoteTick.LIVE_WINDOW_MS || timestamp <= 0L || !hasTwoSidedQuote
+        // The provider contract documents both freshness fields on every tick response.
+        // Missing or malformed metadata must never be silently upgraded to a live quote.
+        val ageSecondsValue = (row.opt("quoteAgeSeconds") as? Number)?.toDouble()
+        val validAge = ageSecondsValue != null && ageSecondsValue.isFinite() && ageSecondsValue >= 0.0
+        val ageSeconds = if (validAge) ageSecondsValue!!.toLong() else 0L
+        val providerStale = row.opt("stale") as? Boolean
+        val stale = providerStale != false || !validAge ||
+            ageSecondsValue!! >= BiquoteTick.LIVE_WINDOW_MS / 1_000.0 ||
+            timestamp <= 0L || !hasTwoSidedQuote
         return BiquoteTick(
             symbol = symbol,
             bid = bid,
@@ -373,7 +379,11 @@ class BiquoteService(
     private fun parseTimestampMs(raw: String): Long {
         val value = raw.trim()
         val numeric = value.toLongOrNull()
-        if (numeric != null) return if (numeric < 10_000_000_000L) numeric * 1_000L else numeric
+        if (numeric != null) {
+            // Only positive epoch-second timestamps are scaled. Negative/malformed values
+            // remain invalid instead of overflowing during multiplication.
+            return if (numeric in 1 until 10_000_000_000L) numeric * 1_000L else numeric
+        }
         return runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
     }
 
