@@ -288,7 +288,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("mt5_type_trade_only").performScrollTo().assertIsDisplayed()
-        // REAL MT5 credentials remain available on EPHEMERAL; account authentication and explicit REAL confirmation govern trading.
+        // REAL MT5 credentials may be entered and verified on EPHEMERAL; the host policy still blocks LIVE authorization and execution.
         composeRule.onNodeWithTag("login_mode_real").performScrollTo().performClick()
         composeRule.onNodeWithTag("field_login").assertIsEnabled()
         composeRule.onNodeWithTag("field_password").assertIsEnabled()
