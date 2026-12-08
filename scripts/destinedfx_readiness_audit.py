@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -463,6 +464,90 @@ def get_json(url: str, timeout: float, token: str | None = None,
     return int(status), body if isinstance(body, dict) else {}
 
 
+def _finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Assess a read-only account snapshot without exposing account identifiers.
+
+    This check proves only that the Bridge currently reports a fresh, identity-
+    verified snapshot. It does not authorize or attempt any broker operation.
+    """
+    managed = body.get("managed_execution")
+    account = body.get("account")
+    managed = managed if isinstance(managed, dict) else {}
+    account = account if isinstance(account, dict) else {}
+
+    age = body.get("heartbeat_age_seconds")
+    stale_after = body.get("heartbeat_stale_seconds")
+    heartbeat_fresh = (
+        _finite_number(age)
+        and _finite_number(stale_after)
+        and float(age) >= 0
+        and float(stale_after) > 0
+        and float(age) <= float(stale_after)
+    )
+
+    account_mode = str(account.get("account_mode", "UNKNOWN")).strip().upper()
+    identity_fields = ("login", "server", "company", "currency")
+    identity_present = all(
+        isinstance(account.get(field), str) and bool(account[field].strip())
+        for field in identity_fields
+    )
+    financial_snapshot_present = all(
+        _finite_number(account.get(field))
+        for field in ("balance", "equity")
+    )
+    account_snapshot_complete = identity_present and financial_snapshot_present
+
+    terminal_online = body.get("terminal_online") is True
+    terminal_connected = body.get("terminal_connected") is True
+    account_identity_verified = body.get("account_identity_verified") is True
+    broker_identity_verified = body.get("broker_identity_verified") is True
+    pairing_verified = str(body.get("pairing_status", "")).upper() == "PAIRED"
+
+    blockers: list[str] = []
+    if status != 200:
+        blockers.append("APP_STATE_HTTP_NOT_OK")
+    if not pairing_verified:
+        blockers.append("PAIRING_NOT_VERIFIED")
+    if not terminal_online or not terminal_connected:
+        blockers.append("TERMINAL_NOT_CONNECTED")
+    if not heartbeat_fresh:
+        blockers.append("HEARTBEAT_STALE_OR_UNKNOWN")
+    if not account_identity_verified:
+        blockers.append("ACCOUNT_IDENTITY_NOT_VERIFIED")
+    if not broker_identity_verified:
+        blockers.append("BROKER_IDENTITY_NOT_VERIFIED")
+    if account_mode not in {"DEMO", "LIVE"}:
+        blockers.append("ACCOUNT_MODE_UNKNOWN")
+    if not account_snapshot_complete:
+        blockers.append("ACCOUNT_SNAPSHOT_INCOMPLETE")
+
+    return {
+        "http_status": status,
+        "managed_state": managed.get("state", body.get("managed_state", "UNKNOWN")),
+        "worker_status": managed.get("worker_status", body.get("worker_status", "UNKNOWN")),
+        "pairing_verified": pairing_verified,
+        "terminal_online": terminal_online,
+        "terminal_connected": terminal_connected,
+        "heartbeat_age_seconds": age if _finite_number(age) else None,
+        "heartbeat_stale_seconds": stale_after if _finite_number(stale_after) else None,
+        "heartbeat_fresh": heartbeat_fresh,
+        "account_mode": account_mode,
+        "account_identity_verified": account_identity_verified,
+        "broker_identity_verified": broker_identity_verified,
+        "account_snapshot_complete": account_snapshot_complete,
+        "account_ready": not blockers,
+        "blockers": blockers,
+    }
+
+
 def probe_bridge(origin: str, timeout: float = 8.0,
                  app_token: str | None = None, opener=urlopen) -> dict[str, Any]:
     """Read Bridge health/readiness; optionally read sanitized app state."""
@@ -479,6 +564,9 @@ def probe_bridge(origin: str, timeout: float = 8.0,
             for key in (
                 "status", "host_profile", "host_lifecycle_status", "public_exposure",
                 "database", "managed_execution", "per_user_terminal_isolation",
+                "multi_user_terminal_isolation", "linux_host_mode",
+                "management_identity_configured", "automatic_pairing_ready",
+                "worker_bootstrap_configured", "news_provider_configured",
             ):
                 if key in body and isinstance(body[key], (str, int, float, bool)):
                     item[key] = body[key]
@@ -502,27 +590,19 @@ def probe_bridge(origin: str, timeout: float = 8.0,
     if app_token:
         try:
             status, body = get_json(base + "/v1/app/state", timeout, token=app_token, opener=opener)
-            managed = body.get("managed_execution")
-            account = body.get("account")
-            managed = managed if isinstance(managed, dict) else {}
-            account = account if isinstance(account, dict) else {}
-            results["authenticated_state"] = {
-                "http_status": status,
-                "managed_state": managed.get("state", body.get("managed_state", "UNKNOWN")),
-                "worker_status": managed.get("worker_status", body.get("worker_status", "UNKNOWN")),
-                "terminal_online": bool(body.get("terminal_online", False)),
-                "heartbeat_fresh": bool(body.get("heartbeat_fresh", False)),
-                "account_mode": account.get("account_mode", "UNKNOWN"),
-                "broker_identity_verified": bool(body.get("broker_identity_verified", False)),
-            }
+            results["authenticated_state"] = assess_authenticated_account_state(status, body)
         except (OSError, URLError, TimeoutError, ValueError) as error:
-            results["authenticated_state"] = {"error": type(error).__name__}
+            results["authenticated_state"] = {
+                "account_ready": False,
+                "blockers": ["APP_STATE_REQUEST_FAILED"],
+                "error": type(error).__name__,
+            }
     else:
         results["authenticated_state"] = "not_requested"
 
     results["runtime_boundary"] = (
-        "HTTP readiness does not prove a real MT5 terminal, EA heartbeat, broker login, "
-        "or accepted/finalized broker order."
+        "Read-only account readiness means the Bridge reports a current, identity-verified "
+        "account snapshot. It does not authorize or attempt orders, or prove broker execution acceptance."
     )
     return results
 
@@ -558,6 +638,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.bridge_url and not report.get("live_bridge", {}).get("ready", False):
         return 3
+    if args.bridge_url and args.authenticated_state:
+        state = report.get("live_bridge", {}).get("authenticated_state", {})
+        if not isinstance(state, dict) or not state.get("account_ready", False):
+            return 4
     return 0
 
 
