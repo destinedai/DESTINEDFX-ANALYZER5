@@ -451,8 +451,7 @@ class BiquoteService(
             "H1", "1H", "60" -> "1h"
             "H4", "4H", "240" -> "4h"
             "D1", "1D", "D" -> "1d"
-            // Biquote verified live: interval=1M returns monthly bars; 1w/w1 return HTTP 400.
-            "MN", "MN1" -> "1M"
+            // The documented OHLC API supports M1 through D1 only.
             else -> throw IllegalArgumentException("Unsupported candle interval")
         }
     }
