@@ -80,6 +80,14 @@ def discover_bridge(codespace_name: str) -> str:
     return candidate
 
 
+CODESPACES_AUTH_MARKERS = ("github.com/codespaces/auth/", "name=\"authurl\"")
+
+
+def is_codespaces_auth_page(text: str) -> bool:
+    head = text[:4096].lower()
+    return "<html" in head and any(marker in head for marker in CODESPACES_AUTH_MARKERS)
+
+
 def request_json(url: str, *, method: str = "GET", payload: dict | None = None,
                  bearer: str = "", timeout: int = 5) -> dict:
     headers = {"Accept": "application/json", "X-Tunnel-Skip-AntiPhishing-Page": "true"}
@@ -117,6 +125,14 @@ def request_json(url: str, *, method: str = "GET", payload: dict | None = None,
             if not isinstance(value, dict):
                 raise RuntimeError("support service returned a non-object JSON response")
             return value
+        if is_codespaces_auth_page(text):
+            # A private forwarded port answers with GitHub's sign-in page, not the
+            # Bridge. Retrying cannot succeed and must not be reported as Render waking.
+            raise RuntimeError(
+                f"{url} returned the GitHub Codespaces sign-in page: forwarded port is PRIVATE "
+                "(run deploy/codespaces/start.sh or `gh codespace ports visibility 8000:public "
+                "-c \"$CODESPACE_NAME\"`)"
+            )
         if attempt < attempts and (status >= 500 or status in (404, 408, 429) or not text.strip() or "<html" in text.lower()[:500]):
             print(f"discovery HTTP {status} body={preview!r}; Render may be waking, retry in 10s", file=sys.stderr)
             time.sleep(10)
