@@ -503,6 +503,11 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         _finite_number(account.get(field))
         for field in ("balance", "equity")
     )
+    financial_snapshot_positive = (
+        financial_snapshot_present
+        and float(account["balance"]) > 0
+        and float(account["equity"]) > 0
+    )
     account_snapshot_complete = identity_present and financial_snapshot_present
 
     terminal_online = body.get("terminal_online") is True
@@ -553,6 +558,8 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         blockers.append("ACCOUNT_MODE_UNKNOWN")
     if not account_snapshot_complete:
         blockers.append("ACCOUNT_SNAPSHOT_INCOMPLETE")
+    if financial_snapshot_present and not financial_snapshot_positive:
+        blockers.append("ACCOUNT_BALANCE_OR_EQUITY_NON_POSITIVE")
 
     return {
         "http_status": status,
@@ -572,6 +579,7 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         "managed_mode_matches": managed_mode_matches,
         "managed_identity_matches": managed_identity_matches,
         "account_snapshot_complete": account_snapshot_complete,
+        "financial_snapshot_positive": financial_snapshot_positive,
         "account_ready": not blockers,
         "blockers": blockers,
     }
