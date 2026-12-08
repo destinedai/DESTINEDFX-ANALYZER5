@@ -42,8 +42,8 @@ data class BiquoteTick(
     val low: Double?,
     val direction: String
 ) {
-    fun ageMs(nowMs: Long = System.currentTimeMillis()): Long =
-        max(0L, nowMs - max(timestampMs, receivedAtMs.takeIf { timestampMs <= 0L } ?: timestampMs))
+    /** Age since this process received the quote; provider event time remains in timestampMs. */
+    fun ageMs(nowMs: Long = System.currentTimeMillis()): Long = receivedAgoMs(nowMs)
 
     /**
      * Liveness uses the phone's own receive clock, never the server's second-truncated quote
