@@ -465,11 +465,13 @@ def get_json(url: str, timeout: float, token: str | None = None,
 
 
 def _finite_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        # Treat oversized or malformed JSON numeric values as invalid input.
+        return False
 
 
 def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dict[str, Any]:
@@ -668,6 +670,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--timeout", type=float, default=8.0)
     args = parser.parse_args(argv)
+    if args.authenticated_state and not args.bridge_url:
+        parser.error("--authenticated-state requires --bridge-url")
 
     report: dict[str, Any] = audit_repository(args.root.resolve())
     if args.bridge_url:
