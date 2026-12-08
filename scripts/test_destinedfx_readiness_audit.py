@@ -102,6 +102,61 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertEqual("EPHEMERAL_HOST", result["readiness"]["error_code"])
         self.assertTrue(all(auth is None for _, auth in requests))
 
+    def test_read_only_account_state_requires_fresh_heartbeat_and_verified_identity(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 3,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "account": {
+                "login": "987654321", "server": "Broker-Live",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "LIVE", "balance": 250.0, "equity": 248.5,
+            },
+        }
+        result = audit.assess_authenticated_account_state(200, valid)
+        self.assertTrue(result["account_ready"])
+        self.assertEqual("LIVE", result["account_mode"])
+        self.assertNotIn("987654321", json.dumps(result))
+
+        stale = dict(valid, heartbeat_age_seconds=16, heartbeat_fresh=True)
+        result = audit.assess_authenticated_account_state(200, stale)
+        self.assertFalse(result["account_ready"])
+        self.assertIn("HEARTBEAT_STALE_OR_UNKNOWN", result["blockers"])
+
+        wrong_identity = dict(valid, account_identity_verified=False)
+        result = audit.assess_authenticated_account_state(200, wrong_identity)
+        self.assertFalse(result["account_ready"])
+        self.assertIn("ACCOUNT_IDENTITY_NOT_VERIFIED", result["blockers"])
+
+    def test_read_only_account_state_rejects_incomplete_or_non_finite_financial_snapshot(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+            },
+        }
+        incomplete = dict(valid, account={**valid["account"], "balance": float("nan")})
+        result = audit.assess_authenticated_account_state(200, incomplete)
+        self.assertFalse(result["account_ready"])
+        self.assertIn("ACCOUNT_SNAPSHOT_INCOMPLETE", result["blockers"])
+
+        wrong_mode = dict(valid, account={**valid["account"], "account_mode": "UNKNOWN"})
+        result = audit.assess_authenticated_account_state(200, wrong_mode)
+        self.assertFalse(result["account_ready"])
+        self.assertIn("ACCOUNT_MODE_UNKNOWN", result["blockers"])
+
     def test_app_token_is_sent_only_to_authenticated_state_route(self):
         requests = []
 
@@ -117,11 +172,19 @@ class ReadinessAuditTests(unittest.TestCase):
                 return FakeResponse(200, {"status": "ready"})
             if path == "/v1/app/state":
                 return FakeResponse(200, {
+                    "pairing_status": "PAIRED",
                     "terminal_online": True,
-                    "heartbeat_fresh": True,
+                    "terminal_connected": True,
+                    "heartbeat_age_seconds": 3,
+                    "heartbeat_stale_seconds": 15,
+                    "account_identity_verified": True,
                     "broker_identity_verified": True,
                     "managed_execution": {"state": "READY", "worker_status": "READY"},
-                    "account": {"account_mode": "DEMO", "login": "12345678"},
+                    "account": {
+                        "account_mode": "DEMO", "login": "12345678",
+                        "server": "Broker-Demo", "company": "Broker Ltd",
+                        "currency": "USD", "balance": 100.0, "equity": 101.5,
+                    },
                 })
             raise AssertionError("Unexpected route: " + path)
 
@@ -133,6 +196,10 @@ class ReadinessAuditTests(unittest.TestCase):
         self.assertTrue(result["ready"])
         self.assertEqual("READY", result["authenticated_state"]["managed_state"])
         self.assertEqual("DEMO", result["authenticated_state"]["account_mode"])
+        self.assertTrue(result["authenticated_state"]["account_ready"])
+        self.assertTrue(result["authenticated_state"]["heartbeat_fresh"])
+        self.assertTrue(result["authenticated_state"]["account_identity_verified"])
+        self.assertTrue(result["authenticated_state"]["broker_identity_verified"])
         self.assertNotIn("12345678", json.dumps(result))
         for path, authorization in requests:
             if path == "/v1/app/state":
