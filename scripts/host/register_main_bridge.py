@@ -130,8 +130,8 @@ def request_json(url: str, *, method: str = "GET", payload: dict | None = None,
             # Bridge. Retrying cannot succeed and must not be reported as Render waking.
             raise RuntimeError(
                 f"{url} returned the GitHub Codespaces sign-in page: forwarded port is PRIVATE "
-                "(run deploy/codespaces/start.sh or `gh codespace ports visibility 8000:public "
-                "-c \"$CODESPACE_NAME\"`)"
+                "(run deploy/codespaces/start.sh, which makes ports 8000/8010 public only after "
+                "verify-public-ready.sh hardening checks pass; do not change port visibility manually)"
             )
         if attempt < attempts and (status >= 500 or status in (404, 408, 429) or not text.strip() or "<html" in text.lower()[:500]):
             print(f"discovery HTTP {status} body={preview!r}; Render may be waking, retry in 10s", file=sys.stderr)
