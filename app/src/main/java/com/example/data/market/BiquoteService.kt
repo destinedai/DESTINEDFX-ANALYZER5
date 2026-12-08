@@ -345,9 +345,8 @@ class BiquoteService(
         val ask = if (hasTwoSidedQuote) rawAsk else mid
         val timestampText = row.optString("timestamp").ifBlank { row.optString("lastQuoteAt").ifBlank { row.optString("time") } }
         val timestamp = parseTimestampMs(timestampText)
-        // Server-reported age is clock-independent. A hub push without that field is fresh by
-        // definition: the server just emitted it. Never derive staleness from the phone clock.
-        // The provider contract documents both freshness fields on every tick response.
+        // Provider freshness metadata is authoritative for both REST and SignalR ticks.
+        // Receive time is used for local display liveness, never to replace missing provider age.
         // Missing or malformed metadata must never be silently upgraded to a live quote.
         val ageSecondsValue = (row.opt("quoteAgeSeconds") as? Number)?.toDouble()
         val validAge = ageSecondsValue != null && ageSecondsValue.isFinite() && ageSecondsValue >= 0.0
