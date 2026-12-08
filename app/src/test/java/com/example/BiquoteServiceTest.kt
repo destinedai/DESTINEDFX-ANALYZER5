@@ -28,8 +28,12 @@ class BiquoteServiceTest {
         return BiquoteService(directBaseUrl = "https://market.example", http = http)
     }
 
-    private fun openTick(symbol: String, metadata: String): String =
-        """{"symbol":"$symbol","bid":1.1,"ask":1.1002,"mid":1.1001,"marketState":"open","timestamp":"${Instant.now()}",$metadata}"""
+    private fun openTick(
+        symbol: String,
+        metadata: String,
+        timestamp: String = Instant.now().toString()
+    ): String =
+        """{"symbol":"$symbol","bid":1.1,"ask":1.1002,"mid":1.1001,"marketState":"open","timestamp":"$timestamp",$metadata}"""
 
     @Test
     fun normalizesPrefixedSymbolsAndSupportsOnlyDocumentedCandleIntervals() {
@@ -99,6 +103,18 @@ class BiquoteServiceTest {
 
         assertEquals(false, quote?.stale)
         assertTrue(quote?.isLive() == true)
+    }
+
+    @Test
+    fun quoteAgeUsesLocalReceiptClockWhenProviderClockIsSkewed() = runBlocking {
+        val oldProviderTimestamp = "2020-01-01T00:00:00Z"
+        val quote = serviceReturning(
+            openTick("CLOCKSKEW", "\"quoteAgeSeconds\":0,\"stale\":false", oldProviderTimestamp)
+        ).getLatest("CLOCKSKEW") ?: throw AssertionError("Expected parsed quote")
+
+        val oneSecondAfterReceipt = quote.receivedAtMs + 1_000L
+        assertEquals(1_000L, quote.ageMs(oneSecondAfterReceipt))
+        assertTrue(quote.isLive(oneSecondAfterReceipt))
     }
 
 }
