@@ -120,6 +120,7 @@ class ReadinessAuditTests(unittest.TestCase):
                 "login": "987654321", "server": "Broker-Live",
                 "company": "Broker Ltd", "currency": "USD",
                 "account_mode": "LIVE", "balance": 250.0, "equity": 248.5,
+                "margin": 10.0, "free_margin": 238.5,
             },
         }
         result = audit.assess_authenticated_account_state(200, valid)
@@ -155,6 +156,7 @@ class ReadinessAuditTests(unittest.TestCase):
                 "login": "123456", "server": "Broker-Demo",
                 "company": "Broker Ltd", "currency": "USD",
                 "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+                "margin": 10.0, "free_margin": 89.0,
             },
         }
         incomplete = dict(valid, account={**valid["account"], "balance": float("nan")})
@@ -166,6 +168,37 @@ class ReadinessAuditTests(unittest.TestCase):
         result = audit.assess_authenticated_account_state(200, wrong_mode)
         self.assertFalse(result["account_ready"])
         self.assertIn("ACCOUNT_MODE_UNKNOWN", result["blockers"])
+
+    def test_read_only_account_state_requires_finite_margin_and_free_margin(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "managed_execution": {
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+                "margin": 0.0, "free_margin": 99.0,
+            },
+        }
+        self.assertTrue(audit.assess_authenticated_account_state(200, valid)["account_ready"])
+
+        for field, value in (("margin", None), ("free_margin", None),
+                             ("margin", float("nan")), ("free_margin", float("inf"))):
+            with self.subTest(field=field, value=value):
+                account = {**valid["account"], field: value}
+                result = audit.assess_authenticated_account_state(200, {**valid, "account": account})
+                self.assertFalse(result["account_ready"])
+                self.assertIn("ACCOUNT_SNAPSHOT_INCOMPLETE", result["blockers"])
 
     def test_read_only_account_state_rejects_non_positive_balance_or_equity(self):
         valid = {
@@ -185,6 +218,7 @@ class ReadinessAuditTests(unittest.TestCase):
                 "login": "123456", "server": "Broker-Demo",
                 "company": "Broker Ltd", "currency": "USD",
                 "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+                "margin": 10.0, "free_margin": 89.0,
             },
         }
         for field, value in (("balance", 0.0), ("equity", 0.0), ("balance", -1.0), ("equity", -1.0)):
@@ -212,6 +246,7 @@ class ReadinessAuditTests(unittest.TestCase):
                 "login": "123456", "server": "Broker-Demo",
                 "company": "Broker Ltd", "currency": "USD",
                 "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+                "margin": 10.0, "free_margin": 89.0,
             },
         }
         self.assertTrue(audit.assess_authenticated_account_state(200, valid)["account_ready"])
@@ -254,6 +289,7 @@ class ReadinessAuditTests(unittest.TestCase):
                 "login": "123456", "server": "Broker-Demo",
                 "company": "Broker Ltd", "currency": "USD",
                 "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+                "margin": 10.0, "free_margin": 89.0,
             },
         }
         result = audit.assess_authenticated_account_state(401, valid)
@@ -292,6 +328,7 @@ class ReadinessAuditTests(unittest.TestCase):
                         "account_mode": "DEMO", "login": "12345678",
                         "server": "Broker-Demo", "company": "Broker Ltd",
                         "currency": "USD", "balance": 100.0, "equity": 101.5,
+                        "margin": 10.0, "free_margin": 91.5,
                     },
                 })
             raise AssertionError("Unexpected route: " + path)
