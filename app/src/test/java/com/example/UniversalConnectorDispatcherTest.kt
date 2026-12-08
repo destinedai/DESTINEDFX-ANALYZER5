@@ -116,7 +116,7 @@ class UniversalConnectorDispatcherTest {
     }
 
     @Test
-    fun liveConnectorAcceptsConfirmedEphemeralRealMt5SessionWithoutDemoPass() {
+    fun realMt5ConnectionOnEphemeralHostIsReadOnlyAndNeverGrantsLiveTrading() {
         val policy = ModeArmingPolicy()
         val dispatcher = UniversalConnectorDispatcher(emptyMap(), policy)
         val demo = fixture(ConnectorKind.FBS_MT5)
@@ -131,9 +131,12 @@ class UniversalConnectorDispatcherTest {
             demoAcceptance = null,
             currentDemoCredentialGeneration = ""
         )
-        // A valid REAL MT5 login may connect without a DEMO pass; Bot START still requires explicit confirmation.
+
+        // Account verification is read-only; it does not create or imply a LIVE authorization lease.
         assertTrue(dispatcher.validateVerification(ConnectorKind.FBS_MT5, live).isSuccess)
-        policy.armLive(com.example.data.broker.LiveArmRequest(
+        assertEquals(0, policy.activeLeaseCount())
+
+        val armAttempt = policy.armLive(com.example.data.broker.LiveArmRequest(
             identity = liveIdentity,
             demoAcceptance = null,
             currentDemoCredentialGeneration = "",
@@ -141,11 +144,78 @@ class UniversalConnectorDispatcherTest {
             typedConfirmation = "CONFIRM REAL TRADE",
             ownerReauthenticated = false,
             firstMinimumSizeVerified = false,
-            dailyRiskClear = false,
-            riskCapsClear = false,
+            dailyRiskClear = true,
+            riskCapsClear = true,
             hostProfile = com.example.data.broker.HostProfile.EPHEMERAL
-        )).getOrThrow()
-        assertTrue(dispatcher.validateVerification(ConnectorKind.FBS_MT5, live).isSuccess)
+        ))
+        assertFalse(armAttempt.isSuccess)
+        assertEquals("LIVE_REQUIRES_PERSISTENT_HOST", armAttempt.exceptionOrNull()?.message)
+        assertFalse(policy.liveDecision(
+            liveIdentity,
+            hostProfile = com.example.data.broker.HostProfile.EPHEMERAL
+        ).allowed)
+        assertEquals(0, policy.activeLeaseCount())
+    }
+
+    @Test
+    fun liveAuthorizationIsSeparateFromConnectionAndRequiresPersistentHostRiskAndConfirmation() {
+        val policy = ModeArmingPolicy()
+        val demo = fixture(ConnectorKind.FBS_MT5)
+        val liveIdentity = demo.identity!!.copy(mode = AccountMode.LIVE, credentialGeneration = "live-generation")
+        val verification = ModeReadOnlyVerification(
+            liveIdentity, System.currentTimeMillis(), true, true, true, true, true
+        )
+
+        fun request(
+            hostProfile: com.example.data.broker.HostProfile = com.example.data.broker.HostProfile.PERSISTENT,
+            confirmation: String = "CONFIRM REAL TRADE",
+            dailyRiskClear: Boolean = true,
+            riskCapsClear: Boolean = true
+        ) = com.example.data.broker.LiveArmRequest(
+            identity = liveIdentity,
+            demoAcceptance = null,
+            currentDemoCredentialGeneration = "",
+            liveVerification = verification,
+            typedConfirmation = confirmation,
+            ownerReauthenticated = false,
+            firstMinimumSizeVerified = false,
+            dailyRiskClear = dailyRiskClear,
+            riskCapsClear = riskCapsClear,
+            hostProfile = hostProfile
+        )
+
+        val dailyRiskBlocked = policy.armLive(request(dailyRiskClear = false))
+        assertFalse(dailyRiskBlocked.isSuccess)
+        assertEquals("DAILY_LOSS_LOCK_OR_RISK_DATA_BLOCKED", dailyRiskBlocked.exceptionOrNull()?.message)
+
+        val riskCapsUnverified = policy.armLive(request(riskCapsClear = false))
+        assertFalse(riskCapsUnverified.isSuccess)
+        assertEquals("RISK_CAPS_NOT_VERIFIED", riskCapsUnverified.exceptionOrNull()?.message)
+
+        val wrongConfirmation = policy.armLive(request(confirmation = "YES"))
+        assertFalse(wrongConfirmation.isSuccess)
+        assertEquals("REAL_TRADE_CONFIRMATION_REQUIRED", wrongConfirmation.exceptionOrNull()?.message)
+
+        val ephemeralAttempt = policy.armLive(request(
+            hostProfile = com.example.data.broker.HostProfile.EPHEMERAL
+        ))
+        assertFalse(ephemeralAttempt.isSuccess)
+        assertEquals("LIVE_REQUIRES_PERSISTENT_HOST", ephemeralAttempt.exceptionOrNull()?.message)
+        assertEquals(0, policy.activeLeaseCount())
+
+        val lease = policy.armLive(request()).getOrThrow()
+        assertEquals(900L * 1000L, lease.expiresAtMs - lease.armedAtMs)
+        assertTrue(policy.liveDecision(
+            liveIdentity,
+            hostProfile = com.example.data.broker.HostProfile.PERSISTENT
+        ).allowed)
+
+        // Losing the persistent-host condition revokes the process-local lease.
+        assertFalse(policy.liveDecision(
+            liveIdentity,
+            hostProfile = com.example.data.broker.HostProfile.EPHEMERAL
+        ).allowed)
+        assertEquals(0, policy.activeLeaseCount())
     }
 
     @Test
