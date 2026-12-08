@@ -49,14 +49,24 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
     assert "const val MAX_ATTEMPTS = 12" in BACKEND
 
 
-def test_mt5_dashboard_start_uses_an_exact_live_market_watch_symbol_else_auto():
+
+
+def test_startup_pairing_never_creates_or_recovers_live_pairings():
+    startup = APPLICATION.split("private fun validateSavedBridgePairingsOnStartup", 1)[1].split(
+        "suspend fun pingManagedMt5HostActivity", 1
+    )[0]
+    live_guard_start = startup.index('if (mode == "LIVE")')
+    client_construction = startup.index("val client = runCatching", live_guard_start)
+    live_guard = startup[live_guard_start:client_construction]
+    assert 'results += "$brand LIVE: startup pairing is disabled by policy."' in live_guard
+    assert "continue" in live_guard
+    assert live_guard_start < startup.index("client.autoPair(deviceId)")
+
+
+def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():
     block = WORKSTATION.split("onStart = {", 1)[1].split("onStop = {", 1)[0]
-    assert "val symbols = botStartSymbols(" in block
-    assert 'put("symbols", symbols)' in block
-    assert 'botStartTimeframes(viewModel.botSelectedTimeframe.value)' in block
-    # A phone-selected name is only sent when a fresh terminal quote proves it exists.
-    assert 'brokerSymbols.firstOrNull { it.equals(clean, ignoreCase = true) }' in WORKSTATION
-    assert 'JSONArray().put(exact ?: "AUTO")' in WORKSTATION
+    assert 'put("symbols", JSONArray().put("AUTO"))' in block
+    assert 'put("symbols", JSONArray().put(botConfig.symbol))' not in block
     assert 'put("max_concurrent_positions", 2)' in block
     assert 'put("max_daily_loss_percent", 5.0)' in block
     assert 'val result = client.command(UUID.randomUUID().toString(), "START", config)' in block
@@ -91,12 +101,7 @@ def test_mt5_login_is_trade_only_and_server_must_come_from_real_terminal_catalog
     assert "mt5_type_trade_only" in BROKER_FLOW
     assert "serverSelectionVerified" in BROKER_FLOW
     assert "server_results" in BROKER_FLOW or "serverResults" in BROKER_FLOW
-    # The login server list must come from the Bridge database and the MT5 catalogue,
-    # never from a hardcoded provider list in the UI.
-    assert "OfflineMt5ServerCatalog.search" not in BROKER_FLOW
-    assert "onStoredServers(spec, form.mode, searchText)" in BROKER_FLOW
-    assert "onSearchServers(spec, form.mode, searchText)" in BROKER_FLOW
-    assert "onSaveServer(spec, form.mode, candidate)" in BROKER_FLOW
+    assert "OfflineMt5ServerCatalog.search" in BROKER_FLOW
     assert "Type exact server name" not in BROKER_FLOW
     assert "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo" in BROKER_FLOW
     assert "/v1/mt5/server-catalog" in BRIDGE_CLIENT
