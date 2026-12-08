@@ -111,6 +111,11 @@ class ReadinessAuditTests(unittest.TestCase):
             "heartbeat_stale_seconds": 15,
             "account_identity_verified": True,
             "broker_identity_verified": True,
+            "managed_execution": {
+                "account_mode": "LIVE",
+                "requested_login": "987654321",
+                "requested_server": "Broker-Live",
+            },
             "account": {
                 "login": "987654321", "server": "Broker-Live",
                 "company": "Broker Ltd", "currency": "USD",
@@ -141,6 +146,11 @@ class ReadinessAuditTests(unittest.TestCase):
             "heartbeat_stale_seconds": 15,
             "account_identity_verified": True,
             "broker_identity_verified": True,
+            "managed_execution": {
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
             "account": {
                 "login": "123456", "server": "Broker-Demo",
                 "company": "Broker Ltd", "currency": "USD",
@@ -156,6 +166,72 @@ class ReadinessAuditTests(unittest.TestCase):
         result = audit.assess_authenticated_account_state(200, wrong_mode)
         self.assertFalse(result["account_ready"])
         self.assertIn("ACCOUNT_MODE_UNKNOWN", result["blockers"])
+
+    def test_read_only_account_state_rejects_registered_profile_mismatches(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "managed_execution": {
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+            },
+        }
+        self.assertTrue(audit.assess_authenticated_account_state(200, valid)["account_ready"])
+
+        mismatches = (
+            ("login", {"requested_login": "654321"}),
+            ("server", {"requested_server": "Other-Demo"}),
+            ("mode", {"account_mode": "LIVE"}),
+        )
+        for label, changes in mismatches:
+            with self.subTest(field=label):
+                managed = {**valid["managed_execution"], **changes}
+                result = audit.assess_authenticated_account_state(
+                    200, {**valid, "managed_execution": managed}
+                )
+                self.assertFalse(result["account_ready"])
+                self.assertIn("MANAGED_ACCOUNT_IDENTITY_MISMATCH", result["blockers"])
+
+        missing_profile = audit.assess_authenticated_account_state(
+            200, {key: value for key, value in valid.items() if key != "managed_execution"}
+        )
+        self.assertFalse(missing_profile["account_ready"])
+        self.assertIn("MANAGED_ACCOUNT_IDENTITY_MISMATCH", missing_profile["blockers"])
+
+    def test_read_only_account_state_rejects_non_success_http_status(self):
+        valid = {
+            "pairing_status": "PAIRED",
+            "terminal_online": True,
+            "terminal_connected": True,
+            "heartbeat_age_seconds": 2,
+            "heartbeat_stale_seconds": 15,
+            "account_identity_verified": True,
+            "broker_identity_verified": True,
+            "managed_execution": {
+                "account_mode": "DEMO",
+                "requested_login": "123456",
+                "requested_server": "Broker-Demo",
+            },
+            "account": {
+                "login": "123456", "server": "Broker-Demo",
+                "company": "Broker Ltd", "currency": "USD",
+                "account_mode": "DEMO", "balance": 100.0, "equity": 99.0,
+            },
+        }
+        result = audit.assess_authenticated_account_state(401, valid)
+        self.assertFalse(result["account_ready"])
+        self.assertIn("APP_STATE_HTTP_NOT_OK", result["blockers"])
 
     def test_app_token_is_sent_only_to_authenticated_state_route(self):
         requests = []
@@ -179,7 +255,12 @@ class ReadinessAuditTests(unittest.TestCase):
                     "heartbeat_stale_seconds": 15,
                     "account_identity_verified": True,
                     "broker_identity_verified": True,
-                    "managed_execution": {"state": "READY", "worker_status": "READY"},
+                    "managed_execution": {
+                        "state": "READY", "worker_status": "READY",
+                        "account_mode": "DEMO",
+                        "requested_login": "12345678",
+                        "requested_server": "Broker-Demo",
+                    },
                     "account": {
                         "account_mode": "DEMO", "login": "12345678",
                         "server": "Broker-Demo", "company": "Broker Ltd",
