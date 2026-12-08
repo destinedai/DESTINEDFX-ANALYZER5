@@ -517,6 +517,11 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
     account_identity_verified = body.get("account_identity_verified") is True
     broker_identity_verified = body.get("broker_identity_verified") is True
     pairing_verified = str(body.get("pairing_status", "")).upper() == "PAIRED"
+    # The Bridge state contract calls this field "status", not "state".
+    managed_status = str(managed.get("status", body.get("managed_state", "UNKNOWN"))).strip().upper()
+    worker_status = str(managed.get("worker_status", body.get("worker_status", "UNKNOWN"))).strip().upper()
+    managed_state_ready = managed_status == "READY"
+    worker_ready = worker_status == "READY"
 
     # Independently compare the stored Bridge profile with the authenticated
     # terminal snapshot. The source identifiers stay in memory and are never
@@ -546,6 +551,10 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         blockers.append("APP_STATE_HTTP_NOT_OK")
     if not pairing_verified:
         blockers.append("PAIRING_NOT_VERIFIED")
+    if not managed_state_ready:
+        blockers.append("MANAGED_ACCOUNT_NOT_READY")
+    if not worker_ready:
+        blockers.append("MT5_WORKER_NOT_READY")
     if not terminal_online or not terminal_connected:
         blockers.append("TERMINAL_NOT_CONNECTED")
     if not heartbeat_fresh:
@@ -565,8 +574,10 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
 
     return {
         "http_status": status,
-        "managed_state": managed.get("state", body.get("managed_state", "UNKNOWN")),
-        "worker_status": managed.get("worker_status", body.get("worker_status", "UNKNOWN")),
+        "managed_state": managed_status,
+        "worker_status": worker_status,
+        "managed_state_ready": managed_state_ready,
+        "worker_ready": worker_ready,
         "pairing_verified": pairing_verified,
         "terminal_online": terminal_online,
         "terminal_connected": terminal_connected,
