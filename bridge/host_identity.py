@@ -9,10 +9,13 @@ Trust model (what this proves and what it does not):
   identity group the Bridge runs under (read-only). The Bridge never logs it,
   returns it, or stores it in its database.
 * The *storage marker* lives inside the data volume and carries the storage id.
-  A missing, replaced, or malformed marker never creates a new identity; it makes
-  verification fail.
-* Verification proves: the enrolled marker is present on a local, writable,
-  allow-listed filesystem and matches the enrolment record at check time.
+  It must be a root-owned regular file. The Bridge service owns the surrounding
+  directory, so it can delete or rename the marker (which fails closed) but it
+  cannot create a root-owned replacement. On ext4 and btrfs the enrolment record
+  also pins the filesystem id, so a marker copied to another filesystem fails.
+* Verification proves: the root-owned marker is present on a local, writable,
+  allow-listed filesystem and matches the enrolment record, and the signing key
+  is protected and matches the enrolled public key, at check time.
   It does NOT prove physical durability (fsync and a filesystem allowlist cannot
   show that a disk survives power loss, is backed up, or is not a VM snapshot
   that will be rolled back). That remains the owner's hardware responsibility.
@@ -24,9 +27,10 @@ import hashlib
 import json
 import os
 import secrets
+import stat
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as replace_fields
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +39,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 SCHEMA = 1
+# Owner of the trust anchors. Only tests replace this; there is deliberately no
+# environment setting or argument that turns the ownership checks off.
+TRUSTED_OWNER_UID = 0
+MARKER_NAME = ".destinedfx-storage-id"
+# Filesystems whose statvfs f_fsid is derived from the on-disk UUID (stable across reboots).
+STABLE_FSID_FILESYSTEMS = frozenset({"ext4", "btrfs"})
 LOCAL_FILESYSTEMS = frozenset({"ext4", "xfs", "btrfs", "zfs", "f2fs"})
 REFUSED_FILESYSTEMS = frozenset({
     "nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse", "fuseblk", "fuse.sshfs", "9p",
@@ -78,6 +88,7 @@ def atomic_write(path: Path, data: bytes, mode: int) -> None:
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
     try:
         with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)  # exact mode regardless of the caller's umask
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -125,6 +136,7 @@ class Enrolment:
     storage_id: str
     public_key_spki_b64u: str
     created_at: int
+    filesystem_id: str = ""
 
     @property
     def fingerprint(self) -> str:
@@ -146,7 +158,17 @@ def _record_bytes(enrolment: Enrolment) -> bytes:
     return _canonical({
         "schema": SCHEMA, "host_id": enrolment.host_id, "storage_id": enrolment.storage_id,
         "public_key_spki": enrolment.public_key_spki_b64u, "created_at": enrolment.created_at,
+        "filesystem_id": enrolment.filesystem_id,
     })
+
+
+def stable_filesystem_id(data_dir: Path) -> str:
+    """Filesystem id for filesystems where it survives reboot, otherwise ''."""
+    fstype = filesystem_type(data_dir)
+    if fstype not in STABLE_FSID_FILESYSTEMS:
+        return ""
+    value = os.statvfs(data_dir).f_fsid
+    return f"{value:x}" if value else ""
 
 
 def _marker_bytes(enrolment: Enrolment) -> bytes:
@@ -161,6 +183,7 @@ def enrol(
     record_path = enrolment_dir / "host-enrolment.json"
     key_path = enrolment_dir / "host-signing-key.pem"
     enrolment_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
     lock_fd = os.open(enrolment_dir / ".enrol.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         import fcntl
@@ -168,12 +191,14 @@ def enrol(
         exists = record_path.exists() or key_path.exists()
         if exists and not (replace and replace_confirm == "REPLACE-HOST-IDENTITY"):
             raise IdentityError("ENROLMENT_EXISTS_REPLACEMENT_NOT_AUTHORISED")
+        os.chmod(enrolment_dir, 0o755)
         key, enrolment = new_enrolment_material()
+        enrolment = replace_fields(enrolment, filesystem_id=stable_filesystem_id(data_dir))
         pem = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
         )
         # Marker first: a crash after this leaves a marker without a record, which fails closed.
-        atomic_write(data_dir / ".destinedfx-storage-id", _marker_bytes(enrolment), 0o644)  # service must read it
+        atomic_write(data_dir / MARKER_NAME, _marker_bytes(enrolment), 0o644)  # service must read it
         atomic_write(key_path, pem, 0o640 if key_group_gid is not None else 0o600)
         if key_group_gid is not None:
             os.chown(key_path, -1, key_group_gid)
@@ -189,7 +214,8 @@ def load_enrolment(enrolment_dir: Path) -> Enrolment:
         if data.get("schema") != SCHEMA:
             raise IdentityError("ENROLMENT_SCHEMA_UNSUPPORTED")
         result = Enrolment(
-            str(data["host_id"]), str(data["storage_id"]), str(data["public_key_spki"]), int(data["created_at"])
+            str(data["host_id"]), str(data["storage_id"]), str(data["public_key_spki"]), int(data["created_at"]),
+            str(data.get("filesystem_id", "")),
         )
         if len(result.host_id) != 32 or len(result.storage_id) != 32:
             raise IdentityError("ENROLMENT_MALFORMED")
@@ -203,39 +229,46 @@ def load_enrolment(enrolment_dir: Path) -> Enrolment:
         raise IdentityError("ENROLMENT_MALFORMED")
 
 
+def _require_owner_file(path: Path, missing: str, prefix: str, *, directory: bool = False) -> os.stat_result:
+    """The path itself (not a symlink target) must be owner-owned and not group/other-writable."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        raise IdentityError(missing)
+    except OSError:
+        raise IdentityError(prefix + "_UNREADABLE")
+    if not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode):
+        raise IdentityError(prefix + "_NOT_REGULAR")
+    if info.st_uid != TRUSTED_OWNER_UID:
+        raise IdentityError(prefix + "_NOT_ROOT_OWNED")
+    if info.st_mode & 0o022:
+        raise IdentityError(prefix + "_WRITABLE_BY_SERVICE")
+    return info
+
+
 def check_enrolment_protection(enrolment_dir: Path, data_dir: Path) -> None:
     """The enrolment record and key must be root-owned, not group/other-writable, and outside the data volume."""
     real_enrol, real_data = Path(os.path.realpath(enrolment_dir)), Path(os.path.realpath(data_dir))
     if real_enrol == real_data or real_data in real_enrol.parents or real_enrol in real_data.parents:
         raise IdentityError("ENROLMENT_INSIDE_DATA_VOLUME")
-    for path in (real_enrol, real_enrol / "host-enrolment.json", real_enrol / "host-signing-key.pem"):
-        try:
-            info = path.lstat()
-        except OSError:
-            raise IdentityError("ENROLMENT_MISSING")
-        if info.st_uid != 0:
-            raise IdentityError("ENROLMENT_NOT_ROOT_OWNED")
-        if info.st_mode & 0o022:
-            raise IdentityError("ENROLMENT_WRITABLE_BY_SERVICE")
-    key_mode = (real_enrol / "host-signing-key.pem").lstat().st_mode
-    if key_mode & 0o007:
+    _require_owner_file(real_enrol, "ENROLMENT_MISSING", "ENROLMENT", directory=True)
+    _require_owner_file(real_enrol / "host-enrolment.json", "ENROLMENT_MISSING", "ENROLMENT")
+    key = _require_owner_file(real_enrol / "host-signing-key.pem", "SIGNING_KEY_MISSING", "SIGNING_KEY")
+    if key.st_mode & 0o007:
         raise IdentityError("SIGNING_KEY_WORLD_READABLE")
 
 
 def verify_storage(
     enrolment_dir: Path, data_dir: Path, *, mounts_file: str = "/proc/self/mountinfo",
-    codespaces: bool | None = None, require_root_owned: bool | None = None,
+    codespaces: bool | None = None,
 ) -> Enrolment:
-    """Fail closed. Returns the enrolment only if every check passes."""
-    if require_root_owned is None:
-        require_root_owned = os.getenv("HOST_ENROLMENT_REQUIRE_ROOT_OWNED", "true").lower() != "false"
+    """Fail closed. Returns the enrolment only if storage AND signing capability both verify."""
     if codespaces is None:
         codespaces = os.getenv("CODESPACES", "").lower() == "true" or bool(os.getenv("CODESPACE_NAME", "").strip())
     if codespaces:
         raise IdentityError("CODESPACES_IS_EPHEMERAL")
     enrolment = load_enrolment(enrolment_dir)
-    if require_root_owned:
-        check_enrolment_protection(enrolment_dir, data_dir)
+    check_enrolment_protection(enrolment_dir, data_dir)
     fstype = filesystem_type(data_dir, mounts_file)
     if not fstype:
         raise IdentityError("FILESYSTEM_UNKNOWN")
@@ -243,18 +276,26 @@ def verify_storage(
         raise IdentityError("FILESYSTEM_NOT_ALLOWED")
     if not os.access(data_dir, os.W_OK):
         raise IdentityError("STORAGE_READ_ONLY")
+    marker_path = data_dir / MARKER_NAME
+    _require_owner_file(marker_path, "STORAGE_MARKER_MISSING", "STORAGE_MARKER")
     try:
-        marker = json.loads((data_dir / ".destinedfx-storage-id").read_text("utf-8"))
-    except FileNotFoundError:
-        raise IdentityError("STORAGE_MARKER_MISSING")
+        marker = json.loads(marker_path.read_text("utf-8"))
     except Exception:
         raise IdentityError("STORAGE_MARKER_MALFORMED")
     if (
         not isinstance(marker, dict) or marker.get("schema") != SCHEMA
-        or not secrets.compare_digest(str(marker.get("storage_id", "")), enrolment.storage_id)
-        or not secrets.compare_digest(str(marker.get("host_id", "")), enrolment.host_id)
+        or not secrets.compare_digest(str(marker.get("storage_id", "")).encode(), enrolment.storage_id.encode())
+        or not secrets.compare_digest(str(marker.get("host_id", "")).encode(), enrolment.host_id.encode())
     ):
         raise IdentityError("STORAGE_IDENTITY_MISMATCH")
+    if enrolment.filesystem_id:
+        try:
+            current = f"{os.statvfs(data_dir).f_fsid:x}"
+        except OSError:
+            raise IdentityError("FILESYSTEM_UNKNOWN")
+        if current != enrolment.filesystem_id:
+            raise IdentityError("STORAGE_FILESYSTEM_CHANGED")
+    load_signing_key(enrolment_dir, enrolment)
     return enrolment
 
 
@@ -282,8 +323,9 @@ class ChallengeBook:
         now = self._clock()
         with self._lock:
             self._issued = {k: v for k, v in self._issued.items() if v > now}
-            if len(self._issued) >= MAX_OUTSTANDING_CHALLENGES:
-                raise IdentityError("TOO_MANY_OUTSTANDING_CHALLENGES")
+            while len(self._issued) >= MAX_OUTSTANDING_CHALLENGES:
+                # Bounded memory without letting an anonymous flood lock the owner out for a full TTL.
+                del self._issued[next(iter(self._issued))]
             challenge = b64u(secrets.token_bytes(32))
             self._issued[challenge] = now + self._ttl
             return challenge, self._ttl
@@ -299,12 +341,10 @@ class ChallengeBook:
 def signed_statement(
     enrolment_dir: Path, data_dir: Path, challenges: ChallengeBook, challenge: str, *,
     mounts_file: str = "/proc/self/mountinfo", codespaces: bool | None = None, clock=time.time,
-    require_root_owned: bool | None = None,
 ) -> dict[str, Any]:
     """Consume a challenge, re-verify storage NOW, and sign. Public information only."""
     challenges.consume(challenge)
-    enrolment = verify_storage(enrolment_dir, data_dir, mounts_file=mounts_file, codespaces=codespaces,
-                               require_root_owned=require_root_owned)
+    enrolment = verify_storage(enrolment_dir, data_dir, mounts_file=mounts_file, codespaces=codespaces)
     key = load_signing_key(enrolment_dir, enrolment)
     statement = {
         "version": STATEMENT_VERSION, "host_id": enrolment.host_id, "storage_id": enrolment.storage_id,

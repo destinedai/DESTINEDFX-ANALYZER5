@@ -4074,3 +4074,20 @@ def test_persistent_profile_requires_durable_storage_and_refuses_codespaces(monk
     with pytest.raises(ValueError, match='Codespaces'):
         app.configured_host_profile('PERSISTENT')
     assert app.configured_host_profile('EPHEMERAL') == 'EPHEMERAL'
+
+
+def test_queued_start_is_withheld_after_host_identity_fails_but_stop_still_flows(monkeypatch):
+    p=pair(); t=claimed(p)
+    th={'Authorization':'Bearer '+t['terminal_token']}
+    monkeypatch.setattr(app,'execution_storage_available',lambda:True)
+    monkeypatch.setattr(app,'HOST_PROFILE','PERSISTENT')
+    with app.tx(True) as c:
+        pairing_id=app.auth(th['Authorization'],'terminal')['id']
+        for action in ('START','STOP'):
+            c.execute('INSERT INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',
+                      (pairing_id,f'identity-{action}-{pairing_id}',action,'{}',app.HOST_GENERATION))
+    poll=lambda:[row['action'] for row in client.get('/v1/terminal/commands?cursor=0',headers=th).json()['commands']]
+    monkeypatch.setattr(app,'host_profile_now',lambda fresh=False:'PERSISTENT')
+    assert poll()==['START','STOP']
+    monkeypatch.setattr(app,'host_profile_now',lambda fresh=False:'EPHEMERAL')
+    assert poll()==['STOP']

@@ -115,19 +115,22 @@ _HOST_PROFILE_CHECK={'at':0.0,'profile':HOST_PROFILE}
 _HOST_PROFILE_LOCK=threading.Lock()
 HOST_REVERIFY_SECONDS=15
 
-def host_profile_now():
-    """Profile for reporting. A PERSISTENT start is re-verified periodically and downgrades on failure."""
+def host_profile_now(fresh=False):
+    """Current profile. A PERSISTENT start is re-verified and downgrades on failure.
+
+    Reporting may reuse a result for a few seconds; trade authorisation passes fresh=True.
+    """
     if HOST_PROFILE!='PERSISTENT':
         return 'EPHEMERAL'
     now=time.monotonic()
     with _HOST_PROFILE_LOCK:
-        if now-_HOST_PROFILE_CHECK['at']<HOST_REVERIFY_SECONDS:
+        if not fresh and now-_HOST_PROFILE_CHECK['at']<HOST_REVERIFY_SECONDS:
             return _HOST_PROFILE_CHECK['profile']
         try:
             host_identity.verify_storage(_HostPath(HOST_ENROLMENT_DIR),_HostPath(DB_PATH).parent)
             result='PERSISTENT'
         except host_identity.IdentityError as exc:
-            LIFECYCLE_LOG.error('host storage identity verification failed: %s',exc.code)
+            LIFECYCLE_LOG.error('host identity verification failed: %s',exc.code)
             result='EPHEMERAL'
         _HOST_PROFILE_CHECK.update(at=now,profile=result)
         return result
@@ -1884,7 +1887,7 @@ LIVE_LEASE_SECONDS=900
 
 def require_live_persistent_host():
     """LIVE is permitted only on a host explicitly configured as PERSISTENT."""
-    if host_profile_now() != 'PERSISTENT':
+    if host_profile_now(fresh=True) != 'PERSISTENT':
         raise HTTPException(409, detail={
             'code': 'LIVE_REQUIRES_PERSISTENT_HOST',
             'message': 'LIVE trading is available only on a persistent owner-operated host; this host is EPHEMERAL',
@@ -1894,7 +1897,7 @@ def require_live_persistent_host():
 def live_authorization_valid(p, managed, beat, now_epoch=None):
     """LIVE needs a persistent host, a bounded unexpired lease bound to the active REAL MT5 login, and clear risk evidence."""
     now_epoch = time.time() if now_epoch is None else now_epoch
-    if host_profile_now() != 'PERSISTENT':
+    if host_profile_now(fresh=True) != 'PERSISTENT':
         return False
     if not p or not managed or managed['revoked'] or managed['access_type'] != 'MASTER':
         return False
@@ -4498,6 +4501,11 @@ def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=
             # Never deliver a previously queued START/RESUME from an ephemeral
             # database. Keep emergency stop controls available as a safe fallback.
             rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
+        if HOST_PROFILE=='PERSISTENT' and host_profile_now(fresh=True)!='PERSISTENT':
+            # Identity broke after commands were queued: never deliver new LIVE exposure. Stops still flow.
+            account=c.execute('SELECT account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+            if not account or account['account_mode']!='DEMO':
+                rows=[r for r in rows if r['action'] not in ('START','RESUME') and r['action'] not in OPENING_ACTIONS]
         if HOST_PROFILE=='EPHEMERAL':
             rows=[r for r in rows if r['action'] not in ('START','RESUME') or
                   (r['host_generation']==HOST_GENERATION and mode in ('DEMO','LIVE'))]

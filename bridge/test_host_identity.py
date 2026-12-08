@@ -1,4 +1,4 @@
-import json, os, threading
+import json, os, stat, threading
 from pathlib import Path
 import pytest
 import host_identity as hi
@@ -10,6 +10,12 @@ def mountinfo(tmp_path, data_dir, fstype):
     return str(f)
 
 
+@pytest.fixture(autouse=True)
+def test_user_is_the_trusted_owner(monkeypatch):
+    """Test-only injection: CI is not root. Every ownership and mode check still runs."""
+    monkeypatch.setattr(hi, "TRUSTED_OWNER_UID", os.getuid())
+
+
 @pytest.fixture
 def env(tmp_path):
     enrol_dir, data = tmp_path / "enrol", tmp_path / "data"
@@ -19,7 +25,7 @@ def env(tmp_path):
 
 def good(env, fstype="ext4"):
     enrol_dir, data, tmp = env
-    return dict(mounts_file=mountinfo(tmp, data, fstype), codespaces=False, require_root_owned=False)
+    return dict(mounts_file=mountinfo(tmp, data, fstype), codespaces=False)
 
 
 def test_enrol_then_verify_ok(env):
@@ -59,11 +65,11 @@ def test_codespaces_always_ephemeral(env, monkeypatch):
     enrol_dir, data, tmp = env
     hi.enrol(enrol_dir, data)
     with pytest.raises(hi.IdentityError) as x:
-        hi.verify_storage(enrol_dir, data, mounts_file=mountinfo(tmp, data, "ext4"), codespaces=True, require_root_owned=False)
+        hi.verify_storage(enrol_dir, data, mounts_file=mountinfo(tmp, data, "ext4"), codespaces=True)
     assert x.value.code == "CODESPACES_IS_EPHEMERAL"
     monkeypatch.setenv("CODESPACE_NAME", "cs")
     with pytest.raises(hi.IdentityError):
-        hi.verify_storage(enrol_dir, data, mounts_file=mountinfo(tmp, data, "ext4"), require_root_owned=False)
+        hi.verify_storage(enrol_dir, data, mounts_file=mountinfo(tmp, data, "ext4"))
 
 
 def test_replaced_missing_or_malformed_marker_fails(env):
@@ -200,35 +206,110 @@ def test_public_outputs_never_contain_private_key(env):
     assert "PRIVATE" not in blob and "BEGIN" not in blob
 
 
-def test_challenge_book_is_bounded():
+def test_challenge_book_is_bounded_and_flood_does_not_lock_out():
     book = hi.ChallengeBook()
+    first, _ = book.issue()
     for _ in range(hi.MAX_OUTSTANDING_CHALLENGES):
         book.issue()
+    assert len(book._issued) == hi.MAX_OUTSTANDING_CHALLENGES
     with pytest.raises(hi.IdentityError):
-        book.issue()
+        book.consume(first)          # oldest was evicted
+    fresh, _ = book.issue()
+    book.consume(fresh)              # a new client still gets through
+
+
+def failure(env, **kwargs):
+    enrol_dir, data, _ = env
+    with pytest.raises(hi.IdentityError) as x:
+        hi.verify_storage(enrol_dir, data, **(kwargs or good(env)))
+    return x.value.code
+
+
+@pytest.mark.parametrize("breakage, code", [
+    (lambda k: k.unlink(), "SIGNING_KEY_MISSING"),
+    (lambda k: k.write_text("not a key"), "SIGNING_KEY_UNAVAILABLE"),
+    (lambda k: os.chmod(k, 0o660), "SIGNING_KEY_WRITABLE_BY_SERVICE"),
+    (lambda k: os.chmod(k, 0o604), "SIGNING_KEY_WORLD_READABLE"),
+    (lambda k: (k.rename(k.with_name("real.pem")), k.symlink_to("real.pem")), "SIGNING_KEY_NOT_REGULAR"),
+])
+def test_broken_signing_key_blocks_persistent(env, breakage, code):
+    enrol_dir, data, _ = env
+    hi.enrol(enrol_dir, data)
+    breakage(enrol_dir / "host-signing-key.pem")
+    assert failure(env) == code
+
+
+def test_foreign_signing_key_blocks_persistent(env):
+    enrol_dir, data, _ = env
+    hi.enrol(enrol_dir, data)
+    other_key, _ = hi.new_enrolment_material()
+    from cryptography.hazmat.primitives import serialization as s
+    (enrol_dir / "host-signing-key.pem").write_bytes(
+        other_key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()))
+    assert failure(env) == "SIGNING_KEY_ENROLMENT_MISMATCH"
+
+
+def test_trust_anchors_not_owned_by_the_owner_are_refused(env, monkeypatch):
+    enrol_dir, data, _ = env
+    hi.enrol(enrol_dir, data)
+    monkeypatch.setattr(hi, "TRUSTED_OWNER_UID", os.getuid() + 1)
+    assert failure(env) == "ENROLMENT_NOT_ROOT_OWNED"
+    monkeypatch.setenv("HOST_ENROLMENT_REQUIRE_ROOT_OWNED", "false")   # the old bypass is gone
+    assert failure(env) == "ENROLMENT_NOT_ROOT_OWNED"
+
+
+@pytest.mark.skipif(os.getuid() != 0, reason="needs root to create a foreign-owned marker")
+def test_service_recreated_marker_is_refused(env):
+    enrol_dir, data, _ = env
+    hi.enrol(enrol_dir, data)
+    marker = data / hi.MARKER_NAME
+    os.chown(marker, 12345, 12345)   # what a copy written by the service account looks like
+    assert failure(env) == "STORAGE_MARKER_NOT_ROOT_OWNED"
+
+
+def test_marker_symlink_or_writable_marker_is_refused(env):
+    enrol_dir, data, tmp = env
+    hi.enrol(enrol_dir, data)
+    marker = data / hi.MARKER_NAME
+    os.chmod(marker, 0o666)
+    assert failure(env) == "STORAGE_MARKER_WRITABLE_BY_SERVICE"
+    os.chmod(marker, 0o644)
+    marker.rename(tmp / "stolen")
+    marker.symlink_to(tmp / "stolen")
+    assert failure(env) == "STORAGE_MARKER_NOT_REGULAR"
+
+
+def test_changed_filesystem_id_is_refused(env, monkeypatch):
+    enrol_dir, data, _ = env
+    monkeypatch.setattr(hi, "stable_filesystem_id", lambda _: "abc123")
+    hi.enrol(enrol_dir, data)
+    assert failure(env) == "STORAGE_FILESYSTEM_CHANGED"
+
+
+def test_restrictive_umask_still_yields_service_readable_files(env):
+    enrol_dir, data, _ = env
+    previous = os.umask(0o077)
+    try:
+        hi.enrol(enrol_dir, data, key_group_gid=os.getgid())
+    finally:
+        os.umask(previous)
+    mode = lambda p: stat.S_IMODE(p.stat().st_mode)
+    assert mode(enrol_dir) == 0o755
+    assert mode(enrol_dir / "host-enrolment.json") == 0o644
+    assert mode(enrol_dir / "host-signing-key.pem") == 0o640
+    assert mode(data / hi.MARKER_NAME) == 0o644
 
 
 def test_enrolment_protection_rejects_service_writable_and_inside_data(env):
-    enrol_dir, data, tmp = env
+    enrol_dir, data, _ = env
     hi.enrol(enrol_dir, data)
-    common = dict(mounts_file=mountinfo(tmp, data, "ext4"), codespaces=False, require_root_owned=True)
-    if os.geteuid() == 0:
-        os.chmod(enrol_dir, 0o755); os.chmod(enrol_dir / "host-enrolment.json", 0o644)
-        os.chmod(enrol_dir / "host-signing-key.pem", 0o640)
-        hi.verify_storage(enrol_dir, data, **common)
     os.chmod(enrol_dir / "host-enrolment.json", 0o666)
-    with pytest.raises(hi.IdentityError) as x:
-        hi.verify_storage(enrol_dir, data, **common)
-    assert x.value.code in ("ENROLMENT_WRITABLE_BY_SERVICE", "ENROLMENT_NOT_ROOT_OWNED")
+    assert failure(env) == "ENROLMENT_WRITABLE_BY_SERVICE"
     os.chmod(enrol_dir / "host-enrolment.json", 0o644)
-    os.chmod(enrol_dir / "host-signing-key.pem", 0o604)
-    with pytest.raises(hi.IdentityError) as x:
-        hi.verify_storage(enrol_dir, data, **common)
-    assert x.value.code in ("SIGNING_KEY_WORLD_READABLE", "ENROLMENT_NOT_ROOT_OWNED")
     inside = data / "enrol"
     hi.enrol(inside, data)
     with pytest.raises(hi.IdentityError) as x:
-        hi.verify_storage(inside, data, **common)
+        hi.verify_storage(inside, data, **good(env))
     assert x.value.code == "ENROLMENT_INSIDE_DATA_VOLUME"
 
 

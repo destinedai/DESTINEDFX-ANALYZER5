@@ -48,7 +48,6 @@ def main(argv=None) -> int:
             p.error("--data-dir is required")
         e = hi.enrol(enrol_dir, Path(a.data_dir), replace=a.command == "replace", replace_confirm=a.confirm,
                      key_group_gid=a.bridge_gid)
-        os.chmod(enrol_dir, 0o755)
         hi.check_enrolment_protection(enrol_dir, Path(a.data_dir))
         print(f"Enrolled host {e.host_id} storage {e.storage_id}\nKey fingerprint (SHA-256 SPKI): {e.fingerprint}")
         return 0

@@ -18,7 +18,7 @@ def persistent(tmp_path, monkeypatch):
     e = hi.enrol(enrol_dir, data)
     for name in ("CODESPACES", "CODESPACE_NAME"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HOST_ENROLMENT_REQUIRE_ROOT_OWNED", "false")
+    monkeypatch.setattr(hi, "TRUSTED_OWNER_UID", os.getuid())   # test-only: CI is not root
     monkeypatch.setattr(hi, "filesystem_type", lambda *a, **k: "ext4")
     monkeypatch.setattr(app, "HOST_ENROLMENT_DIR", str(enrol_dir))
     monkeypatch.setattr(app, "DB_PATH", str(data / "bridge.sqlite3"))
@@ -70,6 +70,30 @@ def test_attestation_and_health_fail_closed_when_storage_identity_changes(persis
     assert client.get("/health").json()["host_profile"] == "EPHEMERAL"  # downgraded at runtime
     with pytest.raises(Exception):
         app.require_live_persistent_host()
+
+
+def test_broken_signing_key_downgrades_health_and_blocks_live_immediately(persistent):
+    _, enrol_dir, _ = persistent
+    assert client.get("/health").json()["host_profile"] == "PERSISTENT"
+    app.require_live_persistent_host()
+    (enrol_dir / "host-signing-key.pem").unlink()
+    # LIVE gating must not wait for the reporting cache to expire.
+    with pytest.raises(app.HTTPException) as x:
+        app.require_live_persistent_host()
+    assert x.value.detail["code"] == "LIVE_REQUIRES_PERSISTENT_HOST"
+    assert client.get("/health").json()["host_profile"] == "EPHEMERAL"
+    _, r = attest()
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "SIGNING_KEY_MISSING"
+
+
+def test_startup_refuses_persistent_without_a_usable_signing_key(persistent, monkeypatch):
+    _, enrol_dir, data = persistent
+    db = str(data / "bridge.sqlite3")
+    monkeypatch.setenv("EXECUTION_STORAGE_DURABLE", "true")
+    assert app.configured_host_profile("PERSISTENT", db_path=db) == "PERSISTENT"
+    (enrol_dir / "host-signing-key.pem").write_text("broken")
+    with pytest.raises(ValueError, match="SIGNING_KEY_UNAVAILABLE"):
+        app.configured_host_profile("PERSISTENT", db_path=db)
 
 
 def test_replaced_enrolment_changes_key_so_pinned_phone_rejects(persistent):
