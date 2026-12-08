@@ -511,6 +511,29 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
     broker_identity_verified = body.get("broker_identity_verified") is True
     pairing_verified = str(body.get("pairing_status", "")).upper() == "PAIRED"
 
+    # Independently compare the stored Bridge profile with the authenticated
+    # terminal snapshot. The source identifiers stay in memory and are never
+    # copied into the returned report.
+    managed_mode = str(managed.get("account_mode", "UNKNOWN")).strip().upper()
+    managed_login = managed.get("requested_login")
+    managed_server = managed.get("requested_server")
+    account_login = account.get("login")
+    account_server = account.get("server")
+    managed_login_matches = (
+        isinstance(managed_login, str) and bool(managed_login.strip())
+        and isinstance(account_login, str) and bool(account_login.strip())
+        and managed_login == account_login
+    )
+    managed_server_matches = (
+        isinstance(managed_server, str) and bool(managed_server.strip())
+        and isinstance(account_server, str) and bool(account_server.strip())
+        and managed_server == account_server
+    )
+    managed_mode_matches = managed_mode in {"DEMO", "LIVE"} and managed_mode == account_mode
+    managed_identity_matches = (
+        managed_login_matches and managed_server_matches and managed_mode_matches
+    )
+
     blockers: list[str] = []
     if status != 200:
         blockers.append("APP_STATE_HTTP_NOT_OK")
@@ -524,6 +547,8 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         blockers.append("ACCOUNT_IDENTITY_NOT_VERIFIED")
     if not broker_identity_verified:
         blockers.append("BROKER_IDENTITY_NOT_VERIFIED")
+    if not managed_identity_matches:
+        blockers.append("MANAGED_ACCOUNT_IDENTITY_MISMATCH")
     if account_mode not in {"DEMO", "LIVE"}:
         blockers.append("ACCOUNT_MODE_UNKNOWN")
     if not account_snapshot_complete:
@@ -542,6 +567,10 @@ def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dic
         "account_mode": account_mode,
         "account_identity_verified": account_identity_verified,
         "broker_identity_verified": broker_identity_verified,
+        "managed_login_matches": managed_login_matches,
+        "managed_server_matches": managed_server_matches,
+        "managed_mode_matches": managed_mode_matches,
+        "managed_identity_matches": managed_identity_matches,
         "account_snapshot_complete": account_snapshot_complete,
         "account_ready": not blockers,
         "blockers": blockers,
