@@ -106,7 +106,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        (application as MyApplication).let { app -> intent?.data?.let(app::acceptCTraderCallback) }
+        if (savedInstanceState == null) com.example.data.host.PendingOwnerHostLink.offer(intent?.data)
+        (application as MyApplication).let { app -> intent?.data?.takeIf { it.host == "ctrader-callback" }?.let(app::acceptCTraderCallback) }
         com.example.autobot.AutoBotRuntime.init(this)
         com.example.autobot.AutoBotRuntime.routeTo(intent?.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
         enableEdgeToEdge()
@@ -154,6 +155,7 @@ class MainActivity : FragmentActivity() {
                     Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                         Box(Modifier.fillMaxSize()) {
                             DestinedFXApp(viewModel = mainVm)
+                            com.example.ui.OwnerHostPairingLinkDialog(app.secretsManager)
                             if (hostWarmupStatus == "CONNECTING") {
                                 Text(
                                     "RECONNECTING...",
@@ -254,7 +256,8 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.data?.let { (application as MyApplication).acceptCTraderCallback(it) }
+        com.example.data.host.PendingOwnerHostLink.offer(intent.data)
+        intent.data?.takeIf { it.host == "ctrader-callback" }?.let { (application as MyApplication).acceptCTraderCallback(it) }
         com.example.autobot.AutoBotRuntime.routeTo(intent.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
     }
 

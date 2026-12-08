@@ -512,9 +512,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
     }
 
-    // Readiness metadata is not a pinned owner-host attestation. Do not arm LIVE from it.
+    // Readiness metadata alone is not proof: it also needs a current pinned owner-host attestation.
     val liveLoginHostProfile = com.example.data.broker.HostProfileTrustPolicy
-        .fromUnauthenticatedReport(serviceReadiness?.hostProfile)
+        .resolve(serviceReadiness?.hostProfile, bridge?.ownerHostVerifiedCached() == true)
     val githubCodespacesClient = remember(secrets) { GitHubCodespacesClient(secrets) }
     // Shares the same Keystore-backed GitHub App token pair, but performs
     // verified forwarded Bridge discovery after GitHub reports the Codespace Available.
@@ -1339,7 +1339,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(now))
                         val dailyBaseline = secrets.getDerivDailyRiskStartingEquity(account.loginId, "REAL", day)
                         val minimumStake = minimumLot.toDoubleOrNull()
-                        val persistentHost = mt5Snapshot?.hostProfile ?: com.example.data.broker.HostProfile.EPHEMERAL
+                        val persistentHost = bridge?.freshOwnerHostProfile() ?: com.example.data.broker.HostProfile.EPHEMERAL
                         val lease = viewModel.app.modeArmingPolicy.armLive(com.example.data.broker.LiveArmRequest(
                             identity = liveIdentity,
                             demoAcceptance = secrets.getPathDemoAcceptance(demoIdentity),
@@ -2024,6 +2024,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     }
                 }
                 if (broker.usesManagedMt5Terminal) {
+                    OwnerHostPairingCard(secrets)
                     Text("MT5 ACCOUNTS", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
