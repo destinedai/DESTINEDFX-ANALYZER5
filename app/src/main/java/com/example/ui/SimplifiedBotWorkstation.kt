@@ -512,8 +512,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
     }
 
-    val liveLoginHostProfile = if (serviceReadiness?.hostProfile.equals("PERSISTENT", ignoreCase = true))
-        com.example.data.broker.HostProfile.PERSISTENT else com.example.data.broker.HostProfile.EPHEMERAL
+    // Readiness metadata is not a pinned owner-host attestation. Do not arm LIVE from it.
+    val liveLoginHostProfile = com.example.data.broker.HostProfileTrustPolicy
+        .fromUnauthenticatedReport(serviceReadiness?.hostProfile)
     val githubCodespacesClient = remember(secrets) { GitHubCodespacesClient(secrets) }
     // Shares the same Keystore-backed GitHub App token pair, but performs
     // verified forwarded Bridge discovery after GitHub reports the Codespace Available.

@@ -220,11 +220,9 @@ class MT5RemoteBridgeClient(
             if (!response.isSuccessful || body.optString("status") != "ok") {
                 throw BridgeHttpException(response.code, "HOST_STATUS_UNAVAILABLE")
             }
-            val hostProfile = when (body.optString("host_profile").uppercase()) {
-                "PERSISTENT" -> HostProfile.PERSISTENT
-                "EPHEMERAL" -> HostProfile.EPHEMERAL
-                else -> HostProfile.EPHEMERAL
-            }
+            // /health is not a cryptographic owner-host attestation.
+            val hostProfile = com.example.data.broker.HostProfileTrustPolicy
+                .fromUnauthenticatedReport(body.optString("host_profile"))
             HostLifecycle(
                 hostProfile = hostProfile,
                 lifecycleStatus = body.optString("host_lifecycle_status", "UNKNOWN"),
@@ -445,7 +443,8 @@ class MT5RemoteBridgeClient(
                     managedExecution = body.optString("managed_execution", "unknown"),
                     errorCode = detail?.optString("code").orEmpty(),
                     perUserTerminalIsolation = body.optString("per_user_terminal_isolation", "unknown"),
-                    hostProfile = body.optString("host_profile", "UNKNOWN"),
+                    hostProfile = com.example.data.broker.HostProfileTrustPolicy
+                        .fromUnauthenticatedReport(body.optString("host_profile")).name,
                     backupStatus = body.optJSONObject("backup")?.optString("status", "NOT_VERIFIED") ?: "NOT_VERIFIED",
                     isolatedSlots = body.optInt("isolated_slots", 0),
                     maxIsolatedSlots = body.optInt("max_isolated_slots", 0),
@@ -477,7 +476,8 @@ class MT5RemoteBridgeClient(
                     managedExecution = body.optString("managed_execution", "unknown"),
                     errorCode = detail?.optString("code").orEmpty(),
                     perUserTerminalIsolation = body.optString("per_user_terminal_isolation", "unknown"),
-                    hostProfile = body.optString("host_profile", "UNKNOWN"),
+                    hostProfile = com.example.data.broker.HostProfileTrustPolicy
+                        .fromUnauthenticatedReport(body.optString("host_profile")).name,
                     isolatedSlots = body.optInt("isolated_slots", 0),
                     maxIsolatedSlots = body.optInt("max_isolated_slots", 0)
                 )
@@ -807,11 +807,9 @@ class MT5RemoteBridgeClient(
         val workerStatus = managed?.optString("worker_status", "UNKNOWN").orEmpty().uppercase()
         val access = managed?.optString("access_type", "").orEmpty().uppercase()
         val mode = managed?.optString("account_mode", "").orEmpty().uppercase()
-        val hostProfile = when (obj.optString("BRIDGE_HOST_PROFILE", obj.optString("host_profile")).uppercase()) {
-            "PERSISTENT" -> HostProfile.PERSISTENT
-            "EPHEMERAL" -> HostProfile.EPHEMERAL
-            else -> HostProfile.EPHEMERAL
-        }
+        // An authenticated account-state response still does not prove owner-host storage identity.
+        val hostProfile = com.example.data.broker.HostProfileTrustPolicy
+            .fromUnauthenticatedReport(obj.optString("BRIDGE_HOST_PROFILE", obj.optString("host_profile")))
         return Snapshot(
             hostProfile, managedState, workerStatus, access, mode,
             online && freshness && terminalConnected && verified && brokerIdentityVerified &&

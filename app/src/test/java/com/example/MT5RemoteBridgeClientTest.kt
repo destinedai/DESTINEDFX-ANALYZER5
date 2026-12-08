@@ -25,6 +25,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MT5RemoteBridgeClientTest {
+    @Test fun unauthenticatedPersistentClaimsNeverGrantPersistentHostTrust() {
+        val claims = listOf<String?>("PERSISTENT", " persistent ", "EPHEMERAL", "UNKNOWN", "", null)
+        claims.forEach { claim ->
+            assertEquals(
+                com.example.data.broker.HostProfile.EPHEMERAL,
+                com.example.data.broker.HostProfileTrustPolicy.fromUnauthenticatedReport(claim)
+            )
+        }
+    }
+
     @Test fun serverCatalogRequestUsesAnyTypedBrokerNameWithoutAProviderAllowlist() {
         assertEquals(
             "/v1/mt5/server-catalog?broker=FBS&mode=DEMO&q=FBS",
