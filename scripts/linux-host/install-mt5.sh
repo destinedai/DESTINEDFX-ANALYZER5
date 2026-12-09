@@ -283,7 +283,8 @@ require_wow64_prefix() {
   local rundll="$WINEPREFIX_VALUE/drive_c/windows/syswow64/rundll32.exe"
   if [[ ! -s "$rundll" ]]; then
     echo "BLOCKED: the Wine prefix has no 32-bit (WoW64) support: syswow64/rundll32.exe is missing." >&2
-    echo "FIX: on the host run 'sudo bash scripts/linux-host/wine-guard.sh --fix' (installs wine32:i386), then rerun this installer." >&2
+    echo "FIX (preferred, changes nothing): rerun with the pinned Wine Staging: WINE_BIN=/opt/wine-staging/bin/wine, on a NEW prefix (--wineprefix)." >&2
+    echo "FIX (needs owner approval): 'sudo bash scripts/linux-host/wine-guard.sh --fix' installs wine32:i386 BUT also purges WineHQ staging packages." >&2
     exit 30
   fi
 }
