@@ -19,7 +19,11 @@
 | #48 | PR-02 shared RAM/CPU/disk rules | working branch | Open, offline CI green. Merging changes start.sh, which triggers Keep-Alive. |
 | #49 | PR-03a slot worker `host_lifecycle` import | working branch | Open. Owner log confirms the crash. Push-run failure was the race fixed by #50. |
 | #50 | PR-03b shutdown race (exiting process read as "changed") | working branch | Open. |
-| #51 | PR-03c retry forwarded Bridge probes (no-token=404) | #50 branch | Open. Merge #50 first. |
+| #51 | PR-03c retry forwarded Bridge probes (no-token=404) | #50 branch | Open, CI green. |
+| #52 | PR-04a require WoW64 / `rundll32.exe` (from #42) | #50 branch | Open. Pin check red until #53. |
+| #53 | CI Bridge dependencies for pin check (from #44) | #52 branch | Open, pin check green. |
+
+Suggested merge order: #50, #49, #48, #51, #53 into #52, then #52. Retarget stacked PRs to the working branch after #50 merges. Nothing is merged yet, so the Codespace has none of these fixes. Merges here trigger workflows that touch the live Codespace.
 
 Remaining: PR-03 full (readiness, controller, host agent, generation), PR-04 (MT5/Wine/provisioning), PR-05 (Management API/DB/security), PR-06 (risk, emergency stop), PR-07 (broker execution, reconciliation), PR-08 (supervisor, recovery), PR-09 (`live-readiness.py` gate).
 
@@ -31,7 +35,15 @@ This proves the worker crashed. It does not by itself prove every cause of `MT5_
 `EdDSA=0` in the self-check message means the key check PASSED. The failing value was `no-token=404`.
 
 ## Next step
-PR-04: find why `rundll32.exe` fails to open in the per-slot / install WINEPREFIX.
+Owner runs this read-only check and shares the output:
+```bash
+dpkg-query -W -f='${binary:Package} ${Version} ${Status}\n' 'wine*' | grep ' installed'; ls -l ~/.mt5/drive_c/windows/syswow64/rundll32.exe ~/.wine/drive_c/windows/syswow64/rundll32.exe
+```
+Why: the Codespace reports wine-9.0 but `.devcontainer/Dockerfile` pins wine-staging 11.21.
+Do not run `wine-guard.sh --fix` before this: it purges WineHQ packages and recreates the prefix.
+
+Still open in PR-03: host agent ready, controller verified, generation matching (not yet investigated).
+Still open in PR-04: slot WINEPREFIX, MetaEditor/EA compile, credentials, broker identity, EA heartbeat.
 
 ## Urgent
 - A tracked database under `data/` is in this public repo. Replace the credentials it was created with and remove it (owner approval needed) before any merge to main.
