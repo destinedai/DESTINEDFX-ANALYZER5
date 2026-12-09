@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 02:00 WAT)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04b pushed)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -20,6 +20,7 @@ Commit and push each small step. Commit message: Fixed / Verified / UNVERIFIED /
 | https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/51 | PR-03c retry forwarded Bridge probes | #50 branch | green |
 | https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/52 | PR-04a require WoW64 / rundll32.exe | #50 branch | pin check red until #53 |
 | https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/53 | CI deps for installer pin check | #52 branch | pin check green |
+| PR-04b (branch `fix/pr04b-host-agent-wow64-ready`, PR link added after open) | host-agent readiness requires syswow64/rundll32.exe in the terminal prefix | working branch | local tests only |
 
 Merge order: #50, #49, #48, #51, #53 into #52, then #52. Retarget stacked PRs after #50 merges.
 Merges into the working branch can trigger workflows that touch the live Codespace.
@@ -43,6 +44,11 @@ Host agent readiness, controller verification, generation matching, per-terminal
 ## Urgent
 - data/bridge.db committed to public repo: DO NOT merge to main until credentials are replaced and the file is removed.
 - `install-self-hosted.sh --check` stops on this branch (missing `scripts/linux-host/host_lifecycle.py`); #42 fixes it on main.
+
+## Findings (2026-12-09, next agent)
+- PR #49 already fixes the host_lifecycle import (2 lines in linux-slot-worker.py + test). Not duplicated.
+- host-agent `wine_report()` only checked the version number, so 'ready' was possible with no 32-bit support. PR-04b adds `wow64_report()` and gates `host_ready` on it (non-slot mode only; slot-isolation mode reports it but does not gate, because per-slot prefixes are made later: UNVERIFIED).
+- WRONG INSTRUCTION in PR #52: its message says `wine-guard.sh --fix` installs wine32:i386. It does NOT (fix_wine installs wine wine64 winetricks only). `install-prereqs-ubuntu.sh` is what adds i386 + wine32:i386. Fix that text before merging #52. Do not run --fix without owner approval (it purges WineHQ staging).
 
 ## Next command for user
 Waiting for the next agent's instruction.
