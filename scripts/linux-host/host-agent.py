@@ -132,6 +132,23 @@ def wine_report():
     return f"wine-{major}.{minor}", major == "9" or (major == "10" and minor in {"0", "1", "2"}) or (major == "11" and minor == "21")
 
 
+def wow64_report(prefix=None):
+    """Prove the terminal's Wine prefix can run 32-bit helpers (syswow64/rundll32.exe).
+
+    A prefix without it fails MT5 startup with
+    'wine: failed to open C:\\windows\\syswow64\\rundll32.exe'. Unknown prefix => not ok.
+    """
+    value = prefix if prefix is not None else os.getenv("WINEPREFIX", "")
+    if not value:
+        return {"ok": False, "status": "PREFIX_UNKNOWN"}
+    rundll = Path(value).expanduser() / "drive_c" / "windows" / "syswow64" / "rundll32.exe"
+    try:
+        present = rundll.is_file() and rundll.stat().st_size > 0
+    except OSError:
+        present = False
+    return {"ok": present, "status": "PASS" if present else "MISSING_SYSWOW64_RUNDLL32"}
+
+
 def journal_classification():
     """Classify only failures newer than the active connect-attempt marker."""
     started_at = read_attempt_start(CONNECT_JOB_START_FILE)
@@ -330,6 +347,7 @@ def report():
     isolated = slot_isolation_report()
     terminal = terminal_process_alive() if not SLOT_ISOLATION_ENABLED else bool(isolated["active_slots"])
     wine_version, wine_ok = wine_report()
+    wow64 = wow64_report()
     heartbeat = heartbeat_report()
     low_memory = mem_available > 0 and mem_available < int(
         os.getenv("HOST_AGENT_MIN_AVAILABLE_BYTES", str(256 * 1024 * 1024))
@@ -338,7 +356,7 @@ def report():
         host_ready = bool(wine_ok and isolated["ready"] and not low_memory and disk.free >= 2 * 1024**3)
         account_ready = bool(host_ready and isolated["active_slots"] > 0)
     else:
-        host_ready = bool(wine_ok and terminal and not low_memory)
+        host_ready = bool(wine_ok and wow64["ok"] and terminal and not low_memory)
         account_ready = bool(host_ready and heartbeat.get("fresh") and heartbeat.get("terminal_connected"))
     return {
         "schema": "destinedfx.host-agent.v1",
@@ -346,6 +364,7 @@ def report():
         "terminal_process_alive": terminal,
         "wine_version": wine_version,
         "wine_ok": wine_ok,
+        "wow64": wow64,
         "memory": {"total_bytes": mem_total, "available_bytes": mem_available, "low": low_memory},
         "swap": {"total_bytes": swap_total, "free_bytes": swap_free, "configured": swap_total >= 2 * 1024 * 1024 * 1024},
         "disk": {"free_bytes": disk.free, "total_bytes": disk.total},

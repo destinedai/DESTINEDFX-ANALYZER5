@@ -114,6 +114,7 @@ def test_report_is_blocked_when_terminal_dead_or_memory_low(monkeypatch):
 def test_report_requires_fresh_authenticated_heartbeat_for_health(monkeypatch):
     monkeypatch.setattr(host_agent, "terminal_process_alive", lambda: True)
     monkeypatch.setattr(host_agent, "wine_report", lambda: ("wine-9.0", True))
+    monkeypatch.setattr(host_agent, "wow64_report", lambda: {"ok": True, "status": "PASS"})
     monkeypatch.setattr(
         host_agent,
         "heartbeat_report",
@@ -200,3 +201,26 @@ def test_terminal_health_supports_unix_and_z_paths_and_fails_closed(tmp_path):
     assert host_agent.terminal_process_alive(exe, prefix, proc)
     assert not host_agent.terminal_process_alive(tmp_path / "other.exe", prefix, proc)
     assert not host_agent.terminal_process_alive(None, None, proc)
+
+
+def test_wow64_report_requires_syswow64_rundll32_in_prefix(tmp_path):
+    assert host_agent.wow64_report("")["status"] == "PREFIX_UNKNOWN"
+    assert host_agent.wow64_report(str(tmp_path))["ok"] is False
+    target = tmp_path / "drive_c" / "windows" / "syswow64"
+    target.mkdir(parents=True)
+    (target / "rundll32.exe").write_bytes(b"")
+    assert host_agent.wow64_report(str(tmp_path))["ok"] is False  # empty file is not proof
+    (target / "rundll32.exe").write_bytes(b"MZ")
+    assert host_agent.wow64_report(str(tmp_path)) == {"ok": True, "status": "PASS"}
+
+
+def test_host_not_ready_when_terminal_prefix_lacks_wow64(monkeypatch):
+    monkeypatch.setattr(host_agent, "SLOT_ISOLATION_ENABLED", False)
+    monkeypatch.setattr(host_agent, "terminal_process_alive", lambda: True)
+    monkeypatch.setattr(host_agent, "wine_report", lambda: ("wine-9.0", True))
+    monkeypatch.setattr(host_agent, "wow64_report", lambda: {"ok": False, "status": "MISSING_SYSWOW64_RUNDLL32"})
+    monkeypatch.setattr(host_agent, "heartbeat_report", lambda: {"fresh": True, "terminal_connected": True})
+    result = host_agent.report()
+    assert result["wow64"]["status"] == "MISSING_SYSWOW64_RUNDLL32"
+    assert result["host_ready"] is False
+    assert result["healthy"] is False
