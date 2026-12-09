@@ -85,3 +85,33 @@ def test_missing_compiled_ea_after_finalize_is_not_a_pass(tmp_path):
     out, _ = run(tmp_path, make_ex5=False)
     assert out.returncode == 6 and "AnalyzerMarketFeedEA.ex5" in out.stderr
     assert "PASS: MetaTrader installed" not in out.stdout
+
+
+def test_running_terminal_blocks_and_is_not_killed(tmp_path):
+    import time
+    script, env, calls = build(tmp_path)
+    fake_terminal = tmp_path / "terminal64.exe"  # process NAME is what Wine/pgrep see
+    shutil.copy("/bin/sleep", fake_terminal)
+    proc = subprocess.Popen([str(fake_terminal), "60"])
+    time.sleep(0.3)
+    try:
+        out = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+        assert out.returncode == 3 and "running" in out.stderr
+        assert proc.poll() is None  # protected, not killed
+        assert not calls.exists()
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_a_command_line_that_only_mentions_terminal64_is_not_a_false_block(tmp_path):
+    import time
+    script, env, calls = build(tmp_path)
+    proc = subprocess.Popen(["bash", "-c", "sleep 60 # terminal64.exe metaeditor"])
+    time.sleep(0.3)
+    try:
+        out = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+    finally:
+        proc.kill()
+        proc.wait()

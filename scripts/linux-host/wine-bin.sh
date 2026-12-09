@@ -21,3 +21,36 @@ resolve_wine_bin() {
   export PATH
   printf '%s' "$candidate"
 }
+
+# ---- bounded Wine steps (a hung prefix update must fail fast, never sit for an hour) ----
+# Stop every process of ONE prefix through its own wineserver (the supported way; no name-based kill).
+wine_stop_prefix() {
+  local prefix="$1" ws
+  for ws in "$(dirname "${WINE_BIN:-/nonexistent}")/wineserver" "$(command -v wineserver 2>/dev/null || true)"; do
+    [[ -n "$ws" && -x "$ws" ]] || continue
+    WINEPREFIX="$prefix" timeout 20 "$ws" -k >/dev/null 2>&1 || true
+    WINEPREFIX="$prefix" timeout 20 "$ws" -w >/dev/null 2>&1 || true
+  done
+}
+# Wait (bounded) for the prefix's wineserver to exit, so nothing outlives the Xvfb it was started under.
+wine_settle() {
+  local prefix="$1" secs="${2:-60}" ws
+  ws="$(dirname "${WINE_BIN:-/nonexistent}")/wineserver"
+  [[ -x "$ws" ]] || return 0
+  WINEPREFIX="$prefix" timeout "$secs" "$ws" -w >/dev/null 2>&1 \
+    || { echo "NOTE: Wine still running ${secs}s after the step; stopping this prefix's wineserver." >&2; wine_stop_prefix "$prefix"; }
+}
+# wine_step SECONDS LABEL PREFIX command...  -> returns the command's status, or 124 on timeout.
+# On timeout: prints the Wine process list (so the cause can be diagnosed), stops that prefix, returns 124.
+wine_step() {
+  local secs="$1" label="$2" prefix="$3" rc=0
+  shift 3
+  timeout --kill-after=15 "$secs" "$@" || rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    echo "TIMEOUT: '$label' did not finish in ${secs}s. Wine processes at timeout:" >&2
+    ps -eo pid,ppid,etimes,stat,args 2>/dev/null | grep -Ei 'wine|xvfb|rundll32|services\.exe|explorer\.exe' | grep -v grep >&2 || true
+    wine_stop_prefix "$prefix"
+    return 124
+  fi
+  return "$rc"
+}

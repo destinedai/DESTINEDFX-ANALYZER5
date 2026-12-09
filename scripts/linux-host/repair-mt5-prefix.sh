@@ -95,7 +95,9 @@ if [[ -e "$PREFIX" ]]; then
   rollback "something recreated $PREFIX while repairing: a supervisor is launching Wine on this path. Stop it first (see process list)."
 fi
 echo "Running: WINEDEBUG=-all WINEPREFIX=$PREFIX xvfb-run -a $WINE_BIN wineboot -u"
-PATH="$ORIG_PATH" WINEDEBUG=-all WINEPREFIX="$PREFIX" xvfb-run -a "$WINE_BIN" wineboot -u || rollback "wineboot failed"
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot -u" "$PREFIX" \
+  env PATH="$ORIG_PATH" WINEDEBUG=-all WINEPREFIX="$PREFIX" xvfb-run -a "$WINE_BIN" wineboot -u || rollback "wineboot failed or timed out"
+wine_settle "$PREFIX" 60
 RUNDLL="$PREFIX/drive_c/windows/syswow64/rundll32.exe"
 [[ -s "$RUNDLL" ]] || rollback "syswow64/rundll32.exe still missing after wineboot"
 chmod 700 -- "$PREFIX" 2>/dev/null || true

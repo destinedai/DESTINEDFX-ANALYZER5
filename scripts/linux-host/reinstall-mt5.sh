@@ -28,6 +28,12 @@ case "$version" in wine-9.*) die 3 "Ubuntu Wine 9.x selected; set WINE_BIN=/opt/
 RUNDLL="$PREFIX/drive_c/windows/syswow64/rundll32.exe"
 [[ -s "$RUNDLL" ]] || die 3 "no syswow64/rundll32.exe in $PREFIX. Run: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force"
 echo "PASS: WoW64 present ($(stat -c %s "$RUNDLL") bytes)"
+# match the process NAME (Wine names a process after its exe), not any command line that merely mentions it
+running="$(pgrep -u "$(id -u)" -ia 'terminal64|metaeditor' || true)"
+[[ -z "$running" ]] || die 3 "MT5/MetaEditor is running (not killed, to protect trading): $running"
+# A leftover wineserver from an earlier step (its Xvfb already gone) can make wineboot hang: clear THIS prefix only.
+wine_stop_prefix "$PREFIX"
+echo "Prefix Wine stopped (clean start)."
 
 step '2/4 install MetaTrader (headless, pinned)'
 "$SCRIPT_DIR/install-mt5.sh" --headless --wineprefix "$PREFIX" \

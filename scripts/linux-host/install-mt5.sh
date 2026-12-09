@@ -282,8 +282,10 @@ capture_installer_baseline
 if [[ "$GUI" == "1" ]]; then
   [[ -n "${DISPLAY:-}" ]] || { echo "BLOCKED: GUI mode needs DISPLAY. Run deploy/codespaces/gui.sh." >&2; exit 28; }
   echo "INFO: initializing Wine prefix at $WINEPREFIX_VALUE before opening the installer."
-  "${clean_wine_env[@]}" wineboot -u
-  "${clean_wine_env[@]}" winecfg -v win10
+  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot -u" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" wineboot -u \
+    || { echo "FAIL: wineboot -u hung or failed (prefix $WINEPREFIX_VALUE). Repair: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
+  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" winecfg -v win10 \
+    || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
   record_prefix_configuration
   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
   echo "INFO: installer completion is recorded only if the wizard exits successfully and the terminal/MetaEditor binaries are created or updated."
@@ -301,13 +303,15 @@ fi
 
 # MetaQuotes documents this exact switch pair for setup.exe. Xvfb supplies the display
 # required by the Windows web installer without exposing a public port.
-xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-  "${clean_wine_env[@]}" wineboot -u
-xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-  "${clean_wine_env[@]}" winecfg -v win10
+XVFB_ARGS=(xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp')
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot -u" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${clean_wine_env[@]}" wineboot -u \
+  || { echo "FAIL: wineboot -u hung or failed (prefix $WINEPREFIX_VALUE). Repair it: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
+wine_settle "$WINEPREFIX_VALUE" 60
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${clean_wine_env[@]}" winecfg -v win10 \
+  || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
+wine_settle "$WINEPREFIX_VALUE" 60
 record_prefix_configuration
-if xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-  "${clean_wine_env[@]}" wine "$setup" /auto /path:"$INSTALL_PATH"; then
+if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${clean_wine_env[@]}" wine "$setup" /auto /path:"$INSTALL_PATH"; then
   installer_exit_code=0
 else
   installer_exit_code=$?

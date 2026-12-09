@@ -13,6 +13,7 @@ def setup(tmp_path, version="wine-11.21 (Staging)"):
         "#!/bin/sh\n"
         f'if [ "$1" = "--version" ]; then echo "{version}"; exit 0; fi\n'
         'if [ "$1" = "wineboot" ]; then\n'
+        '  [ -n "$FAKE_HANG" ] && sleep 30\n'
         '  [ -n "$FAKE_WINE_FAIL" ] && exit 1\n'
         '  [ -n "$WINEARCH" ] && { echo "could not load kernel32.dll c0000135" >&2; exit 1; }\n'
         '  [ -e "$WINEPREFIX" ] && { echo "prefix pre-created: could not load kernel32.dll c0000135" >&2; exit 1; }\n'
@@ -128,3 +129,13 @@ def test_respawner_recreating_prefix_rolls_back_with_a_clear_message(tmp_path):
     assert out.returncode == 5 and "something recreated" in out.stderr
     assert (home / ".mt5/drive_c/Program Files/marker.txt").read_text() == "old install"
     assert not backups(home)
+
+
+def test_hung_wineboot_times_out_fast_stops_prefix_and_restores_old(tmp_path):
+    import time
+    start = time.time()
+    out, home = run(tmp_path, ["--apply"], {"FAKE_HANG": "1", "DESTINEDFX_WINE_STEP_TIMEOUT": "1"})
+    assert time.time() - start < 20  # not 30s+, never an hour
+    assert out.returncode == 5 and "TIMEOUT" in out.stderr and "timed out" in out.stderr
+    assert (home / ".mt5/drive_c/Program Files/marker.txt").read_text() == "old install"
+    assert " -k" in (home / "wineserver.calls").read_text()  # prefix's wineserver asked to stop

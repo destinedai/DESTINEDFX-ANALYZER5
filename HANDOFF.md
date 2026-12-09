@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04g reinstall-mt5.sh (install + MetaEditor + compile both EAs))
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04h bounded Wine steps (hung wine.inf update))
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -78,6 +78,15 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Verified locally only: scripts/test_reinstall_mt5.py (stub install/finalize, 6 tests) + related suites = 45 passed; negative control fails.
 - UNVERIFIED: real run (headless `/auto` setup on the new prefix, MetaEditor under staging 11.21, 0-error compile); terminal launch; broker login; EA heartbeat; `.devcontainer/postCreate.sh` still calls wine-guard/installer without the explicit binary (rebuild path, not fixed yet).
 - If headless `/auto` fails: owner fallback is `bash deploy/codespaces/gui.sh` (wizard), then the installer finalizes itself.
+
+## PR-04h: reinstall HUNG in `rundll32 setupapi InstallHinfSection ... wine.inf` (owner, 2026-12-09)
+- Owner ps: pid 52708 `C:\windows\system32\rundll32.exe setupapi InstallHinfSection DefaultInstall 128 \\?\Z:\opt\wine-staging\share\wine\wine.inf`, state SL+, CPU 0:02; ~/.mt5 had only Common Files / Internet Explorer / Windows Media Player / Windows NT (01:34), no MT5. By the clocks (started 01:41 UTC, owner message ~02:09 UTC) it had hung ~28 min, not 1.5 h.
+- This is the PREFIX update (installer's 2nd `wineboot -u`), not the MetaTrader download/setup.
+- Likely cause (NOT proven): the repair's wine processes outlived their Xvfb (owner saw `X connection to :99 broken`); the installer's next `wineboot -u` under a NEW xvfb-run talked to that leftover wineserver whose display was gone. Checked in code: no WINEARCH, WINEDLLOVERRIDES is set empty (= unset), each step has xvfb-run -> env settings are not evidently the cause.
+- Fix: wine-bin.sh `wine_step` (hard `timeout`, default 600 s; setup 1800 s via DESTINEDFX_MT5_SETUP_TIMEOUT; on timeout prints the wine process list, stops ONLY that prefix with its own `wineserver -k`, returns 124), `wine_settle` (wait for the prefix's wineserver to exit after each step), `wine_stop_prefix`. Used for wineboot/winecfg/setup in install-mt5.sh and wineboot in repair-mt5-prefix.sh (same proven command, now bounded). reinstall-mt5.sh preflight refuses if a terminal64/metaeditor PROCESS (by name, own uid) is running, otherwise clears the prefix's stale wineserver first.
+- Possible merge conflict: PR #52 also edits install-mt5.sh near these lines; keep BOTH (its require_wow64_prefix and these wine_step calls).
+- Verified locally only: 61 tests incl. a hung wineboot (fails in ~1 s with a 1 s timeout, restores old prefix), timeout negative control fails. UNVERIFIED: real Codespace; whether a stale wineserver is really the cause; headless /auto setup on the new prefix; everything after (MetaEditor compile, launch, broker login, heartbeat).
+- The half-initialised prefix is moved to ~/.mt5.wine9-backup-<stamp> (name is cosmetic; it is NOT a Wine 9 prefix).
 
 ## Next command for user
 Waiting for the next agent's instruction.

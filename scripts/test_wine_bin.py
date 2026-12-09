@@ -41,3 +41,34 @@ def test_no_wine_anywhere_fails_closed(tmp_path):
         return  # this machine has the pinned build; fail-closed path not reachable here
     out = run({}, tmp_path)
     assert out.returncode != 0
+
+
+def run_helper(tmp_path, body):
+    ws = tmp_path / "bin" / "wineserver"
+    ws.parent.mkdir(exist_ok=True)
+    ws.write_text('#!/bin/sh\necho "$WINEPREFIX $*" >> "$HOME/ws.calls"\n')
+    ws.chmod(0o755)
+    wine = fake_wine(tmp_path / "bin")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "WINE_BIN": str(wine)}
+    return subprocess.run(["bash", "-c", f'source "{HELPER}"; resolve_wine_bin >/dev/null; {body}'], env=env, capture_output=True, text=True)
+
+
+def test_wine_step_returns_command_status_without_stopping_prefix(tmp_path):
+    out = run_helper(tmp_path, f'wine_step 5 ok "{tmp_path}/p" sh -c "exit 3"; echo rc=$?')
+    assert "rc=3" in out.stdout and not (tmp_path / "ws.calls").exists()
+
+
+def test_wine_step_timeout_returns_124_and_stops_that_prefix(tmp_path):
+    import time
+    start = time.time()
+    out = run_helper(tmp_path, f'wine_step 1 slow "{tmp_path}/p" sleep 30; echo rc=$?')
+    assert time.time() - start < 15
+    assert "rc=124" in out.stdout and "TIMEOUT: 'slow'" in out.stderr
+    assert f"{tmp_path}/p -k" in (tmp_path / "ws.calls").read_text()
+
+
+def test_install_mt5_bounds_every_headless_wine_step():
+    text = (HELPER.parent / "install-mt5.sh").read_text()
+    for label in ('"wineboot -u"', '"winecfg -v win10"', '"MetaQuotes setup /auto"'):
+        assert f"wine_step " in text and label in text
+    assert 'xvfb-run --auto-servernum --server-args=\'-screen 0 1280x800x24 -nolisten tcp\' \\\n  "${clean_wine_env[@]}" wineboot' not in text
