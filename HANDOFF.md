@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04c wine-bin pushed to working branch)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04d prefix repair script pushed to working branch)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -50,6 +50,12 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - NOT done on purpose: `~/.mt5` is NOT deleted/repaired (owner approval needed). wine-guard.sh --fix NOT run.
 - UNVERIFIED: that /opt/wine-staging/bin/wine exists on the Codespace; that a fresh prefix made with it contains syswow64/rundll32.exe (owner probe command below).
 - CORRECTION: an earlier note said #52's text was wrong. On #52's branch `wine-guard.sh --fix` DOES install wine32:i386 (I had only read the working-branch copy). The real issue is that --fix also purges WineHQ staging. #52's message now says that and offers the explicit staging binary first (commit 353e069 on fix/pr04a-wow64-check).
+
+## PR-04d: ~/.mt5 repair (owner approved the repair on 2026-12-09)
+- OWNER PROOF: /opt/wine-staging/bin/wine = wine-11.21 (Staging); a fresh prefix made with it HAS syswow64/rundll32.exe (196521 bytes). Ubuntu wine 9.0 is the cause. (The "X connection to :99 broken" lines are just xvfb exiting.)
+- Added scripts/linux-host/repair-mt5-prefix.sh: dry-run by default; `--apply` MOVES ~/.mt5 to ~/.mt5.wine9-backup-<UTC stamp> (never deletes), builds a fresh prefix with the explicit staging binary, verifies rundll32.exe, and moves the backup back on any failure. Refuses Wine 9.x and refuses while a process uses the prefix. No `rm` in the script.
+- Verified locally only: 4 tests with a fake wine (dry-run no-op, apply+backup, rollback on 2 failure modes, wine-9 refused); negative control fails.
+- NOT done: the script has NOT been run on the Codespace; MetaTrader is NOT reinstalled in the new prefix (the old install lives in the backup); install-mt5.sh must be rerun, then MetaEditor/EA compile, broker login, EA heartbeat. wine-guard --fix not run.
 
 ## Next command for user
 Waiting for the next agent's instruction.
