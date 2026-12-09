@@ -16,9 +16,12 @@ RUN="$(tail -n +"${start:-1}" "$LOG")"
 echo "last run: from log line ${start:-1}, $(printf '%s\n' "$RUN" | wc -l) lines"
 
 echo; echo "== runner / wine processes of this user (pid age state command)"
-alive="$(ps -u "$(id -u)" -o pid=,etimes=,stat=,args= 2>/dev/null | grep -E 'install-mt5\.sh|mt5setup|finalize-mt5-install|wineserver|services\.exe' | grep -v grep || true)"
+# Match the PROGRAM (first token of the command line), never text that merely mentions a name:
+# a shell/grep/ssh line containing "mt5setup" must not look like a running installer.
+PROGRAMS='^(([^ ]*/)?(bash|sh) +)?[^ ]*(install-mt5\.sh|finalize-mt5-install\.sh)( |$)|^[^ ]*(mt5setup\.exe|wineserver|services\.exe)( |$)'
+alive="$(ps -u "$(id -u)" -o pid=,etimes=,stat=,args= 2>/dev/null | awk -v re="$PROGRAMS" '{a=$0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", a); if (a ~ re) print}' || true)"
 printf '%s\n' "${alive:-  (none)}" | cut -c1-170
-runner_alive="$(printf '%s\n' "$alive" | grep -E 'install-mt5\.sh|mt5setup' || true)"
+runner_alive="$(printf '%s\n' "$alive" | awk '{a=$0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", a); if (a ~ /^(([^ ]*\/)?(bash|sh) +)?[^ ]*install-mt5\.sh( |$)|^[^ ]*mt5setup\.exe( |$)/) print}')"
 
 echo; echo "== outcome lines in the last run"
 printf '%s\n' "$RUN" | grep -E '^(PASS|FAIL|BLOCKED|OWNER STEP)' | cut -c1-200 | tail -n 12

@@ -190,6 +190,7 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Added `scripts/linux-host/installer-status.sh` (read-only, kills nothing): looks only at the LAST run in runtime/installer-gui.log, lists runner/wine processes, outcome lines, the MetaTrader folder and the installer-verified marker, then ONE `VERDICT:` (finalizer PASS / wizard exited with failure status N / run FAILED / still running / runner gone with no outcome line). If it did not pass and nothing is running it appends wine-setup-summary.py facts for that run.
 - Verified locally: scripts/test_installer_status.py 7 passed (incl. last-run-only logic, old success/failure not hiding a new run, a real running process); negative control (whole log instead of last run) fails.
 - UNVERIFIED: the verdict on the real host (owner has not run it); WHY the wizard never painted (earlier headless run hit a win32u.dll c0000005 fault, cause unknown); wizard screens; finalizer PASS.
+- FIXED in the follow-up commit: the first version matched process NAMES anywhere in the command line, so a shell line that merely mentioned `mt5setup` looked like a running installer (this made 2 tests fail once, in the agent sandbox, when the tool's own bash -c text contained that word). It now matches the PROGRAM (first token) only; regression tests keep the text in a live `bash -c` and fail on the old matching.
 - Do NOT re-run gui.sh until the verdict is read; if the runner is gone gui.sh will retire the stale identity itself (`process_identity.py retire`).
 
 ## Next command for user

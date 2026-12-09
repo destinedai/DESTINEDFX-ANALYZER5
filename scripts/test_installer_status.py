@@ -78,3 +78,30 @@ def test_running_installer_is_reported_running(tmp_path):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_a_command_line_that_only_mentions_the_names_is_not_a_running_installer(tmp_path):
+    import time
+    proc = subprocess.Popen(["bash", "-c", "sleep 30; true # mt5setup.exe install-mt5.sh wineserver services.exe"])
+    time.sleep(0.3)
+    try:
+        rc, out = run(tmp_path, HEAD)
+        assert "GONE" in verdict(out)[0] and "STILL RUNNING" not in out
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_install_mt5_script_process_counts_as_running(tmp_path):
+    import time
+    fake = tmp_path / "install-mt5.sh"
+    fake.write_text("#!/bin/bash\nsleep 30\n")
+    fake.chmod(0o755)
+    proc = subprocess.Popen(["bash", str(fake), "--gui"])
+    time.sleep(0.3)
+    try:
+        rc, out = run(tmp_path, HEAD)
+        assert "STILL RUNNING" in verdict(out)[0]
+    finally:
+        proc.kill()
+        proc.wait()
