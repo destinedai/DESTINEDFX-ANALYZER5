@@ -267,6 +267,11 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Cause UNKNOWN. A same +112 on both files looks systematic (extra bytes after/inside the signature, or a different signing), not random damage. NOT proven. Guard unchanged: do not finalize, do not write a marker, no delete.
 - Added read-only `scripts/linux-host/pe-compare.py` (PR-04x): size, header checksum, certificate-table end vs file end, first differing byte, differing-byte count.
 
+## PE comparison result (owner output 2026-12-09 ~13:41 WAT)
+- Reference portable terminal64.exe and MetaEditor64.exe (runtime-test copies): osslsigncode shows digest MATCH, signer MetaQuotes Ltd., Sectigo CA, Certum timestamp. The owner's loop used `head -40`, so the final "Signature verification" verdict line was NOT seen (exit 141 = SIGPIPE). Chain verdict still UNVERIFIED.
+- New ~/.mt5 files: 1 differing byte (offset 292 = low byte of the certificate directory size) in the first 125286088 bytes; the certificate blob dwLength (9080 / 9072) is unchanged; the directory size is raised by 112 and the file ends 112 bytes later. The 112 appended bytes are byte-for-byte IDENTICAL in terminal64.exe and MetaEditor64.exe (hex starts 34ea1d75c0cc...). osslsigncode on the new terminal: invalid PE checksum, corrupted attribute certificate table, cannot extract signature.
+- Not known: what the tail is, who appended it (installer, Wine, other), or whether it is harmless. NOT a known Wine/MetaQuotes stamp to my knowledge. Policy: the tail is a blocker; do not ignore it; pinning its SHA-256 is an owner decision, only after origin is known.
+- Claim "fails only because of the tail" is a strong inference, not proven until a stripped COPY verifies.
+
 ## Next command for user
-Read-only, no Wine, no terminal (big files: allow up to a minute):
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && python3 -I scripts/linux-host/pe-compare.py ~/mt5-wine11-runtime-test/terminal64.exe ~/.mt5/drive_c/Program\ Files/MetaTrader\ 5/terminal64.exe`
+Writes only to a new scratch dir ~/pe-strip-test (copies; originals untouched): strip the 112-byte tail from COPIES, print sha256, then run osslsigncode (last 4 lines) on refs and stripped copies. Still no finalizer, no marker, no delete, no gui.sh.
