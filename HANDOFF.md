@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04h bounded Wine steps (hung wine.inf update))
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 ~07:55 WAT, PR-04t black noVNC screen)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -172,6 +172,18 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - The MetaQuotes wizard screens were NEVER seen by any agent: click guidance is general, UNVERIFIED. Install path must stay C:\Program Files\MetaTrader 5 (scripts check that path). Do not enter a broker login in the wizard or terminal. No terminal start is part of this step.
 - If the wizard also fails or shows blank: owner screenshots + `tail -n 60 runtime/installer-gui.log`; the same win32u fault may then point to Wine 11.21 / Xvfb GUI, still unproven.
 
+## PR-04t: gui.sh ran, noVNC connected but the screen is BLACK (owner screenshots, 2026-12-09 ~07:40 WAT)
+- Owner state (screenshots): `gui.sh` returned; installer-gui.log tail = signer PASS, `wine-11.21 (Staging)`, `initializing Wine prefix at /home/vscode/.mt5`, `OWNER STEP: complete the MetaTrader setup wizard`. ps: Xvfb :99, x11vnc -display :99, websockify 127.0.0.1:6080, `mt5setup.exe` pid 65152 (387 s+), `winedevice.exe`. noVNC accepts the password, says Connected, shows the sidebar, but the framebuffer is black; no wizard draws.
+- Image facts (read in .devcontainer/Dockerfile + vnc-up.sh): NO `x11-utils` (xwininfo), xdotool, wmctrl, ImageMagick and NO window manager. Xvfb is `Xvfb :99 -screen 0 1280x800x24 -nolisten tcp`; x11vnc has `-noxdamage -noxfixes -noxrecord -wait 5 -defer 5`. So the usual tools do not exist on the Codespace.
+- Added `scripts/linux-host/x11-inspect.py` (read-only, only libX11 via ctypes, no packages): prints the window tree (id, size+pos, mapped/unmapped, name), counts non-black pixels of the whole root framebuffer (what VNC would send) and ends with a `VERDICT:` line: no windows / hidden / off-screen / mapped-but-black / X shows content. `--show <id>` maps + moves to 0,0 + raises ONE window (no kill, no input).
+- Verified locally: `scripts/test_x11_inspect.py` 7 tests against a REAL Xvfb (empty display, painted window, mapped-black window, unmapped, off-screen, `--show` fixes both, unknown id, unreachable display) pass; negative control (`--show` without the move) fails.
+- Decision tree (UNVERIFIED on the real host, nothing was run there by an agent):
+  1. `VERDICT: X shows content` but noVNC black -> x11vnc/noVNC problem only: `DISPLAY=:99 bash deploy/codespaces/vnc-up.sh` (adopts Xvfb, restarts only x11vnc; the installer is not signalled). Reload the noVNC tab.
+  2. `hidden/unmapped` or `OFF-SCREEN` -> `DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py --show <id of the MetaTrader window>`.
+  3. `X has NO windows` or `mapped but ALL BLACK` -> the wizard never painted: mt5setup is stuck. That matches the earlier headless failure (first access violation in win32u.dll, ret c0000005, cause never found). Stopping it means killing pid 65152 and that prefix's wineserver; say so to the owner first. Do not guess further: next evidence is `ps -o pid,etimes,time,stat,wchan:24,args -p 65152` (CPU time, state, wait channel) plus installer-gui.log.
+- Wizard steps are the owner's general expectation and were never seen by an agent: accept license -> Next -> keep `C:\Program Files\MetaTrader 5` -> Install -> wait -> UNCHECK "Launch MetaTrader 5" -> Finish -> close/cancel any login dialog. NO broker login, no passwords in chat. `start.sh` only AFTER the installer runner prints the shared finalizer PASS.
+- Note: the full-rewrite HANDOFF drafted by the previous agent turn was never pushed; this file (PR-04h..PR-04s from other turns) is the live one. The pending-commit story is above, not lost.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash deploy/codespaces/gui.sh`
-Then open the printed https://<codespace>-6080.app.github.dev/vnc.html URL; the password: `cat ~/.local/share/destinedfx-codespaces/runtime/vnc.pass`.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py; ps -o pid,etimes,time,stat,wchan:24,args -p 65152`
+Read-only. The owner screenshots the output; the VERDICT line picks the branch of the PR-04t decision tree. Do not re-run gui.sh while pid 65152 is alive.
