@@ -168,8 +168,10 @@ fix_wine() {
     rm -f -- "${files[@]}"
   fi
 
+  dpkg --add-architecture i386
   apt-get update
-  apt-get install -y wine wine64 winetricks
+  # wine32:i386 provides WoW64; MetaQuotes' 32-bit setup.exe cannot run without it.
+  apt-get install -y wine wine64 wine32:i386 winetricks
   if ! version="$(wine_version 2>/dev/null)" || ! version_allowed "$version"; then
     candidate="$(apt-cache policy wine64 2>/dev/null | sed -n 's/^[[:space:]]*Candidate: //p' | head -n 1)"
     printf 'FAIL: Ubuntu Wine is not in the allowed range (found %s; wine64 candidate %s).\n' \
@@ -178,7 +180,7 @@ fix_wine() {
     printf 'Do not install an unpinned WineHQ package or continue if any pinned version is unavailable.\n' >&2
     return 1
   fi
-  apt-mark hold wine wine64 libwine
+  apt-mark hold wine wine64 wine32 libwine
 
   if [[ -e "$prefix" ]]; then
     rm -rf -- "$prefix"

@@ -132,3 +132,23 @@ def test_gui_stops_before_starting_xvfb_for_disallowed_version(tmp_path):
     assert result.returncode != 0
     assert "Wine version allowed check failed" in result.stderr
     assert not marker.exists()
+
+
+INSTALLER = ROOT / "scripts" / "linux-host" / "install-mt5.sh"
+
+
+def test_installer_requires_wow64_before_running_32bit_mt5_setup():
+    text = INSTALLER.read_text(encoding="utf-8")
+    assert "require_wow64_prefix() {" in text
+    assert "syswow64/rundll32.exe" in text and "exit 30" in text
+    gui = text.index('wine "$setup"')
+    headless = text.index('wine "$setup" /auto')
+    first_call = text.index("require_wow64_prefix\n  echo \"OWNER STEP")
+    second_call = text.index("require_wow64_prefix\nif xvfb-run")
+    assert first_call < gui and second_call < headless
+
+
+def test_fix_installs_32bit_wine_support():
+    text = GUARD.read_text(encoding="utf-8")
+    assert "dpkg --add-architecture i386" in text
+    assert "wine32:i386" in text
