@@ -215,6 +215,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Read-only next step: `bash scripts/linux-host/installer-status.sh`. PASS verdict = finalizer + EA compile done. Anything else: owner sends the last 12 lines it prints.
 - Then (separate PRs): host agent readiness / controller / generation (PR-03), start.sh against the installed terminal (PR-04), real broker identity + EA heartbeat only with owner-approved DEMO credentials (PR-04/07), PR-05..PR-09.
 
+## installer-status result 2026-12-09 ~12:20 WAT: CONTRADICTS the painted-terminal screenshot (owner output)
+- Verdict: runner GONE, no outcome line, container restarted after the last log write (05:37 UTC). Last run = 6 lines (Authenticode PASS, OWNER STEP). `~/.mt5/drive_c/Program Files/MetaTrader 5` does NOT exist; installer-verified marker absent. Memory 13 GiB available. No syscall faults, no network lines.
+- Log was not written since 05:37 UTC: the ~12:10 gui.sh re-run failed in vnc-up.sh BEFORE the installer started, so no new installer run exists. The painted terminal did NOT come from a finished run of this installer.
+- Running now: wineserver pid 1694 and services.exe pid 1701 (low PIDs = started after the container restart). Their WINEPREFIX is unknown.
+- Hypotheses, NONE proven: (a) a terminal is running from another prefix (e.g. an older `~/.wine` install; rundll32 there is dated Nov 12) started outside gui.sh; (b) the screenshot was a stale browser tab. A terminal from an unpinned/unverified prefix proves nothing for this installer: finalizer, EA compile, marker all still missing.
+- Do not run gui.sh again until the prefix of the running wine processes is known (a second wineserver on the same prefix would be reused).
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && bash scripts/linux-host/installer-status.sh`
-Read-only; prints the installer verdict for the last gui.sh run. No login, no trading.
+Read-only; prints each wineserver/terminal64 process with its WINEPREFIX and whether terminal64.exe exists in ~/.wine and ~/.mt5. No login, no trading, nothing killed:
+`for p in $(pgrep -f "terminal64|wineserver"); do printf "pid=%s prefix=%s cmd=%s\n" "$p" "$(tr "\0" "\n" </proc/$p/environ 2>/dev/null | sed -n "s/^WINEPREFIX=//p")" "$(tr "\0" " " </proc/$p/cmdline | cut -c1-110)"; done; ls -ld ~/.wine/drive_c/Program\ Files/MetaTrader\ 5/terminal64.exe ~/.mt5/drive_c/Program\ Files/MetaTrader\ 5/terminal64.exe 2>&1 | cut -c1-150; echo "container up since: $(uptime -s)"`
