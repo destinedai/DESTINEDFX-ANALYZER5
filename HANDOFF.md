@@ -88,5 +88,11 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Verified locally only: 61 tests incl. a hung wineboot (fails in ~1 s with a 1 s timeout, restores old prefix), timeout negative control fails. UNVERIFIED: real Codespace; whether a stale wineserver is really the cause; headless /auto setup on the new prefix; everything after (MetaEditor compile, launch, broker login, heartbeat).
 - The half-initialised prefix is moved to ~/.mt5.wine9-backup-<stamp> (name is cosmetic; it is NOT a Wine 9 prefix).
 
+## PR-04i: owner result after PR-04h (reported 2026-12-09, relayed in chat; log not seen)
+- Timeout works, reinstall still FAILS every time: `FAIL: wineboot -u hung or failed (prefix /home/vscode/.mt5). Nothing finalized.` (600 s). wineboot -u / `rundll32 setupapi InstallHinfSection DefaultInstall wine.inf` hangs, CPU 0:02, state SL+.
+- Still running after the failure: wineserver, services.exe, winedevice.exe x2 (which prefix they belong to is not yet checked).
+- So the PR-04h "stale wineserver" hypothesis is NOT confirmed and a timeout alone is not a fix. Root cause OPEN.
+- DO NOT GO LIVE: no MT5 installed, no EA compile, no terminal launch, no broker login, no EA heartbeat, live-readiness gate never run, data/bridge.db still in the public repo.
+
 ## Next command for user
 Waiting for the next agent's instruction.
