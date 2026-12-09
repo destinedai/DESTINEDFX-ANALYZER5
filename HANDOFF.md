@@ -119,5 +119,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Why setup exits 1: still UNKNOWN. The `RtlLeaveCriticalSection` error hints at a crash/odd exit inside setup. New knob: `DESTINEDFX_SETUP_WINEDEBUG` (default err+all,fixme-all) to get exception detail.
 - Verified: bash -n only. Wine 11.21 not reachable from the agent.
 
+## PR-04m: the one access violation in the setup log (owner grep, 2026-12-09 ~06:05 WAT)
+- Only fault: `handle_syscall_fault ... returning to user mode ip=00006ffffda83cc4 ret=c0000005`. NOT proven to be a crash or the cause of exit 1.
+- Facts from the line itself: (1) `handle_syscall_fault` is Wine's ntdll catching a bad pointer INSIDE a syscall (rsi/rdi = copy pointers); it returns STATUS_ACCESS_VIOLATION to the caller, which a program may handle. Routine, not a crash. (2) 0x00006fff... is the range Wine maps its BUILTIN dlls into; mt5setup.exe loads low (0x140000000-style). So "in mt5setup.exe" is NOT supported by the address; module unknown until a +loaddll log is read.
+- Wine 11.21 regression / downgrade to 9.0 / older mt5setup.exe / GPU override: NO evidence for any; none changed. mt5setup.exe older builds are not published.
+- Added scripts/linux-host/wine-ip-module.py (address -> module from a +loaddll log; 2 tests, pass).
+- Next run logs +loaddll,+seh,+winhttp: shows the module for the ip and whether the web installer's HTTPS download from inside Wine (separate from the shell curl that works) fails.
+
 ## Next command for user
-`sudo apt-get install -y libegl1 libgl1-mesa-dri && cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,+seh,+process' bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log; tail -n 80 ~/.local/share/destinedfx-codespaces/mt5-setup-*.log`
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,+loaddll,+seh,+winhttp' bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log; L=$(ls -t ~/.local/share/destinedfx-codespaces/mt5-setup-*.log | head -1); python3 scripts/linux-host/wine-ip-module.py "$L" 00006ffffda83cc4; grep -aiE 'winhttp.*(error|fail|status)|c0000005|exit' "$L" | tail -30`
+Note: Wine maps modules per run, so the ip is only comparable if ASLR gives the same base; if the script says "below every module", use the new fault ip printed in the new log.
