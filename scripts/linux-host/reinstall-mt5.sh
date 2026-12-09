@@ -31,6 +31,7 @@ echo "PASS: WoW64 present ($(stat -c %s "$RUNDLL") bytes)"
 # match the process NAME (Wine names a process after its exe), not any command line that merely mentions it
 running="$(pgrep -u "$(id -u)" -ia 'terminal64|metaeditor' || true)"
 [[ -z "$running" ]] || die 3 "MT5/MetaEditor is running (not killed, to protect trading): $running"
+check_free_space "$PREFIX" || die 3 'not enough free disk. Free space (owner decision, list above), then rerun.'
 # A leftover wineserver from an earlier step (its Xvfb already gone) can make wineboot hang: clear THIS prefix only.
 wine_stop_prefix "$PREFIX"
 echo "Prefix Wine stopped (clean start)."

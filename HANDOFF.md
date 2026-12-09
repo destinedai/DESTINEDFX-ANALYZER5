@@ -134,5 +134,14 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Added scripts/linux-host/wine-setup-summary.py (faults by caller ip, network lines or explicit NONE, process lines, last 15 lines; 2 tests pass). install-mt5.sh failure path now lists files setup wrote under drive_c (Temp/logs) and tails any new *.log, in case setup keeps its own log.
 - +relay backtrace of 0x140a0c6e6: not attempted. +relay on a whole setup run is huge; the summary and process lines come first. No unwinder/winedbg run done.
 
+## PR-04o: setup makes no download; <5% disk (owner 2026-12-09 ~06:15 WAT, screenshots, 1461-line log)
+- Summary: 2 faults c0000005 (returns to 140a1d96e, 140a1ed6e); network lines 15 = only wininet InternetOpenW (PRECONFIG, no proxy) + close/release; NO connect/request, NO winhttp, NO secur32/TLS. Last lines: dbghelp unloaded, RtlLeaveCriticalSection not acquired, X connection to :90 broken x2. Codespaces warns disk < 5% free.
+- Fault IPs differ per run but all are in the same image (0x1400....). That is NOT ASLR of the image: they are different call sites in mt5setup.exe that receive the AV status. Not one fixed bug; not proven harmful.
+- "Setup never downloaded, so it exited 1": consistent with the log, NOT proven as cause. Why setup opens and closes an Internet handle and stops: UNKNOWN. That /auto needs a GUI click: UNKNOWN (no MetaQuotes doc read for it; only the repo comment that /auto /path is the documented pair).
+- Disk < 5%: plausible blocker (prefix + backups + debug copies), not proven. The agent cannot see the Codespace disk. ~/.mt5.wine9-backup-*, ~/.mt5.new-failed-*, ~/.mt5-probe, ~/wineboot-debug-* (two prefix copies per run of debug-wineboot.sh) are the likely users. NOTHING deleted: owner decides.
+- Added check_free_space (wine-bin.sh): reinstall-mt5.sh now BLOCKS below 2048 MB free (DESTINEDFX_MIN_FREE_MB; rough allowance, not measured) and prints df + sizes of the leftovers; install-mt5.sh failure prints df. 2 tests pass.
+- NOT done: offline installer / direct terminal64.exe download (no verified official URL; MetaQuotes pin is mt5setup.exe only). GUI wizard fallback exists: bash deploy/codespaces/gui.sh.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,+loaddll,+seh,+winhttp,+wininet,+secur32,+process,+timestamp' bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log | tail -n 40; python3 scripts/linux-host/wine-setup-summary.py "$(ls -t ~/.local/share/destinedfx-codespaces/mt5-setup-*.log | head -1)"`
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tail -n 45`
+If BLOCKED on disk: owner reviews the size list, frees space (e.g. ~/wineboot-debug-*), reruns. If disk is fine and setup still fails: bash deploy/codespaces/gui.sh (private noVNC wizard).

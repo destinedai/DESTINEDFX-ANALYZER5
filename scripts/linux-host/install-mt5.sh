@@ -338,6 +338,7 @@ if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$
 else
   installer_exit_code=$?
   echo "FAIL: MetaQuotes headless setup exited with status $installer_exit_code; no completion marker was written." >&2
+  echo "Disk at failure:" >&2; df -h "$WINEPREFIX_VALUE" >&2 || true
   echo "Xvfb alive at failure: $(xvfb_alive && echo yes || echo NO). Xvfb log tail:" >&2; tail -n 10 "$XVFB_LOG" >&2 || true
   echo "Setup log $SETUP_LOG (last 40 lines):" >&2; tail -n 40 "$SETUP_LOG" >&2 || true
   echo "Files the setup wrote in the prefix (Temp/logs, newest first):" >&2
