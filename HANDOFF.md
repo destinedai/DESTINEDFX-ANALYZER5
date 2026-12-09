@@ -273,5 +273,10 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Not known: what the tail is, who appended it (installer, Wine, other), or whether it is harmless. NOT a known Wine/MetaQuotes stamp to my knowledge. Policy: the tail is a blocker; do not ignore it; pinning its SHA-256 is an owner decision, only after origin is known.
 - Claim "fails only because of the tail" is a strong inference, not proven until a stripped COPY verifies.
 
+## PROVEN (owner output 2026-12-09 ~13:43 WAT): the tail is the ONLY difference
+- Copies of the new terminal64.exe / MetaEditor64.exe with the 112-byte tail removed and the directory size reset have sha256 EQUAL to the reference portable files (terminal b647454e..., MetaEditor 0f1f2386...). osslsigncode on all 4 (2 refs, 2 stripped): "Signature verification: ok / verified signatures: 1 / Succeeded".
+- Originals in ~/.mt5 untouched; scratch copies in ~/pe-strip-test.
+- Still unknown: WHO appended the tail. Decision rule unchanged: find the source before any pin; a pin (exact tail SHA-256) is an explicit owner decision. No finalizer, no marker, no delete, no gui.sh re-run.
+
 ## Next command for user
-Writes only to a new scratch dir ~/pe-strip-test (copies; originals untouched): strip the 112-byte tail from COPIES, print sha256, then run osslsigncode (last 4 lines) on refs and stripped copies. Still no finalizer, no marker, no delete, no gui.sh.
+Read-only: list which exe/dll files in the MT5 folder contain the same tail (with mtime) to see whether the tail was added to many files or only these two.
