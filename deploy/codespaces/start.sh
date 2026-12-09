@@ -183,6 +183,20 @@ http_code() {
     -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "$@" "https://$PUBLIC_HOST$path" || true
 }
 
+# A just-published GitHub tunnel can answer 404/5xx before the request reaches the
+# Bridge. Retry only those tunnel answers; any other status is returned at once.
+probe_bridge() {
+  local code="000" attempt
+  for attempt in $(seq 1 8); do
+    code="$(http_code "$@")"
+    case "$code" in
+      000|404|502|503|504) (( attempt < 8 )) && sleep 2 ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$code"
+}
+
 configure_public_endpoints() {
   local live bad none api_health api_ready api_key api_key_valid
   local endpoint_manifest endpoint_values
@@ -202,9 +216,9 @@ configure_public_endpoints() {
   fi
 
   BAD_AUTH="Authorization: Bearer $(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
-  live="$(http_code /health/live)"
-  bad="$(http_code /v1/app/state -H "$BAD_AUTH")"
-  none="$(http_code /v1/app/state)"
+  live="$(probe_bridge /health/live)"
+  bad="$(probe_bridge /v1/app/state -H "$BAD_AUTH")"
+  none="$(probe_bridge /v1/app/state)"
   api_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
     -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/health" || true)"
   api_ready="000"
