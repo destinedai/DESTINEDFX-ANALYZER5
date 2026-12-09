@@ -54,3 +54,30 @@ wine_step() {
   fi
   return "$rc"
 }
+
+# ---- one Xvfb for a whole install (xvfb-run starts and kills its own server around EVERY command) ----
+# The "X connection to :99 broken (explicit kill or server shutdown)" lines come from xvfb-run shutting
+# its server down when its command ends. That is normal for a finished step; it is not a crash.
+xvfb_alive() { [[ -n "${XVFB_PID:-}" ]] && kill -0 "$XVFB_PID" 2>/dev/null && [[ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]]; }
+xvfb_start() {
+  local n
+  XVFB_LOG="${XVFB_LOG:-$(mktemp /tmp/destinedfx-xvfb.XXXXXX.log)}"
+  for n in $(seq 90 130); do
+    [[ -e "/tmp/.X11-unix/X$n" || -e "/tmp/.X$n-lock" ]] && continue
+    Xvfb ":$n" -screen 0 1280x800x24 -nolisten tcp >>"$XVFB_LOG" 2>&1 &
+    XVFB_PID=$!
+    DISPLAY=":$n"; export DISPLAY
+    for _ in $(seq 100); do xvfb_alive && return 0; kill -0 "$XVFB_PID" 2>/dev/null || break; sleep 0.1; done
+  done
+  return 1
+}
+# Call before every step: restarts a dead server once; returns 1 (step must NOT run) if it cannot.
+xvfb_ensure() {
+  xvfb_alive && return 0
+  echo "WARN: Xvfb ${DISPLAY:-?} is not alive; restarting. Xvfb log tail:" >&2
+  tail -n 15 "${XVFB_LOG:-/dev/null}" >&2 2>/dev/null || true
+  xvfb_start && { echo "INFO: Xvfb restarted on $DISPLAY." >&2; return 0; }
+  echo "BLOCKED: Xvfb cannot be started; not running the step. Log: ${XVFB_LOG:-none}" >&2
+  return 1
+}
+xvfb_stop() { [[ -n "${XVFB_PID:-}" ]] && kill "$XVFB_PID" 2>/dev/null || true; }

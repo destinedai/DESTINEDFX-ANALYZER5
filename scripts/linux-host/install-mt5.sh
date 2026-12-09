@@ -310,23 +310,35 @@ if [[ "$GUI" == "1" ]]; then
   exit 0
 fi
 
-# MetaQuotes documents this exact switch pair for setup.exe. Xvfb supplies the display
-# required by the Windows web installer without exposing a public port.
-XVFB_ARGS=(xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp')
-wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${prefix_env[@]}" wineboot "$boot_flag" \
+# MetaQuotes documents this exact switch pair for setup.exe. ONE Xvfb (no public port) stays up for the
+# whole install; it is checked before every step and restarted once if it died.
+command -v Xvfb >/dev/null || { echo "BLOCKED: Xvfb missing." >&2; exit 27; }
+trap 'xvfb_stop; rm -rf "$workdir"' EXIT
+xvfb_start || { echo "BLOCKED: Xvfb did not start. Log: ${XVFB_LOG:-none}" >&2; exit 32; }
+echo "INFO: Xvfb running on $DISPLAY (pid $XVFB_PID, log $XVFB_LOG)"
+SETUP_LOG="$STATE_DIR/mt5-setup-$(date -u +%Y%m%dT%H%M%SZ).log"
+xvfb_ensure || exit 32
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${prefix_env[@]}" DISPLAY="$DISPLAY" wineboot "$boot_flag" \
   || { echo "FAIL: wineboot $boot_flag hung or failed (prefix $WINEPREFIX_VALUE). Repair it: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
 wine_settle "$WINEPREFIX_VALUE" 60
-wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${prefix_env[@]}" winecfg -v win10 \
+xvfb_ensure || exit 32
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${prefix_env[@]}" DISPLAY="$DISPLAY" winecfg -v win10 \
   || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
 wine_settle "$WINEPREFIX_VALUE" 60
 record_prefix_configuration
-if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${clean_wine_env[@]}" wine "$setup" /auto /path:"$INSTALL_PATH"; then
+xvfb_ensure || exit 32
+# Setup output is kept (err channel on) so a status-1 exit can be diagnosed instead of guessed.
+if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" DISPLAY="$DISPLAY" WINEDEBUG=err+all,fixme-all wine "$setup" /auto /path:"$INSTALL_PATH" >"$SETUP_LOG" 2>&1; then
   installer_exit_code=0
 else
   installer_exit_code=$?
   echo "FAIL: MetaQuotes headless setup exited with status $installer_exit_code; no completion marker was written." >&2
+  echo "Xvfb alive at failure: $(xvfb_alive && echo yes || echo NO). Xvfb log tail:" >&2; tail -n 10 "$XVFB_LOG" >&2 || true
+  echo "Setup log $SETUP_LOG (last 40 lines):" >&2; tail -n 40 "$SETUP_LOG" >&2 || true
+  ls -la "$WINEPREFIX_VALUE/drive_c/Program Files/MetaTrader 5" 2>&1 | head -5 >&2 || true
   exit "$installer_exit_code"
 fi
+wine_settle "$WINEPREFIX_VALUE" 60
 [[ -f "$TERMINAL_PATH" ]] || {
   echo "BLOCKED: /auto completed without terminal64.exe at the standard path." >&2
   echo "OWNER STEP: run deploy/codespaces/gui.sh only after reviewing the failed headless installation." >&2

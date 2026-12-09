@@ -102,6 +102,15 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - If a conflict with #52 appears in install-mt5.sh, keep its require_wow64_prefix and these lines.
 - Merging: unchanged, still DO NOT GO LIVE.
 
+## PR-04k: headless setup exit 1; one persistent Xvfb + setup log (owner result 2026-12-09 ~05:50 WAT)
+- Owner: `--init`/Mono-Gecko fix WORKED (wineboot passes). NEW: `MetaQuotes headless setup exited with status 1`. Screenshot was not visible to the agent.
+- "X connection to :99 broken" x4 = xvfb-run shutting its own server after each finished command (normal, the same lines the owner saw earlier). "no Wine version is established as compatible" = a static notice in check-wine-mt5-compat.sh, not a check; reworded to NOTE. Neither is the cause of exit 1. Xvfb crash is NOT proven.
+- Setup exit 1 cause: UNKNOWN. Before this change the setup ran with WINEDEBUG=-all and no log, so there was nothing to read.
+- Fix: wine-bin.sh xvfb_start/xvfb_ensure/xvfb_stop: ONE Xvfb for the whole install (own display, log in /tmp/destinedfx-xvfb.*.log), checked before every step, restarted once, step NOT run if it cannot start. Setup now logs to ~/.local/share/destinedfx-codespaces/mt5-setup-<stamp>.log (WINEDEBUG=err+all) and on failure prints Xvfb status, both log tails and the MT5 dir listing.
+- Verified here: Xvfb helper start / kill / detect / restart works. Not verified: real setup (Wine 11.21 unreachable from the agent).
+- Wine version verified for the current MT5 build: NONE. Only proven: staging 11.21 builds a prefix with syswow64 (owner). The pinned setup.exe hash is from 2026-11-09 and MetaQuotes does not publish old setup versions, so a "version that works with 11.21" cannot be pinned; the pin is an integrity check only.
+- 3 pre-existing test failures unchanged (same on base).
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/repair-mt5-prefix.sh --apply --force && bash scripts/linux-host/reinstall-mt5.sh`
-If it still fails: `sudo apt-get install -y x11-utils; bash scripts/linux-host/debug-wineboot.sh` and paste all output.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log; tail -n 60 ~/.local/share/destinedfx-codespaces/mt5-setup-*.log`
+Paste the FAIL block and the log tail. If setup needs a window, fallback: bash deploy/codespaces/gui.sh
