@@ -165,5 +165,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - If adopt is ever built (NOT built): copy, never move, the source; require staging-11.21 prefix with syswow64/rundll32; osslsigncode signer MetaQuotes Ltd on terminal64.exe and MetaEditor; stash config/accounts.dat and common.ini login lines in the COPY by RENAMING them (never delete); never start the terminal before that; how MT5 reacts to a missing accounts.dat is UNVERIFIED here.
 - Nothing changed in code. Do NOT launch the wine11-test terminal. DO NOT GO LIVE.
 
+## PR-04s: headless setup STILL exit 1 with 7.4G free (owner 2026-12-09 ~06:35 WAT) -> gui.sh
+- Owner: reinstall-mt5.sh FAIL again: `MetaQuotes headless setup exited with status 1`, Xvfb alive, disk free, same first fault ip=00006ffffda83cc4 (win32u.dll) ret=c0000005, no MetaTrader 5 folder. Summary: 1470 lines, 15 network lines (wininet only), 667 process lines. So disk and Xvfb are RULED OUT as the cause of headless exit 1. Cause still unknown.
+- Fallback = deploy/codespaces/gui.sh (same pinned mt5setup.exe, wizard over noVNC, port 6080 private, noVNC password in ~/.local/share/destinedfx-codespaces/runtime/vnc.pass; the owner reads it, it is not pasted anywhere).
+- Fixed gui.sh: a stray literal `\n` before a printf swallowed the INFO line; now prints the noVNC password-file location. GUI setup now logs with WINEDEBUG=err+all (was -all) so a wizard failure is diagnosable: installer log = runtime/installer-gui.log.
+- The MetaQuotes wizard screens were NEVER seen by any agent: click guidance is general, UNVERIFIED. Install path must stay C:\Program Files\MetaTrader 5 (scripts check that path). Do not enter a broker login in the wizard or terminal. No terminal start is part of this step.
+- If the wizard also fails or shows blank: owner screenshots + `tail -n 60 runtime/installer-gui.log`; the same win32u fault may then point to Wine 11.21 / Xvfb GUI, still unproven.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,+loaddll,+seh,+winhttp,+wininet,+process,+timestamp' bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log | tail -n 40; python3 scripts/linux-host/wine-setup-summary.py "$(ls -t ~/.local/share/destinedfx-codespaces/mt5-setup-*.log | head -1)"`
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash deploy/codespaces/gui.sh`
+Then open the printed https://<codespace>-6080.app.github.dev/vnc.html URL; the password: `cat ~/.local/share/destinedfx-codespaces/runtime/vnc.pass`.

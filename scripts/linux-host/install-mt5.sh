@@ -298,7 +298,7 @@ if [[ "$GUI" == "1" ]]; then
   record_prefix_configuration
   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
   echo "INFO: installer completion is recorded only if the wizard exits successfully and the terminal/MetaEditor binaries are created or updated."
-  if "${clean_wine_env[@]}" wine "$setup"; then
+  if "${clean_wine_env[@]}" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup"; then
     installer_exit_code=0
   else
     installer_exit_code=$?
