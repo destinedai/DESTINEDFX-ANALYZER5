@@ -10,20 +10,43 @@ for candidate in "$PREFIX/drive_c/Program Files/MetaTrader 5/metaeditor64.exe" "
 done
 PROVENANCE="$STATE/mt5-installer-provenance.env"
 COMPLETION="$STATE/installer-completed.json"
+ADOPTED="$STATE/installer-adopted.json"
 COMPLETION_HELPER="$ROOT/scripts/linux-host/installer_completion.py"
 MARKER="$STATE/installer-verified"
+METATESTER="$PREFIX/drive_c/Program Files/MetaTrader 5/metatester64.exe"
 SOURCE="$ROOT/mt5-ea/DestinedFXTraderEA.mq5"
+ADOPT=0
+for arg in "$@"; do
+  case "$arg" in
+    --adopt-tail-pin) ADOPT=1 ;;
+    *) printf 'FAIL: unknown argument %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
 fail(){ printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 [[ -f "$TERMINAL" ]] || fail 'terminal64.exe is missing; installer wizard may be incomplete.'
 [[ -n "$EDITOR" ]] || fail 'MetaEditor is missing; installer wizard may be incomplete.'
 [[ -s "$PROVENANCE" ]] || fail 'verified installer provenance is missing; do not create an acceptance marker.'
-[[ -s "$COMPLETION" ]] || fail 'successful MetaQuotes setup completion record is missing; pre-existing terminal files are not accepted.'
 [[ -f "$COMPLETION_HELPER" ]] || fail 'installer completion verifier is missing.'
-python3 "$COMPLETION_HELPER" verify \
-  --manifest "$COMPLETION" \
-  --provenance "$PROVENANCE" \
-  --terminal "$TERMINAL" \
-  --metaeditor "$EDITOR" || fail 'current terminal/MetaEditor binaries do not match the successful pinned-installer completion record.'
+if [[ -s "$COMPLETION" ]]; then
+  python3 "$COMPLETION_HELPER" verify \
+    --manifest "$COMPLETION" \
+    --provenance "$PROVENANCE" \
+    --terminal "$TERMINAL" \
+    --metaeditor "$EDITOR" || fail 'current terminal/MetaEditor binaries do not match the successful pinned-installer completion record.'
+elif (( ADOPT )); then
+  # Owner-approved adopt path: a real nonzero installer exit is recorded as such, and every MetaQuotes
+  # binary must carry the pinned 112-byte tail and verify after the tail is removed from a COPY.
+  [[ -s "$ADOPTED" ]] || bash "$ROOT/scripts/linux-host/adopt-tail-pinned-install.sh" --apply \
+    || fail 'tail-pinned adoption was not proved; nothing was recorded.'
+  python3 "$COMPLETION_HELPER" verify-adoption \
+    --manifest "$ADOPTED" \
+    --provenance "$PROVENANCE" \
+    --terminal "$TERMINAL" \
+    --metaeditor "$EDITOR" \
+    --metatester "$METATESTER" || fail 'current binaries do not match the tail-pinned adoption record.'
+else
+  fail 'successful MetaQuotes setup completion record is missing; pre-existing terminal files are not accepted (owner-approved --adopt-tail-pin is the only other supported route).'
+fi
 [[ -f "$SOURCE" ]] || fail 'DestinedFX EA source is missing.'
 # shellcheck source=wine-bin.sh
 source "$ROOT/scripts/linux-host/wine-bin.sh"
@@ -89,6 +112,12 @@ umask 077
   printf 'verified_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf 'method=%s\n' "${1:-owner-finalize}"
   printf 'authenticode_status=verified\nsigner=MetaQuotes Ltd\n'
+  if [[ -s "$ADOPTED" && ! -s "$COMPLETION" ]]; then
+    printf 'installer_completion=adopted-tail-pinned\n'
+    printf 'installer_exit_code=%s\n' "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["installer_exit_code"])' "$ADOPTED")"
+    printf 'tail_pin_sha256=%s\n' "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["tail_pin_sha256"])' "$ADOPTED")"
+    printf 'metatester=verified\n'
+  fi
   printf 'terminal=verified\nmetaeditor=verified\nea_compile=verified\nanalyzer_feed_ea_compile=verified\nanalyzer_feed_ea_installed=verified\n'
 } > "$MARKER"
 chmod 600 "$MARKER"
