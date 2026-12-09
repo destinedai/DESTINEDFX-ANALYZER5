@@ -202,6 +202,11 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - UNVERIFIED: everything on the real host; why mt5setup draws nothing; whether `setsid -w` (owner command below) matters (it only removes the controlling terminal; a precaution, NOT a diagnosis).
 - Whether to clean the prefix first: NOT proven necessary. The prefix init passed. gui.sh retires the stale installer identity itself (PID gone). If a stale wineserver for ~/.mt5 is suspected, the supported clean-up is `repair-mt5-prefix.sh --apply --force` (backs up + rebuilds, ~2 min); not required before this run.
 
+## PR-04w: gui.sh refused "previously owned Xvfb PID changed" (owner, 2026-12-09 ~12:10 WAT)
+- Cause (read in deploy/codespaces/vnc-up.sh): `runtime/xvfb.ownership` = `started` for an Xvfb PID that is gone, while a different Xvfb :99 is running and passed check-xvfb. The record is in THIS Codespace's `~/.local/share/destinedfx-codespaces/runtime`; "new account" is not proven and not needed to explain it.
+- Fixed (PR #55, also pushed here): dead recorded PID -> WARN, adopt the verified live Xvfb as borrowed (stop.sh never kills adopted displays). Live-but-different PID still fails closed. 3 tests + negative control. Do NOT pkill Xvfb: test-codespaces.sh forbids it in gui.sh.
+- UNVERIFIED: on the owner host. test-codespaces.sh here still hits the shutdown race fixed by unmerged #50 (same on base).
+
 ## Next command for user
 `cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,fixme-all,+process,+timestamp' setsid -w bash deploy/codespaces/gui.sh && sleep 90 && DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py | tail -n 6 && bash scripts/linux-host/installer-status.sh`
 Re-runs the GUI installer with process-level Wine logging in its own session (immune to terminal close), waits 90 s, then prints the X verdict and the installer verdict. The owner may open the noVNC URL meanwhile but must NOT click the wizard (if it paints) until the output is screenshotted; no broker login ever.
