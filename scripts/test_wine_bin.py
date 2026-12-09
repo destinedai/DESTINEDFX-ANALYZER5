@@ -69,6 +69,13 @@ def test_wine_step_timeout_returns_124_and_stops_that_prefix(tmp_path):
 
 def test_install_mt5_bounds_every_headless_wine_step():
     text = (HELPER.parent / "install-mt5.sh").read_text()
-    for label in ('"wineboot -u"', '"winecfg -v win10"', '"MetaQuotes setup /auto"'):
+    for label in ('"wineboot $boot_flag"', '"winecfg -v win10"', '"MetaQuotes setup /auto"'):
         assert f"wine_step " in text and label in text
     assert 'xvfb-run --auto-servernum --server-args=\'-screen 0 1280x800x24 -nolisten tcp\' \\\n  "${clean_wine_env[@]}" wineboot' not in text
+
+
+def test_install_mt5_does_not_force_wine_inf_on_a_built_prefix():
+    text = (HELPER.parent / "install-mt5.sh").read_text()
+    assert "boot_flag=-u" in text and "boot_flag=--init" in text
+    assert "syswow64/rundll32.exe" in text and 'wineboot "$boot_flag"' in text
+    assert "wineboot -u ||" not in text

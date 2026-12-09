@@ -94,5 +94,14 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - So the PR-04h "stale wineserver" hypothesis is NOT confirmed and a timeout alone is not a fix. Root cause OPEN.
 - DO NOT GO LIVE: no MT5 installed, no EA compile, no terminal launch, no broker login, no EA heartbeat, live-readiness gate never run, data/bridge.db still in the public repo.
 
+## PR-04j: stop forcing wine.inf; add debug script
+- Changed install-mt5.sh: `wineboot --init` when syswow64/rundll32.exe exists (else `-u`); wineboot/winecfg run with `WINEDLLOVERRIDES=mscoree,mshtml=` (vendor setup env unchanged).
+- Added scripts/linux-host/debug-wineboot.sh: A/B `wineboot -u`, 60 s each, on COPIES of the prefix; records windows/processes at 50 s.
+- Root cause NOT proven. Suspect: Mono/Gecko popup under Xvfb. It did NOT reproduce on Ubuntu Wine 9.0 (WineHQ staging is unreachable from the agent sandbox). Proven there only: `-u` re-runs the update (9 s), `--init` on a current prefix returns in 1 s.
+- Run repair first: the killed runs may have left ~/.mt5 half-updated, and --init might then skip the update.
+- If a conflict with #52 appears in install-mt5.sh, keep its require_wow64_prefix and these lines.
+- Merging: unchanged, still DO NOT GO LIVE.
+
 ## Next command for user
-Waiting for the next agent's instruction.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/repair-mt5-prefix.sh --apply --force && bash scripts/linux-host/reinstall-mt5.sh`
+If it still fails: `sudo apt-get install -y x11-utils; bash scripts/linux-host/debug-wineboot.sh` and paste all output.

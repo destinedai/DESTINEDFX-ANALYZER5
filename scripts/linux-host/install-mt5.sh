@@ -279,12 +279,21 @@ clean_wine_env=(env
 
 capture_installer_baseline
 
+# `wineboot -u` FORCES the whole wine.inf section to run again; that is the step that hung on the
+# Codespace. On a prefix that is already built (syswow64/rundll32.exe present) use --init, which
+# only updates when Wine itself says the prefix is out of date.
+boot_flag=-u
+[[ -s "$WINEPREFIX_VALUE/drive_c/windows/syswow64/rundll32.exe" ]] && boot_flag=--init
+# Prefix steps only (not the vendor setup): no Mono/Gecko installer popup, which nobody can click
+# under Xvfb (suspected, not proven, cause of the hang).
+prefix_env=("${clean_wine_env[@]}" WINEDLLOVERRIDES='mscoree,mshtml=')
+
 if [[ "$GUI" == "1" ]]; then
   [[ -n "${DISPLAY:-}" ]] || { echo "BLOCKED: GUI mode needs DISPLAY. Run deploy/codespaces/gui.sh." >&2; exit 28; }
   echo "INFO: initializing Wine prefix at $WINEPREFIX_VALUE before opening the installer."
-  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot -u" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" wineboot -u \
-    || { echo "FAIL: wineboot -u hung or failed (prefix $WINEPREFIX_VALUE). Repair: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
-  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" winecfg -v win10 \
+  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${prefix_env[@]}" wineboot "$boot_flag" \
+    || { echo "FAIL: wineboot $boot_flag hung or failed (prefix $WINEPREFIX_VALUE). Repair: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
+  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${prefix_env[@]}" winecfg -v win10 \
     || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
   record_prefix_configuration
   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
@@ -304,10 +313,10 @@ fi
 # MetaQuotes documents this exact switch pair for setup.exe. Xvfb supplies the display
 # required by the Windows web installer without exposing a public port.
 XVFB_ARGS=(xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp')
-wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot -u" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${clean_wine_env[@]}" wineboot -u \
-  || { echo "FAIL: wineboot -u hung or failed (prefix $WINEPREFIX_VALUE). Repair it: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${prefix_env[@]}" wineboot "$boot_flag" \
+  || { echo "FAIL: wineboot $boot_flag hung or failed (prefix $WINEPREFIX_VALUE). Repair it: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
 wine_settle "$WINEPREFIX_VALUE" 60
-wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${clean_wine_env[@]}" winecfg -v win10 \
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${XVFB_ARGS[@]}" "${prefix_env[@]}" winecfg -v win10 \
   || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
 wine_settle "$WINEPREFIX_VALUE" 60
 record_prefix_configuration
