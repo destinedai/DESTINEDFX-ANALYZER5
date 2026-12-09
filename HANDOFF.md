@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 ~07:55 WAT, PR-04t black noVNC screen)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 ~07:55 WAT, PR-04u installer-status)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -184,6 +184,14 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Wizard steps are the owner's general expectation and were never seen by an agent: accept license -> Next -> keep `C:\Program Files\MetaTrader 5` -> Install -> wait -> UNCHECK "Launch MetaTrader 5" -> Finish -> close/cancel any login dialog. NO broker login, no passwords in chat. `start.sh` only AFTER the installer runner prints the shared finalizer PASS.
 - Note: the full-rewrite HANDOFF drafted by the previous agent turn was never pushed; this file (PR-04h..PR-04s from other turns) is the live one. The pending-commit story is above, not lost.
 
+## PR-04u: x11-inspect result + installer pid gone (owner screenshots, 2026-12-09 ~09:08 WAT)
+- Owner pulled 3741f1f OK. `x11-inspect.py`: DISPLAY=:99, root 0x21f 1280x800 depth 24, **19 windows, none named or visible-sized**, framebuffer **0 of 1024000 pixels non-black**, VERDICT = windows exist but none mapped. So the wizard never painted (not an x11vnc/noVNC fault: X itself is all black). The 19 windows are unnamed helper windows (Wine); `--show` had nothing to target.
+- `ps -p 65152` printed the header only: mt5setup.exe (pid 65152) is GONE. NOT yet known whether it exited with a status, was killed, or the Codespace restarted (the log was only tailed before it ended).
+- Added `scripts/linux-host/installer-status.sh` (read-only, kills nothing): looks only at the LAST run in runtime/installer-gui.log, lists runner/wine processes, outcome lines, the MetaTrader folder and the installer-verified marker, then ONE `VERDICT:` (finalizer PASS / wizard exited with failure status N / run FAILED / still running / runner gone with no outcome line). If it did not pass and nothing is running it appends wine-setup-summary.py facts for that run.
+- Verified locally: scripts/test_installer_status.py 7 passed (incl. last-run-only logic, old success/failure not hiding a new run, a real running process); negative control (whole log instead of last run) fails.
+- UNVERIFIED: the verdict on the real host (owner has not run it); WHY the wizard never painted (earlier headless run hit a win32u.dll c0000005 fault, cause unknown); wizard screens; finalizer PASS.
+- Do NOT re-run gui.sh until the verdict is read; if the runner is gone gui.sh will retire the stale identity itself (`process_identity.py retire`).
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py; ps -o pid,etimes,time,stat,wchan:24,args -p 65152`
-Read-only. The owner screenshots the output; the VERDICT line picks the branch of the PR-04t decision tree. Do not re-run gui.sh while pid 65152 is alive.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/installer-status.sh`
+Read-only. The owner screenshots the output; the VERDICT line decides the next step. Do not re-run gui.sh yet.
