@@ -111,6 +111,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Wine version verified for the current MT5 build: NONE. Only proven: staging 11.21 builds a prefix with syswow64 (owner). The pinned setup.exe hash is from 2026-11-09 and MetaQuotes does not publish old setup versions, so a "version that works with 11.21" cannot be pinned; the pin is an integrity check only.
 - 3 pre-existing test failures unchanged (same on base).
 
+## PR-04l: setup still exit 1, no MetaTrader 5 folder (owner 2026-12-09 ~06:00 WAT)
+- Owner setup log tail holds ONLY: `err:ntoskrnl:ZwLoadDriver ... winebth c00000e5`, `err:wgl:egl_init Failed to load libEGL.so.1`, `err:sync:RtlLeaveCriticalSection section ... not acquired`. No install file was ever written.
+- libEGL.so.1 = Ubuntu 24.04 package `libegl1` (+ libgl1-mesa-dri). Added to .devcontainer/Dockerfile (needs image rebuild) and a WARN with the apt command in install-mt5.sh. Whether it is the cause: NOT proven (the wgl error is usually non-fatal).
+- winebth = Wine's Bluetooth driver failing to load; normally harmless and NOT proven as the cause. NOT disabled: the vendor setup is deliberately run with WINEDLLOVERRIDES empty.
+- Display :90 is intentional: xvfb_start picks its own free display from :90 so it cannot clash with the :99 the devcontainer/VNC uses. Not a bug.
+- Why setup exits 1: still UNKNOWN. The `RtlLeaveCriticalSection` error hints at a crash/odd exit inside setup. New knob: `DESTINEDFX_SETUP_WINEDEBUG` (default err+all,fixme-all) to get exception detail.
+- Verified: bash -n only. Wine 11.21 not reachable from the agent.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log; tail -n 60 ~/.local/share/destinedfx-codespaces/mt5-setup-*.log`
-Paste the FAIL block and the log tail. If setup needs a window, fallback: bash deploy/codespaces/gui.sh
+`sudo apt-get install -y libegl1 libgl1-mesa-dri && cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,+seh,+process' bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log; tail -n 80 ~/.local/share/destinedfx-codespaces/mt5-setup-*.log`

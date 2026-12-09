@@ -317,6 +317,10 @@ trap 'xvfb_stop; rm -rf "$workdir"' EXIT
 xvfb_start || { echo "BLOCKED: Xvfb did not start. Log: ${XVFB_LOG:-none}" >&2; exit 32; }
 echo "INFO: Xvfb running on $DISPLAY (pid $XVFB_PID, log $XVFB_LOG)"
 SETUP_LOG="$STATE_DIR/mt5-setup-$(date -u +%Y%m%dT%H%M%SZ).log"
+# Ubuntu 24.04 package for libEGL.so.1 is libegl1 (Wine's wgl logs "Failed to load libEGL.so.1" without it).
+if ! ldconfig -p 2>/dev/null | grep -q 'libEGL\.so\.1'; then
+  echo "WARN: libEGL.so.1 missing (wgl error in the setup log). Install: sudo apt-get install -y libegl1 libgl1-mesa-dri" >&2
+fi
 xvfb_ensure || exit 32
 wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${prefix_env[@]}" DISPLAY="$DISPLAY" wineboot "$boot_flag" \
   || { echo "FAIL: wineboot $boot_flag hung or failed (prefix $WINEPREFIX_VALUE). Repair it: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
@@ -328,7 +332,7 @@ wine_settle "$WINEPREFIX_VALUE" 60
 record_prefix_configuration
 xvfb_ensure || exit 32
 # Setup output is kept (err channel on) so a status-1 exit can be diagnosed instead of guessed.
-if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" DISPLAY="$DISPLAY" WINEDEBUG=err+all,fixme-all wine "$setup" /auto /path:"$INSTALL_PATH" >"$SETUP_LOG" 2>&1; then
+if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" DISPLAY="$DISPLAY" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup" /auto /path:"$INSTALL_PATH" >"$SETUP_LOG" 2>&1; then
   installer_exit_code=0
 else
   installer_exit_code=$?
