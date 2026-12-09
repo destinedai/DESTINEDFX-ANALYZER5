@@ -251,7 +251,7 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Cause of "Unable to extract existing signature" is UNKNOWN: (a) the files carry no Authenticode signature (then they are not proven MetaQuotes files), or (b) osslsigncode cannot read this signature format. Control experiment needed: same tool on the old Nov-12 terminal (installed by MetaQuotes) and via `scripts/linux-host/verify-mt5-signature.sh` (the helper the installer uses for setup.exe).
 - CORRECTION to the adopt design above: the repo has integrity pins only for `mt5setup.exe` and `mt5linux.sh` (deploy/codespaces/installer-pins.env). There is NO pinned hash for terminal64.exe / MetaEditor64.exe (the terminal self-updates), so a "pinned-hash check" on them cannot be built. An adopt path would have to rest on the signature alone, which currently cannot be read. If the control shows terminal binaries are not Authenticode-readable, adopt has no proof at all and REINSTALL (or another provenance proof) is the only route that satisfies the guard.
 
-## Signature control result (owner output 2026-12-09 ~13:27 WAT): the new binaries look TRUNCATED/CORRUPT
+## Signature control result (owner output 2026-12-09 ~13:27 WAT): new binaries report a corrupt certificate table (TRUNCATION INFERENCE WITHDRAWN, see next section)
 - osslsigncode 2.8. Old Nov-12 terminal (`~/mt5-wine11-runtime-test/terminal64.exe`): PE checksum 0777E8B1, signature index 0 SHA256 readable (control works).
 - NEW `~/.mt5` terminal64.exe: `Current PE checksum 0777E8B1` (identical to the old terminal) but `Calculated 0777B96A` -> `invalid PE checksum`, `Corrupted attribute certificate table` (size 0x23E8). NEW MetaEditor64.exe: current 043E7BF3 vs calculated 043E4CAC, same corruption message.
 - Size evidence: new terminal64.exe = 125286200 bytes; the old signed one = 131588328 bytes (PR-04r), i.e. 6.3 MB shorter. Same header checksum as the old build + shorter file + cut certificate table => the file looks CUT OFF at the end. This is an INFERENCE, not proven. It fits setup exit status 1.
@@ -260,6 +260,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Do NOT run EA compile / finalize on these files and do NOT write a completion record.
 - Likely route: check disk, then re-run gui.sh over the same prefix WITHOUT deleting (baseline check accepts a changed terminal hash). Whether MetaQuotes setup will repair/overwrite an existing install: UNVERIFIED.
 
+## Disk/size result (owner output 2026-12-09 ~13:35 WAT): the truncation inference was WRONG
+- df: 32G, 23G used, 6.9G free (77%). No `no space / disk full / c000007f / enospc` lines in the installer log. Sizes: portable `~/mt5-wine11-runtime-test/terminal64.exe` 125286088, `MetaEditor64.exe` 71163312; NEW `~/.mt5` terminal64.exe 125286200 (+112), MetaEditor64.exe 71163424 (+112).
+- The earlier "6.3 MB shorter" compared against 131588328 bytes from PR-04q/04r. That figure came from the OLD PREFIX copy (`~/.mt5-wine11-test` / wine9 backup), a different file from the portable copy that actually runs. Disk-full truncation does not fit. Retracted.
+- Facts now: both new files are exactly +112 bytes vs the portable copies; header checksum equals the portable terminal (0777E8B1) but the calculated checksum differs; osslsigncode reports a corrupted attribute certificate table; the portable copy's signature is readable (only its first 6 output lines were seen, so whether it VERIFIES is unknown).
+- Cause UNKNOWN. A same +112 on both files looks systematic (extra bytes after/inside the signature, or a different signing), not random damage. NOT proven. Guard unchanged: do not finalize, do not write a marker, no delete.
+- Added read-only `scripts/linux-host/pe-compare.py` (PR-04x): size, header checksum, certificate-table end vs file end, first differing byte, differing-byte count.
+
 ## Next command for user
-Read-only: disk space, and sizes of old vs new MetaTrader files, plus any disk/write error lines in the installer log.
-`df -h ~ | tail -n 1; stat -c '%s %n' ~/mt5-wine11-runtime-test/terminal64.exe ~/mt5-wine11-runtime-test/MetaEditor64.exe ~/.mt5/drive_c/Program\ Files/MetaTrader\ 5/terminal64.exe ~/.mt5/drive_c/Program\ Files/MetaTrader\ 5/MetaEditor64.exe 2>&1; grep -aiE 'no space|disk full|c000007f|enospc' ~/.local/share/destinedfx-codespaces/runtime/installer-gui.log | head -n 3 | cut -c1-160`
+Read-only, no Wine, no terminal (big files: allow up to a minute):
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && python3 -I scripts/linux-host/pe-compare.py ~/mt5-wine11-runtime-test/terminal64.exe ~/.mt5/drive_c/Program\ Files/MetaTrader\ 5/terminal64.exe`
