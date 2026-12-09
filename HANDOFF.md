@@ -20,7 +20,7 @@ Commit and push each small step. Commit message: Fixed / Verified / UNVERIFIED /
 | https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/51 | PR-03c retry forwarded Bridge probes | #50 branch | green |
 | https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/52 | PR-04a require WoW64 / rundll32.exe | #50 branch | pin check red until #53 |
 | https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/53 | CI deps for installer pin check | #52 branch | pin check green |
-| PR-04b (branch `fix/pr04b-host-agent-wow64-ready`, PR link added after open) | host-agent readiness requires syswow64/rundll32.exe in the terminal prefix | working branch | local tests only |
+| https://github.com/destinedai/DESTINEDFX-ANALYZER5/pull/54 (PR-04b) | host-agent readiness requires syswow64/rundll32.exe in the terminal prefix | working branch | local tests only |
 
 Merge order: #50, #49, #48, #51, #53 into #52, then #52. Retarget stacked PRs after #50 merges.
 Merges into the working branch can trigger workflows that touch the live Codespace.
