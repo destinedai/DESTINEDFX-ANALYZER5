@@ -262,6 +262,7 @@ grep -Fq 'SIGTERM' "$ROOT/deploy/codespaces/process_identity.py" || fail 'proces
 if grep -Eq 'signal[.]SIGKILL|kill -KILL|killall|pkill' "$ROOT/deploy/codespaces/process_identity.py" "$ROOT/deploy/codespaces/stop.sh" "$ROOT/deploy/codespaces/vnc-up.sh" "$ROOT/deploy/codespaces/gui.sh"; then fail 'managed process cleanup must never use forced or name-only termination'; fi
 if grep -Fq 'killpg' "$ROOT/deploy/codespaces/host_controller.py"; then fail 'host controller must not signal unverified process groups'; fi
 python3 -m pytest -q "$ROOT/deploy/codespaces/test_process_identity.py" || fail 'full process identity regression tests failed'
+python3 -m pytest -q "$ROOT/deploy/codespaces/test_bridge_probe_retry.py" || fail 'forwarded Bridge probe retry regressions failed'
 mkdir -p "$TMP/legacy-state/runtime"
 sleep 30 &
 LEGACY_PID="$!"
