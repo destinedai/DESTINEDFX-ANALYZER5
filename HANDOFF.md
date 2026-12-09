@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 02:00 WAT)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04c wine-bin pushed to working branch)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -43,6 +43,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 ## Urgent
 - data/bridge.db committed to public repo: DO NOT merge to main until credentials are replaced and the file is removed.
 - `install-self-hosted.sh --check` stops on this branch (missing `scripts/linux-host/host_lifecycle.py`); #42 fixes it on main.
+
+## PR-04c (pushed directly to this branch, owner instruction)
+- ROOT CAUSE (code-proven, machine part owner-proven): .devcontainer/Dockerfile sets WINE_BIN=/opt/wine-staging/bin/wine and PATH, but the owner's shell has WINE_BIN empty and wine 9.0 first in PATH, so `start.sh` (`WINE_BIN="$(command -v wine)"`) and install-mt5.sh used Ubuntu wine 9.0 (no wine32:i386) -> `~/.mt5` got no syswow64/rundll32.exe.
+- FIX: scripts/linux-host/wine-bin.sh `resolve_wine_bin` (WINE_BIN if executable -> /opt/wine-staging/bin/wine -> PATH wine; sibling tools from same dir). Used by start.sh (before wine-guard) and install-mt5.sh. Slot worker already reads WINE_BIN exported by start.sh.
+- NOT done on purpose: `~/.mt5` is NOT deleted/repaired (owner approval needed). wine-guard.sh --fix NOT run.
+- UNVERIFIED: that /opt/wine-staging/bin/wine exists on the Codespace; that a fresh prefix made with it contains syswow64/rundll32.exe (owner probe command below).
+- PR #52 text fix is on branch fix/pr04a-wow64-check (see its commit).
 
 ## Next command for user
 Waiting for the next agent's instruction.

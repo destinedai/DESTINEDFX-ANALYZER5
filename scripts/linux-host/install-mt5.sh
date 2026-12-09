@@ -246,6 +246,9 @@ chmod 700 "$STATE_DIR"
 rm -f "$VERIFIED_MARKER" "$COMPLETION_FILE"
 record_installer_provenance
 
+# shellcheck source=wine-bin.sh
+source "$SCRIPT_DIR/wine-bin.sh"
+resolve_wine_bin >/dev/null || true
 if [[ ! -x "$(command -v wine || true)" || ! -x "$(command -v xvfb-run || true)" ]]; then
   echo "BLOCKED: Wine and xvfb-run are required. Rebuild the Ubuntu Codespaces image with its repository packages." >&2
   exit 27

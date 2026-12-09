@@ -34,6 +34,10 @@ IDLE_TIMEOUT_MINUTES="${DESTINEDFX_IDLE_TIMEOUT_MINUTES:-20}"
 if [[ ! "$IDLE_TIMEOUT_MINUTES" =~ ^[0-9]+$ ]] || (( IDLE_TIMEOUT_MINUTES < 5 || IDLE_TIMEOUT_MINUTES > 240 )); then
   fail 'DESTINEDFX_IDLE_TIMEOUT_MINUTES must be an integer from 5 to 240.'; exit 1
 fi
+# shellcheck source=../../scripts/linux-host/wine-bin.sh
+source "$ROOT/scripts/linux-host/wine-bin.sh"
+resolve_wine_bin >/dev/null || { fail 'No Wine binary found (WINE_BIN, /opt/wine-staging/bin/wine or PATH).'; exit 1; }
+pass "Wine binary: $WINE_BIN"
 if "$ROOT/scripts/linux-host/wine-guard.sh"; then
   pass 'Wine version allowed'
 else
@@ -348,7 +352,7 @@ export MT5_TERMINAL_EXE="$TERMINAL_EXE"
 export DESTINEDFX_MT5_TERMINAL_TEMPLATE="$TERMINAL_ROOT"
 export MT5_METAEDITOR_EXE="$METAEDITOR_EXE"
 export DESTINEDFX_EA_SOURCE="$ROOT/mt5-ea/DestinedFXTraderEA.mq5"
-export WINE_BIN="$(command -v wine)"
+export WINE_BIN  # resolved explicitly by wine-bin.sh above
 # The shared installation is a read-only program template only. No user session
 # launches it, and no global WINEPREFIX or terminal config is exported.
 unset WINEPREFIX MT5_JOURNAL_DIR DESTINEDFX_EA_SET_PATH
