@@ -284,5 +284,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - metatester64.exe has no reference copy; not yet checked whether it verifies when stripped.
 - Pin: still NOT done. Owner decision only, after origin is known.
 
+## PR-04y: tail-pin tool (owner-approved 2026-12-09 ~14:15 WAT; agent wrote and pushed it)
+- Owner instruction: strip EXACTLY 112 bytes from a COPY, copy must verify "Signature verification: ok", tail must match the pin, fail on anything else, no silent ignore, no finalizer, no marker, no delete.
+- NOTE on the pin: the 224-hex string the owner sent is the 112 tail BYTES, not a SHA-256. SHA-256 of those bytes = e1411de98f47f6648bde3153940e6ff26a157c6f957ab247cad1598fffeddf2a (computed here; the pin checks BOTH this hash and the exact bytes). The agent has NOT seen the owner's real binaries, so a match against the real file is UNVERIFIED until the owner runs it.
+- Added scripts/linux-host/strip_mt5_tail.py: refuses unless the last 112 bytes equal the pin AND the PE certificate directory ends at the file end AND the blob dwLength == directory size - 112. Writes input[:-112] with the directory size reduced by 112, verifies the copy with verify-mt5-signature.sh (osslsigncode ok + signer MetaQuotes Ltd.), removes the copy and exits 4 if that fails. Never overwrites, never the same file as the input, original opened read-only.
+- Tests (scripts/test_strip_mt5_tail.py): 10 pass incl. a REAL osslsigncode round trip: a signed PE + the tail + directory size +112 reports "invalid PE checksum" (the owner's symptom), strip gives back the signed file byte-for-byte and it verifies.
+- Does NOT run the finalizer, does NOT write installer-completed.json / installer-verified, does NOT delete anything. The finalizer is still blocked by the exit-1 guard (installer_completion.py accepts only exit 0): a stripped copy proves the binaries are genuine, it does not by itself change that guard.
+
 ## Next command for user
-Read-only: does the downloaded mt5setup.exe itself contain the same tail bytes (find it, scan it)? "no tail" does not exclude the installer (payload may be compressed).
+Read-only check of the tail-pin tool on the real files (writes only new copies in ~/pe-strip-pinned):
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && mkdir -p ~/pe-strip-pinned && for f in terminal64.exe MetaEditor64.exe metatester64.exe; do python3 scripts/linux-host/strip_mt5_tail.py --input "$HOME/.mt5/drive_c/Program Files/MetaTrader 5/$f" --output ~/pe-strip-pinned/$f; echo "$f exit $?"; done`
