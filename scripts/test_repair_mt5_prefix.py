@@ -14,6 +14,9 @@ def setup(tmp_path, version="wine-11.21 (Staging)"):
         f'if [ "$1" = "--version" ]; then echo "{version}"; exit 0; fi\n'
         'if [ "$1" = "wineboot" ]; then\n'
         '  [ -n "$FAKE_WINE_FAIL" ] && exit 1\n'
+        '  [ -n "$WINEARCH" ] && { echo "could not load kernel32.dll c0000135" >&2; exit 1; }\n'
+        '  [ -e "$WINEPREFIX" ] && { echo "prefix pre-created: could not load kernel32.dll c0000135" >&2; exit 1; }\n'
+        '  [ "$WINEDEBUG" = "-all" ] || exit 1\n'
         '  [ -n "$FAKE_NO_RUNDLL" ] && { mkdir -p "$WINEPREFIX/drive_c"; exit 0; }\n'
         '  mkdir -p "$WINEPREFIX/drive_c/windows/syswow64"; echo MZ > "$WINEPREFIX/drive_c/windows/syswow64/rundll32.exe"\n'
         "fi\n"

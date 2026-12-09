@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04d prefix repair script pushed to working branch)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04e repair now matches owner's proven probe)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -56,6 +56,12 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Added scripts/linux-host/repair-mt5-prefix.sh: dry-run by default; `--apply` MOVES ~/.mt5 to ~/.mt5.wine9-backup-<UTC stamp> (never deletes), builds a fresh prefix with the explicit staging binary, verifies rundll32.exe, and moves the backup back on any failure. Refuses Wine 9.x and refuses while a process uses the prefix. No `rm` in the script.
 - Verified locally only: 4 tests with a fake wine (dry-run no-op, apply+backup, rollback on 2 failure modes, wine-9 refused); negative control fails.
 - NOT done: the script has NOT been run on the Codespace; MetaTrader is NOT reinstalled in the new prefix (the old install lives in the backup); install-mt5.sh must be rerun, then MetaEditor/EA compile, broker login, EA heartbeat. wine-guard --fix not run.
+
+## PR-04e: first `--apply` FAILED safely (owner log, 2026-12-09 01:18 UTC)
+- Owner output: backup made, `wine: could not load kernel32.dll, status c0000135`, `wineboot failed`, old prefix restored to ~/.mt5, failed attempt kept at ~/.mt5.new-failed-20261209T011841Z. Rollback proven on the real host; nothing lost.
+- Probable cause (NOT proven): the script differed from the owner's successful probe (`WINEDEBUG=-all WINEPREFIX=$P xvfb-run -a /opt/wine-staging/bin/wine wineboot -u`) by adding WINEARCH=win64, pre-creating the prefix dir (chmod 700), and prepending the staging dir to PATH. Script now runs the exact probe command (caller PATH, no WINEARCH, no pre-made dir).
+- Verified locally only (fake wine rejects WINEARCH / pre-made dir; negative controls fail). UNVERIFIED: real retry on the Codespace. If it fails again, paste the full output; do not guess further.
+- Leftovers on the owner's disk: ~/.mt5.new-failed-20261209T011841Z (safe to inspect/delete by owner only) and ~/.mt5-probe (probe prefix).
 
 ## Next command for user
 Waiting for the next agent's instruction.

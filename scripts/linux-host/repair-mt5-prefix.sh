@@ -5,6 +5,7 @@
 # backup back. Does not install MetaTrader: rerun install-mt5.sh afterwards. Never runs wine-guard --fix.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORIG_PATH="$PATH"
 # shellcheck source=wine-bin.sh
 source "$SCRIPT_DIR/wine-bin.sh"
 PREFIX="${WINEPREFIX:-$HOME/.mt5}"
@@ -53,10 +54,13 @@ rollback() {
   if (( moved )); then mv -- "$BACKUP" "$PREFIX"; echo "Old prefix restored to $PREFIX (failed attempt kept at $PREFIX.new-failed-$stamp)." >&2; fi
   exit 5
 }
-mkdir -p -- "$PREFIX" && chmod 700 "$PREFIX"
-env -u WINEDEBUG -u WINEDLLOVERRIDES -u LD_PRELOAD -u PROTON_DEBUG WINEDEBUG=-all WINEARCH=win64 WINEPREFIX="$PREFIX" \
-  xvfb-run -a "$WINE_BIN" wineboot -u || rollback "wineboot failed"
+# EXACT command the owner proved on this Codespace (probe): no WINEARCH, no pre-created prefix
+# directory (Wine creates it), caller's PATH, xvfb-run -a. Earlier version added WINEARCH=win64 and
+# a pre-made dir and failed with "could not load kernel32.dll, status c0000135".
+echo "Running: WINEDEBUG=-all WINEPREFIX=$PREFIX xvfb-run -a $WINE_BIN wineboot -u"
+PATH="$ORIG_PATH" WINEDEBUG=-all WINEPREFIX="$PREFIX" xvfb-run -a "$WINE_BIN" wineboot -u || rollback "wineboot failed"
 RUNDLL="$PREFIX/drive_c/windows/syswow64/rundll32.exe"
 [[ -s "$RUNDLL" ]] || rollback "syswow64/rundll32.exe still missing after wineboot"
+chmod 700 -- "$PREFIX" 2>/dev/null || true
 echo "PASS: $RUNDLL ($(stat -c %s "$RUNDLL") bytes). Old prefix kept at ${BACKUP:-none}."
 echo "NEXT: reinstall MetaTrader into the new prefix: bash scripts/linux-host/install-mt5.sh (GUI/owner flow as before)."
