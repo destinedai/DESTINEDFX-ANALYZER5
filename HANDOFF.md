@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04e repair now matches owner's proven probe)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04f repair --force (no kill loop))
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -62,6 +62,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Probable cause (NOT proven): the script differed from the owner's successful probe (`WINEDEBUG=-all WINEPREFIX=$P xvfb-run -a /opt/wine-staging/bin/wine wineboot -u`) by adding WINEARCH=win64, pre-creating the prefix dir (chmod 700), and prepending the staging dir to PATH. Script now runs the exact probe command (caller PATH, no WINEARCH, no pre-made dir).
 - Verified locally only (fake wine rejects WINEARCH / pre-made dir; negative controls fail). UNVERIFIED: real retry on the Codespace. If it fails again, paste the full output; do not guess further.
 - Leftovers on the owner's disk: ~/.mt5.new-failed-20261209T011841Z (safe to inspect/delete by owner only) and ~/.mt5-probe (probe prefix).
+
+## PR-04f: `--apply --force` (owner hit a kill loop, 2026-12-09)
+- Owner log: killing services.exe (pid 27443, PPID 1) made the script BLOCK on the respawned pid 27451; Wine respawns it every time.
+- Answer to "does the script start Wine?": in code order, nothing before the check sets WINEPREFIX to the prefix (only `wine --version` runs), so the script does not spawn it. NOT identified: what respawns services.exe (no `while true`/supervisor for ~/.mt5 found in the repo). Do not claim more.
+- Fix: BLOCKED now says to re-run once with `--apply --force`. --force MOVES the prefix to the backup FIRST, then asks the old wineserver to exit via the backup path (`WINEPREFIX=<backup> wineserver -k`, every wineserver found), SIGTERM/SIGKILLs the user's leftover holders once, prints the wine process list, and does NOT re-check holders. If something recreates ~/.mt5 during the repair, it rolls back (old prefix restored) and says a supervisor is launching Wine on that path.
+- Verified locally only (24 tests; fake wineserver; real `sleep` holder; negative control fails). UNVERIFIED: real run on the Codespace; stale-socket/kill behaviour of the real wineserver 9.0 vs 11.21.
+- Needs approval already given for killing Wine processes of this prefix by the owner's message; nothing else is killed (own-uid processes naming this prefix only).
 
 ## Next command for user
 Waiting for the next agent's instruction.

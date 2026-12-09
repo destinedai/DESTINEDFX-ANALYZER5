@@ -23,7 +23,14 @@ def setup(tmp_path, version="wine-11.21 (Staging)"):
     )
     xvfb = bindir / "xvfb-run"
     xvfb.write_text('#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n')
-    for f in (wine, xvfb):
+    ws = bindir / "wineserver"
+    ws.write_text(
+        "#!/bin/sh\n"
+        'echo "$WINEPREFIX $*" >> "$HOME/wineserver.calls"\n'
+        '[ -n "$FAKE_RESPAWN" ] && mkdir -p "$HOME/.mt5"\n'
+        "exit 0\n"
+    )
+    for f in (wine, xvfb, ws):
         f.chmod(0o755)
     home = tmp_path / "home"
     old = home / ".mt5" / "drive_c" / "Program Files"
@@ -72,3 +79,52 @@ def test_wine_9_is_refused_and_nothing_moves(tmp_path):
     out, home = run(tmp_path, ["--apply"], version="wine-9.0 (Ubuntu 9.0~repack-4build3)")
     assert out.returncode == 3 and "Ubuntu Wine 9.x" in out.stderr
     assert (home / ".mt5/drive_c/Program Files/marker.txt").exists() and not backups(home)
+
+
+def spawn_holder(home):
+    import time
+    proc = subprocess.Popen(["sleep", "60"], env={"PATH": "/usr/bin:/bin", "WINEPREFIX": str(home / ".mt5")})
+    time.sleep(0.2)
+    return proc
+
+
+def run_with_holder(tmp_path, args, extra=None):
+    home, bindir, wine = setup(tmp_path)
+    holder = spawn_holder(home)
+    env = {"HOME": str(home), "PATH": f"{bindir}:/usr/bin:/bin", "WINE_BIN": str(wine), **(extra or {})}
+    try:
+        out = subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True)
+        import time
+        for _ in range(20):
+            if holder.poll() is not None:
+                break
+            time.sleep(0.1)
+        return out, home, holder.poll()
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_holder_without_force_blocks_with_one_step_hint_and_changes_nothing(tmp_path):
+    out, home, alive = run_with_holder(tmp_path, ["--apply"])
+    assert out.returncode == 4 and "--apply --force" in out.stderr
+    assert alive is None  # not killed
+    assert (home / ".mt5/drive_c/Program Files/marker.txt").exists() and not backups(home)
+
+
+def test_force_stops_holder_once_backs_up_and_repairs_without_blocked_loop(tmp_path):
+    out, home, exit_code = run_with_holder(tmp_path, ["--apply", "--force"])
+    assert out.returncode == 0, out.stderr
+    assert exit_code is not None  # holder was killed
+    assert (home / ".mt5/drive_c/windows/syswow64/rundll32.exe").stat().st_size > 0
+    (backup,) = backups(home)
+    assert (backup / "drive_c/Program Files/marker.txt").read_text() == "old install"
+    calls = (home / "wineserver.calls").read_text()
+    assert f"{backup} -k" in calls  # old server stopped via the BACKUP path
+
+
+def test_respawner_recreating_prefix_rolls_back_with_a_clear_message(tmp_path):
+    out, home, _ = run_with_holder(tmp_path, ["--apply", "--force"], {"FAKE_RESPAWN": "1"})
+    assert out.returncode == 5 and "something recreated" in out.stderr
+    assert (home / ".mt5/drive_c/Program Files/marker.txt").read_text() == "old install"
+    assert not backups(home)
