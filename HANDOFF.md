@@ -231,7 +231,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - No clash: Wine uses one wineserver per prefix, so gui.sh on `~/.mt5` does not touch `.mt5-wine11-test`. They share display :99, so the wizard window appears next to the running terminal. There is no supported stop for the test terminal (stop.sh does not track it): leave it; never pkill it. Do not log it in.
 - Adopting the test prefix as the real terminal is a separate decision (PR-04r: later PR), not taken here.
 
+## gui.sh WORKED; wizard running (owner output 2026-12-09 ~12:50 WAT)
+- PR-04w confirmed on the real host: `WARN stale Xvfb ownership record PID 64776 gone, adopting live Xvfb PID 1118 as borrowed`; VNC password handshake PASS; private installer GUI started.
+- x11-inspect: 852701 of 1024000 pixels non-black, VERDICT X shows content. installer-status: STILL RUNNING, mt5setup.exe pid 21971, setup started 11:47:37Z. `~/.mt5` MetaTrader folder not yet created, marker absent.
+- So the earlier blank wizard did NOT need a WebView2 fix here (the lead in the previous section is dropped unless it goes blank again). Why it painted this time is unknown: UNVERIFIED.
+- The owner's wizard screenshot was NOT visible to the agent: what the wizard shows is unverified. Click guidance is general: accept license -> Next -> keep `C:\Program Files\MetaTrader 5` -> Install -> wait -> UNCHECK "Launch MetaTrader 5" -> Finish. No broker login; skip any account/demo-account step. Never click in the old test terminal (also on :99).
+- A wizard "Finish" starts the shared finalizer (install-mt5.sh:323: terminal/MetaEditor hash check, EA compile). PASS shows as `VERDICT: installer finished and the shared finalizer reported PASS`.
+
 ## Next command for user
-Re-runs the real installer for `~/.mt5` (this is the PR-04v command; PR-04w lets it adopt the existing Xvfb). No login, no trading; do not click inside the old test terminal:
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,fixme-all,+process,+timestamp' setsid -w bash deploy/codespaces/gui.sh && sleep 90 && DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py | tail -n 6 && bash scripts/linux-host/installer-status.sh`
-If gui.sh prints a FAIL line first, send me that line.
+After the wizard exits, read-only: `cd /workspaces/DESTINEDFX-ANALYZER5 && bash scripts/linux-host/installer-status.sh`
+Send the VERDICT line plus the lines above it. If the verdict still says STILL RUNNING after Finish, wait 2 minutes and run it once more (the finalizer compiles two EAs).
