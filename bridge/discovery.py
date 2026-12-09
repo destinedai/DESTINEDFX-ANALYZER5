@@ -26,3 +26,42 @@ def bridge_event(payload: dict, authorization: str | None = Header(default=None)
     if payload.get("success") is True: log.warning(message, *args)
     else: log.critical(message, *args)
     return {"ok": True}
+
+@router.post("/bridge/register_lightning")
+def register_lightning(payload: dict, authorization: str | None = Header(default=None)):
+    if bridge.BRIDGE_ROLE != "SUPPORT":
+        raise HTTPException(403, detail={"code": "SUPPORT_ONLY"})
+    # Accept secret via Bearer header OR body fields
+    secret = ""
+    if authorization and authorization.startswith("Bearer "):
+        secret = authorization[7:].strip()
+    if not secret:
+        secret = str(payload.get("secret") or payload.get("registration_secret") or "").strip()
+    expected = (bridge.LIGHTNING_REGISTRATION_SECRET or "").strip()
+    if not expected or not secret or secret != expected:
+        raise HTTPException(401, detail={"code": "LIGHTNING_AUTH_INVALID"})
+    import time as _time, os as _os
+    url_raw = str(payload.get("url") or payload.get("host_url") or payload.get("bridge_url") or "").strip()
+    res = bridge.validate_lightning_bridge_url(url_raw)
+    if not res:
+        raise HTTPException(422, detail={"code": "LIGHTNING_URL_INVALID"})
+    # validate returns (url, name) tuple or string
+    if isinstance(res, (tuple, list)):
+        url_final, name_final = res[0], res[1]
+    else:
+        url_final, name_final = res, "lightning"
+    now = _time.time()
+    with bridge._MAIN_REGISTRATION_LOCK:
+        bridge._MAIN_REGISTRATION_STATE.clear()
+        bridge._MAIN_REGISTRATION_STATE.update({
+            "codespace_url": url_final,
+            "codespace_name": str(name_final or "lightning"),
+            "last_seen_epoch": now,
+            "last_heartbeat": bridge.iso(),
+            "auto_wake_status": str(payload.get("auto_wake_status") or "ACTIVE")[:48],
+        })
+        try:
+            bridge._save_main_registration_state(bridge._MAIN_REGISTRATION_STATE)
+        except Exception:
+            pass
+    return {"ok": True, "registered": True, "status": "ONLINE", "main_bridge_url": url_final, "codespace_name": str(name_final or "lightning"), "lease_seconds": bridge.MAIN_REGISTRATION_TTL_SECONDS}

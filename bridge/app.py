@@ -471,6 +471,7 @@ async def render_support_execution_guard(request:Request,call_next):
             ('GET','/health/ready'),
             ('GET','/bridge/discovery'),
             ('POST','/bridge/register'),
+            ('POST','/bridge/register_lightning'),
         }
         if (request.method.upper(),request.url.path) not in allowed_support_routes:
             return JSONResponse(status_code=403,content={'detail':{
