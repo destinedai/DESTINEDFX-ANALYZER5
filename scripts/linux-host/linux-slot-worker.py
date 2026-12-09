@@ -33,6 +33,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "managed-worker"))
 sys.path.insert(0, str(ROOT / "scripts" / "linux-host"))
+# host_lifecycle lives in bridge/. Append so Bridge modules never shadow worker modules.
+sys.path.append(str(ROOT / "bridge"))
 
 import worker  # noqa: E402
 from linux_isolation import (  # noqa: E402
