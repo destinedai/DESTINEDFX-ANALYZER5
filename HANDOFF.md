@@ -207,6 +207,14 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Fixed (PR #55, also pushed here): dead recorded PID -> WARN, adopt the verified live Xvfb as borrowed (stop.sh never kills adopted displays). Live-but-different PID still fails closed. 3 tests + negative control. Do NOT pkill Xvfb: test-codespaces.sh forbids it in gui.sh.
 - UNVERIFIED: on the owner host. test-codespaces.sh here still hits the shutdown race fixed by unmerged #50 (same on base).
 
+## Owner screenshot 2026-12-09 ~12:18 WAT: MT5 terminal PAINTED (owner-reported, not agent-verified)
+- Title `114983654 - MetaQuotes-Demo - Netting - EURUSD,H1`; MT5 x64 build 6380 on Wine 11.21; 4 charts drawing; MCP on 127.0.0.1:22346. Journal: `'114983654': authorization on MetaQuotes-Demo failed (Invalid account)`.
+- Owner logged into NO broker and placed NO trade. The failed login is the terminal's own default demo account; it is not an error to fix and no credentials may be entered by hand.
+- Meaning: the GUI installer wizard worked this time. It does NOT prove: finalizer PASS, MetaEditor/EA compile (finalize-mt5-install.sh runs only after the wizard exits successfully, install-mt5.sh:323), saved launch proof, broker login, EA heartbeat.
+- `scripts/linux-host/live-readiness.py` does not exist on any branch yet (PR-09). Do not ask the owner to run it.
+- Read-only next step: `bash scripts/linux-host/installer-status.sh`. PASS verdict = finalizer + EA compile done. Anything else: owner sends the last 12 lines it prints.
+- Then (separate PRs): host agent readiness / controller / generation (PR-03), start.sh against the installed terminal (PR-04), real broker identity + EA heartbeat only with owner-approved DEMO credentials (PR-04/07), PR-05..PR-09.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,fixme-all,+process,+timestamp' setsid -w bash deploy/codespaces/gui.sh && sleep 90 && DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py | tail -n 6 && bash scripts/linux-host/installer-status.sh`
-Re-runs the GUI installer with process-level Wine logging in its own session (immune to terminal close), waits 90 s, then prints the X verdict and the installer verdict. The owner may open the noVNC URL meanwhile but must NOT click the wizard (if it paints) until the output is screenshotted; no broker login ever.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && bash scripts/linux-host/installer-status.sh`
+Read-only; prints the installer verdict for the last gui.sh run. No login, no trading.
