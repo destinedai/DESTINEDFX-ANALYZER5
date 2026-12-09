@@ -331,6 +331,7 @@ wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX
 wine_settle "$WINEPREFIX_VALUE" 60
 record_prefix_configuration
 xvfb_ensure || exit 32
+SETUP_STAMP="$(mktemp "$STATE_DIR/.setup-stamp.XXXXXX")"
 # Setup output is kept (err channel on) so a status-1 exit can be diagnosed instead of guessed.
 if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" DISPLAY="$DISPLAY" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup" /auto /path:"$INSTALL_PATH" >"$SETUP_LOG" 2>&1; then
   installer_exit_code=0
@@ -339,6 +340,9 @@ else
   echo "FAIL: MetaQuotes headless setup exited with status $installer_exit_code; no completion marker was written." >&2
   echo "Xvfb alive at failure: $(xvfb_alive && echo yes || echo NO). Xvfb log tail:" >&2; tail -n 10 "$XVFB_LOG" >&2 || true
   echo "Setup log $SETUP_LOG (last 40 lines):" >&2; tail -n 40 "$SETUP_LOG" >&2 || true
+  echo "Files the setup wrote in the prefix (Temp/logs, newest first):" >&2
+  find "$WINEPREFIX_VALUE/drive_c/users" "$WINEPREFIX_VALUE/drive_c/ProgramData" -type f -newer "$SETUP_STAMP" 2>/dev/null | head -n 20 >&2 || true
+  find "$WINEPREFIX_VALUE/drive_c" \( -iname '*.log' -o -iname '*setup*.txt' \) -newer "$SETUP_STAMP" 2>/dev/null | head -n 5 | while read -r f; do echo "--- $f" >&2; tail -n 20 "$f" >&2; done || true
   ls -la "$WINEPREFIX_VALUE/drive_c/Program Files/MetaTrader 5" 2>&1 | head -5 >&2 || true
   exit "$installer_exit_code"
 fi
