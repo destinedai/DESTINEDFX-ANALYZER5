@@ -72,6 +72,7 @@ grep -Fq 'DISPLAY_HELPER="$ROOT/deploy/codespaces/display_processes.py"' "$ROOT/
 grep -Fq 'check-xvfb "$XVFB_PID"' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'existing Xvfb must be identity-verified before adoption'
 grep -Fq 'prior_ownership' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'repeated VNC startup must preserve verified Xvfb ownership'
 grep -Fq 'previously owned Xvfb lacks a matching complete process identity record' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'incomplete prior Xvfb ownership must fail closed'
+grep -Fq 'stale Xvfb ownership record' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'dead-PID Xvfb ownership record must be adopted, not block startup'
 grep -Fq 'cleanup-legacy' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'legacy unauthenticated VNC services must be safely reconciled'
 grep -Fq 'cleanup-managed-x11vnc' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'orphaned authenticated DestinedFX VNC must be safely reconciled'
 grep -Fq 'cleanup-managed-x11vnc' "$ROOT/deploy/codespaces/stop.sh" || fail 'host stop must reconcile orphaned authenticated DestinedFX VNC'

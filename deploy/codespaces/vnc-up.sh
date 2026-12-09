@@ -121,6 +121,14 @@ elif (( ${#XVFB_PIDS[@]} == 1 )); then
   # service must not become "adopted" merely because it is still running.
   prior_ownership="$(cat "$RUNTIME/xvfb.ownership" 2>/dev/null || true)"
   prior_pid="$(cat "$RUNTIME/xvfb.pid" 2>/dev/null || true)"
+  # A "started" record whose PID is dead belongs to an Xvfb that no longer exists
+  # (Codespace/container restart). The live display has just passed check-xvfb,
+  # so adopt it as borrowed: it is never stopped by our cleanup. A record whose
+  # PID is still alive but differs from the live display stays a hard failure.
+  if [[ "$prior_ownership" == started && "$prior_pid" =~ ^[0-9]+$ && "$prior_pid" != "$XVFB_PID" ]] && ! [[ -d "/proc/$prior_pid" ]]; then
+    printf 'WARN: stale Xvfb ownership record (PID %s is gone); adopting verified live Xvfb PID %s as borrowed.\n' "$prior_pid" "$XVFB_PID" >&2
+    prior_ownership=stale
+  fi
   if [[ "$prior_ownership" == started ]]; then
     [[ "$prior_pid" == "$XVFB_PID" ]] || fail 'previously owned Xvfb PID changed; refusing to silently reclassify display ownership'
     [[ -s "$RUNTIME/process-$XVFB_PID.identity.json" ]] && python3 "$PROCESS_IDENTITY" verify --record "$RUNTIME/process-$XVFB_PID.identity.json" >/dev/null || fail 'previously owned Xvfb lacks a matching complete process identity record; refusing ownership reclassification'
