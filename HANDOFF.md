@@ -49,7 +49,7 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - FIX: scripts/linux-host/wine-bin.sh `resolve_wine_bin` (WINE_BIN if executable -> /opt/wine-staging/bin/wine -> PATH wine; sibling tools from same dir). Used by start.sh (before wine-guard) and install-mt5.sh. Slot worker already reads WINE_BIN exported by start.sh.
 - NOT done on purpose: `~/.mt5` is NOT deleted/repaired (owner approval needed). wine-guard.sh --fix NOT run.
 - UNVERIFIED: that /opt/wine-staging/bin/wine exists on the Codespace; that a fresh prefix made with it contains syswow64/rundll32.exe (owner probe command below).
-- PR #52 text fix is on branch fix/pr04a-wow64-check (see its commit).
+- CORRECTION: an earlier note said #52's text was wrong. On #52's branch `wine-guard.sh --fix` DOES install wine32:i386 (I had only read the working-branch copy). The real issue is that --fix also purges WineHQ staging. #52's message now says that and offers the explicit staging binary first (commit 353e069 on fix/pr04a-wow64-check).
 
 ## Next command for user
 Waiting for the next agent's instruction.
