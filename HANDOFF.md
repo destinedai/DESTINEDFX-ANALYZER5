@@ -157,6 +157,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Added scripts/linux-host/inspect-mt5-prefix.sh: READ-ONLY, does not start Wine or the terminal (a saved broker login could connect), does not print config contents. Shows arch, Wine version string, syswow64, terminal/MetaEditor size+hash+signer, EAs present, config file NAMES. Tested on a fake prefix only.
 - Do NOT launch a copied terminal that holds accounts.dat/common.ini: possible saved broker login. DO NOT GO LIVE.
 
+## PR-04r: decision on ~/.mt5-wine11-test (owner inspector output, 2026-12-09 ~06:30 WAT; 7.4G free after the 4 deletions)
+- Inspector: 013454Z and ~/.mt5-wine11-test hold the SAME terminal64.exe (131588328 bytes, same sha256 prefix, mtimes 2026-11-12 12:20 / 13:30), both with AnalyzerMarketFeedEA. wine11-test Wine version string came back BLANK (not determined). The owner did not paste syswow64/rundll32 or the signer lines for it: UNKNOWN.
+- Reading: the same binary in a prefix made an hour later suggests wine11-test was derived from the old Wine-9 install, not a clean Wine 11 install. NOT proven. Nothing shows the terminal runs: nobody started it. A 2026-11-12 build may also be older than the current auto-updating build.
+- DECISION (agent recommendation, owner decides): REINSTALL first, no guard change. Reasons: (1) the likely blocker (disk 97%) is now removed; the earlier setup failures ran at <5% free; (2) the guard exists so that "installed" means "a verified MetaQuotes setup exited 0 here" (installer_completion.py: only modes gui/headless, exit 0); reuse needs a NEW "adopted" mode, which weakens that proof; (3) the reuse source is unproven.
+- Order if the reinstall fails again: (a) `bash deploy/codespaces/gui.sh` (same pinned installer through the noVNC wizard; it records completion itself); (b) only then a separate PR for an explicit adopt path.
+- If adopt is ever built (NOT built): copy, never move, the source; require staging-11.21 prefix with syswow64/rundll32; osslsigncode signer MetaQuotes Ltd on terminal64.exe and MetaEditor; stash config/accounts.dat and common.ini login lines in the COPY by RENAMING them (never delete); never start the terminal before that; how MT5 reacts to a missing accounts.dat is UNVERIFIED here.
+- Nothing changed in code. Do NOT launch the wine11-test terminal. DO NOT GO LIVE.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/inspect-mt5-prefix.sh ~/.mt5-wine11-test ~/.mt5.wine9-backup-20261209T013454Z`
-Then the 4 `rm -rf` lines (owner, one by one), then reinstall-mt5.sh.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,+loaddll,+seh,+winhttp,+wininet,+process,+timestamp' bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tee ~/reinstall.log | tail -n 40; python3 scripts/linux-host/wine-setup-summary.py "$(ls -t ~/.local/share/destinedfx-codespaces/mt5-setup-*.log | head -1)"`
