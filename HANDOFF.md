@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04f repair --force (no kill loop))
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 WAT, PR-04g reinstall-mt5.sh (install + MetaEditor + compile both EAs))
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -69,6 +69,15 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Fix: BLOCKED now says to re-run once with `--apply --force`. --force MOVES the prefix to the backup FIRST, then asks the old wineserver to exit via the backup path (`WINEPREFIX=<backup> wineserver -k`, every wineserver found), SIGTERM/SIGKILLs the user's leftover holders once, prints the wine process list, and does NOT re-check holders. If something recreates ~/.mt5 during the repair, it rolls back (old prefix restored) and says a supervisor is launching Wine on that path.
 - Verified locally only (24 tests; fake wineserver; real `sleep` holder; negative control fails). UNVERIFIED: real run on the Codespace; stale-socket/kill behaviour of the real wineserver 9.0 vs 11.21.
 - Needs approval already given for killing Wine processes of this prefix by the owner's message; nothing else is killed (own-uid processes naming this prefix only).
+
+## PR-04g: repair PROVEN on the real host; reinstall wrapper added
+- OWNER PROOF (2026-12-09 ~01:35 UTC): `repair-mt5-prefix.sh --apply --force` -> `PASS: ~/.mt5/drive_c/windows/syswow64/rundll32.exe (196521 bytes)`; old Wine-9 prefix kept at ~/.mt5.wine9-backup-20261209T013454Z. ~/.mt5 is now a staging-11.21 prefix. (Still there to inspect/delete by owner only: ~/.mt5.new-failed-20261209T011841Z, ~/.mt5-probe.)
+- Added scripts/linux-host/reinstall-mt5.sh (4 steps: preflight -> install-mt5.sh --headless with the pinned hashes -> finalize-mt5-install.sh -> prove files on disk). Refuses Wine 9.x, refuses a prefix without rundll32.exe, no PASS unless terminal64.exe, MetaEditor, AnalyzerMarketFeedEA.mq5/.ex5 and the installer-verified marker exist.
+- finalize-mt5-install.sh now resolves Wine explicitly (wine-bin.sh); before it used bare `wine`/`winepath` for BOTH EA compiles.
+- What "compile both EAs" means in code: finalize compiles DestinedFXTraderEA.mq5 and AnalyzerMarketFeedEA.mq5 with MetaEditor and requires `0 errors` in each log. Only the Analyzer EA is installed into MQL5/Experts; the Trader EA .ex5 is a compile-verification artifact in a temp dir. HOW the Trader EA reaches terminals/slots is UNVERIFIED (not changed).
+- Verified locally only: scripts/test_reinstall_mt5.py (stub install/finalize, 6 tests) + related suites = 45 passed; negative control fails.
+- UNVERIFIED: real run (headless `/auto` setup on the new prefix, MetaEditor under staging 11.21, 0-error compile); terminal launch; broker login; EA heartbeat; `.devcontainer/postCreate.sh` still calls wine-guard/installer without the explicit binary (rebuild path, not fixed yet).
+- If headless `/auto` fails: owner fallback is `bash deploy/codespaces/gui.sh` (wizard), then the installer finalizes itself.
 
 ## Next command for user
 Waiting for the next agent's instruction.

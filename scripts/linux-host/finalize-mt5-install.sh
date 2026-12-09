@@ -25,7 +25,10 @@ python3 "$COMPLETION_HELPER" verify \
   --terminal "$TERMINAL" \
   --metaeditor "$EDITOR" || fail 'current terminal/MetaEditor binaries do not match the successful pinned-installer completion record.'
 [[ -f "$SOURCE" ]] || fail 'DestinedFX EA source is missing.'
-command -v wine >/dev/null || fail 'Wine is unavailable.'
+# shellcheck source=wine-bin.sh
+source "$ROOT/scripts/linux-host/wine-bin.sh"
+resolve_wine_bin >/dev/null || fail 'Wine is unavailable (WINE_BIN, /opt/wine-staging/bin/wine or PATH).'
+printf 'Wine binary for MetaEditor compile: %s\n' "$WINE_BIN"
 command -v winepath >/dev/null || fail 'winepath is unavailable.'
 command -v xvfb-run >/dev/null || fail 'xvfb-run is unavailable for isolated MetaEditor compilation.'
 tmp="$(mktemp -d "$STATE/installer-finalize.XXXXXX")"
