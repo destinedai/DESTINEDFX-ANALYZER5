@@ -24,8 +24,15 @@ printf '%s\n' "${alive:-  (none)}" | cut -c1-170
 runner_alive="$(printf '%s\n' "$alive" | awk '{a=$0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/, "", a); if (a ~ /^(([^ ]*\/)?(bash|sh) +)?[^ ]*install-mt5\.sh( |$)|^[^ ]*mt5setup\.exe( |$)/) print}')"
 
 echo; echo "== outcome lines in the last run"
-printf '%s\n' "$RUN" | grep -E '^(PASS|FAIL|BLOCKED|OWNER STEP)' | cut -c1-200 | tail -n 12
+printf '%s\n' "$RUN" | grep -E '^(PASS|FAIL|BLOCKED|OWNER STEP|SIGNAL|INFO: setup (started|ended))' | cut -c1-200 | tail -n 12
 
+echo; echo "== host facts"
+boot_epoch="$(date -d "$(ps -o lstart= -p 1 2>/dev/null)" +%s 2>/dev/null || true)"
+log_epoch="$(stat -c %Y "$LOG" 2>/dev/null || true)"
+echo "container (pid 1) started: $(ps -o lstart= -p 1 2>/dev/null | sed 's/^ *//') (local clock; same clock as 'now')"
+restarted=0
+if [[ -n "$boot_epoch" && -n "$log_epoch" && "$boot_epoch" -gt "$log_epoch" ]]; then restarted=1; echo "FACT: the container started AFTER the installer log was last written: the Codespace was stopped/restarted in between."; fi
+free -m 2>/dev/null | sed -n '1,2p' || true
 echo; echo "== MetaTrader folder: $MT5DIR"
 if [[ -d "$MT5DIR" ]]; then ls -l --time-style=+%F\ %T "$MT5DIR" 2>/dev/null | head -n 12; else echo "  (does not exist)"; fi
 [[ -s "$STATE/installer-verified" ]] && echo "marker installer-verified: present ($(stat -c %y "$STATE/installer-verified"))" || echo "marker installer-verified: absent"
@@ -37,10 +44,16 @@ elif printf '%s\n' "$RUN" | grep -q '^FAIL: MetaTrader GUI installer exited with
   echo "VERDICT: the wizard EXITED WITH FAILURE: $(printf '%s\n' "$RUN" | grep '^FAIL: MetaTrader GUI installer exited' | tail -n 1 | cut -c1-120). No completion marker was written."
 elif printf '%s\n' "$RUN" | grep -q '^FAIL:'; then
   echo "VERDICT: the run FAILED: $(printf '%s\n' "$RUN" | grep '^FAIL:' | tail -n 1 | cut -c1-160)"
+elif printf '%s\n' "$RUN" | grep -q '^SIGNAL:'; then
+  echo "VERDICT: the installer runner was STOPPED BY A SIGNAL: $(printf '%s\n' "$RUN" | grep '^SIGNAL:' | tail -n 1 | cut -c1-170)"
 elif [[ -n "$runner_alive" ]]; then
   echo "VERDICT: the installer is STILL RUNNING (see the process list); it has not reported an outcome."
 else
-  echo "VERDICT: the installer runner is GONE and printed NO outcome line: it was killed or crashed (or the Codespace restarted). It did not finish."
+  if (( restarted )); then
+    echo "VERDICT: the installer runner is GONE with no outcome line AND the Codespace container restarted after the last log write: it was stopped with the Codespace (idle/stop). It did not finish."
+  else
+    echo "VERDICT: the installer runner is GONE and printed NO outcome line: it was killed or crashed (or the Codespace restarted). It did not finish."
+  fi
 fi
 if ! printf '%s\n' "$RUN" | grep -q -E '^PASS: installer acceptance' && [[ -z "$runner_alive" ]] && command -v python3 >/dev/null; then
   echo; echo "== Wine log facts for the last run (facts only, no cause)"

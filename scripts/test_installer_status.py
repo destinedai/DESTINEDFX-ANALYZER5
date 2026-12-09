@@ -105,3 +105,10 @@ def test_install_mt5_script_process_counts_as_running(tmp_path):
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_signal_line_gives_a_signal_verdict(tmp_path):
+    rc, out = run(tmp_path, HEAD + "INFO: setup started: pid 1 at 2026-12-09T09:00:00Z (WINEDEBUG=x).\nSIGNAL: installer runner received SIGHUP at 2026-12-09T09:01:00Z; setup pid 1 was left running (not signalled).\n")
+    (v,) = verdict(out)
+    assert "STOPPED BY A SIGNAL" in v and "SIGHUP" in v
+    assert "INFO: setup started" in out and "== host facts" in out

@@ -1,4 +1,4 @@
-# DestinedFX - Analyzer5 handoff (updated 2026-12-09 ~07:55 WAT, PR-04u installer-status)
+# DestinedFX - Analyzer5 handoff (updated 2026-12-09 ~07:55 WAT, PR-04v self-explaining GUI re-run)
 
 **DO NOT GO LIVE YET BECAUSE:** the branch still allows LIVE on EPHEMERAL, MT5 is not running, readiness is failing, and no broker login or EA heartbeat is proven.
 
@@ -193,6 +193,15 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - FIXED in the follow-up commit: the first version matched process NAMES anywhere in the command line, so a shell line that merely mentioned `mt5setup` looked like a running installer (this made 2 tests fail once, in the agent sandbox, when the tool's own bash -c text contained that word). It now matches the PROGRAM (first token) only; regression tests keep the text in a live `bash -c` and fail on the old matching.
 - Do NOT re-run gui.sh until the verdict is read; if the runner is gone gui.sh will retire the stale identity itself (`process_identity.py retire`).
 
+## PR-04v: installer-status result; GUI runner vanished with no outcome (owner screenshots, 2026-12-09 ~09:17 WAT)
+- Owner pulled 9a74a43. installer-status.sh: last run = **6 log lines** (Authenticode PASS, Wine 11.21 Staging, `initializing Wine prefix at /home/vscode/.mt5`, `OWNER STEP: complete the wizard`, the completion INFO). **0 syscall faults, 0 network lines, 0 process lines**, no `FAIL`/`PASS`. No MetaTrader 5 folder, marker `installer-verified` absent. VERDICT: runner GONE, no outcome line, did not finish.
+- So the prefix init (wineboot --init + winecfg) PASSED in that run, `wine mt5setup.exe` started (pid 65152 seen running 387 s+ with winedevice.exe), the wizard never painted (x11-inspect: 0 non-black pixels, no mapped window), and the runner shell later vanished without writing anything. Not a win32u fault this time (0 faults logged). **Cause UNKNOWN.** Candidates NOT distinguished yet: SIGHUP/SIGTERM to the runner (e.g. terminal/session closed), SIGKILL/OOM, Codespace stop/restart. Note Xvfb :99 + 19 Wine helper windows were still alive at ~09:05 so a full container restart before then looks unlikely (not proven).
+- Repo rule to keep: `test-codespaces.sh` line 69 forbids `pgrep|pkill|killall|kill -KILL|wineserver -k` in `deploy/codespaces/gui.sh`. Do NOT add prefix cleanup there; cleanup lives in repair-mt5-prefix.sh / reinstall-mt5.sh.
+- Changed (so the NEXT run explains itself): `install-mt5.sh` GUI branch now runs setup in the background + `wait`, logs `INFO: setup started: pid N at <UTC> (WINEDEBUG=...)` and `INFO: setup ended: pid N status S at <UTC>`, and traps HUP/TERM/INT -> `SIGNAL: installer runner received SIGx ...` (exit 128+n; the setup process is NOT signalled). `installer-status.sh` adds `== host facts` (container pid-1 start vs last log write -> FACT line if the Codespace restarted in between, `free -m`) and a SIGNAL verdict.
+- Verified locally: scripts/test_install_mt5_gui_launch.py (5, runs the REAL block cut from install-mt5.sh with a stub wine: clean exit, failing exit never records completion, SIGTERM -> 143, SIGHUP -> 129, setup pid left alive) + status/x11 suites; negative control (TERM trap removed) fails. SIGKILL / OOM / container stop cannot be trapped by design.
+- UNVERIFIED: everything on the real host; why mt5setup draws nothing; whether `setsid -w` (owner command below) matters (it only removes the controlling terminal; a precaution, NOT a diagnosis).
+- Whether to clean the prefix first: NOT proven necessary. The prefix init passed. gui.sh retires the stale installer identity itself (PID gone). If a stale wineserver for ~/.mt5 is suspected, the supported clean-up is `repair-mt5-prefix.sh --apply --force` (backs up + rebuilds, ~2 min); not required before this run.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/installer-status.sh`
-Read-only. The owner screenshots the output; the VERDICT line decides the next step. Do not re-run gui.sh yet.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && DESTINEDFX_SETUP_WINEDEBUG='err+all,fixme-all,+process,+timestamp' setsid -w bash deploy/codespaces/gui.sh && sleep 90 && DISPLAY=:99 python3 -I scripts/linux-host/x11-inspect.py | tail -n 6 && bash scripts/linux-host/installer-status.sh`
+Re-runs the GUI installer with process-level Wine logging in its own session (immune to terminal close), waits 90 s, then prints the X verdict and the installer verdict. The owner may open the noVNC URL meanwhile but must NOT click the wizard (if it paints) until the output is screenshotted; no broker login ever.

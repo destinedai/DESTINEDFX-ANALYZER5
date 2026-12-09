@@ -298,10 +298,24 @@ if [[ "$GUI" == "1" ]]; then
   record_prefix_configuration
   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
   echo "INFO: installer completion is recorded only if the wizard exits successfully and the terminal/MetaEditor binaries are created or updated."
-  if "${clean_wine_env[@]}" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup"; then
-    installer_exit_code=0
-  else
-    installer_exit_code=$?
+  # Evidence for a runner that vanishes without a word (seen 2026-12-09: log ended at the OWNER STEP line,
+  # no FAIL/PASS): record when Wine starts/ends and any HUP/TERM/INT. SIGKILL or a Codespace stop cannot
+  # be trapped; installer-status.sh compares the container start time with the last log write for that.
+  setup_wine_pid=""
+  on_stop_signal() {
+    echo "SIGNAL: installer runner received SIG$1 at $(date -u +%FT%TZ); setup pid ${setup_wine_pid:-none} was left running (not signalled)." >&2
+    exit $((128 + $2))
+  }
+  trap 'on_stop_signal HUP 1' HUP
+  trap 'on_stop_signal TERM 15' TERM
+  trap 'on_stop_signal INT 2' INT
+  "${clean_wine_env[@]}" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup" &
+  setup_wine_pid=$!
+  echo "INFO: setup started: pid $setup_wine_pid at $(date -u +%FT%TZ) (WINEDEBUG=${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all})."
+  wait "$setup_wine_pid" && installer_exit_code=0 || installer_exit_code=$?
+  echo "INFO: setup ended: pid $setup_wine_pid status $installer_exit_code at $(date -u +%FT%TZ)."
+  trap - HUP TERM INT
+  if [[ "$installer_exit_code" -ne 0 ]]; then
     echo "FAIL: MetaTrader GUI installer exited with status $installer_exit_code; no completion marker was written." >&2
     exit "$installer_exit_code"
   fi
