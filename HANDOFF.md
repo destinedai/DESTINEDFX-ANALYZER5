@@ -150,6 +150,13 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - ~/wineboot-debug-*: not in the owner's list, so not present or not shown.
 - Free space target: reinstall needs >= 2048 MB (rough, not measured). Candidates total about 8 GB if none is KEEP.
 
+## PR-04q: ~/.mt5-wine11-test already has terminal64.exe (owner disk-leftovers output, 2026-12-09 ~06:22 WAT)
+- Owner output: free 1.2G (97% used). KEEP: .mt5-wine11-test (2.3G, terminal64.exe + MetaQuotes user data), .mt5.wine9-backup-20261209T013454Z (1.5G, same). No MT5 inside: .mt5.new-failed-20261209T011841Z 898M, .mt5-probe 1.8G, .mt5.wine9-backup-20261209T022015Z 1.9G, .mt5.wine9-backup-20261209T045022Z 1.8G (~6.4G). Owner deletes these 4 himself, one by one.
+- ~/.mt5-wine11-test appears nowhere in this file: the agents did not know it. Whether its terminal works: UNVERIFIED (nobody started it). Who made it, with which Wine, and whether MT5 was installed by MetaQuotes setup: unknown until inspected.
+- Why a reinstall instead of reuse: reinstall-mt5.sh/finalize-mt5-install.sh refuse "pre-existing terminal files" without a successful-setup completion record (installer-completed.json; finalize line 20). A copied prefix has no such record, so reuse would need that guard changed: NOT done, no bypass without owner decision.
+- Added scripts/linux-host/inspect-mt5-prefix.sh: READ-ONLY, does not start Wine or the terminal (a saved broker login could connect), does not print config contents. Shows arch, Wine version string, syswow64, terminal/MetaEditor size+hash+signer, EAs present, config file NAMES. Tested on a fake prefix only.
+- Do NOT launch a copied terminal that holds accounts.dat/common.ini: possible saved broker login. DO NOT GO LIVE.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/disk-leftovers.sh`
-Owner runs the printed rm lines they agree with, then `bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tail -n 45`.
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/inspect-mt5-prefix.sh ~/.mt5-wine11-test ~/.mt5.wine9-backup-20261209T013454Z`
+Then the 4 `rm -rf` lines (owner, one by one), then reinstall-mt5.sh.
