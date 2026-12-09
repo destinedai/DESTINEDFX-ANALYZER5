@@ -142,6 +142,14 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Added check_free_space (wine-bin.sh): reinstall-mt5.sh now BLOCKS below 2048 MB free (DESTINEDFX_MIN_FREE_MB; rough allowance, not measured) and prints df + sizes of the leftovers; install-mt5.sh failure prints df. 2 tests pass.
 - NOT done: offline installer / direct terminal64.exe download (no verified official URL; MetaQuotes pin is mt5setup.exe only). GUI wizard fallback exists: bash deploy/codespaces/gui.sh.
 
+## PR-04p: disk block confirmed; cleanup is OWNER-run (owner 2026-12-09 ~06:18 WAT)
+- Owner sizes: .mt5.new-failed-20261209T011841Z 898M; .mt5.wine9-backup-20261209T013454Z 1.5G; .wine 1.7G; .mt5-probe 1.8G; .mt5.wine9-backup-20261209T045022Z 1.8G; .mt5.wine9-backup-20261209T022015Z 1.9G; .local/share/destinedfx-codespaces 2.1G; .mt5 (current) 2.1G; .mt5-wine11-test 2.3G. reinstall-mt5.sh: FAIL not enough free disk.
+- Agent did NOT confirm which backup to keep: it cannot see the Codespace. Per this file, 013454Z is the first repair's backup = the ORIGINAL prefix, and the old MT5 install lived in it (PR-04d/04g). The later ones (022015Z, 045022Z) are half-initialised prefixes from failed reinstalls (PR-04h: name cosmetic). Contents decide, not the timestamp.
+- Added scripts/linux-host/disk-leftovers.sh: READ-ONLY. Per leftover: size, age, KEEP if it holds terminal64.exe / MQL5 / MT5 config / MetaQuotes user data, else prints a suggested `rm -rf` line (not run). Never lists ~/.mt5, ~/.wine, or ~/.local/share/destinedfx-codespaces for removal. Tested on a fake HOME (3 cases). Not run on the real Codespace.
+- Not recommended: deleting ~/.wine (default prefix, 1.7G, use by anything else not checked) or the destinedfx-codespaces folder (holds the venv and the installer-verified markers; only mt5-setup-*.log inside is trimmable).
+- ~/wineboot-debug-*: not in the owner's list, so not present or not shown.
+- Free space target: reinstall needs >= 2048 MB (rough, not measured). Candidates total about 8 GB if none is KEEP.
+
 ## Next command for user
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tail -n 45`
-If BLOCKED on disk: owner reviews the size list, frees space (e.g. ~/wineboot-debug-*), reruns. If disk is fine and setup still fails: bash deploy/codespaces/gui.sh (private noVNC wizard).
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && bash scripts/linux-host/disk-leftovers.sh`
+Owner runs the printed rm lines they agree with, then `bash scripts/linux-host/reinstall-mt5.sh 2>&1 | tail -n 45`.
