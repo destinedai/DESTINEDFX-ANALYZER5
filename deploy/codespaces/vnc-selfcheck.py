@@ -21,6 +21,12 @@ IDENTITY_MODULE = importlib.util.module_from_spec(IDENTITY_SPEC)
 if IDENTITY_SPEC is None or IDENTITY_SPEC.loader is None:
     raise RuntimeError("process identity helper cannot be loaded")
 IDENTITY_SPEC.loader.exec_module(IDENTITY_MODULE)
+DISPLAY_MODULE_PATH = Path(__file__).with_name("display_processes.py")
+DISPLAY_SPEC = importlib.util.spec_from_file_location("destinedfx_display_processes", DISPLAY_MODULE_PATH)
+DISPLAY_MODULE = importlib.util.module_from_spec(DISPLAY_SPEC)
+if DISPLAY_SPEC is None or DISPLAY_SPEC.loader is None:
+    raise RuntimeError("display process helper cannot be loaded")
+DISPLAY_SPEC.loader.exec_module(DISPLAY_MODULE)
 RFB_MODULE_PATH = Path(__file__).with_name("vnc_rfb.py")
 RFB_SPEC = importlib.util.spec_from_file_location("destinedfx_vnc_rfb", RFB_MODULE_PATH)
 RFB_MODULE = importlib.util.module_from_spec(RFB_SPEC)
@@ -126,13 +132,12 @@ novnc = process("novnc.pid", "websockify")
 if not novnc:
     failures.append("novnc_process_identity")
 else:
-    args = novnc[1]
-    try:
-        listen_index = args.index("--listen")
-        loopback_bind = args[listen_index + 1] == "127.0.0.1"
-    except (ValueError, IndexError):
-        loopback_bind = False
-    if not loopback_bind or not all(value in args for value in ("6080", "127.0.0.1:5900")):
+    # The installed websockify CLI takes its bind endpoint positionally:
+    # 127.0.0.1:6080. It does not support a separate --listen option.
+    # Reuse the same exact argv matcher used by orphan recovery so readiness
+    # and cleanup enforce one identical loopback-only command contract.
+    novnc_exe = os.path.realpath(f"/proc/{novnc[0]}/exe")
+    if not DISPLAY_MODULE.matches_managed_websockify(novnc_exe, novnc[1], UID, UID):
         failures.append("novnc_loopback_bind")
 
 for port in (5900, 6080):

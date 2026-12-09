@@ -72,8 +72,14 @@ grep -Fq 'DISPLAY_HELPER="$ROOT/deploy/codespaces/display_processes.py"' "$ROOT/
 grep -Fq 'check-xvfb "$XVFB_PID"' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'existing Xvfb must be identity-verified before adoption'
 grep -Fq 'prior_ownership' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'repeated VNC startup must preserve verified Xvfb ownership'
 grep -Fq 'previously owned Xvfb lacks a matching complete process identity record' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'incomplete prior Xvfb ownership must fail closed'
+grep -Fq 'stale Xvfb ownership record' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'dead-PID Xvfb ownership record must be adopted, not block startup'
 grep -Fq 'cleanup-legacy' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'legacy unauthenticated VNC services must be safely reconciled'
-grep -Fq -- '--listen 127.0.0.1' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'noVNC websocket must bind to loopback only'
+grep -Fq 'cleanup-managed-x11vnc' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'orphaned authenticated DestinedFX VNC must be safely reconciled'
+grep -Fq 'cleanup-managed-x11vnc' "$ROOT/deploy/codespaces/stop.sh" || fail 'host stop must reconcile orphaned authenticated DestinedFX VNC'
+grep -Fq 'cleanup-managed-websockify' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'orphaned loopback DestinedFX noVNC must be safely reconciled'
+grep -Fq 'cleanup-managed-websockify' "$ROOT/deploy/codespaces/stop.sh" || fail 'host stop must reconcile orphaned loopback DestinedFX noVNC'
+python3 -m pytest -q "$ROOT/deploy/codespaces/test_management_api_process.py" || fail 'Management API listener ownership tests failed'
+grep -Fq '127.0.0.1:6080 127.0.0.1:5900' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'noVNC websocket listen and target addresses must both be loopback'
 grep -Fq 'xvfb.ownership' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must distinguish owned and adopted Xvfb'
 grep -Fq 'MetaEditor64.exe' "$ROOT/deploy/codespaces/start.sh" || fail 'MetaEditor filename case fallback missing'
 grep -Fq 'not_loopback_only' "$ROOT/deploy/codespaces/vnc-selfcheck.py" || fail 'VNC self-check must reject wildcard noVNC listeners'
@@ -119,6 +125,14 @@ grep -Fq 'verify-public-ready.sh' "$ROOT/deploy/codespaces/start.sh" || fail 'pu
 if grep -Eq '^gh codespace ports visibility .*public' "$ROOT/deploy/codespaces/start.sh"; then fail 'public visibility command must only live inside the guarded function'; fi
 grep -Fq 'gh codespace ports visibility "8000:${visibility}" "8010:${visibility}"' "$ROOT/deploy/codespaces/start.sh" || fail 'combined guarded port visibility command missing'
 grep -Fq 'if ! configure_public_endpoints; then' "$ROOT/deploy/codespaces/start.sh" || fail 'healthy startup fast path must verify and enable guarded public endpoints'
+grep -Fq 'codespaces_gh codespace ports visibility' "$ROOT/deploy/codespaces/start.sh" || fail 'port visibility must use the scoped GitHub token wrapper'
+grep -Fq 'GH_TOKEN="$token" gh "$@"' "$ROOT/deploy/codespaces/start.sh" || fail 'GitHub token must be scoped to the short-lived CLI process'
+grep -Fq 'run_public_endpoint_discovery "$endpoint_manifest"' "$ROOT/deploy/codespaces/start.sh" || fail 'public endpoint discovery must inherit the scoped token'
+grep -Fq 'cleanup_codespaces_gh_token' "$ROOT/deploy/codespaces/start.sh" || fail 'temporary Codespaces credential must be removed at exit'
+if grep -Eq '^[[:space:]]*gh codespace ports visibility "8000:' "$ROOT/deploy/codespaces/start.sh"; then fail 'port visibility command must not bypass the scoped credential wrapper'; fi
+
+grep -Fq 'Codespaces port-visibility detail:' "$ROOT/deploy/codespaces/start.sh" || fail 'port-visibility failures must print redacted GitHub CLI diagnostics'
+grep -Fq 'refusing a half-ready host' "$ROOT/deploy/codespaces/start.sh" || fail 'failed public endpoint setup must stop the incomplete host promptly'
 grep -Fq 'browseUrl,sourcePort,visibility' "$ROOT/scripts/linux-host/public-endpoints.py" || fail 'endpoint inventory must read browseUrl, sourcePort and visibility'
 grep -Fq 'BAD_AUTH' "$ROOT/deploy/codespaces/start.sh" || fail 'bad-token self-check missing'
 grep -Fq 'X-Tunnel-Skip-AntiPhishing-Page: true' "$ROOT/deploy/codespaces/start.sh" || fail 'tunnel header missing from self-check'
@@ -226,11 +240,23 @@ fi
 grep -Fq 'Wine version allowed check failed' <<< "$output" || fail 'GUI launcher must report unsupported Wine'
 [[ ! -e "$TMP/xvfb.started" ]] || fail 'GUI launcher must reject unsupported Wine before starting Xvfb'
 pass 'Wine allowlist and Codespaces GUI preconditions fail closed before startup'
-DESTINEDFX_CODESPACES_STATE_DIR="$TMP/state" "$ROOT/deploy/codespaces/stop.sh" | grep -q '^PASS:' || fail 'stop without state failed'
+STOP_OUTPUT="$(DESTINEDFX_CODESPACES_STATE_DIR="$TMP/state" "$ROOT/deploy/codespaces/stop.sh")" || fail 'stop without state failed'
+grep -Fq 'PASS:' <<<"$STOP_OUTPUT" || fail 'stop without state did not report success'
 pass 'stop safely handles empty private state'
 grep -Fq -- 'x11vnc.pid' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must clean stale VNC process'
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must record complete service process identities'
+grep -Fq 'Existing host-agent readiness endpoint responds' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must reuse a ready existing host agent instead of launching a duplicate'
+grep -Fq 'host_agent_port_is_free' "$ROOT/deploy/codespaces/start.sh" || fail 'startup must fail closed when an unhealthy listener occupies host-agent port 8787'
+grep -Fq 'host_agent_listener_owned_by_pid "$HOST_AGENT_PID"' "$ROOT/deploy/codespaces/start.sh" || fail 'host-agent readiness must be tied to its exact root process and loopback listener'
+grep -Fq 'exec "$STATE/venv/bin/python" -m uvicorn asgi:app' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge Uvicorn must replace the tracked launcher shell with the exact server process'
+grep -Fq 'bridge_listener_pid()' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge startup must discover an existing port-8000 process by exact identity'
+grep -Fq 'bridge_process.py' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge startup must use the dedicated listener identity checker'
+grep -Fq 'track_pid "$BRIDGE_PID" "uvicorn asgi:app"' "$ROOT/deploy/codespaces/start.sh" || fail 'Bridge process identity must match the actual asgi:app Uvicorn command'
+if grep -Fq 'track_pid "$!" "uvicorn app:app"' "$ROOT/deploy/codespaces/start.sh"; then fail 'Bridge process identity must not use the mismatched app:app command'; fi
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/stop.sh" || fail 'shutdown must validate full process identity records'
+grep -Fq 'check-pid --record "$record" --expected-pid "$pid"' "$ROOT/deploy/codespaces/stop.sh" || fail 'root host-agent PID ledger must be checked through the privileged identity reader'
+if grep -Fq 'jq -r' "$ROOT/deploy/codespaces/stop.sh"; then fail 'shutdown must not read root-owned process identity JSON as the unprivileged Codespaces user'; fi
+grep -Fq 'def verify_record_pid' "$ROOT/deploy/codespaces/process_identity.py" || fail 'privileged protected-record PID verifier missing'
 grep -Fq 'process_identity.py' "$ROOT/deploy/codespaces/vnc-up.sh" || fail 'VNC lifecycle must use complete process identity records'
 grep -Fq 'start_ticks' "$ROOT/deploy/codespaces/process_identity.py" || fail 'process identity must include kernel start ticks'
 grep -Fq 'SIGTERM' "$ROOT/deploy/codespaces/process_identity.py" || fail 'process identity shutdown must use SIGTERM'
@@ -250,4 +276,30 @@ grep -Fq 'legacy PID-only record found; no signal was sent' "$TMP/legacy-stop.ou
 kill "$LEGACY_PID" 2>/dev/null || true
 wait "$LEGACY_PID" 2>/dev/null || true
 pass 'shutdown rejects legacy PID-only records without signalling unrelated processes'
+
+# The root host-agent is captured after sudo starts it, so its full identity
+# record has a stable filename rather than process-<pid>.identity.json.
+mkdir -p "$TMP/host-agent-state/runtime"
+sleep 60 &
+HOST_AGENT_FIXTURE_PID="$!"
+python3 "$ROOT/deploy/codespaces/process_identity.py" capture \
+  --pid "$HOST_AGENT_FIXTURE_PID" \
+  --record "$TMP/host-agent-state/runtime/process-host-agent.identity.json" \
+  --expected-uid "$EUID" \
+  --expected-fragment "sleep 60" >/dev/null || fail 'could not capture host-agent-shaped full process identity'
+printf '%s|process-host-agent.identity.json\n' "$HOST_AGENT_FIXTURE_PID" > "$TMP/host-agent-state/runtime/pids"
+DESTINEDFX_CODESPACES_STATE_DIR="$TMP/host-agent-state" "$ROOT/deploy/codespaces/stop.sh" >"$TMP/host-agent-stop.out" 2>&1 || {
+  cat "$TMP/host-agent-stop.out" >&2
+  kill "$HOST_AGENT_FIXTURE_PID" 2>/dev/null || true
+  fail 'exact host-agent identity ledger entry was not stopped'
+}
+if kill -0 "$HOST_AGENT_FIXTURE_PID" 2>/dev/null; then
+  kill "$HOST_AGENT_FIXTURE_PID" 2>/dev/null || true
+  fail 'host-agent special identity entry remained running after verified stop'
+fi
+grep -Fq 'stop completed using recorded process identities' "$TMP/host-agent-stop.out" || fail 'host-agent identity stop did not complete'
+pass 'shutdown accepts only PID-matched host-agent identity records and stops through full identity verification'
+grep -Fq 'Forwarded Management API EdDSA response metadata' "$ROOT/deploy/codespaces/start.sh" || fail 'failed public key checks must report safe response metadata'
+grep -Fq 'for key_attempt in $(seq 1 8)' "$ROOT/deploy/codespaces/start.sh" || fail 'forwarded Management API readiness/key checks must tolerate tunnel startup propagation'
+grep -Fq -- '--max-time 4' "$ROOT/deploy/codespaces/start.sh" || fail 'forwarded Management API retries must remain bounded per request'
 printf 'PASS: Codespaces K1 shell tests completed.\n'

@@ -6,6 +6,13 @@ export BRIDGE_DB_PATH="$ROOT/data/bridge.db"
 export BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true
 STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}"
 RUNTIME="$STATE/runtime"
+CODESPACES_GH_TOKEN_FILE="$RUNTIME/codespaces-gh-token"
+cleanup_codespaces_gh_token() {
+  rm -f "$CODESPACES_GH_TOKEN_FILE"
+}
+# The keepalive workflow installs a short-lived, owner-authenticated GitHub
+# token here. A startup EXIT trap removes it on every failure path.
+trap cleanup_codespaces_gh_token EXIT
 export MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json"
 export DESTINEDFX_RENDER_SUPPORT_URL="${DESTINEDFX_RENDER_SUPPORT_URL:-https://destinedfx-managed-bridge.onrender.com}"
 mkdir -p "$STATE" "$RUNTIME"
@@ -27,6 +34,10 @@ IDLE_TIMEOUT_MINUTES="${DESTINEDFX_IDLE_TIMEOUT_MINUTES:-20}"
 if [[ ! "$IDLE_TIMEOUT_MINUTES" =~ ^[0-9]+$ ]] || (( IDLE_TIMEOUT_MINUTES < 5 || IDLE_TIMEOUT_MINUTES > 240 )); then
   fail 'DESTINEDFX_IDLE_TIMEOUT_MINUTES must be an integer from 5 to 240.'; exit 1
 fi
+# shellcheck source=../../scripts/linux-host/wine-bin.sh
+source "$ROOT/scripts/linux-host/wine-bin.sh"
+resolve_wine_bin >/dev/null || { fail 'No Wine binary found (WINE_BIN, /opt/wine-staging/bin/wine or PATH).'; exit 1; }
+pass "Wine binary: $WINE_BIN"
 if "$ROOT/scripts/linux-host/wine-guard.sh"; then
   pass 'Wine version allowed'
 else
@@ -88,15 +99,82 @@ PUBLIC_HOST="${CODESPACE_NAME}-8000.${FORWARD_DOMAIN}"
 MANAGEMENT_HOST="${CODESPACE_NAME}-8010.${FORWARD_DOMAIN}"
 printf 'PASS: bridge binding remains restricted to 127.0.0.1.\n'
 
+codespaces_gh() {
+  local token="" owner mode
+  if [[ -e "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+    if [[ ! -f "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+      fail 'Temporary Codespaces credential is not a regular file; refusing GitHub CLI operation.'
+      return 1
+    fi
+    owner="$(stat -c '%u' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    mode="$(stat -c '%a' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    if [[ "$owner" != "$EUID" || "$mode" != "600" ]]; then
+      fail 'Temporary Codespaces credential must be owned by the current user with mode 0600.'
+      return 1
+    fi
+    IFS= read -r token < "$CODESPACES_GH_TOKEN_FILE" || true
+  elif [[ -n "${GH_TOKEN:-}" ]]; then
+    token="$GH_TOKEN"
+  elif [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    token="$GITHUB_TOKEN"
+  fi
+  if [[ -n "$token" ]]; then
+    GH_TOKEN="$token" gh "$@"
+  else
+    gh "$@"
+  fi
+}
+
+run_public_endpoint_discovery() {
+  local output="$1" token="" owner mode
+  if [[ -e "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+    if [[ ! -f "$CODESPACES_GH_TOKEN_FILE" || -L "$CODESPACES_GH_TOKEN_FILE" ]]; then
+      fail 'Temporary Codespaces credential is not a regular file; refusing endpoint discovery.'
+      return 1
+    fi
+    owner="$(stat -c '%u' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    mode="$(stat -c '%a' "$CODESPACES_GH_TOKEN_FILE" 2>/dev/null || true)"
+    if [[ "$owner" != "$EUID" || "$mode" != "600" ]]; then
+      fail 'Temporary Codespaces credential must be owned by the current user with mode 0600.'
+      return 1
+    fi
+    IFS= read -r token < "$CODESPACES_GH_TOKEN_FILE" || true
+  elif [[ -n "${GH_TOKEN:-}" ]]; then
+    token="$GH_TOKEN"
+  elif [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    token="$GITHUB_TOKEN"
+  fi
+  if [[ -n "$token" ]]; then
+    GH_TOKEN="$token" python3 "$ROOT/scripts/linux-host/public-endpoints.py" --codespaces --output "$output"
+  else
+    python3 "$ROOT/scripts/linux-host/public-endpoints.py" --codespaces --output "$output"
+  fi
+}
+
+# Adopt the verified older Bridge listener if Codespaces postStart or an earlier host generation left it running.
 # Android START HOST starts the Codespace; this guarded path exposes ports only
 # after the hardening marker and service health contracts pass.
 set_port_visibility() {
   local visibility="$1"
   local log_file="$RUNTIME/ports-${visibility}.log"
-  if ! gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
+  if ! codespaces_gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
       -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
     chmod 600 "$log_file" 2>/dev/null || true
     fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
+    if [[ -s "$log_file" ]]; then
+      while IFS= read -r detail; do
+        [[ -n "$detail" ]] || continue
+        printf 'FAIL: Codespaces port-visibility detail: %s\n' "$detail" >&2
+      done < <(
+        sed -E \
+          -e 's/(gh[a-z]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \
+          -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+          -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+          "$log_file" | tail -n 8
+      )
+    else
+      fail "Codespaces port visibility command returned no diagnostic output ($visibility)."
+    fi
     return 1
   fi
   chmod 600 "$log_file"
@@ -131,30 +209,62 @@ configure_public_endpoints() {
   live="$(http_code /health/live)"
   bad="$(http_code /v1/app/state -H "$BAD_AUTH")"
   none="$(http_code /v1/app/state)"
-  api_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 \
+  api_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
     -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/health" || true)"
-  api_ready="$(curl -s -o /dev/null -w '%{http_code}' --max-time 12 \
-    -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/ready" || true)"
-  api_key="$(curl -fs --max-time 12 -H 'X-Tunnel-Skip-AntiPhishing-Page: true' \
-    "https://$MANAGEMENT_HOST/api/v1/auth/bridge-verification-key" 2>/dev/null || true)"
-  api_key_valid="$(python3 - "$api_key" <<'PY'
+  api_ready="000"
+  api_key=""
+  api_key_valid="1"
+  # GitHub's public port tunnel can return a transient 404/empty body just
+  # after visibility changes. Retry readiness and the public verification key
+  # before failing the guarded exposure check.
+  for key_attempt in $(seq 1 8); do
+    api_ready="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 \
+      -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "https://$MANAGEMENT_HOST/ready" || true)"
+    if [[ "$api_ready" == "200" ]]; then
+      api_key="$(curl -fs --max-time 4 -H 'X-Tunnel-Skip-AntiPhishing-Page: true' \
+        "https://$MANAGEMENT_HOST/api/v1/auth/bridge-verification-key" 2>/dev/null || true)"
+      api_key_valid="$(python3 - "$api_key" <<'PY'
 import json,sys
 try:
     d=json.loads(sys.argv[1])
 except Exception:
     print("1")
 else:
+    pem=str(d.get("public_key_pem","")).strip()
     valid = (
         d.get("algorithm") == "EdDSA"
         and d.get("issuer") == "destinedfx-management"
         and d.get("audience") == "destinedfx-bridge"
-        and str(d.get("public_key_pem","")).startswith("-----BEGIN PUBLIC KEY-----")
-        and str(d.get("public_key_pem","")).strip().endswith("-----END PUBLIC KEY-----")
+        and pem.startswith("-----BEGIN PUBLIC KEY-----")
+        and pem.endswith("-----END PUBLIC KEY-----")
     )
     print("0" if valid else "1")
 PY
 )"
+      if [[ "$api_key_valid" == "0" ]]; then break; fi
+    fi
+    sleep 1
+  done
 
+  if [[ "$api_key_valid" != 0 ]]; then
+    key_metadata="$(python3 - "$api_key" <<'PY'
+import json,sys
+try:
+    value=json.loads(sys.argv[1])
+    pem=value.get("public_key_pem", "")
+    print(json.dumps({
+        "json": True, "algorithm": value.get("algorithm"),
+        "issuer": value.get("issuer"), "audience": value.get("audience"),
+        "pem_type": type(pem).__name__, "pem_length": len(pem) if isinstance(pem,str) else None,
+        "pem_begin": isinstance(pem,str) and pem.strip().startswith("-----BEGIN PUBLIC KEY-----"),
+        "pem_end": isinstance(pem,str) and pem.strip().endswith("-----END PUBLIC KEY-----"),
+    }, sort_keys=True))
+except Exception as exc:
+    print(json.dumps({"json": False, "error": type(exc).__name__, "body_length": len(sys.argv[1])}))
+PY
+)"
+    fail "Forwarded Management API EdDSA response metadata: $key_metadata"
+  fi
   if [[ "$live" != 200 || "$bad" != 401 || "$none" != 401 ||
         "$api_health" != 200 || "$api_ready" != 200 || "$api_key_valid" != 0 ]]; then
     set_port_visibility private || true
@@ -163,7 +273,7 @@ PY
     return 1
   fi
 
-  if ! python3 "$ROOT/scripts/linux-host/public-endpoints.py" --codespaces --output "$endpoint_manifest"; then
+  if ! run_public_endpoint_discovery "$endpoint_manifest"; then
     set_port_visibility private || true
     rm -f "$endpoint_manifest"
     fail 'Could not verify actual GitHub forwarded-port URLs and visibility; both ports were returned to private.'
@@ -215,6 +325,15 @@ if ! TERMINAL_EXE="$(find_terminal)"; then
   fail 'MT5 terminal template is missing; install the official terminal before enabling managed account sessions.'; exit 1
 fi
 TERMINAL_ROOT="$(dirname "$TERMINAL_EXE")"
+if [[ ! -f "$TERMINAL_ROOT/metaeditor64.exe" &&
+      ! -f "$TERMINAL_ROOT/MetaEditor64.exe" &&
+      ! -f "$TERMINAL_ROOT/MetaEditor.exe" ]]; then
+  FALLBACK_TERMINAL="$HOME/.mt5/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+  if [[ -f "$FALLBACK_TERMINAL" ]]; then
+    TERMINAL_EXE="$FALLBACK_TERMINAL"
+    TERMINAL_ROOT="$(dirname "$TERMINAL_EXE")"
+  fi
+fi
 find_metaeditor() {
   local candidate
   for candidate in \
@@ -233,7 +352,7 @@ export MT5_TERMINAL_EXE="$TERMINAL_EXE"
 export DESTINEDFX_MT5_TERMINAL_TEMPLATE="$TERMINAL_ROOT"
 export MT5_METAEDITOR_EXE="$METAEDITOR_EXE"
 export DESTINEDFX_EA_SOURCE="$ROOT/mt5-ea/DestinedFXTraderEA.mq5"
-export WINE_BIN="$(command -v wine)"
+export WINE_BIN  # resolved explicitly by wine-bin.sh above
 # The shared installation is a read-only program template only. No user session
 # launches it, and no global WINEPREFIX or terminal config is exported.
 unset WINEPREFIX MT5_JOURNAL_DIR DESTINEDFX_EA_SET_PATH
@@ -321,6 +440,68 @@ track_pid() {
   printf '%s|%s\n' "$pid" "${record##*/}" >>"$RUNTIME/pids"
   chmod 600 "$RUNTIME/pids"
 }
+management_api_process_matches() {
+  local pid="$1" expected_uid="$2" current_uid process_state args
+  [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/status" && -r "/proc/$pid/cmdline" ]] || return 1
+  current_uid="$(awk '/^Uid:/{print $2; exit}' "/proc/$pid/status")"
+  process_state="$(awk '/^State:/{print $2; exit}' "/proc/$pid/status")"
+  args="$(tr '\0' ' ' < "/proc/$pid/cmdline")"
+  [[ "$current_uid" == "$expected_uid" &&
+     "$process_state" != "Z" && "$process_state" != "X" &&
+     "$args" == *"uvicorn app.main:app"* ]]
+}
+
+management_api_listener_owned_by_pid() {
+  python3 - "$1" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+try:
+    pid = int(sys.argv[1])
+    listeners = set()
+    for proc_net in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+        try:
+            rows = proc_net.read_text(encoding="ascii").splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            columns = row.split()
+            if len(columns) <= 9 or columns[3] != "0A":
+                continue
+            try:
+                port = int(columns[1].rsplit(":", 1)[1], 16)
+            except (ValueError, IndexError):
+                continue
+            if port == 8010:
+                listeners.add(columns[9])
+    if listeners:
+        for fd in (Path("/proc") / str(pid) / "fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in listeners:
+                raise SystemExit(0)
+except (OSError, ValueError, IndexError):
+    pass
+raise SystemExit(1)
+PY
+}
+
+management_api_listener_pid() {
+  "$STATE/management-venv/bin/python" "$ROOT/deploy/codespaces/management_api_process.py" find \
+    --port 8010 --uid "$EUID" \
+    --python "$STATE/management-venv/bin/python" \
+    --uvicorn "$STATE/management-venv/bin/uvicorn" \
+    --cwd "$ROOT/backend"
+}
+
+bridge_listener_pid() {
+  "$STATE/venv/bin/python" "$ROOT/deploy/codespaces/bridge_process.py" find \
+    --uid "$EUID" --python "$STATE/venv/bin/python" --cwd "$ROOT/bridge"
+}
+
 if [[ -f "$RUNTIME/pids" && -s "$RUNTIME/pids" ]]; then
   all_running=true
   while IFS='|' read -r pid identity_file; do
@@ -361,6 +542,7 @@ PY
         exit 1
       fi
       start_main_registration
+      cleanup_codespaces_gh_token
       python3 "$ROOT/scripts/linux-host/mt5_diagnostics.py" || true
       exit 0
     fi
@@ -373,50 +555,193 @@ PY
 fi
 : > "$RUNTIME/pids"
 chmod 600 "$RUNTIME/pids"
-cleanup() { "$ROOT/deploy/codespaces/stop.sh" >/dev/null 2>&1 || true; }
-trap cleanup EXIT INT TERM
+cleanup() {
+  local exit_code=$?
+  trap - EXIT INT TERM
+  cleanup_codespaces_gh_token
+  if ! "$ROOT/deploy/codespaces/stop.sh" >>"$RUNTIME/cleanup.log" 2>&1; then
+    printf 'FAIL: startup cleanup could not verify every service shutdown; inspect %s/cleanup.log.\n' "$RUNTIME" >&2
+    if (( exit_code == 0 )); then exit_code=1; fi
+  fi
+  exit "$exit_code"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-# Start the existing PostgreSQL-backed Management API beside the Bridge.
-(
-  exec bash "$ROOT/deploy/codespaces/start-management-api.sh"
-) >>"$RUNTIME/management-api.log" 2>&1 &
-MANAGEMENT_API_PID="$!"
-for _ in $(seq 1 60); do
+# Adopt the PostgreSQL-backed Management API when an exact prior generation
+# still owns port 8010. A failed launch must never leave an invisible Uvicorn
+# process behind and cause every retry to launch a duplicate listener.
+MANAGEMENT_API_PID=""
+MANAGEMENT_API_LAUNCHER_PID=""
+MANAGEMENT_API_READY=false
+set +e
+EXISTING_MANAGEMENT_API_PID="$(management_api_listener_pid 2>>"$RUNTIME/management-api-discovery.log")"
+MANAGEMENT_DISCOVERY_RC=$?
+set -e
+if [[ "$MANAGEMENT_DISCOVERY_RC" -eq 0 ]]; then
+  MANAGEMENT_API_PID="$EXISTING_MANAGEMENT_API_PID"
+  pass "Adopting verified existing Management API listener PID $MANAGEMENT_API_PID on loopback port 8010."
+elif [[ "$MANAGEMENT_DISCOVERY_RC" -eq 1 ]]; then
+  # No process owns port 8010; start one new API generation.
+  (
+    exec bash "$ROOT/deploy/codespaces/start-management-api.sh"
+  ) >>"$RUNTIME/management-api.log" 2>&1 &
+  MANAGEMENT_API_LAUNCHER_PID="$!"
+  for _ in $(seq 1 60); do
+    set +e
+    discovered_pid="$(management_api_listener_pid 2>>"$RUNTIME/management-api-discovery.log")"
+    discovery_rc=$?
+    set -e
+    if [[ "$discovery_rc" -eq 0 ]]; then
+      MANAGEMENT_API_PID="$discovered_pid"
+      break
+    elif [[ "$discovery_rc" -gt 1 ]]; then
+      fail "Port 8010 became occupied by a process that cannot be verified as this Management API; refusing duplicate startup."
+      exit 1
+    fi
+    if ! kill -0 "$MANAGEMENT_API_LAUNCHER_PID" >/dev/null 2>&1; then
+      # The launcher may have exec'd Uvicorn and changed argv in place; the
+      # listener scanner remains authoritative, so continue polling to timeout.
+      :
+    fi
+    sleep 1
+  done
+  if [[ -z "$MANAGEMENT_API_PID" ]]; then
+    fail "The new Management API did not acquire an identifiable loopback port-8010 listener; inspect $RUNTIME/management-api.log."
+    exit 1
+  fi
+else
+  fail "Port 8010 is occupied, but its existing listener is not the verified DestinedFX Management API; refusing to kill or replace it."
+  exit 1
+fi
+
+if ! management_api_process_matches "$MANAGEMENT_API_PID" "$EUID" \
+   || ! management_api_listener_owned_by_pid "$MANAGEMENT_API_PID"; then
+  fail "Management API listener PID $MANAGEMENT_API_PID failed the process and socket ownership checks."
+  exit 1
+fi
+track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"
+for _ in $(seq 1 30); do
   if curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1 \
      && curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
+    MANAGEMENT_API_READY=true
+    break
+  fi
+  if ! kill -0 "$MANAGEMENT_API_PID" >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
-if ! curl -fs --max-time 2 http://127.0.0.1:8010/ready >/dev/null 2>&1; then
-  kill "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  wait "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  fail "Management API/PostgreSQL failed loopback readiness. Bridge and MT5 provisioning will not start."
+if [[ "$MANAGEMENT_API_READY" != true ]]; then
+  fail "Verified Management API PID $MANAGEMENT_API_PID does not satisfy PostgreSQL readiness and EdDSA key checks; inspect $RUNTIME/management-api.log."
   exit 1
 fi
-if ! curl -fs --max-time 2 http://127.0.0.1:8010/api/v1/auth/bridge-verification-key >/dev/null 2>&1; then
-  kill "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  wait "$MANAGEMENT_API_PID" >/dev/null 2>&1 || true
-  fail "Management API did not publish its EdDSA Bridge verification key."
-  exit 1
-fi
-track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"
 export MANAGEMENT_STEP_UP_PUBLIC_KEY_FILE="$STATE/management/step-up-public.pem"
-pass "Management API and PostgreSQL are ready on loopback port 8010."
+pass "Management API and PostgreSQL are ready on loopback port 8010; readiness is owned by the tracked Uvicorn process."
 
 # vnc-up.sh is the single owner of Xvfb creation/adoption and PID tracking.
 export DISPLAY=:99
 bash "$ROOT/deploy/codespaces/vnc-up.sh"
-sudo -n env PATH="$PATH" HOST_AGENT_TOKEN_FILE="$HOST_AGENT_TOKEN_FILE" \
-  DESTINEDFX_ISOLATED_SLOTS=true DESTINEDFX_SLOT_ROOT="$DESTINEDFX_SLOT_ROOT" \
-  DESTINEDFX_SLOT_RUNTIME="$DESTINEDFX_SLOT_RUNTIME" DESTINEDFX_HOST_OWNER_UID="$DESTINEDFX_HOST_OWNER_UID" \
-  DESTINEDFX_SLOT_MAX_TERMINALS="$DESTINEDFX_SLOT_MAX_TERMINALS" WINE_BIN="$WINE_BIN" \
-  python3 "$ROOT/scripts/linux-host/host-agent.py" --host 127.0.0.1 --port 8787 >>"$RUNTIME/host-agent.log" 2>&1 &
-for _ in $(seq 1 20); do
-  if curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-if ! curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then
+
+host_agent_port_is_free() {
+  python3 - <<'PY'
+from pathlib import Path
+
+for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+    try:
+        rows = table.read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        continue
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 4 or fields[3] != "0A":
+            continue
+        try:
+            port = int(fields[1].rsplit(":", 1)[1], 16)
+        except (ValueError, IndexError):
+            continue
+        if port == 8787:
+            raise SystemExit(1)
+raise SystemExit(0)
+PY
+}
+
+host_agent_listener_owned_by_pid() {
+  sudo -n python3 - "$1" <<'PY'
+import os
+import socket
+import sys
+from pathlib import Path
+
+pid = int(sys.argv[1])
+listeners = set()
+for table, family in (("/proc/net/tcp", socket.AF_INET), ("/proc/net/tcp6", socket.AF_INET6)):
+    try:
+        rows = Path(table).read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        continue
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 10 or fields[3] != "0A":
+            continue
+        try:
+            address, port_hex = fields[1].split(":")
+            if int(port_hex, 16) != 8787:
+                continue
+            raw = bytes.fromhex(address)
+            if family == socket.AF_INET:
+                host = socket.inet_ntop(family, raw[::-1])
+            else:
+                host = socket.inet_ntop(
+                    family, b"".join(raw[i:i + 4][::-1] for i in range(0, 16, 4))
+                )
+        except (ValueError, IndexError, OSError):
+            raise SystemExit(1)
+        if host not in {"127.0.0.1", "::1"}:
+            raise SystemExit(1)
+        listeners.add(fields[9])
+
+if not listeners:
+    raise SystemExit(1)
+owned = set()
+try:
+    for fd in (Path("/proc") / str(pid) / "fd").iterdir():
+        try:
+            target = os.readlink(fd)
+        except OSError:
+            continue
+        if target.startswith("socket:["):
+            owned.add(target[8:-1])
+except OSError:
+    raise SystemExit(1)
+raise SystemExit(0 if listeners.issubset(owned) else 1)
+PY
+}
+
+HOST_AGENT_READY=false
+if curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then
+  HOST_AGENT_READY=true
+  pass 'Existing host-agent readiness endpoint responds; exact process and listener ownership will be verified before reuse.'
+else
+  if ! host_agent_port_is_free; then
+    fail 'Host-agent port 8787 is occupied but its readiness endpoint is not healthy; refusing to launch a duplicate.'
+    exit 1
+  fi
+  sudo -n env PATH="$PATH" HOST_AGENT_TOKEN_FILE="$HOST_AGENT_TOKEN_FILE" \
+    DESTINEDFX_ISOLATED_SLOTS=true DESTINEDFX_SLOT_ROOT="$DESTINEDFX_SLOT_ROOT" \
+    DESTINEDFX_SLOT_RUNTIME="$DESTINEDFX_SLOT_RUNTIME" DESTINEDFX_HOST_OWNER_UID="$DESTINEDFX_HOST_OWNER_UID" \
+    DESTINEDFX_SLOT_MAX_TERMINALS="$DESTINEDFX_SLOT_MAX_TERMINALS" WINE_BIN="$WINE_BIN" \
+    python3 "$ROOT/scripts/linux-host/host-agent.py" --host 127.0.0.1 --port 8787 >>"$RUNTIME/host-agent.log" 2>&1 &
+  for _ in $(seq 1 20); do
+    if curl -fs --max-time 2 http://127.0.0.1:8787/health/ready >/dev/null 2>&1; then
+      HOST_AGENT_READY=true
+      break
+    fi
+    sleep 1
+  done
+fi
+if [[ "$HOST_AGENT_READY" != true ]]; then
   fail 'Root host agent failed its isolated-slot readiness check.'; exit 1
 fi
 HOST_AGENT_IDENTITY="$RUNTIME/process-host-agent.identity.json"
@@ -428,16 +753,54 @@ HOST_AGENT_PID="$(sudo -n python3 "$PROCESS_IDENTITY" find-capture \
   }
 printf '%s|%s\n' "$HOST_AGENT_PID" "${HOST_AGENT_IDENTITY##*/}" >>"$RUNTIME/pids"
 chmod 600 "$RUNTIME/pids"
+if ! host_agent_listener_owned_by_pid "$HOST_AGENT_PID"; then
+  fail 'Verified root host-agent process does not own the loopback port-8787 listener; refusing host startup.'
+  exit 1
+fi
+pass "Root host agent PID $HOST_AGENT_PID is identity-verified and owns the loopback readiness listener."
 HOST_STARTED_AT_EPOCH_SECONDS="$(date +%s)"
 export HOST_AGENT_TOKEN HOST_AGENT_URL=http://127.0.0.1:8787/health/ready
 export BRIDGE_DB_PATH="$ROOT/data/bridge.db" BRIDGE_BASE_URL=http://127.0.0.1:8000 ALLOW_LOOPBACK_HTTP=true BRIDGE_HOST_MODE=linux-host
 if [[ "$PUBLIC_READY" == true ]]; then export BRIDGE_PUBLIC_EXPOSURE=true EXPECTED_FORWARDED_HOST="$PUBLIC_HOST"; fi
 export BRIDGE_HOST_PROFILE=EPHEMERAL EXECUTION_STORAGE_DURABLE=true BRIDGE_ROLE=MAIN LIVE_EXECUTION_ENABLED=true MAIN_BRIDGE_LEASE_FILE="$RUNTIME/main-bridge-lease.json" DESTINEDFX_RENDER_SUPPORT_URL HOST_GENERATION HOST_IDLE_TIMEOUT_SECONDS="$((IDLE_TIMEOUT_MINUTES * 60))" HOST_STARTED_AT_EPOCH_SECONDS HOST_MAX_LIFETIME_SECONDS=43200 HOST_WARNING_SECONDS=3600 HOST_EMERGENCY_STOP_LEAD_SECONDS=600
-(
-  cd "$ROOT/bridge"
-  "$STATE/venv/bin/python" -m uvicorn asgi:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
-) >>"$RUNTIME/bridge.log" 2>&1 &
-track_pid "$!" "uvicorn app:app"
+BRIDGE_PID=""
+set +e
+EXISTING_BRIDGE_PID="$(bridge_listener_pid 2>>"$RUNTIME/bridge-discovery.log")"
+BRIDGE_DISCOVERY_RC=$?
+set -e
+if [[ "$BRIDGE_DISCOVERY_RC" -eq 0 ]]; then
+  BRIDGE_PID="$EXISTING_BRIDGE_PID"
+  pass "Adopting verified existing Bridge listener PID $BRIDGE_PID on loopback port 8000."
+elif [[ "$BRIDGE_DISCOVERY_RC" -eq 1 ]]; then
+  (
+    cd "$ROOT/bridge"
+    exec "$STATE/venv/bin/python" -m uvicorn asgi:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-keep-alive 5 --limit-concurrency 50
+  ) >>"$RUNTIME/bridge.log" 2>&1 &
+  BRIDGE_PID="$!"
+  track_pid "$BRIDGE_PID" "uvicorn asgi:app"
+  for _ in $(seq 1 30); do
+    set +e
+    discovered_bridge_pid="$(bridge_listener_pid 2>>"$RUNTIME/bridge-discovery.log")"
+    bridge_discovery_rc=$?
+    set -e
+    if [[ "$bridge_discovery_rc" -eq 0 && "$discovered_bridge_pid" == "$BRIDGE_PID" ]]; then break; fi
+    if [[ "$bridge_discovery_rc" -gt 1 ]]; then
+      fail 'Port 8000 became occupied by a process that cannot be verified as this Codespaces Bridge; refusing duplicate startup.'
+      exit 1
+    fi
+    sleep 1
+  done
+  if [[ "$(bridge_listener_pid 2>>"$RUNTIME/bridge-discovery.log" || true)" != "$BRIDGE_PID" ]]; then
+    fail 'The new Bridge did not acquire a uniquely verified loopback port-8000 listener.'
+    exit 1
+  fi
+else
+  fail 'Port 8000 is occupied, but its listener is not the verified DestinedFX Bridge; refusing to start a duplicate.'
+  exit 1
+fi
+if [[ "$BRIDGE_DISCOVERY_RC" -eq 0 ]]; then
+  track_pid "$BRIDGE_PID" "uvicorn asgi:app"
+fi
 for _ in $(seq 1 30); do
   if curl -fs --max-time 2 http://127.0.0.1:8000/health/live >/dev/null 2>&1; then break; fi
   sleep 1
@@ -495,6 +858,10 @@ PY
   printf 'PAIRING CODE: %s\n' "$owner_code"
   printf 'The phone app and EA discover Main through Render Support; no URL is manually pasted.\n'
   start_main_registration
+  cleanup_codespaces_gh_token
+else
+  fail 'Guarded public-endpoint verification failed; refusing a half-ready host. The supervisor must report startup failure rather than wait indefinitely.'
+  exit 1
 fi
 LEASE_ACTIVE="$(python3 - "$MAIN_BRIDGE_LEASE_FILE" <<'PY'
 import json,sys,time

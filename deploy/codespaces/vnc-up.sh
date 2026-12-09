@@ -121,6 +121,14 @@ elif (( ${#XVFB_PIDS[@]} == 1 )); then
   # service must not become "adopted" merely because it is still running.
   prior_ownership="$(cat "$RUNTIME/xvfb.ownership" 2>/dev/null || true)"
   prior_pid="$(cat "$RUNTIME/xvfb.pid" 2>/dev/null || true)"
+  # A "started" record whose PID is dead belongs to an Xvfb that no longer exists
+  # (Codespace/container restart). The live display has just passed check-xvfb,
+  # so adopt it as borrowed: it is never stopped by our cleanup. A record whose
+  # PID is still alive but differs from the live display stays a hard failure.
+  if [[ "$prior_ownership" == started && "$prior_pid" =~ ^[0-9]+$ && "$prior_pid" != "$XVFB_PID" ]] && ! [[ -d "/proc/$prior_pid" ]]; then
+    printf 'WARN: stale Xvfb ownership record (PID %s is gone); adopting verified live Xvfb PID %s as borrowed.\n' "$prior_pid" "$XVFB_PID" >&2
+    prior_ownership=stale
+  fi
   if [[ "$prior_ownership" == started ]]; then
     [[ "$prior_pid" == "$XVFB_PID" ]] || fail 'previously owned Xvfb PID changed; refusing to silently reclassify display ownership'
     [[ -s "$RUNTIME/process-$XVFB_PID.identity.json" ]] && python3 "$PROCESS_IDENTITY" verify --record "$RUNTIME/process-$XVFB_PID.identity.json" >/dev/null || fail 'previously owned Xvfb lacks a matching complete process identity record; refusing ownership reclassification'
@@ -156,6 +164,13 @@ wait_alive Xvfb "$RUNTIME/xvfb.pid" "Xvfb :99"
 stop_recorded "$RUNTIME/x11vnc.pid" "x11vnc"
 stop_recorded "$RUNTIME/novnc.pid" "websockify"
 python3 "$DISPLAY_HELPER" cleanup-legacy || fail 'legacy VNC process recovery was not safe'
+# A prior host generation may have exited after spawning the authenticated
+# x11vnc daemon but before its identity record was committed. Retire only the
+# exact DestinedFX command using this runtime's private password file and pidfd.
+python3 "$DISPLAY_HELPER" cleanup-managed-x11vnc --password-file "$PASSWORD_FILE" \
+  || fail 'orphaned authenticated DestinedFX x11vnc recovery was not safe'
+python3 "$DISPLAY_HELPER" cleanup-managed-websockify \
+  || fail 'orphaned loopback DestinedFX websockify recovery was not safe'
 require_port_free 5900
 require_port_free 6080
 
@@ -165,8 +180,8 @@ x11vnc -display :99 -localhost -forever -shared -repeat -noxdamage -noxfixes -no
 X11VNC_PID="$!"
 write_pid x11vnc "$X11VNC_PID"
 track_started_pid "$X11VNC_PID" "x11vnc"
-websockify --listen 127.0.0.1 --web=/usr/share/novnc --heartbeat=30 --idle-timeout=0 \
-  6080 127.0.0.1:5900 >>"$RUNTIME/novnc.log" 2>&1 &
+websockify --web=/usr/share/novnc --heartbeat=30 --idle-timeout=0 \
+  127.0.0.1:6080 127.0.0.1:5900 >>"$RUNTIME/novnc.log" 2>&1 &
 NOVNC_PID="$!"
 write_pid novnc "$NOVNC_PID"
 track_started_pid "$NOVNC_PID" "websockify"

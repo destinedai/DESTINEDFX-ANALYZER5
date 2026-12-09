@@ -283,8 +283,28 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "destinedfx_api" in starter and "destinedfx_management" in starter
     assert "STEP_UP_PRIVATE_KEY_PEM_FILE" in starter
     assert "OWNER_SETUP_TOKEN_FILE" in starter
-    assert "gh api user --jq .login" in starter
+    assert 'GH_API_OWNER="$(gh api user --jq .login 2>/dev/null || true)"' in starter
+    assert 'CODESPACE_ENV_OWNER="${GITHUB_USER:-}"' in starter
+    assert 'CODESPACE_OWNER="$CODESPACE_ENV_OWNER"' in starter
+    assert "GitHub CLI owner and Codespaces-provided owner identity do not match." in starter
     assert "--port 8010" in starter
+
+    workflow = (ROOT / ".github" / "workflows" / "host-keepalive.yml").read_text()
+    assert "owner_login=\"$(gh api user --jq '.login // empty'" in workflow
+    assert 'echo "owner=$owner_login" >> "$GITHUB_OUTPUT"' in workflow
+    assert "TARGET_CODESPACE_OWNER: ${{ steps.codespace.outputs.owner }}" in workflow
+    assert "verified_owner=OWNER_LOGIN_FROM_WORKFLOW" in workflow
+    assert 'export GITHUB_USER="$verified_owner"' in workflow
+    assert 'remote_script="${remote_script/OWNER_LOGIN_FROM_WORKFLOW/$owner}"' in workflow
+    assert 'owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"' in workflow
+    assert "printf '%s\\n' \"$verified_owner\" > \"$owner_tmp\"" in workflow
+    assert 'mv -f "$owner_tmp" "$R/verified-github-owner"' in workflow
+    assert "OWNER_HANDOFF: received=%s" in workflow
+    assert "OWNER_HANDOFF_ERROR: could not create temporary owner file." in workflow
+    assert "OWNER_HANDOFF: persisted verified identity." in workflow
+    assert 'OWNER_IDENTITY_FILE="$RUNTIME/verified-github-owner"' in starter
+    assert 'CODESPACE_OWNER="$FILE_OWNER"' in starter
+    assert "Persisted and in-memory Codespaces owner identities do not match." in starter
 
     start = (ROOT / "deploy" / "codespaces" / "start.sh").read_text()
     assert "start-management-api.sh" in start
@@ -297,7 +317,40 @@ def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
     assert "management_key_valid" in start
     assert "Existing Bridge-only Codespaces runtime detected" in start
     assert 'curl -fsS --max-time 3 http://127.0.0.1:8010/ready' in start
-    assert 'kill "$MANAGEMENT_API_PID"' in start
+    assert 'track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"' in start
+    assert 'cleanup.log' in start
+    assert 'startup cleanup could not verify every service shutdown' in start
+    assert 'trap cleanup EXIT' in start
+    assert "trap 'exit 130' INT" in start
+    assert '>/dev/null 2>&1 || true' not in start
+
+    stop = (ROOT / "deploy" / "codespaces" / "stop.sh").read_text()
+    assert 'cleanup-managed-x11vnc' in stop
+    assert 'cleanup-managed-websockify' in stop
+    assert 'cleanup-legacy' in stop
+    vnc_up = (ROOT / "deploy" / "codespaces" / "vnc-up.sh").read_text()
+    display_processes = (ROOT / "deploy" / "codespaces" / "display_processes.py").read_text()
+    assert 'cleanup-managed-websockify' in vnc_up
+    assert 'matches_managed_websockify' in display_processes
+    assert 'management_api_listener_pid()' in start
+    assert 'management_api_process.py' in start
+    assert 'Adopting verified existing Management API listener PID' in start
+    assert 'refusing to kill or replace it' in start
+    assert 'sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5' in stop
+    assert "legacy PID-only record found; no signal was sent." in stop
+    codespaces_shell_test = (ROOT / "deploy" / "codespaces" / "test-codespaces.sh").read_text()
+    assert 'STOP_OUTPUT="$(DESTINEDFX_CODESPACES_STATE_DIR="$TMP/state" "$ROOT/deploy/codespaces/stop.sh")"' in codespaces_shell_test
+    assert 'grep -Fq \'PASS:\' <<<"$STOP_OUTPUT"' in codespaces_shell_test
+    assert '"$ROOT/deploy/codespaces/stop.sh" | grep -q' not in codespaces_shell_test
+
+    workflow = (ROOT / ".github" / "workflows" / "host-keepalive.yml").read_text()
+    assert 'if [[ -f "$R/$f" ]]; then' in workflow
+    assert 'LOG_OFFSETS["$f"]=0' in workflow
+    assert 'cleanup.log; do' in workflow
+    assert 'INFO:' in workflow
+    demo = (ROOT / "deploy" / "codespaces" / "start-demo.sh").read_text()
+    assert 'INFO: Codespaces host supervisor request accepted' in demo
+    assert 'kill "$MANAGEMENT_API_PID"' not in start
 
 
 def test_codespaces_owner_bootstrap_is_github_owner_verified_and_non_cacheable():

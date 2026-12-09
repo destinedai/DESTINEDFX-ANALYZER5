@@ -246,6 +246,9 @@ chmod 700 "$STATE_DIR"
 rm -f "$VERIFIED_MARKER" "$COMPLETION_FILE"
 record_installer_provenance
 
+# shellcheck source=wine-bin.sh
+source "$SCRIPT_DIR/wine-bin.sh"
+resolve_wine_bin >/dev/null || true
 if [[ ! -x "$(command -v wine || true)" || ! -x "$(command -v xvfb-run || true)" ]]; then
   echo "BLOCKED: Wine and xvfb-run are required. Rebuild the Ubuntu Codespaces image with its repository packages." >&2
   exit 27
@@ -276,18 +279,43 @@ clean_wine_env=(env
 
 capture_installer_baseline
 
+# `wineboot -u` FORCES the whole wine.inf section to run again; that is the step that hung on the
+# Codespace. On a prefix that is already built (syswow64/rundll32.exe present) use --init, which
+# only updates when Wine itself says the prefix is out of date.
+boot_flag=-u
+[[ -s "$WINEPREFIX_VALUE/drive_c/windows/syswow64/rundll32.exe" ]] && boot_flag=--init
+# Prefix steps only (not the vendor setup): no Mono/Gecko installer popup, which nobody can click
+# under Xvfb (suspected, not proven, cause of the hang).
+prefix_env=("${clean_wine_env[@]}" WINEDLLOVERRIDES='mscoree,mshtml=')
+
 if [[ "$GUI" == "1" ]]; then
   [[ -n "${DISPLAY:-}" ]] || { echo "BLOCKED: GUI mode needs DISPLAY. Run deploy/codespaces/gui.sh." >&2; exit 28; }
   echo "INFO: initializing Wine prefix at $WINEPREFIX_VALUE before opening the installer."
-  "${clean_wine_env[@]}" wineboot -u
-  "${clean_wine_env[@]}" winecfg -v win10
+  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${prefix_env[@]}" wineboot "$boot_flag" \
+    || { echo "FAIL: wineboot $boot_flag hung or failed (prefix $WINEPREFIX_VALUE). Repair: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
+  wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${prefix_env[@]}" winecfg -v win10 \
+    || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
   record_prefix_configuration
   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
   echo "INFO: installer completion is recorded only if the wizard exits successfully and the terminal/MetaEditor binaries are created or updated."
-  if "${clean_wine_env[@]}" wine "$setup"; then
-    installer_exit_code=0
-  else
-    installer_exit_code=$?
+  # Evidence for a runner that vanishes without a word (seen 2026-12-09: log ended at the OWNER STEP line,
+  # no FAIL/PASS): record when Wine starts/ends and any HUP/TERM/INT. SIGKILL or a Codespace stop cannot
+  # be trapped; installer-status.sh compares the container start time with the last log write for that.
+  setup_wine_pid=""
+  on_stop_signal() {
+    echo "SIGNAL: installer runner received SIG$1 at $(date -u +%FT%TZ); setup pid ${setup_wine_pid:-none} was left running (not signalled)." >&2
+    exit $((128 + $2))
+  }
+  trap 'on_stop_signal HUP 1' HUP
+  trap 'on_stop_signal TERM 15' TERM
+  trap 'on_stop_signal INT 2' INT
+  "${clean_wine_env[@]}" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup" &
+  setup_wine_pid=$!
+  echo "INFO: setup started: pid $setup_wine_pid at $(date -u +%FT%TZ) (WINEDEBUG=${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all})."
+  wait "$setup_wine_pid" && installer_exit_code=0 || installer_exit_code=$?
+  echo "INFO: setup ended: pid $setup_wine_pid status $installer_exit_code at $(date -u +%FT%TZ)."
+  trap - HUP TERM INT
+  if [[ "$installer_exit_code" -ne 0 ]]; then
     echo "FAIL: MetaTrader GUI installer exited with status $installer_exit_code; no completion marker was written." >&2
     exit "$installer_exit_code"
   fi
@@ -296,21 +324,44 @@ if [[ "$GUI" == "1" ]]; then
   exit 0
 fi
 
-# MetaQuotes documents this exact switch pair for setup.exe. Xvfb supplies the display
-# required by the Windows web installer without exposing a public port.
-xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-  "${clean_wine_env[@]}" wineboot -u
-xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-  "${clean_wine_env[@]}" winecfg -v win10
+# MetaQuotes documents this exact switch pair for setup.exe. ONE Xvfb (no public port) stays up for the
+# whole install; it is checked before every step and restarted once if it died.
+command -v Xvfb >/dev/null || { echo "BLOCKED: Xvfb missing." >&2; exit 27; }
+trap 'xvfb_stop; rm -rf "$workdir"' EXIT
+xvfb_start || { echo "BLOCKED: Xvfb did not start. Log: ${XVFB_LOG:-none}" >&2; exit 32; }
+echo "INFO: Xvfb running on $DISPLAY (pid $XVFB_PID, log $XVFB_LOG)"
+SETUP_LOG="$STATE_DIR/mt5-setup-$(date -u +%Y%m%dT%H%M%SZ).log"
+# Ubuntu 24.04 package for libEGL.so.1 is libegl1 (Wine's wgl logs "Failed to load libEGL.so.1" without it).
+if ! ldconfig -p 2>/dev/null | grep -q 'libEGL\.so\.1'; then
+  echo "WARN: libEGL.so.1 missing (wgl error in the setup log). Install: sudo apt-get install -y libegl1 libgl1-mesa-dri" >&2
+fi
+xvfb_ensure || exit 32
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "wineboot $boot_flag" "$WINEPREFIX_VALUE" "${prefix_env[@]}" DISPLAY="$DISPLAY" wineboot "$boot_flag" \
+  || { echo "FAIL: wineboot $boot_flag hung or failed (prefix $WINEPREFIX_VALUE). Repair it: bash scripts/linux-host/repair-mt5-prefix.sh --apply --force" >&2; exit 31; }
+wine_settle "$WINEPREFIX_VALUE" 60
+xvfb_ensure || exit 32
+wine_step "${DESTINEDFX_WINE_STEP_TIMEOUT:-600}" "winecfg -v win10" "$WINEPREFIX_VALUE" "${prefix_env[@]}" DISPLAY="$DISPLAY" winecfg -v win10 \
+  || { echo "FAIL: winecfg hung or failed (prefix $WINEPREFIX_VALUE)." >&2; exit 31; }
+wine_settle "$WINEPREFIX_VALUE" 60
 record_prefix_configuration
-if xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-  "${clean_wine_env[@]}" wine "$setup" /auto /path:"$INSTALL_PATH"; then
+xvfb_ensure || exit 32
+SETUP_STAMP="$(mktemp "$STATE_DIR/.setup-stamp.XXXXXX")"
+# Setup output is kept (err channel on) so a status-1 exit can be diagnosed instead of guessed.
+if wine_step "${DESTINEDFX_MT5_SETUP_TIMEOUT:-1800}" "MetaQuotes setup /auto" "$WINEPREFIX_VALUE" "${clean_wine_env[@]}" DISPLAY="$DISPLAY" WINEDEBUG="${DESTINEDFX_SETUP_WINEDEBUG:-err+all,fixme-all}" wine "$setup" /auto /path:"$INSTALL_PATH" >"$SETUP_LOG" 2>&1; then
   installer_exit_code=0
 else
   installer_exit_code=$?
   echo "FAIL: MetaQuotes headless setup exited with status $installer_exit_code; no completion marker was written." >&2
+  echo "Disk at failure:" >&2; df -h "$WINEPREFIX_VALUE" >&2 || true
+  echo "Xvfb alive at failure: $(xvfb_alive && echo yes || echo NO). Xvfb log tail:" >&2; tail -n 10 "$XVFB_LOG" >&2 || true
+  echo "Setup log $SETUP_LOG (last 40 lines):" >&2; tail -n 40 "$SETUP_LOG" >&2 || true
+  echo "Files the setup wrote in the prefix (Temp/logs, newest first):" >&2
+  find "$WINEPREFIX_VALUE/drive_c/users" "$WINEPREFIX_VALUE/drive_c/ProgramData" -type f -newer "$SETUP_STAMP" 2>/dev/null | head -n 20 >&2 || true
+  find "$WINEPREFIX_VALUE/drive_c" \( -iname '*.log' -o -iname '*setup*.txt' \) -newer "$SETUP_STAMP" 2>/dev/null | head -n 5 | while read -r f; do echo "--- $f" >&2; tail -n 20 "$f" >&2; done || true
+  ls -la "$WINEPREFIX_VALUE/drive_c/Program Files/MetaTrader 5" 2>&1 | head -5 >&2 || true
   exit "$installer_exit_code"
 fi
+wine_settle "$WINEPREFIX_VALUE" 60
 [[ -f "$TERMINAL_PATH" ]] || {
   echo "BLOCKED: /auto completed without terminal64.exe at the standard path." >&2
   echo "OWNER STEP: run deploy/codespaces/gui.sh only after reviewing the failed headless installation." >&2

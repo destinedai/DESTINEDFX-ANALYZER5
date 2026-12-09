@@ -2,6 +2,15 @@ name: MT5 Host Keep-Alive
 
 # Render free tier sleeps after 15 minutes idle; a 5 minute ping keeps the discovery relay warm.
 on:
+  push:
+    branches:
+      - fix/codespaces-metaeditor-terminal-root-fallback
+    paths:
+      - '.github/workflows/host-keepalive.yml'
+      - 'deploy/codespaces/start.sh'
+      - 'deploy/codespaces/stop.sh'
+      - 'deploy/codespaces/test-codespaces.sh'
+      - 'scripts/linux-host/public-endpoints.py'
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -15,13 +24,19 @@ concurrency:
 
 jobs:
   keepalive:
+    # Start the host only when the owner explicitly dispatches this workflow.
+    # Pushes to deployment diagnostics must never wake the broker host.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       RENDER_ORIGIN: ${{ vars.MT5_MANAGED_SERVICE_URL != '' && vars.MT5_MANAGED_SERVICE_URL || 'https://destinedfx-managed-bridge.onrender.com' }}
       CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+      TARGET_BRANCH: fix/codespaces-metaeditor-terminal-root-fallback
     steps:
       - name: Wake and check Render Support /health (up to 60s)
+        continue-on-error: true
         run: |
           set -u
           url="${RENDER_ORIGIN%/}/health"
@@ -40,93 +55,275 @@ jobs:
           echo "### Host DOWN · $url · last HTTP $code after 12 checks" >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      - name: Ensure a Codespace on main is Running (needs CODESPACES_PAT)
+      - name: Ensure the designated Codespace is Running (never delete or recreate it)
         id: codespace
         if: always()
         run: |
-          set -u
+          set -euo pipefail
           summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           if [ -z "${CODESPACES_PAT}" ]; then
-            summary "CODESPACES_PAT secret not set · Codespace start skipped."
-            exit 0
+            summary "CODESPACES_PAT secret is missing · refusing to skip Codespace wake."
+            exit 1
           fi
           export GH_TOKEN="$CODESPACES_PAT"
-          state_of() { gh api "/user/codespaces/$1" --jq '.state' 2>/tmp/state.err || echo "ERROR:$(head -c 200 /tmp/state.err)"; }
-          # Poll up to 5 min (30 x 10s) for Available; report true state, never claim "started" on Shutdown.
-          wait_running() {
-            local n="$1" s=""
-            for i in $(seq 1 30); do
-              s=$(state_of "$n"); echo "poll=$i codespace=$n state=$s"
-              [ "$s" = "Available" ] && return 0
-              case "$s" in Shutdown|Failed|Unavailable|ShuttingDown) [ "$i" -ge 3 ] && return 1 ;; esac
-              sleep 10
-            done
-            return 1
-          }
-          create_fresh() {
-            if ! created=$(gh api -X POST "/repos/${GITHUB_REPOSITORY}/codespaces" -f ref=main -F idle_timeout_minutes=240 -F retention_period_minutes=1440 2>/tmp/create.err); then
-              summary "Codespace create FAILED · $(head -c 300 /tmp/create.err)"; return 1
-            fi
-            name=$(echo "$created" | jq -r '.name'); summary "Created fresh Codespace $name on main."
-          }
-
-          if ! list_json=$(gh api "/repos/${GITHUB_REPOSITORY}/codespaces" 2>/tmp/list.err); then
-            summary "Codespaces list FAILED · $(head -c 300 /tmp/list.err)"; exit 1
+          name="$TARGET_CODESPACE_NAME"
+          if ! details=$(gh api "/user/codespaces/$name" 2>/tmp/codespace.err); then
+            summary "Codespace lookup FAILED · $(head -c 300 /tmp/codespace.err)"
+            exit 1
           fi
-          name=$(echo "$list_json" | jq -r '[.codespaces[] | select(.git_status.ref=="main" or .git_status.ref=="refs/heads/main")] | sort_by(.last_used_at) | reverse | .[0].name // empty')
-
-          if [ -z "$name" ]; then
-            summary "No Codespace on main · creating one."; create_fresh || exit 1
+          repo_of=$(echo "$details" | jq -r '.repository.full_name // ""')
+          if [ "$repo_of" != "$GITHUB_REPOSITORY" ]; then
+            summary "Refusing to start unexpected Codespace $name · repo=$repo_of"
+            exit 1
           fi
+
+          # This PAT is the principal that owns /user/codespaces/$name.
+          # Resolve its login here, where GH_TOKEN is explicitly authenticated,
+          # then pass only the verified non-secret login into the remote process.
+          owner_login="$(gh api user --jq '.login // empty' 2>/tmp/owner.err || true)"
+          if [[ ! "$owner_login" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+            summary "Could not verify the Codespace owner login from the configured PAT · $(head -c 200 /tmp/owner.err)"
+            exit 1
+          fi
+          codespace_owner="$(echo "$details" | jq -r '.owner.login // ""')"
+          if [[ -n "$codespace_owner" && "$codespace_owner" != "$owner_login" ]]; then
+            summary "Authenticated Codespace owner does not match the returned Codespace owner · refusing startup."
+            exit 1
+          fi
+          echo "owner=$owner_login" >> "$GITHUB_OUTPUT"
+          echo "Verified Codespaces owner identity through the configured GitHub token."
+
+          state=$(echo "$details" | jq -r '.state // "UNKNOWN"')
+          echo "target=$name repository=$repo_of state=$state"
+          case "$state" in
+            Available)
+              ;;
+            Shutdown|Failed|Unavailable)
+              if ! gh api -X POST "/user/codespaces/$name/start" --jq '.state // "START_REQUESTED"' 2>/tmp/start.err; then
+                summary "Codespace start request FAILED · $(head -c 300 /tmp/start.err)"
+                exit 1
+              fi
+              ;;
+            Starting|Provisioning|Queued|Awaiting|ShuttingDown)
+              echo "Codespace is already transitioning: $state"
+              ;;
+            *)
+              summary "Unexpected Codespace state '$state' · refusing destructive recovery."
+              exit 1
+              ;;
+          esac
 
           ok=0
-          for try in 1 2; do
-            s=$(state_of "$name")
-            if [ "$s" = "Available" ]; then ok=1; break; fi
-            if [ "$s" != "Starting" ] && [ "$s" != "Provisioning" ] && [ "$s" != "Queued" ] && [ "$s" != "Awaiting" ]; then
-              echo "start try=$try codespace=$name was=$s"
-              gh api -X POST "/user/codespaces/$name/start" --jq '.state' 2>/tmp/start.err || echo "start error: $(head -c 300 /tmp/start.err)"
+          for i in $(seq 1 30); do
+            if ! state=$(gh api "/user/codespaces/$name" --jq '.state // "UNKNOWN"' 2>/tmp/state.err); then
+              summary "Codespace state check FAILED · $(head -c 300 /tmp/state.err)"
+              exit 1
             fi
-            if wait_running "$name"; then ok=1; break; fi
+            echo "poll=$i codespace=$name state=$state"
+            if [ "$state" = "Available" ]; then ok=1; break; fi
+            case "$state" in
+              Failed|Unavailable)
+                summary "Codespace $name entered terminal state $state · no delete/recreate attempted."
+                exit 1
+                ;;
+            esac
+            sleep 10
           done
 
-          if [ "$ok" != 1 ]; then
-            summary "Codespace $name stuck in $(state_of "$name") after 2 start tries · deleting stale Codespace (this repo only) and creating fresh."
-            repo_of=$(gh api "/user/codespaces/$name" --jq '.repository.full_name' 2>/dev/null || echo "")
-            if [ "$repo_of" = "$GITHUB_REPOSITORY" ]; then
-              gh api -X DELETE "/user/codespaces/$name" 2>/tmp/del.err || summary "Delete FAILED · $(head -c 300 /tmp/del.err)"
-              sleep 15
-            else
-              summary "Refusing delete: $name repo=$repo_of is not $GITHUB_REPOSITORY"
-            fi
-            create_fresh || exit 1
-            wait_running "$name" && ok=1
+          final=$(gh api "/user/codespaces/$name" --jq '.state // "UNKNOWN"')
+          if [ "$ok" != 1 ] || [ "$final" != "Available" ]; then
+            summary "### Codespace $name NOT Running · state $final · no destructive recovery attempted."
+            exit 1
           fi
-
-          final=$(state_of "$name")
-          if [ "$ok" != 1 ]; then
-            summary "### Codespace $name NOT Running · state $final"; exit 1
-          fi
-          summary "### Codespace $name · state Running ($final)"
+          summary "### Existing Codespace $name · state Available · no replacement created."
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      - name: Real activity in Codespace (reset idle timer + ensure bridge started)
+      - name: Refresh approved branch and wait for verified host readiness
         if: steps.codespace.outputs.name != ''
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
+          TARGET_CODESPACE_OWNER: ${{ steps.codespace.outputs.owner }}
         run: |
+          set -euo pipefail
           n="${{ steps.codespace.outputs.name }}"
-          for i in 1 2 3; do
-            if timeout 120 gh codespace ssh -c "$n" -- 'cd /workspaces/* && { git pull -q --ff-only origin main || echo "git pull skipped"; } && git log -1 --oneline && date -u && (pgrep -f "[r]egister_main_bridge.py" >/dev/null || CODESPACES=true CODESPACE_NAME='"$n"' bash codespaces/start-live-bridge.sh --background) && sleep 20 && tail -n 5 ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log 2>/dev/null; true'; then
-              echo "### Codespace activity OK (ssh session)" >> "$GITHUB_STEP_SUMMARY"; exit 0
-            fi
-            echo "ssh attempt=$i failed; retry in 20s"; sleep 20
+          owner="${TARGET_CODESPACE_OWNER:-}"
+          if [[ ! "$owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+            echo "Refusing host startup without a verified Codespace owner identity." >&2
+            exit 1
+          fi
+          remote_script=$(cat <<'REMOTE'
+          set -euo pipefail
+          set +x
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          trap 'rm -f "$R/codespaces-gh-token"' EXIT
+          cd /workspaces/DESTINEDFX-ANALYZER5
+          expected='fix/codespaces-metaeditor-terminal-root-fallback'
+          actual="$(git branch --show-current)"
+          if [ "$actual" != "$expected" ]; then
+            echo "Refusing to modify wrong branch: expected=$expected actual=$actual" >&2
+            exit 41
+          fi
+          git pull --ff-only origin "$expected"
+          echo "branch=$actual commit=$(git rev-parse --short HEAD)"
+          date -u
+
+          verified_owner=OWNER_LOGIN_FROM_WORKFLOW
+          if [[ ! "$verified_owner" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+            echo "OWNER_HANDOFF_ERROR: verified GITHUB_USER is missing or invalid." >&2
+            exit 1
+          fi
+          export GITHUB_USER="$verified_owner"
+          printf 'OWNER_HANDOFF: received=%s\n' "$verified_owner"
+          umask 077
+          if ! mkdir -p "$R"; then
+            echo "OWNER_HANDOFF_ERROR: could not create runtime directory." >&2
+            exit 1
+          fi
+          if ! chmod 700 "$R"; then
+            echo "OWNER_HANDOFF_ERROR: could not secure runtime directory." >&2
+            exit 1
+          fi
+          if ! owner_tmp="$(mktemp "$R/.verified-github-owner.XXXXXX")"; then
+            echo "OWNER_HANDOFF_ERROR: could not create temporary owner file." >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$verified_owner" > "$owner_tmp"; then
+            rm -f "$owner_tmp"
+            echo "OWNER_HANDOFF_ERROR: could not write temporary owner file." >&2
+            exit 1
+          fi
+          if ! chmod 600 "$owner_tmp"; then
+            rm -f "$owner_tmp"
+            echo "OWNER_HANDOFF_ERROR: could not set owner file permissions." >&2
+            exit 1
+          fi
+          if ! mv -f "$owner_tmp" "$R/verified-github-owner"; then
+            rm -f "$owner_tmp"
+            echo "OWNER_HANDOFF_ERROR: could not install verified owner file." >&2
+            exit 1
+          fi
+          echo "OWNER_HANDOFF: persisted verified identity."
+
+          # The previous supervisor can own a half-started runtime from an
+          # earlier generation. Let its existing safe idle-shutdown path use
+          # the updated stop.sh; never kill or duplicate it.
+          existing_supervisor_pid="$(jq -r '.pid // empty' "$R/supervisor.json" 2>/dev/null || true)"
+          for attempt in $(seq 1 30); do
+            if [[ ! -s "$R/supervisor.json" ]]; then break; fi
+            sleep 2
           done
-          echo "### Codespace ssh activity FAILED (bridge discovery below still decides)" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$R/supervisor.json" ]]; then
+            echo "HOST_RECOVERY_BLOCKED: existing verified supervisor PID ${existing_supervisor_pid:-unknown} did not finish its safe shutdown."
+            echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at,safety_reasons}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+            if [[ -s "$R/host-stop.log" ]]; then tail -n 25 "$R/host-stop.log" | sed 's/^/DIAG: /'; fi
+            exit 46
+          fi
+          echo "HOST_RECOVERY: prior supervisor exited through its safe shutdown path."
+
+          declare -A LOG_OFFSETS=()
+          for f in supervisor-start.log supervisor.log management-api.log management-api-discovery.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
+            if [[ -f "$R/$f" ]]; then
+              LOG_OFFSETS["$f"]="$(wc -c < "$R/$f")"
+            else
+              LOG_OFFSETS["$f"]=0
+            fi
+          done
+          if CODESPACES=true CODESPACE_NAME='musical-fortnight-qvx6j47q9p246gg' \
+             DESTINEDFX_CODESPACES_START_TIMEOUT_SECONDS=900 \
+             bash deploy/codespaces/start-demo.sh; then
+            echo "HOST_START_RESULT=READY"
+          else
+            rc=$?
+            echo "HOST_START_RESULT=FAILED rc=$rc"
+            if [ -s "$R/host-status.json" ]; then
+              echo "HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+            fi
+            echo "DIAG_ACTIVE_LISTENERS"
+            sudo ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)\b' | sed 's/^/DIAG: /' || true
+            echo "DIAG_SERVICE_PROCESSES"
+            ps -eo pid,ppid,uid,stat,comm,args | grep -E '[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py' | sed 's/^/DIAG: /' || true
+            for f in supervisor-start.log supervisor.log management-api.log management-api-discovery.log x11vnc.log novnc.log host-agent.log bridge.log main-registration.log cleanup.log; do
+              [ -s "$R/$f" ] || continue
+              offset="${LOG_OFFSETS[$f]:-0}"
+              size="$(wc -c < "$R/$f")"
+              if (( size <= offset )); then continue; fi
+              echo "DIAG_LOG=$f (new lines only)"
+              tail -c "+$((offset + 1))" "$R/$f" | tail -n 80 \
+                | sed -E \
+                    -e 's/((GITHUB_CODESPACE_TOKEN|GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+                    -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+                | sed 's/^/DIAG: /' || true
+            done
+            exit "$rc"
+          fi
+          REMOTE
+          )
+          # The username was authenticated and allow-listed in the Codespaces
+          # step. Substitute it only after the remote shell script is assembled.
+          remote_script="${remote_script/OWNER_LOGIN_FROM_WORKFLOW/$owner}"
+
+          # Hand the owner-authenticated token to the existing Codespace through
+          # SSH stdin. It is stored only in a mode-0600 private runtime file and
+          # consumed by short-lived gh commands, never exported to the services.
+          token_handoff_script=$(cat <<'HANDOFF'
+          set -euo pipefail
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          umask 077
+          mkdir -p "$R"
+          chmod 700 "$R"
+          rm -f "$R/codespaces-gh-token"
+          IFS= read -r token || true
+          if [[ -z "$token" || "${#token}" -lt 20 ]]; then
+            echo "CODESPACES_GH_TOKEN_HANDOFF=FAILED"
+            exit 45
+          fi
+          tmp="$(mktemp "$R/.codespaces-gh-token.XXXXXX")"
+          echo "$token" > "$tmp"
+          chmod 600 "$tmp"
+          mv -f "$tmp" "$R/codespaces-gh-token"
+          unset token
+          echo "CODESPACES_GH_TOKEN_HANDOFF=READY"
+          HANDOFF
+          )
+          token_handoff_output="$(mktemp)"
+          set +e
+          printf '%s' "$GH_TOKEN" | timeout 45 gh codespace ssh -c "$n" -- bash -lc "$token_handoff_script" >"$token_handoff_output" 2>&1
+          token_handoff_rc=$?
+          set -e
+          if [[ "$token_handoff_rc" -ne 0 ]] || ! grep -Fq 'CODESPACES_GH_TOKEN_HANDOFF=READY' "$token_handoff_output"; then
+            echo "CODESPACES_GH_TOKEN_HANDOFF=FAILED"
+            rm -f "$token_handoff_output"
+            exit 1
+          fi
+          rm -f "$token_handoff_output"
+          echo "CODESPACES_GH_TOKEN_HANDOFF=READY"
+
+          ssh_output="$(mktemp)"
+          set +e
+          timeout 960 gh codespace ssh -c "$n" -- bash -lc "$remote_script" >"$ssh_output" 2>&1
+          ssh_rc=$?
+          set -e
+
+          # gh codespace ssh bootstraps its remote shell by dumping "set";
+          # never print that environment dump because it contains session tokens.
+          grep -E '^(branch=|Mon |Tue |Wed |Thu |Fri |Sat |Sun |PASS:|FAIL:|BLOCKED:|OWNER_HANDOFF:|OWNER_HANDOFF_ERROR:|INFO:|HOST_START_RESULT=|HOST_STATUS=|DIAG_LOG=|DIAG:|postStart:|Already up to date\\.)|^(mktemp|mkdir|chmod|mv|printf|bash):|Permission denied|No such file or directory|Read-only file system' "$ssh_output" || true
+          if [ "$ssh_rc" -ne 0 ]; then
+            rm -f "$ssh_output"
+            echo "### Codespaces foreground host readiness FAILED · SSH exit=$ssh_rc" >> "$GITHUB_STEP_SUMMARY"
+            exit "$ssh_rc"
+          fi
+          if ! grep -Fq 'HOST_START_RESULT=READY' "$ssh_output"; then
+            rm -f "$ssh_output"
+            echo "### Codespaces SSH returned without verified host readiness" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          rm -f "$ssh_output"
+          echo "### Codespaces Bridge, Management API, host agent and guarded HTTPS readiness PASSED" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Wait for Main Bridge to register with Render (up to 4 min)
         if: steps.codespace.outputs.name != ''
         run: |
+          set -euo pipefail
           for attempt in $(seq 1 24); do
             body=$(curl -sS --max-time 20 "${RENDER_ORIGIN%/}/bridge/discovery" || echo '{}')
             status=$(echo "$body" | jq -r '.status // "UNKNOWN"')
@@ -137,5 +334,39 @@ jobs:
             fi
             sleep 10
           done
-          echo "### Main Bridge still OFFLINE 4 min after Codespace Running · see ~/.local/share/destinedfx-codespaces/runtime/postStart-register.log" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Main Bridge still OFFLINE after 4 min · collect private registration diagnostics" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: Capture safe Main Bridge registration diagnostics
+        if: failure() && steps.codespace.outputs.name != ''
+        env:
+          GH_TOKEN: ${{ secrets.CODESPACES_PAT }}
+        run: |
+          set -euo pipefail
+          n="$TARGET_CODESPACE_NAME"
+          remote_diag=$(cat <<'REMOTE'
+          set -euo pipefail
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_HOST_STATUS=$(jq -c '{status,reason,exit_code,updated_at}' "$R/host-status.json" 2>/dev/null || echo '{}')"
+          curl -sS --max-time 10 https://destinedfx-managed-bridge.onrender.com/bridge/discovery \
+            | jq -c '{status,main_bridge_url,last_heartbeat}' 2>/dev/null || true
+          for f in main-registration.log supervisor-start.log novnc.log x11vnc.log host-agent.log bridge.log; do
+            [ -s "$R/$f" ] || continue
+            echo "DIAG_LOG=$f"
+            grep -Ei '(^FAIL:|^BLOCKED:|FATAL|error:|ERROR|Traceback|Exception|did not become ready|address already in use|could not|failed)' "$R/$f" \
+              | tail -n 20 \
+              | sed -E \
+                  -e 's/((GITHUB_CODESPACE_TOKEN|GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+                  -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+              | sed 's/^/DIAG: /' || true
+          done
+          REMOTE
+          )
+          diag_output="$(mktemp)"
+          set +e
+          timeout 90 gh codespace ssh -c "$n" -- bash -lc "$remote_diag" >"$diag_output" 2>&1
+          diag_rc=$?
+          set -e
+          grep -E '^(REMOTE_HOST_STATUS=|DIAG_LOG=|DIAG:|\{"status":)' "$diag_output" || true
+          rm -f "$diag_output"
+          echo "Registration diagnostics collected (remote SSH exit=$diag_rc)."
