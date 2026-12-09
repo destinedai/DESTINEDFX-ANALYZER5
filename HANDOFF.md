@@ -278,5 +278,11 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Originals in ~/.mt5 untouched; scratch copies in ~/pe-strip-test.
 - Still unknown: WHO appended the tail. Decision rule unchanged: find the source before any pin; a pin (exact tail SHA-256) is an explicit owner decision. No finalizer, no marker, no delete, no gui.sh re-run.
 
+## Tail scan (owner output 2026-12-09 ~13:48 WAT)
+- Only 3 exe/dll files under ~/.mt5 MetaTrader 5 contain the 112-byte tail, all END with it: terminal64.exe (mtime 11:57:10), MetaEditor64.exe (11:57:09), metatester64.exe (11:57:08). Scan covered .exe/.dll only.
+- Reading: written during the install, by the install step, to the 3 main MetaQuotes exes. Writer (MetaQuotes installer vs Wine) still UNPROVEN. The reference portable copies (same version, same digests) have NO tail, so it is not part of every copy of these files; they came from a different earlier route.
+- metatester64.exe has no reference copy; not yet checked whether it verifies when stripped.
+- Pin: still NOT done. Owner decision only, after origin is known.
+
 ## Next command for user
-Read-only: list which exe/dll files in the MT5 folder contain the same tail (with mtime) to see whether the tail was added to many files or only these two.
+Read-only: does the downloaded mt5setup.exe itself contain the same tail bytes (find it, scan it)? "no tail" does not exclude the installer (payload may be compressed).
