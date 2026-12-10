@@ -35,12 +35,14 @@ def snapshot(pid: int, proc_root: Path = Path("/proc")) -> dict[str, Any] | None
         uid = int(uid_line.split()[2])
         raw_stat = (base / "stat").read_text(encoding="ascii")
         tail = raw_stat[raw_stat.rfind(")") + 2 :].split()
+        # Read exe before cmdline: if the process dies between the two reads, argv is
+        # empty, which is_exiting() recognises.
+        exe = os.path.realpath(base / "exe")
         args = [
             item.decode("utf-8", "replace")
             for item in (base / "cmdline").read_bytes().split(b"\0")
             if item
         ]
-        exe = os.path.realpath(base / "exe")
         return {
             "pid": pid,
             "start_ticks": int(tail[19]),
@@ -57,6 +59,20 @@ def same_identity(record: dict[str, Any], current: dict[str, Any] | None) -> boo
     if not current or current.get("state") in {"Z", "X"}:
         return False
     return all(record.get(key) == current.get(key) for key in IDENTITY_FIELDS)
+
+
+def is_exiting(record: dict[str, Any], current: dict[str, Any] | None) -> bool:
+    """True while the recorded process itself is tearing down.
+
+    Linux releases a dying process's memory before it becomes a zombie, so for a
+    short time /proc shows the same kernel start time with an empty command line.
+    """
+    return bool(
+        current
+        and current.get("start_ticks") == record.get("start_ticks")
+        and current.get("uid") == record.get("uid")
+        and not current.get("args")
+    )
 
 
 def capture_identity(
@@ -283,19 +299,20 @@ def stop_record(
     if current is None or current.get("state") in {"Z", "X"}:
         path.unlink(missing_ok=True)
         return True
-    if not same_identity(record, current):
-        raise IdentityError("PID no longer matches its recorded start-time/UID/executable/argv; left untouched")
-    try:
-        if kill_process is not None:
-            # Dependency injection is used only by isolated unit tests.
-            kill_process(pid, signal.SIGTERM)
-        else:
-            _pidfd_send_term(pid, record, proc_root)
-    except ProcessLookupError:
-        path.unlink(missing_ok=True)
-        return True
-    except PermissionError as exc:
-        raise IdentityError("permission denied while stopping the verified process") from exc
+    if not is_exiting(record, current):
+        if not same_identity(record, current):
+            raise IdentityError("PID no longer matches its recorded start-time/UID/executable/argv; left untouched")
+        try:
+            if kill_process is not None:
+                # Dependency injection is used only by isolated unit tests.
+                kill_process(pid, signal.SIGTERM)
+            else:
+                _pidfd_send_term(pid, record, proc_root)
+        except ProcessLookupError:
+            path.unlink(missing_ok=True)
+            return True
+        except PermissionError as exc:
+            raise IdentityError("permission denied while stopping the verified process") from exc
 
     deadline = clock() + timeout_seconds
     while clock() < deadline:
@@ -303,7 +320,7 @@ def stop_record(
         if current is None or current.get("state") in {"Z", "X"}:
             path.unlink(missing_ok=True)
             return True
-        if not same_identity(record, current):
+        if not same_identity(record, current) and not is_exiting(record, current):
             raise IdentityError("process identity changed after SIGTERM; no further signal was sent")
         sleep(0.1)
     raise IdentityError("verified process did not stop after SIGTERM; refusing SIGKILL escalation")

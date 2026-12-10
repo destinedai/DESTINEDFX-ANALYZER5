@@ -411,3 +411,37 @@ def test_find_capture_cli_accepts_service_argv_flags_after_expected_args(tmp_pat
         if child.poll() is None:
             child.send_signal(signal.SIGTERM)
         child.wait(timeout=5)
+
+
+def exiting(**changes):
+    return process(state="R", args=[], exe="/proc/4242/exe", **changes)
+
+
+def test_exiting_process_is_waited_for_not_reported_as_changed(tmp_path):
+    path = record(tmp_path)
+    signals = []
+    with patch.object(identity, "snapshot", side_effect=[process(), exiting(), exiting(), None]):
+        assert identity.stop_record(path, kill_process=lambda *a: signals.append(a), sleep=lambda _: None)
+    assert signals == [(4242, signal.SIGTERM)]
+    assert not path.exists()
+
+
+def test_process_already_exiting_is_not_signalled(tmp_path):
+    path = record(tmp_path)
+    signals = []
+    with patch.object(identity, "snapshot", side_effect=[exiting(), None]):
+        assert identity.stop_record(path, kill_process=lambda *a: signals.append(a), sleep=lambda _: None)
+    assert signals == []
+
+
+def test_reused_pid_with_empty_argv_is_still_refused(tmp_path):
+    path = record(tmp_path)
+    signals = []
+    with patch.object(identity, "snapshot", return_value=exiting(start_ticks=101)):
+        try:
+            identity.stop_record(path, kill_process=lambda *a: signals.append(a), sleep=lambda _: None)
+        except identity.IdentityError as exc:
+            assert "left untouched" in str(exc)
+        else:
+            raise AssertionError("a different kernel process must never be treated as exiting")
+    assert signals == [] and path.exists()
