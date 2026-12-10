@@ -35,6 +35,16 @@ if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
   exit 0
 fi
 
+# Broker login by env (MT5_LOGIN / MT5_SERVER / MT5_PASSWORD): the login
+# script writes the official MT5 config and starts the terminal with it,
+# so no VNC click is needed. Without the env vars it just says what is missing.
+if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
+  if DISPLAY="$DISPLAY" "$ROOT/scripts/lightning/mt5_login.sh"; then
+    exit 0
+  fi
+  echo "NOTE: MT5 auto-login failed; starting MT5 without it. See .data/logs/mt5.log" >&2
+fi
+
 echo "Starting MT5 on $DISPLAY"
 nohup wine "$TERMINAL" > "$ROOT/.data/logs/mt5.log" 2>&1 &
 sleep 5

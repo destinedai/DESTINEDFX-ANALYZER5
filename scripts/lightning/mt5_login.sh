@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Log the Wine MT5 terminal in by itself, with no VNC click.
+#   ./scripts/lightning/mt5_login.sh
+#
+# It writes the official MT5 config file (shown in MetaQuotes help):
+#   [Common]
+#   Login=<MT5_LOGIN>
+#   Server=<MT5_SERVER>
+#   Password=<MT5_PASSWORD>
+# then starts terminal64.exe with /config:<that file>.
+#
+# Env (all three are needed):
+#   MT5_LOGIN     account number, digits only
+#   MT5_SERVER    broker server name, e.g. FBS-Real-01
+#   MT5_PASSWORD  account password
+# Optional: MT5_CERT_PASSWORD.
+# Secret file: .data/secrets/mt5_login.ini (mode 600). The password is never
+# printed. If nothing is set, the script prints what is missing and exits 0,
+# so Bridge health stays honest: broker_login.configured=false.
+set -uo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")/../.."
+ROOT="$(pwd)"
+DATA="$ROOT/.data"
+SECRETS="$DATA/secrets"
+mkdir -p "$SECRETS" "$DATA/logs"
+chmod 700 "$SECRETS" 2>/dev/null || true
+
+LOGIN="${MT5_LOGIN:-}"
+SERVER="${MT5_SERVER:-}"
+PASSWORD="${MT5_PASSWORD:-}"
+CERT_PASSWORD="${MT5_CERT_PASSWORD:-}"
+
+missing=""
+[ -n "$LOGIN" ] || missing="$missing MT5_LOGIN"
+[ -n "$SERVER" ] || missing="$missing MT5_SERVER"
+[ -n "$PASSWORD" ] || missing="$missing MT5_PASSWORD"
+
+if [ -n "$missing" ]; then
+  echo "MT5 login not set. Missing:$missing"
+  echo "Set them once, then run ./drive.sh again:"
+  echo "  export MT5_LOGIN=123456789 MT5_SERVER='YourBroker-Real-01' MT5_PASSWORD='...'"
+  exit 0
+fi
+
+case "$LOGIN" in
+  *[!0-9]*)
+    echo "ERROR: MT5_LOGIN must be digits only." >&2
+    exit 1
+    ;;
+esac
+
+# The terminal looks for the config in its own folder. On Wine that folder is
+# inside the prefix, so the Windows path is short and safe.
+WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+TERMINAL_DIR="$WINEPREFIX/drive_c/Program Files/MetaTrader 5"
+if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
+  echo "ERROR: MT5 is not installed yet. Run ./scripts/lightning/setup_wine_mt5.sh first." >&2
+  exit 1
+fi
+
+CONFIG_WIN='C:\Program Files\MetaTrader 5\config\destinedfx-login.ini'
+CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
+TMP="$SECRETS/.mt5_login.ini.tmp"
+umask 077
+{
+  printf '[Common]\n'
+  printf 'Login=%s\n' "$LOGIN"
+  printf 'Server=%s\n' "$SERVER"
+  printf 'Password=%s\n' "$PASSWORD"
+  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\n' "$CERT_PASSWORD"
+  printf 'KeepPrivate=1\n'
+} > "$TMP"
+chmod 600 "$TMP"
+mv -f "$TMP" "$SECRETS/mt5_login.ini"
+chmod 600 "$SECRETS/mt5_login.ini"
+mkdir -p "$TERMINAL_DIR/config"
+cp -f "$SECRETS/mt5_login.ini" "$CONFIG_LINUX"
+chmod 600 "$CONFIG_LINUX" 2>/dev/null || true
+
+if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+  echo "MT5 config written for login $LOGIN on $SERVER."
+  echo "MT5 already runs; restart it to use the new login:"
+  echo "  pkill -f terminal64.exe; ./scripts/lightning/start_mt5.sh"
+  exit 0
+fi
+
+export WINEPREFIX DISPLAY="${DISPLAY:-:1}"
+echo "Starting MT5 with login $LOGIN on $SERVER (config: $CONFIG_WIN). Password stays hidden."
+nohup wine "$TERMINAL_DIR/terminal64.exe" "/config:$CONFIG_WIN" \
+  >> "$DATA/logs/mt5.log" 2>&1 &
+sleep 5
+if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+  echo "MT5 started. It logs in by itself. Check /health wine_status.terminal_running."
+else
+  echo "ERROR: MT5 did not start. See $DATA/logs/mt5.log" >&2
+  exit 1
+fi
