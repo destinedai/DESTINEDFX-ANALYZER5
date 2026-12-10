@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -463,6 +464,142 @@ def get_json(url: str, timeout: float, token: str | None = None,
     return int(status), body if isinstance(body, dict) else {}
 
 
+def _finite_number(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        # Treat oversized or malformed JSON numeric values as invalid input.
+        return False
+
+
+def assess_authenticated_account_state(status: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Assess a read-only account snapshot without exposing account identifiers.
+
+    This check proves only that the Bridge currently reports a fresh, identity-
+    verified snapshot. It does not authorize or attempt any broker operation.
+    """
+    managed = body.get("managed_execution")
+    account = body.get("account")
+    managed = managed if isinstance(managed, dict) else {}
+    account = account if isinstance(account, dict) else {}
+
+    age = body.get("heartbeat_age_seconds")
+    stale_after = body.get("heartbeat_stale_seconds")
+    heartbeat_fresh = (
+        _finite_number(age)
+        and _finite_number(stale_after)
+        and float(age) >= 0
+        and float(stale_after) > 0
+        and float(age) <= float(stale_after)
+    )
+
+    account_mode = str(account.get("account_mode", "UNKNOWN")).strip().upper()
+    identity_fields = ("login", "server", "company", "currency")
+    identity_present = all(
+        isinstance(account.get(field), str) and bool(account[field].strip())
+        for field in identity_fields
+    )
+    # Keep this contract aligned with Android's account snapshot validation:
+    # balance/equity plus finite margin and free-margin values must be present.
+    financial_snapshot_present = all(
+        _finite_number(account.get(field))
+        for field in ("balance", "equity", "margin", "free_margin")
+    )
+    financial_snapshot_positive = (
+        financial_snapshot_present
+        and float(account["balance"]) > 0
+        and float(account["equity"]) > 0
+    )
+    account_snapshot_complete = identity_present and financial_snapshot_present
+
+    terminal_online = body.get("terminal_online") is True
+    terminal_connected = body.get("terminal_connected") is True
+    account_identity_verified = body.get("account_identity_verified") is True
+    broker_identity_verified = body.get("broker_identity_verified") is True
+    pairing_verified = str(body.get("pairing_status", "")).upper() == "PAIRED"
+    # The Bridge state contract calls this field "status", not "state".
+    managed_status = str(managed.get("status", body.get("managed_state", "UNKNOWN"))).strip().upper()
+    worker_status = str(managed.get("worker_status", body.get("worker_status", "UNKNOWN"))).strip().upper()
+    managed_state_ready = managed_status == "READY"
+    worker_ready = worker_status == "READY"
+
+    # Independently compare the stored Bridge profile with the authenticated
+    # terminal snapshot. The source identifiers stay in memory and are never
+    # copied into the returned report.
+    managed_mode = str(managed.get("account_mode", "UNKNOWN")).strip().upper()
+    managed_login = managed.get("requested_login")
+    managed_server = managed.get("requested_server")
+    account_login = account.get("login")
+    account_server = account.get("server")
+    managed_login_matches = (
+        isinstance(managed_login, str) and bool(managed_login.strip())
+        and isinstance(account_login, str) and bool(account_login.strip())
+        and managed_login == account_login
+    )
+    managed_server_matches = (
+        isinstance(managed_server, str) and bool(managed_server.strip())
+        and isinstance(account_server, str) and bool(account_server.strip())
+        and managed_server == account_server
+    )
+    managed_mode_matches = managed_mode in {"DEMO", "LIVE"} and managed_mode == account_mode
+    managed_identity_matches = (
+        managed_login_matches and managed_server_matches and managed_mode_matches
+    )
+
+    blockers: list[str] = []
+    if status != 200:
+        blockers.append("APP_STATE_HTTP_NOT_OK")
+    if not pairing_verified:
+        blockers.append("PAIRING_NOT_VERIFIED")
+    if not managed_state_ready:
+        blockers.append("MANAGED_ACCOUNT_NOT_READY")
+    if not worker_ready:
+        blockers.append("MT5_WORKER_NOT_READY")
+    if not terminal_online or not terminal_connected:
+        blockers.append("TERMINAL_NOT_CONNECTED")
+    if not heartbeat_fresh:
+        blockers.append("HEARTBEAT_STALE_OR_UNKNOWN")
+    if not account_identity_verified:
+        blockers.append("ACCOUNT_IDENTITY_NOT_VERIFIED")
+    if not broker_identity_verified:
+        blockers.append("BROKER_IDENTITY_NOT_VERIFIED")
+    if not managed_identity_matches:
+        blockers.append("MANAGED_ACCOUNT_IDENTITY_MISMATCH")
+    if account_mode not in {"DEMO", "LIVE"}:
+        blockers.append("ACCOUNT_MODE_UNKNOWN")
+    if not account_snapshot_complete:
+        blockers.append("ACCOUNT_SNAPSHOT_INCOMPLETE")
+    if financial_snapshot_present and not financial_snapshot_positive:
+        blockers.append("ACCOUNT_BALANCE_OR_EQUITY_NON_POSITIVE")
+
+    return {
+        "http_status": status,
+        "managed_state": managed_status,
+        "worker_status": worker_status,
+        "managed_state_ready": managed_state_ready,
+        "worker_ready": worker_ready,
+        "pairing_verified": pairing_verified,
+        "terminal_online": terminal_online,
+        "terminal_connected": terminal_connected,
+        "heartbeat_age_seconds": age if _finite_number(age) else None,
+        "heartbeat_stale_seconds": stale_after if _finite_number(stale_after) else None,
+        "heartbeat_fresh": heartbeat_fresh,
+        "account_mode": account_mode,
+        "account_identity_verified": account_identity_verified,
+        "broker_identity_verified": broker_identity_verified,
+        "managed_login_matches": managed_login_matches,
+        "managed_server_matches": managed_server_matches,
+        "managed_mode_matches": managed_mode_matches,
+        "managed_identity_matches": managed_identity_matches,
+        "account_snapshot_complete": account_snapshot_complete,
+        "financial_snapshot_positive": financial_snapshot_positive,
+        "account_ready": not blockers,
+        "blockers": blockers,
+    }
+
+
 def probe_bridge(origin: str, timeout: float = 8.0,
                  app_token: str | None = None, opener=urlopen) -> dict[str, Any]:
     """Read Bridge health/readiness; optionally read sanitized app state."""
@@ -479,6 +616,9 @@ def probe_bridge(origin: str, timeout: float = 8.0,
             for key in (
                 "status", "host_profile", "host_lifecycle_status", "public_exposure",
                 "database", "managed_execution", "per_user_terminal_isolation",
+                "multi_user_terminal_isolation", "linux_host_mode",
+                "management_identity_configured", "automatic_pairing_ready",
+                "worker_bootstrap_configured", "news_provider_configured",
             ):
                 if key in body and isinstance(body[key], (str, int, float, bool)):
                     item[key] = body[key]
@@ -502,27 +642,19 @@ def probe_bridge(origin: str, timeout: float = 8.0,
     if app_token:
         try:
             status, body = get_json(base + "/v1/app/state", timeout, token=app_token, opener=opener)
-            managed = body.get("managed_execution")
-            account = body.get("account")
-            managed = managed if isinstance(managed, dict) else {}
-            account = account if isinstance(account, dict) else {}
-            results["authenticated_state"] = {
-                "http_status": status,
-                "managed_state": managed.get("state", body.get("managed_state", "UNKNOWN")),
-                "worker_status": managed.get("worker_status", body.get("worker_status", "UNKNOWN")),
-                "terminal_online": bool(body.get("terminal_online", False)),
-                "heartbeat_fresh": bool(body.get("heartbeat_fresh", False)),
-                "account_mode": account.get("account_mode", "UNKNOWN"),
-                "broker_identity_verified": bool(body.get("broker_identity_verified", False)),
-            }
+            results["authenticated_state"] = assess_authenticated_account_state(status, body)
         except (OSError, URLError, TimeoutError, ValueError) as error:
-            results["authenticated_state"] = {"error": type(error).__name__}
+            results["authenticated_state"] = {
+                "account_ready": False,
+                "blockers": ["APP_STATE_REQUEST_FAILED"],
+                "error": type(error).__name__,
+            }
     else:
         results["authenticated_state"] = "not_requested"
 
     results["runtime_boundary"] = (
-        "HTTP readiness does not prove a real MT5 terminal, EA heartbeat, broker login, "
-        "or accepted/finalized broker order."
+        "Read-only account readiness means the Bridge reports a current, identity-verified "
+        "account snapshot. It does not authorize or attempt orders, or prove broker execution acceptance."
     )
     return results
 
@@ -538,6 +670,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--timeout", type=float, default=8.0)
     args = parser.parse_args(argv)
+    if args.authenticated_state and not args.bridge_url:
+        parser.error("--authenticated-state requires --bridge-url")
 
     report: dict[str, Any] = audit_repository(args.root.resolve())
     if args.bridge_url:
@@ -558,6 +692,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.bridge_url and not report.get("live_bridge", {}).get("ready", False):
         return 3
+    if args.bridge_url and args.authenticated_state:
+        state = report.get("live_bridge", {}).get("authenticated_state", {})
+        if not isinstance(state, dict) or not state.get("account_ready", False):
+            return 4
     return 0
 
 
