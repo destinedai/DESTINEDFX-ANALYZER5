@@ -1,0 +1,29 @@
+    if candidate and _public_url_resolves(candidate):
+        return candidate
+    return ''
+
+def bridge_public_url():
+    """Public origin for this host: env, then the saved URL, then env-built.
+
+    A saved URL that does not resolve (was guessed, or the studio id changed)
+    must never be reported, so it is dropped and the file is cleared.
+    """
+    for name in ('BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
+        value=os.getenv(name,'').strip()
+        if value:
+            return value.rstrip('/')
+    try:
+        with open(PUBLIC_URL_FILE,'r',encoding='utf-8') as stream:
+            saved=stream.read().strip()
+        if saved:
+            if _public_url_resolves(saved.rstrip('/')):
+                return saved.rstrip('/')
+            value=_lightning_public_url()
+            if value:
+                save_public_url(value)
+            return value
+    except OSError:
+        pass
+    # Never advertise a loopback address to the app.
+    return _lightning_public_url()
+
