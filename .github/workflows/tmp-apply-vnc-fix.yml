@@ -1,0 +1,213 @@
+name: tmp apply vnc fix
+
+# Temporary. Applies the /vnc proxy and broker-login status changes to
+# bridge/app.py in place on lightning-drive, then removes itself. The
+# file is too large for a plain content push.
+
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-apply-vnc-fix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Apply the three Bridge changes in place
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('bridge/app.py')
+          s = p.read_text(encoding='utf-8')
+
+          old_imports = (
+              "from fastapi import FastAPI, Request, HTTPException, Header, Query\n"
+              "from fastapi.responses import JSONResponse\n"
+          )
+          new_imports = (
+              "from fastapi import FastAPI, Request, HTTPException, Header, Query, WebSocket, WebSocketDisconnect\n"
+              "from fastapi.responses import JSONResponse, StreamingResponse\n"
+          )
+          assert s.count(old_imports) == 1, 'imports anchor not unique'
+          s = s.replace(old_imports, new_imports, 1)
+
+          old_status = (
+              "    return {'configured':mode!='unconfigured','reachable':reachable,'mode':mode,\n"
+              "            'host':host if mode=='tcp' else None,'port':port,\n"
+              "            'socket_present':bool(socket_path)}\n"
+          )
+          new_status = (
+              "    return {'configured':mode!='unconfigured','reachable':reachable,'mode':mode,\n"
+              "            'host':host if mode=='tcp' else None,'port':port,\n"
+              "            'socket_present':bool(socket_path),\n"
+              "            'broker_login':mt5_broker_login_status()}\n"
+          )
+          assert s.count(old_status) == 1, 'status anchor not unique'
+          s = s.replace(old_status, new_status, 1)
+
+          old_health = (
+              "        'mt5_status':mt5_bridge_status(),\n"
+              "        'wine_status':wine_status(),\n"
+          )
+          new_health = (
+              "        'mt5_status':mt5_bridge_status(),\n"
+              "        'wine_status':wine_status(),\n"
+              "        'vnc_status':vnc_proxy_status(),\n"
+          )
+          assert s.count(old_health) == 1, 'health anchor not unique'
+          s = s.replace(old_health, new_health, 1)
+
+          broker_fn = '''def mt5_broker_login_status():
+              """Broker login configured by env on this host. Never returns the password."""
+              login=os.getenv('MT5_LOGIN','').strip()
+              server=os.getenv('MT5_SERVER','').strip()
+              password_set=bool(os.getenv('MT5_PASSWORD','').strip())
+              configured=bool(login and server and password_set)
+              return {'configured':configured,'login_set':bool(login),
+                      'server_set':bool(server),'password_set':password_set,
+                      'server':server or None,
+                      'missing':[name for name,present in
+                                 (('MT5_LOGIN',bool(login)),('MT5_SERVER',bool(server)),
+                                  ('MT5_PASSWORD',password_set)) if not present]}
+
+          '''
+          anchor = 'def mt5_bridge_status():'
+          assert s.count(anchor) == 1, 'broker anchor not unique'
+          s = s.replace(anchor, broker_fn + anchor, 1)
+
+          vnc_block = '''# --- noVNC through the Bridge port (Option 1: only port 8000 is public) ---
+          # Lightning exposes port 8000 only, so the desktop page and its websocket are
+          # served here and proxied to the local noVNC on 127.0.0.1:6080. The VNC
+          # password still protects the desktop itself. MAIN + loopback only: a public
+          # deployment or the Render SUPPORT relay never exposes a desktop.
+          NOVNC_HOST='127.0.0.1'
+          NOVNC_PORT=int(os.getenv('NOVNC_PORT','6080').strip() or '6080') \\
+              if os.getenv('NOVNC_PORT','6080').strip().isdigit() else 6080
+          VNC_PROXY_ENABLED=os.getenv('VNC_PROXY_ENABLED','true').strip().lower() in ('1','true','yes','on')
+
+          def vnc_proxy_allowed():
+              return bool(VNC_PROXY_ENABLED and BRIDGE_ROLE=='MAIN' and not PUBLIC_EXPOSURE)
+
+          def vnc_proxy_status():
+              if not vnc_proxy_allowed():
+                  return {'enabled':False,'reachable':False,'port':NOVNC_PORT,'path':'/vnc/'}
+              return {'enabled':True,'reachable':_tcp_reachable(NOVNC_HOST,NOVNC_PORT),
+                      'port':NOVNC_PORT,'path':'/vnc/'}
+
+          def _vnc_unavailable():
+              return JSONResponse({'detail':{'code':'VNC_UNAVAILABLE',
+                  'message':'The desktop proxy is off on this host, or noVNC is not running yet.'}},503)
+
+          @app.get('/vnc/status')
+          def vnc_status_endpoint():
+              if not vnc_proxy_allowed():
+                  raise HTTPException(404,detail={'code':'VNC_PROXY_DISABLED',
+                      'message':'The desktop proxy serves the Main Bridge on a studio host only'})
+              return {'status':'ok',**vnc_proxy_status(),
+                      'url':f'/vnc/vnc.html?autoconnect=1&resize=scale'}
+
+          @app.api_route('/vnc/{path:path}',methods=['GET','HEAD','POST'])
+          async def vnc_http_proxy(path:str,request:Request):
+              if not vnc_proxy_allowed() or not _tcp_reachable(NOVNC_HOST,NOVNC_PORT):
+                  return _vnc_unavailable()
+              target=f'http://{NOVNC_HOST}:{NOVNC_PORT}/{path}'
+              if request.url.query: target+=f'?{request.url.query}'
+              headers={k:v for k,v in request.headers.items()
+                       if k.lower() not in ('host','connection','content-length')}
+              headers['host']=f'{NOVNC_HOST}:{NOVNC_PORT}'
+              try:
+                  async with httpx.AsyncClient(timeout=30.0,follow_redirects=False) as client:
+                      upstream=await client.request(request.method,target,headers=headers,
+                                                    content=await request.body())
+              except httpx.HTTPError:
+                  return JSONResponse({'detail':{'code':'VNC_UNREACHABLE',
+                      'message':'Local noVNC did not answer. Restart with ./drive.sh.'}},502)
+              skip={'connection','transfer-encoding','content-length'}
+              return StreamingResponse(upstream.aiter_bytes(),status_code=upstream.status_code,
+                  headers={k:v for k,v in upstream.headers.items() if k.lower() not in skip})
+
+          @app.websocket('/vnc/{path:path}')
+          async def vnc_websocket_proxy(ws:WebSocket,path:str):
+              if not vnc_proxy_allowed():
+                  await ws.close(code=1008); return
+              import websockets
+              from websockets.asyncio.client import connect as ws_connect
+              offered=[p.strip() for p in ws.headers.get('sec-websocket-protocol','').split(',') if p.strip()]
+              subprotocols=offered
+              selected=subprotocols[0] if subprotocols else None
+              try:
+                  upstream=await ws_connect(
+                      f'ws://{NOVNC_HOST}:{NOVNC_PORT}/{path}',
+                      subprotocols=subprotocols or None,max_size=None)
+              except Exception:
+                  await ws.close(code=1011); return
+              await ws.accept(subprotocol=upstream.subprotocol or selected)
+              async def pump_in():
+                  while True:
+                      message=await ws.receive()
+                      if message['type']=='websocket.disconnect':
+                          await upstream.close(); return
+                      if message.get('bytes') is not None:
+                          await upstream.send(message['bytes'])
+                      elif message.get('text') is not None:
+                          await upstream.send(message['text'])
+              async def pump_out():
+                  async for message in upstream:
+                      if isinstance(message,bytes):
+                          await ws.send_bytes(message)
+                      else:
+                          await ws.send_text(message)
+              tasks=[asyncio.create_task(pump_in()),asyncio.create_task(pump_out())]
+              try:
+                  done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                  for task in pending: task.cancel()
+                  await asyncio.gather(*tasks,return_exceptions=True)
+              except Exception:
+                  pass
+              finally:
+                  try: await upstream.close()
+                  except Exception: pass
+                  try: await ws.close()
+                  except Exception: pass
+
+          '''
+          anchor2 = "@app.get('/health/live')"
+          assert s.count(anchor2) == 1, 'vnc anchor not unique'
+          s = s.replace(anchor2, vnc_block + anchor2, 1)
+
+          p.write_text(s, encoding='utf-8')
+          print('patched bridge/app.py')
+          PY
+          python3 -m py_compile bridge/app.py && echo "py_compile OK"
+      - name: Restore execute bits on the scripts
+        run: |
+          git update-index --chmod=+x drive.sh lightning_setup.sh start_bridge_lightning.sh \
+            start_all_lightning.sh stop_all_lightning.sh status_lightning.sh \
+            on_studio_start.sh scripts/lightning/*.sh scripts/lightning/*.py
+          git ls-files -s -- drive.sh scripts/lightning/mt5_login.sh scripts/lightning/start_mt5.sh
+      - name: Commit, push, and remove this workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/workflows/tmp-apply-vnc-fix.yml
+          git add bridge/app.py
+          git commit -m "feat(bridge): proxy noVNC through /vnc and report broker login in /health
+
+          Lightning exposes port 8000 only. The Bridge now serves the
+          desktop page and its websocket at /vnc/... and proxies them to
+          the local noVNC, so the public desktop link is the same as the
+          Bridge link. MAIN + private hosting only; the VNC password
+          still protects the desktop.
+
+          /health gains vnc_status and mt5_status.broker_login
+          (configured/server/missing; the password is never returned)."
+          git push origin lightning-drive
