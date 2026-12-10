@@ -15,20 +15,54 @@ import time
 import urllib.error
 import urllib.request
 
+import socket
+from urllib.parse import urlparse
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 URL_FILE = os.path.join(ROOT, ".data", "bridge_public_url.txt")
 SUPPORT = os.getenv("RENDER_SUPPORT_URL", "https://destinedfx-managed-bridge.onrender.com").rstrip("/")
 
 
+def env_public_url():
+    for name in ("BRIDGE_PUBLIC_URL", "LIGHTNING_PUBLIC_URL"):
+        value = (os.getenv(name) or "").strip().rstrip("/")
+        if value:
+            return value
+    proxy = (os.getenv("VSCODE_PROXY_URI") or "").strip()
+    if proxy:
+        port = (os.getenv("BRIDGE_PORT") or "8000").strip() or "8000"
+        candidate = proxy.replace("{{port}}", port).rstrip("/")
+        parsed = urlparse(candidate)
+        if parsed.scheme == "https" and parsed.hostname:
+            return candidate
+    host = (os.getenv("LIGHTNING_CLOUDSPACE_HOST") or "").strip().split(".", 1)[0]
+    if host:
+        port = (os.getenv("BRIDGE_PORT") or "8000").strip() or "8000"
+        return f"https://{port}-{host}.studios.litng.ai"
+    return ""
+
+
+def resolves(url):
+    name = urlparse(url).hostname or ""
+    if not name:
+        return False
+    try:
+        socket.getaddrinfo(name, 443)
+        return True
+    except (OSError, UnicodeError):
+        return False
+
+
 def public_url():
-    value = (os.getenv("BRIDGE_PUBLIC_URL") or os.getenv("LIGHTNING_PUBLIC_URL") or "").strip()
-    if value:
-        return value.rstrip("/")
     try:
         with open(URL_FILE, "r", encoding="utf-8") as stream:
-            return stream.read().strip().rstrip("/")
+            saved = stream.read().strip().rstrip("/")
+        if saved and resolves(saved):
+            return saved
     except OSError:
-        return ""
+        pass
+    built = env_public_url()
+    return built if built and resolves(built) else ""
 
 
 def main():
@@ -42,7 +76,7 @@ def main():
     os.chmod(URL_FILE, 0o600)
     print("Saved:", url)
 
-    if ".cloudspaces.litng.ai" in url or "lightning.ai" in url:
+    if "lightning.ai" in url or "litng.ai" in url:
         print("SKIPPED: Render Support discovery only accepts GitHub Codespaces URLs today.")
         print("        The URL is saved locally, so a restart keeps it.")
         return 0
