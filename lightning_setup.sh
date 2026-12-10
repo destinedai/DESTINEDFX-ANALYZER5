@@ -61,7 +61,7 @@ system_python() {
   return 1
 }
 
-deps_ready() { "$1" -c 'import fastapi, uvicorn, cryptography' >/dev/null 2>&1; }
+deps_ready() { "$1" -c 'import fastapi, uvicorn, cryptography, websockets' >/dev/null 2>&1; }
 
 install_requirements() {
   local py="$1"
@@ -197,7 +197,8 @@ Setup finished. Python: $PYTHON_BIN
 4. Check the Bridge in a second terminal:
    curl -s -H "X-Forwarded-Proto: https" http://localhost:8000/health
    curl -s http://localhost:8000/health
-5. In the studio, open ports 8000 and 6080 in the Ports panel.
+5. The studio exposes port 8000 only. The desktop page goes through the
+   Bridge at <public URL>/vnc/vnc.html, so no Ports panel step is needed.
    Set BRIDGE_PUBLIC_URL if you want the exact URL printed.
 
 EOF
