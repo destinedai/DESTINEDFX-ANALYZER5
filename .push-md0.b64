@@ -1,0 +1,48 @@
+# Run DESTINEDFX on Lightning AI Studio
+
+For `/teamspace/studios/this_studio/DESTINEDFX-ANALYZER5`. Codespaces still works.
+
+## Quick start
+
+```bash
+cd /teamspace/studios/this_studio/DESTINEDFX-ANALYZER5
+git fetch origin lightning-drive
+git checkout lightning-drive
+./drive.sh
+```
+
+`./drive.sh` is the only command. It sets up Python and keys, starts the Bridge
+(8000), VNC (5901), noVNC (6080), Wine + MT5, auto-pairing, auto-wake and
+keepalive, finds the public URL, and adds a start hook to `~/.bashrc` and
+`~/.studiorc`. Then it prints one line:
+
+```
+READY - Open this link: <public URL printed by drive.sh>/vnc/vnc.html?autoconnect=1&resize=scale
+```
+
+If the public host does not resolve by DNS, `drive.sh` prints `PUBLIC URL INVALID` instead of a READY link.
+
+`./drive.sh stop` stops everything. `./drive.sh status` shows the state.
+
+## Python: no venv
+
+A Lightning studio allows one conda environment and blocks
+`python -m venv`. The scripts never need a venv:
+
+- `lightning_setup.sh` uses the conda python (`$CONDA_PREFIX/bin/python`), then
+  the system python, then an old `.venv-bridge` on a local box.
+- It saves the choice in `.data/python_bin`. All other scripts use that file.
+- A refused venv is a note, not an error. Setup continues.
+
+Switches: `SKIP_VENV=1`, `USE_CONDA=1`, `FORCE_SETUP=1`,
+`PYTHON_BIN=/path/python`. Example: `SKIP_VENV=1 ./drive.sh`.
+
+## Automatic pairing
+
+The Bridge creates the pairing token itself. You do not copy a token by hand.
+The token lives 24 hours, and it is saved encrypted in
+`.data/pairing/pairing.json` (mode 600).
+
+- `GET /v1/pairing/auto` gives the owner app a token.
+- `POST /v1/pairing/rotate` rotates now (needs the current token as Bearer).
+- The endpoint is **off** when `BRIDGE_PUBLIC_EXPOSURE=true` and answers
