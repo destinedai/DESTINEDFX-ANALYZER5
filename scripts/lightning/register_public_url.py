@@ -6,7 +6,7 @@ assertion, and only for a GitHub Codespaces forwarded URL. A Lightning URL is
 therefore reported as SKIPPED, not faked. The local URL file is always written
 first, so a restart keeps the same address.
 
-    .venv-bridge/bin/python scripts/lightning/register_public_url.py
+    python scripts/lightning/register_public_url.py
 """
 import json
 import os
