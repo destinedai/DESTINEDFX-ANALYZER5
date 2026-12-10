@@ -70,6 +70,12 @@ jobs:
           set -o pipefail
           chmod +x gradlew
           ./gradlew assembleDebug --max-workers=2 --stacktrace 2>&1 | tee gradle-build.log
+      - name: Report the Gradle error
+        if: failure()
+        run: |
+          lines="$(grep -nE 'FAILURE:|What went wrong|error:|Caused by' gradle-build.log | tail -6 || true)"
+          [ -n "$lines" ] || lines="$(tail -6 gradle-build.log || true)"
+          while IFS= read -r line; do echo "::error::$line"; done <<< "$lines"
       - name: Upload the Gradle log
         if: always()
         uses: actions/upload-artifact@v4
