@@ -5,7 +5,7 @@ Use this on a local host (Lightning AI Studio, a laptop) when /health reports
 "pairing_vault": "FAILED_...". It writes only hashes to the database and prints
 the pairing code and app token one time. Keep that output private.
 
-    .venv-bridge/bin/python scripts/lightning/manual_pairing.py
+    python scripts/lightning/manual_pairing.py
 """
 import json
 import os
