@@ -101,17 +101,24 @@ install_mt5_unattended() {
 if [ -f "$TERMINAL" ]; then
   echo "MT5 terminal already installed: $TERMINAL"
 else
-  # Prefer the VNC desktop so the user can watch it happen.
-  if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display :1 >/dev/null 2>&1; then
-    install_mt5_unattended ":1"
-  else
-    install_mt5_unattended ":9"
-  fi
+  # Two real attempts. Each one writes the installer output to mt5-install.log.
+  for attempt in 1 2; do
+    echo "MT5 install attempt $attempt/2"
+    if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display :1 >/dev/null 2>&1; then
+      install_mt5_unattended ":1"
+    else
+      install_mt5_unattended ":9"
+    fi
+    [ -f "$TERMINAL" ] && break
+    echo "Attempt $attempt did not finish. See $ROOT/.data/logs/mt5-install.log" >&2
+    sleep 5
+  done
 fi
 
 if [ -f "$TERMINAL" ]; then
   echo "MT5 installed."
   echo "Start it with: ./scripts/lightning/start_mt5.sh"
+  exit 0
 else
   cat <<EOF
 MT5 did not finish installing without a click.
@@ -124,4 +131,6 @@ Do this once in the VNC desktop:
 Re-run this script after that; it will find $TERMINAL.
 Installer kept at: $INSTALLER
 EOF
+  # A real failure must stay visible: /health must not report Wine MT5 as done.
+  exit 1
 fi
