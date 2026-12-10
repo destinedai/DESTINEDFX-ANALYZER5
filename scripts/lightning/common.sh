@@ -59,10 +59,67 @@ pid_alive() {
 
 write_pid() { printf '%s\n' "$2" > "$RUN/$1.pid"; }
 
-public_url() {
+public_url_host() {
+  # Host part of a URL (or a bare host). Empty when nothing useful is there.
+  printf '%s' "${1#*://}" | sed 's#/.*##; s#:[0-9]*$##'
+}
+
+public_url_from_env() {
+  # Build the real public origin (port included) from env only. Never guess.
+  # BRIDGE_PUBLIC_URL / LIGHTNING_PUBLIC_URL first, then VSCODE_PROXY_URI with
+  # {{port}} replaced by 8000, then LIGHTNING_CLOUDSPACE_HOST (studios.litng.ai).
+  # Prints nothing when no env gives a URL.
   local url="${BRIDGE_PUBLIC_URL:-${LIGHTNING_PUBLIC_URL:-}}"
   if [ -n "$url" ]; then printf '%s\n' "${url%/}"; return 0; fi
-  [ -s "$PUBLIC_URL_FILE" ] && cat "$PUBLIC_URL_FILE"
+  local proxy="${VSCODE_PROXY_URI:-}"
+  if [ -n "$proxy" ]; then
+    local built="${proxy//'{{port}}'/$BRIDGE_PORT}"
+    case "$built" in https://*) printf '%s\n' "${built%/}"; return 0 ;; esac
+  fi
+  local host="${LIGHTNING_CLOUDSPACE_HOST:-}"
+  local short="${host%%.*}"
+  if [ -n "$short" ]; then
+    printf 'https://%s-%s.studios.litng.ai\n' "$BRIDGE_PORT" "$short"
+    return 0
+  fi
+  return 1
+}
+
+public_url_resolves() {
+  # True when the host part of $1 resolves by DNS (getent, else nslookup).
+  local host
+  host="$(public_url_host "$1")"
+  [ -n "$host" ] || return 1
+  if command -v getent >/dev/null 2>&1; then
+    getent hosts "$host" >/dev/null 2>&1 && return 0
+  fi
+  if command -v nslookup >/dev/null 2>&1; then
+    nslookup "$host" 2>/dev/null | grep -qE '^Address: ' && return 0
+  fi
+  return 1
+}
+
+public_url() {
+  # Saved URL first, but only when it resolves. A saved URL that does not
+  # resolve (was guessed, or the host changed) is dropped, never printed.
+  local built=""
+  if [ -s "$PUBLIC_URL_FILE" ]; then
+    local saved
+    saved="$(cat "$PUBLIC_URL_FILE" | tr -d ' \n')"
+    if [ -n "$saved" ] && public_url_resolves "$saved"; then
+      printf '%s\n' "${saved%/}"; return 0
+    fi
+    # Saved URL does not resolve: drop it, then try the env-built URL.
+    rm -f "$PUBLIC_URL_FILE" 2>/dev/null || true
+  fi
+  built="$(public_url_from_env || true)"
+  if [ -n "$built" ]; then
+    if public_url_resolves "$built"; then
+      save_public_url "$built" || true
+    fi
+    printf '%s\n' "$built"; return 0
+  fi
+  return 1
 }
 
 save_public_url() {
