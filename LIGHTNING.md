@@ -17,7 +17,7 @@ keepalive, finds the public URL, and adds a start hook to `~/.bashrc` and
 `~/.studiorc`. Then it prints one line:
 
 ```
-READY - Open this link: https://6080-<studio-id>.cloudspaces.litng.ai/vnc.html?autoconnect=1&resize=scale
+READY - Open this link: https://8000-<studio-id>.cloudspaces.litng.ai/vnc/vnc.html?autoconnect=1&resize=scale
 ```
 
 `./drive.sh stop` stops everything. `./drive.sh status` shows the state.
@@ -76,7 +76,7 @@ The public origin is saved in `.data/bridge_public_url.txt` (mode 600) and
 export BRIDGE_PUBLIC_URL="https://8000-<studio-id>.cloudspaces.litng.ai"
 ```
 
-Version 8000 is the Bridge, 6080 is noVNC, 5901 is VNC.
+Version 8000 is the Bridge, 6080 is noVNC, 5901 is VNC. The desktop page is also served through port 8000: `/vnc/vnc.html`, so no Ports panel step is needed (see below).
 
 ## Android
 
@@ -101,6 +101,8 @@ Build the APK with `./gradlew assembleDebug`; it lands in
 | `bridge_public_url` | saved public origin, or empty |
 | `auto_wake` / `host_lifecycle_status` | auto-wake state |
 | `mt5_status` / `wine_status` | Wine MT5 link and process |
+| `mt5_status.broker_login` | broker login set by env: `configured`/`server`/`missing` (never the password) |
+| `vnc_status` | desktop proxy on this Bridge: `enabled`, `reachable`, `path` |
 
 ## Check by hand
 
@@ -125,7 +127,20 @@ Manual pairing: `python scripts/lightning/manual_pairing.py`.
 
 ## VNC and MT5
 
-- noVNC: open the 6080 URL, click Connect, use `.data/secrets/vnc_password`.
+- Desktop (VNC), no Ports panel needed: Lightning exposes port 8000 only,
+  so the old 6080 link returns 000 here. Use the Bridge link instead:
+  `https://8000-<studio-id>.cloudspaces.litng.ai/vnc/vnc.html?autoconnect=1&resize=scale`.
+  The Bridge proxies the page and the websocket to the local noVNC on
+  127.0.0.1:6080. The VNC password still protects the desktop. `/vnc/status`
+  and `/health` (`vnc_status`) show whether it is reachable. `./drive.sh`
+  step 8 checks the public link from outside; if it is not 200 it prints
+  `VNC NOT PUBLIC` and fixes it by itself.
+- MT5 broker login, no VNC click: set `MT5_LOGIN`, `MT5_SERVER`,
+  `MT5_PASSWORD` once, then run `./drive.sh`. `scripts/lightning/mt5_login.sh`
+  writes the official MT5 config (mode 600, password never printed) and
+  starts `terminal64.exe` with `/config:`. `/health` shows it under
+  `mt5_status.broker_login`. Note: `mt5_status.configured` is about the
+  local MT5 socket link, a different thing from the broker login.
 - MT5 starts on the desktop with the host. If it is missing, run
   `DISPLAY=:1 ./scripts/lightning/start_mt5.sh`.
 - If the MT5 installer asked for a click, finish it on the desktop, then run
