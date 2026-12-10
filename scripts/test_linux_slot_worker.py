@@ -135,3 +135,16 @@ def test_codespaces_start_script_fails_closed_when_memory_floor_not_met():
     assert "owner_ctl.py ensure-worker" in script
     assert "DESTINEDFX_SLOT_MAX_TERMINALS < 1" in script
     assert "No broker credentials will be provisioned" in script
+
+
+def test_worker_starts_as_a_plain_script_without_pythonpath(tmp_path):
+    # start.sh runs the worker with no PYTHONPATH; pytest's own sys.path hid a missing import.
+    import subprocess
+    import sys
+
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    result = subprocess.run(
+        [sys.executable, "-B", str(MODULE), "--help"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
