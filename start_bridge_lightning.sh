@@ -85,13 +85,16 @@ if [ "$FERNET_LEN" -ne 44 ] || [ "$TOKEN_LEN" -lt 32 ]; then
   exit 1
 fi
 
-PUBLIC_URL="${BRIDGE_PUBLIC_URL:-${LIGHTNING_PUBLIC_URL:-}}"
+PUBLIC_URL="$(./scripts/lightning/detect_public_url.sh 2>/dev/null || true)"
+if [ -z "$PUBLIC_URL" ]; then
+  PUBLIC_URL="${BRIDGE_PUBLIC_URL:-${LIGHTNING_PUBLIC_URL:-}}"
+fi
 echo "Profile=$BRIDGE_HOST_PROFILE Durable=$EXECUTION_STORAGE_DURABLE LocalHTTP=$ALLOW_LOCAL_HTTP AUTO_WAKE=$AUTO_WAKE"
 echo "Local health:  http://localhost:$BRIDGE_PORT/health"
 if [ -n "$PUBLIC_URL" ]; then
   echo "Public URL:    $PUBLIC_URL"
 else
-  echo "Public URL:    https://$BRIDGE_PORT-<studio-id>.cloudspaces.litng.ai"
+  echo "Public URL:    not found yet (VSCODE_PROXY_URI / LIGHTNING_CLOUDSPACE_HOST unset)"
   echo "               set BRIDGE_PUBLIC_URL to pin the exact value"
 fi
 
