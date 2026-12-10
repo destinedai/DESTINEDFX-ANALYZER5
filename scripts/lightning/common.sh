@@ -14,11 +14,37 @@ PAIRING_FILE="$DATA/pairing/pairing.json"
 KEEPALIVE_SECONDS="${KEEPALIVE_SECONDS:-60}"
 HEALTH_FAIL_LIMIT="${HEALTH_FAIL_LIMIT:-3}"
 export KEEPALIVE_SECONDS HEALTH_FAIL_LIMIT BRIDGE_PORT VNC_PORT NOVNC_PORT
+export SKIP_VENV="${SKIP_VENV:-0}" USE_CONDA="${USE_CONDA:-0}"
 
 mkdir -p "$LOGS" "$RUN" "$SECRETS" "$DATA/pairing"
 chmod 700 "$SECRETS" 2>/dev/null || true
 
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
+
+# One Python for every script. Lightning blocks venv, so use the python that
+# lightning_setup.sh chose, then an old venv, then the host python.
+bridge_python() {
+  local marked="$DATA/python_bin"
+  if [ -s "$marked" ]; then
+    local marked_py
+    marked_py="$(cat "$marked")"
+    if [ -n "$marked_py" ] && [ -x "$marked_py" ]; then
+      printf '%s\n' "$marked_py"
+      return 0
+    fi
+  fi
+  if [ -x "$ROOT/.venv-bridge/bin/python" ]; then
+    printf '%s\n' "$ROOT/.venv-bridge/bin/python"
+    return 0
+  fi
+  command -v python || command -v python3
+}
+
+bridge_python_ready() {
+  local py
+  py="$(bridge_python)" || return 1
+  [ -n "$py" ] && "$py" -c 'import fastapi, uvicorn' >/dev/null 2>&1
+}
 
 bridge_health() { curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/health" 2>/dev/null; }
 bridge_ok() { bridge_health | grep -q '"status":"ok"'; }

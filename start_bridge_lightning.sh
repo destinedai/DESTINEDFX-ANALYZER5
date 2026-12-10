@@ -40,11 +40,18 @@ export BRIDGE_TRUSTED_PROXIES="${BRIDGE_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10
 export CREDENTIALS_FERNET_KEY_FILE="${CREDENTIALS_FERNET_KEY_FILE:-$SECRETS_DIR/CREDENTIALS_FERNET_KEY}"
 export WORKER_BOOTSTRAP_TOKEN_FILE="${WORKER_BOOTSTRAP_TOKEN_FILE:-$SECRETS_DIR/WORKER_BOOTSTRAP_TOKEN}"
 
-# Use the venv Python when it exists; it has cryptography and uvicorn.
-PYTHON_BIN="${PYTHON_BIN:-python3}"
-if [ -x "$ROOT/.venv-bridge/bin/python" ]; then
-  PYTHON_BIN="$ROOT/.venv-bridge/bin/python"
+# One Python for the Bridge. Lightning blocks venv, so the studio uses the conda
+# python that lightning_setup.sh recorded in .data/python_bin.
+if [ -z "${PYTHON_BIN:-}" ]; then
+  if [ -s "$DATA_DIR/python_bin" ] && [ -x "$(cat "$DATA_DIR/python_bin")" ]; then
+    PYTHON_BIN="$(cat "$DATA_DIR/python_bin")"
+  elif [ -x "$ROOT/.venv-bridge/bin/python" ]; then
+    PYTHON_BIN="$ROOT/.venv-bridge/bin/python"
+  else
+    PYTHON_BIN="$(command -v python || command -v python3)"
+  fi
 fi
+export PYTHON_BIN
 
 make_key() {
   # Reuse an existing key. A new key on every start makes the old vault and the
