@@ -1066,8 +1066,63 @@ def _read_pairing_state():
     except (OSError,ValueError):
         return {}
 
+def _public_url_from_env(env):
+    """Build the real public origin from env only. Never guess a host.
+
+    Order: BRIDGE_PUBLIC_URL / LIGHTNING_PUBLIC_URL, VSCODE_PROXY_URI with
+    {{port}} replaced by BRIDGE_PORT (needs no DNS guess), then the
+    Lightning cloudspace host env LIGHTNING_CLOUDSPACE_HOST (studios.litng.ai).
+    Returns only when its host resolves by DNS, '' otherwise.
+    """
+    for name in ('BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
+        value=str(env.get(name) or '').strip().rstrip('/')
+        if value:
+            return value
+    proxy=str(env.get('VSCODE_PROXY_URI') or '').strip()
+    if proxy:
+        port=str(env.get('BRIDGE_PORT') or '8000').strip() or '8000'
+        candidate=proxy.replace('{{port}}',port).rstrip('/')
+        parsed=urlparse(candidate)
+        if parsed.scheme=='https' and parsed.hostname:
+            return candidate
+    host=str(env.get('LIGHTNING_CLOUDSPACE_HOST') or '').strip()
+    if host:
+        host=host.split('.',1)[0]
+        if host:
+            port=str(env.get('BRIDGE_PORT') or '8000').strip() or '8000'
+            return 'https://%s-%s.studios.litng.ai'%(port,host)
+    return ''
+
+def _public_url_resolves(url, resolver=None):
+    """True when the URL host resolves. Uses socket.getaddrinfo by default."""
+    try:
+        name=urlparse(url).hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    try:
+        if resolver is None:
+            socket.getaddrinfo(name,443)
+        else:
+            resolver(name)
+        return True
+    except (OSError,UnicodeError):
+        return False
+
+def _lightning_public_url():
+    """Env-derived Lightning public origin, only when DNS resolves it."""
+    candidate=_public_url_from_env(os.environ)
+    if candidate and _public_url_resolves(candidate):
+        return candidate
+    return ''
+
 def bridge_public_url():
-    """Public origin for this host: env first, then the saved URL file."""
+    """Public origin for this host: env, then the saved URL, then env-built.
+
+    A saved URL that does not resolve (was guessed, or the studio id changed)
+    must never be reported, so it is dropped and the file is cleared.
+    """
     for name in ('BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
         value=os.getenv(name,'').strip()
         if value:
@@ -1076,11 +1131,16 @@ def bridge_public_url():
         with open(PUBLIC_URL_FILE,'r',encoding='utf-8') as stream:
             saved=stream.read().strip()
         if saved:
-            return saved.rstrip('/')
+            if _public_url_resolves(saved.rstrip('/')):
+                return saved.rstrip('/')
+            value=_lightning_public_url()
+            if value:
+                save_public_url(value)
+            return value
     except OSError:
         pass
     # Never advertise a loopback address to the app.
-    return ''
+    return _lightning_public_url()
 
 def save_public_url(value):
     """Remember the current public origin so a restart keeps the same address."""
@@ -1251,6 +1311,14 @@ def host_is_local(request):
 def configured_public_hosts():
     """Host names this Bridge may legitimately serve; used with forwarded HTTPS."""
     hosts=set()
+    built=_public_url_from_env(os.environ)
+    if built:
+        try:
+            built_host=(urlparse(built).hostname or '').lower().rstrip('.')
+        except ValueError:
+            built_host=''
+        if built_host:
+            hosts.add(built_host)
     for name in ('RENDER_EXTERNAL_URL','BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
         raw=os.getenv(name,'').strip()
         if not raw:

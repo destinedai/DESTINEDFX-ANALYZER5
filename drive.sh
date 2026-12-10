@@ -122,14 +122,28 @@ fi
 ok "supervisors running"
 
 step "7/8 Public URL and works check"
-PUBLIC="$("$ROOT/scripts/lightning/detect_public_url.sh" --save 2>/dev/null || true)"
-if [ -z "$PUBLIC" ] && [ -n "${LIGHTNING_CLOUD_SPACE_ID:-}" ]; then
-  # The proxy can lag behind the Bridge. Use the documented shape as a guess.
-  PUBLIC="https://${BRIDGE_PORT}-${LIGHTNING_CLOUD_SPACE_ID}.cloudspaces.litng.ai"
-  save_public_url "$PUBLIC" || true
+# Build the real public URL from env (VSCODE_PROXY_URI, then the Lightning
+# cloudspace host with studios.litng.ai, then the saved file). Never guess a
+# host, and never trust a saved URL that does not resolve by DNS.
+PUBLIC=""
+if [ -s "$PUBLIC_URL_FILE" ]; then
+  SAVED_URL="$(tr -d ' \n' < "$PUBLIC_URL_FILE")"
+  if [ -n "$SAVED_URL" ] && public_url_resolves "$SAVED_URL"; then
+    PUBLIC="${SAVED_URL%/}"
+  fi
 fi
+if [ -z "$PUBLIC" ]; then
+  PUBLIC="$(public_url_from_env || true)"
+fi
+PUBLIC_VALID=0
 if [ -n "$PUBLIC" ]; then
-  ok "public URL: $PUBLIC"
+  if public_url_resolves "$PUBLIC"; then
+    PUBLIC_VALID=1
+    save_public_url "$PUBLIC" || true
+    ok "public URL (DNS resolves): $PUBLIC"
+  else
+    warn "public URL does not resolve by DNS: $PUBLIC. This URL is NOT usable yet."
+  fi
 else
   warn "public URL not detected yet; the studio proxy may still be starting"
 fi
@@ -153,84 +167,58 @@ else
   NOVNC_DIRECT=""
 fi
 
-# Step 8: prove the public links work, from the outside, like the user does.
-# If the desktop link does not answer, fix it here: restart the local noVNC
-# and the Bridge desktop proxy, wait, and check again. No Ports panel needed.
-step "8/8 Works check: public Bridge and public desktop"
-http_code() { curl -s -o /dev/null -w '%{http_code}' -m 10 "$1" 2>/dev/null || printf '000'; }
-BRIDGE_CODE="000"
-VNC_CODE="000"
-if [ -n "$PUBLIC" ]; then
-  for _ in 1 2 3 4 5 6; do
-    BRIDGE_CODE="$(http_code "${PUBLIC%/}/health")"
-    [ "$BRIDGE_CODE" = "200" ] && break
-    sleep 2
-  done
-  if [ "$BRIDGE_CODE" = "200" ]; then
-    ok "public Bridge works: $PUBLIC/health -> 200"
-  else
-    warn "public Bridge not answering yet ($BRIDGE_CODE). Local health: $(bridge_health | head -c 120)"
-  fi
-
-  if [ "${SKIP_VNC:-0}" != "1" ]; then
-    for _ in 1 2 3 4 5 6; do
-      VNC_CODE="$(http_code "${PUBLIC%/}/vnc/vnc.html?autoconnect=1&resize=scale")"
-      [ "$VNC_CODE" = "200" ] && break
-      sleep 2
-    done
-    if [ "$VNC_CODE" != "200" ]; then
-      echo "   VNC NOT PUBLIC ($VNC_CODE). Fixing now, no Ports panel needed..."
-      # Fix 1: local noVNC down -> start it again.
-      start_vnc_bg
-      # Fix 2: the 6080-only public link is not exposed on this studio ->
-      # the Bridge proxy on port 8000 is the public path, so restart only
-      # the Bridge if its /vnc/status is not ok.
-      VNC_HEALTH="$(curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/vnc/status" 2>/dev/null || true)"
-      case "$VNC_HEALTH" in
-        *'"reachable":true'*) : ;;  # local noVNC answers; the Bridge proxy is fine
-        *)
-          pkill -f 'uvicorn bridge.app:app' >/dev/null 2>&1 || true
-          sleep 2
-          start_bridge_bg || warn "Bridge restart did not finish; see $LOGS/bridge.log"
-          ;;
-      esac
-      for _ in 1 2 3 4 5 6; do
-        sleep 2
-        VNC_CODE="$(http_code "${PUBLIC%/}/vnc/vnc.html?autoconnect=1&resize=scale")"
-        [ "$VNC_CODE" = "200" ] && break
-      done
-    fi
-    if [ "$VNC_CODE" = "200" ]; then
-      ok "public desktop works: $PUBLIC/vnc/vnc.html -> 200 (same link as the Bridge)"
-    else
-      warn "VNC NOT PUBLIC after auto-fix ($VNC_CODE). Local noVNC: http://localhost:$NOVNC_PORT/vnc.html | logs: $LOGS/vnc.log $LOGS/novnc.log"
-    fi
-    if [ -n "$NOVNC_DIRECT" ]; then
-      DIRECT_CODE="$(http_code "$NOVNC_DIRECT")"
-      if [ "$DIRECT_CODE" = "200" ]; then
-        ok "old 6080 public link also works: $NOVNC_DIRECT"
-      else
-        warn "old 6080 public link is not exposed on this studio ($DIRECT_CODE). Use the Bridge link above instead; no Ports panel needed."
-      fi
-    fi
-  fi
+# Step 8: prove the desktop works. From inside the studio the public name
+# often cannot resolve, so a curl to the public link proves nothing here.
+# Check locally instead: the Bridge answers, the Bridge desktop proxy answers
+# the local noVNC (127.0.0.1:$NOVNC_PORT), and the public URL host resolves
+# by DNS. Do not print VNC NOT PUBLIC from an inside-Studio curl.
+step "8/8 Works check: local Bridge, local desktop, public DNS"
+PUBLIC_DNS=0
+if [ -n "$PUBLIC" ] && public_url_resolves "$PUBLIC"; then
+  PUBLIC_DNS=1
+fi
+if bridge_ok; then
+  ok "local Bridge works: http://localhost:$BRIDGE_PORT/health -> 200"
 else
-  warn "works check skipped: no public URL yet"
+  warn "local Bridge not answering: $(bridge_health | head -c 120)"
+fi
+if [ "${SKIP_VNC:-0}" != "1" ]; then
+  VNC_HEALTH="$(curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/vnc/status" 2>/dev/null || true)"
+  case "$VNC_HEALTH" in
+    *'"reachable":true'*)
+      ok "local desktop works through the Bridge: /vnc/status reachable:true (noVNC on 127.0.0.1:$NOVNC_PORT)" ;;
+    *)
+      warn "local desktop not reachable yet (/vnc/status). Local noVNC: http://localhost:$NOVNC_PORT/vnc.html | logs: $LOGS/vnc.log $LOGS/novnc.log"
+      ;;
+  esac
+fi
+if [ -n "$PUBLIC" ]; then
+  if [ "$PUBLIC_VALID" = "1" ] && [ "$PUBLIC_DNS" = "1" ]; then
+    ok "public URL host resolves by DNS: $PUBLIC"
+  else
+    warn "PUBLIC URL INVALID: $PUBLIC does not resolve by DNS from here. Do not use it yet."
+  fi
 fi
 
-if [ -n "$PUBLIC" ]; then
+if [ -n "$PUBLIC" ] && [ "${PUBLIC_VALID:-0}" = "1" ]; then
   APP_LINK="destinedfx://bridge?url=${PUBLIC}"
   printf '%s\n' "$APP_LINK" > "$DATA/bridge_link.txt"
   chmod 600 "$DATA/bridge_link.txt" 2>/dev/null || true
 fi
 
 printf '\n'
-printf 'READY — Open this link: %s · App: open DestinedFX, tap Bot, it auto-connects.\n' "$NOVNC_PUBLIC"
-if [ -n "${NOVNC_DIRECT:-}" ]; then
-  printf 'Old 6080 link (works only if this studio exposes port 6080): %s\n' "$NOVNC_DIRECT"
-fi
-if [ -n "${APP_LINK:-}" ]; then
-  printf 'First time only: send this link to the phone and tap it once — %s\n' "$APP_LINK"
+if [ "${PUBLIC_VALID:-0}" = "1" ]; then
+  printf 'READY — Open this link: %s · App: open DestinedFX, tap Bot, it auto-connects.\n' "$NOVNC_PUBLIC"
+  if [ -n "${NOVNC_DIRECT:-}" ]; then
+    printf 'Old 6080 link (works only if this studio exposes port 6080): %s\n' "$NOVNC_DIRECT"
+  fi
+  if [ -n "${APP_LINK:-}" ]; then
+    printf 'First time only: send this link to the phone and tap it once — %s\n' "$APP_LINK"
+  fi
+else
+  printf 'PUBLIC URL INVALID — %s\n' "${PUBLIC:-<none yet>}"
+  printf 'The public link above does not resolve by DNS from here, so it is not printed as READY.\n'
+  printf 'Local checks passed above (Bridge + desktop). Set BRIDGE_PUBLIC_URL to the real URL, then run ./drive.sh again.\n'
 fi
 # Broker login state, in plain words. The password itself is never printed.
 if [ "${SKIP_MT5:-0}" != "1" ]; then

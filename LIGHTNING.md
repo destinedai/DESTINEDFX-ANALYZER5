@@ -17,8 +17,10 @@ keepalive, finds the public URL, and adds a start hook to `~/.bashrc` and
 `~/.studiorc`. Then it prints one line:
 
 ```
-READY - Open this link: https://8000-<studio-id>.cloudspaces.litng.ai/vnc/vnc.html?autoconnect=1&resize=scale
+READY - Open this link: <public URL printed by drive.sh>/vnc/vnc.html?autoconnect=1&resize=scale
 ```
+
+If the public host does not resolve by DNS, `drive.sh` prints `PUBLIC URL INVALID` instead of a READY link.
 
 `./drive.sh stop` stops everything. `./drive.sh status` shows the state.
 
@@ -69,11 +71,21 @@ inside it can wake it then. Keep the studio running from the Lightning panel.
 
 ## Public URL
 
-The public origin is saved in `.data/bridge_public_url.txt` (mode 600) and
-`/health` reports it as `bridge_public_url`. A restart reuses it. To pin it:
+The public URL is built from env only. No host is ever guessed.
+
+Order:
+
+1. `BRIDGE_PUBLIC_URL` or `LIGHTNING_PUBLIC_URL` (set by hand).
+2. `VSCODE_PROXY_URI` with `{{port}}` replaced by `8000`.
+3. `LIGHTNING_CLOUDSPACE_HOST` with the `8000-` prefix (`studios.litng.ai`, not `cloudspaces`).
+
+The URL is used only when its host resolves by DNS (`nslookup` / `getent hosts`).
+A saved URL that does not resolve is dropped. The public origin is saved in
+`.data/bridge_public_url.txt` (mode 600) and `/health` reports it as
+`bridge_public_url`. A restart reuses it. To pin it:
 
 ```bash
-export BRIDGE_PUBLIC_URL="https://8000-<studio-id>.cloudspaces.litng.ai"
+export BRIDGE_PUBLIC_URL="https://8000-<your-studio-id>.studios.litng.ai"
 ```
 
 Version 8000 is the Bridge, 6080 is noVNC, 5901 is VNC. The desktop page is also served through port 8000: `/vnc/vnc.html`, so no Ports panel step is needed (see below).
@@ -83,7 +95,7 @@ Version 8000 is the Bridge, 6080 is noVNC, 5901 is VNC. The desktop page is also
 Open **Bot**. The app checks the saved URL, calls `/health`, calls
 `GET /v1/pairing/auto` and saves the token. If no URL is saved yet, tap
 **CONNECT** once. The first time only, `./drive.sh` prints a link
-`destinedfx://bridge?url=https://8000-<studio-id>.cloudspaces.litng.ai`; send it
+`destinedfx://bridge?url=<public URL printed by drive.sh>`; send it
 to the phone and tap it once. After that the app reconnects by itself. HTTPS and
 a real token are still required for every request.
 
@@ -98,7 +110,7 @@ Build the APK with `./gradlew assembleDebug`; it lands in
 | `auto_pairing` | `ENABLED` or `DISABLED` |
 | `paired_app` | `true` when a host token exists |
 | `pairing_expires_at` | token expiry |
-| `bridge_public_url` | saved public origin, or empty |
+| `bridge_public_url` | env-built public origin (host must resolve by DNS), or empty |
 | `auto_wake` / `host_lifecycle_status` | auto-wake state |
 | `mt5_status` / `wine_status` | Wine MT5 link and process |
 | `mt5_status.broker_login` | broker login set by env: `configured`/`server`/`missing` (never the password) |
@@ -129,12 +141,13 @@ Manual pairing: `python scripts/lightning/manual_pairing.py`.
 
 - Desktop (VNC), no Ports panel needed: Lightning exposes port 8000 only,
   so the old 6080 link returns 000 here. Use the Bridge link instead:
-  `https://8000-<studio-id>.cloudspaces.litng.ai/vnc/vnc.html?autoconnect=1&resize=scale`.
+  `<public URL printed by drive.sh>/vnc/vnc.html?autoconnect=1&resize=scale`.
   The Bridge proxies the page and the websocket to the local noVNC on
   127.0.0.1:6080. The VNC password still protects the desktop. `/vnc/status`
   and `/health` (`vnc_status`) show whether it is reachable. `./drive.sh`
-  step 8 checks the public link from outside; if it is not 200 it prints
-  `VNC NOT PUBLIC` and fixes it by itself.
+  step 8 checks locally (Bridge `/health` + `/vnc/status`) and by DNS only.
+  It never curls its own public name from inside the studio, so it never
+  prints `VNC NOT PUBLIC` from an inside-Studio curl.
 - MT5 broker login, no VNC click: set `MT5_LOGIN`, `MT5_SERVER`,
   `MT5_PASSWORD` once, then run `./drive.sh`. `scripts/lightning/mt5_login.sh`
   writes the official MT5 config (mode 600, password never printed) and
