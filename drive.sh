@@ -51,7 +51,7 @@ warn() { printf '   note: %s\n' "$*"; }
 
 chmod +x "$ROOT/drive.sh" "$ROOT"/*.sh "$ROOT/scripts/lightning/"*.sh "$ROOT/scripts/lightning/"*.py 2>/dev/null || true
 
-step "1/7 Python and keys (no venv)"
+step "1/8 Python and keys (no venv)"
 NEED_SETUP=1
 if [ "${FORCE_SETUP:-0}" != "1" ] && [ -s "$DATA/setup.ok" ] && bridge_python_ready; then
   NEED_SETUP=0
@@ -65,18 +65,18 @@ bridge_python_ready || { echo "ERROR: the Bridge Python packages are missing." >
 ok "python ready: $PYTHON_BIN"
 
 if [ "${SKIP_VNC:-0}" != "1" ]; then
-  step "2/7 Desktop: VNC, XFCE, noVNC"
+  step "2/8 Desktop: VNC, XFCE, noVNC"
   if [ "${FORCE_SETUP:-0}" = "1" ] || ! command -v vncserver >/dev/null 2>&1; then
     "$ROOT/scripts/lightning/setup_vnc.sh" || warn "desktop packages did not install; the Bridge still runs"
   else
     ok "desktop packages already installed"
   fi
 else
-  step "2/7 Desktop skipped"
+  step "2/8 Desktop skipped"
 fi
 
 if [ "${SKIP_MT5:-0}" != "1" ]; then
-  step "3/7 Wine and MT5"
+  step "3/8 Wine and MT5"
   if [ "${FORCE_SETUP:-0}" = "1" ] || ! command -v wine >/dev/null 2>&1 || \
      [ ! -f "${WINEPREFIX:-$HOME/.wine}/drive_c/Program Files/MetaTrader 5/terminal64.exe" ]; then
     "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"
@@ -84,10 +84,10 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     ok "Wine and MT5 already installed"
   fi
 else
-  step "3/7 MT5 skipped"
+  step "3/8 MT5 skipped"
 fi
 
-step "4/7 Bridge on port $BRIDGE_PORT"
+step "4/8 Bridge on port $BRIDGE_PORT"
 if start_bridge_bg; then
   ok "Bridge answers on $BRIDGE_PORT"
 else
@@ -97,7 +97,7 @@ else
 fi
 
 if [ "${SKIP_VNC:-0}" != "1" ]; then
-  step "5/7 Desktop running: VNC $VNC_PORT, noVNC $NOVNC_PORT, MT5"
+  step "5/8 Desktop running: VNC $VNC_PORT, noVNC $NOVNC_PORT, MT5"
   start_vnc_bg
   touch "$RUN/vnc.started"
   for _ in $(seq 1 20); do
@@ -110,10 +110,10 @@ if [ "${SKIP_VNC:-0}" != "1" ]; then
   fi
   ok "desktop started"
 else
-  step "5/7 Desktop skipped"
+  step "5/8 Desktop skipped"
 fi
 
-step "6/7 Auto-pairing, auto-wake, keepalive"
+step "6/8 Auto-pairing, auto-wake, keepalive"
 start_autowake_bg
 if ! pid_alive "$RUN/keepalive.pid"; then
   nohup "$ROOT/scripts/lightning/keepalive.sh" >> "$LOGS/keepalive.log" 2>&1 &
@@ -121,7 +121,7 @@ if ! pid_alive "$RUN/keepalive.pid"; then
 fi
 ok "supervisors running"
 
-step "7/7 Public URL"
+step "7/8 Public URL and works check"
 PUBLIC="$("$ROOT/scripts/lightning/detect_public_url.sh" --save 2>/dev/null || true)"
 if [ -z "$PUBLIC" ] && [ -n "${LIGHTNING_CLOUD_SPACE_ID:-}" ]; then
   # The proxy can lag behind the Bridge. Use the documented shape as a guess.
@@ -142,11 +142,80 @@ for rc in "$HOME/.bashrc" "$HOME/.studiorc"; do
 done
 
 # The app needs the URL once. Print it in a form that is easy to move to the phone.
+# Only port 8000 is public on Lightning, so the desktop goes through the
+# Bridge itself: PUBLIC/vnc/...  (Option 1). The old 6080 public link is
+# kept only as a note below.
 if [ -n "$PUBLIC" ]; then
-  NOVNC_PUBLIC="$(printf '%s' "$PUBLIC" | sed "s#^https://${BRIDGE_PORT}-#https://${NOVNC_PORT}-#")"
-  NOVNC_PUBLIC="${NOVNC_PUBLIC%/}/vnc.html?autoconnect=1&resize=scale"
+  NOVNC_PUBLIC="${PUBLIC%/}/vnc/vnc.html?autoconnect=1&resize=scale"
+  NOVNC_DIRECT="$(printf '%s' "$PUBLIC" | sed "s#^https://${BRIDGE_PORT}-#https://${NOVNC_PORT}-#")/vnc.html?autoconnect=1&resize=scale"
 else
-  NOVNC_PUBLIC="http://localhost:${NOVNC_PORT}/vnc.html?autoconnect=1&resize=scale"
+  NOVNC_PUBLIC="http://localhost:${BRIDGE_PORT}/vnc/vnc.html?autoconnect=1&resize=scale"
+  NOVNC_DIRECT=""
+fi
+
+# Step 8: prove the public links work, from the outside, like the user does.
+# If the desktop link does not answer, fix it here: restart the local noVNC
+# and the Bridge desktop proxy, wait, and check again. No Ports panel needed.
+step "8/8 Works check: public Bridge and public desktop"
+http_code() { curl -s -o /dev/null -w '%{http_code}' -m 10 "$1" 2>/dev/null || printf '000'; }
+BRIDGE_CODE="000"
+VNC_CODE="000"
+if [ -n "$PUBLIC" ]; then
+  for _ in 1 2 3 4 5 6; do
+    BRIDGE_CODE="$(http_code "${PUBLIC%/}/health")"
+    [ "$BRIDGE_CODE" = "200" ] && break
+    sleep 2
+  done
+  if [ "$BRIDGE_CODE" = "200" ]; then
+    ok "public Bridge works: $PUBLIC/health -> 200"
+  else
+    warn "public Bridge not answering yet ($BRIDGE_CODE). Local health: $(bridge_health | head -c 120)"
+  fi
+
+  if [ "${SKIP_VNC:-0}" != "1" ]; then
+    for _ in 1 2 3 4 5 6; do
+      VNC_CODE="$(http_code "${PUBLIC%/}/vnc/vnc.html?autoconnect=1&resize=scale")"
+      [ "$VNC_CODE" = "200" ] && break
+      sleep 2
+    done
+    if [ "$VNC_CODE" != "200" ]; then
+      echo "   VNC NOT PUBLIC ($VNC_CODE). Fixing now, no Ports panel needed..."
+      # Fix 1: local noVNC down -> start it again.
+      start_vnc_bg
+      # Fix 2: the 6080-only public link is not exposed on this studio ->
+      # the Bridge proxy on port 8000 is the public path, so restart only
+      # the Bridge if its /vnc/status is not ok.
+      VNC_HEALTH="$(curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/vnc/status" 2>/dev/null || true)"
+      case "$VNC_HEALTH" in
+        *'"reachable":true'*) : ;;  # local noVNC answers; the Bridge proxy is fine
+        *)
+          pkill -f 'uvicorn bridge.app:app' >/dev/null 2>&1 || true
+          sleep 2
+          start_bridge_bg || warn "Bridge restart did not finish; see $LOGS/bridge.log"
+          ;;
+      esac
+      for _ in 1 2 3 4 5 6; do
+        sleep 2
+        VNC_CODE="$(http_code "${PUBLIC%/}/vnc/vnc.html?autoconnect=1&resize=scale")"
+        [ "$VNC_CODE" = "200" ] && break
+      done
+    fi
+    if [ "$VNC_CODE" = "200" ]; then
+      ok "public desktop works: $PUBLIC/vnc/vnc.html -> 200 (same link as the Bridge)"
+    else
+      warn "VNC NOT PUBLIC after auto-fix ($VNC_CODE). Local noVNC: http://localhost:$NOVNC_PORT/vnc.html | logs: $LOGS/vnc.log $LOGS/novnc.log"
+    fi
+    if [ -n "$NOVNC_DIRECT" ]; then
+      DIRECT_CODE="$(http_code "$NOVNC_DIRECT")"
+      if [ "$DIRECT_CODE" = "200" ]; then
+        ok "old 6080 public link also works: $NOVNC_DIRECT"
+      else
+        warn "old 6080 public link is not exposed on this studio ($DIRECT_CODE). Use the Bridge link above instead; no Ports panel needed."
+      fi
+    fi
+  fi
+else
+  warn "works check skipped: no public URL yet"
 fi
 
 if [ -n "$PUBLIC" ]; then
@@ -157,6 +226,17 @@ fi
 
 printf '\n'
 printf 'READY — Open this link: %s · App: open DestinedFX, tap Bot, it auto-connects.\n' "$NOVNC_PUBLIC"
+if [ -n "${NOVNC_DIRECT:-}" ]; then
+  printf 'Old 6080 link (works only if this studio exposes port 6080): %s\n' "$NOVNC_DIRECT"
+fi
 if [ -n "${APP_LINK:-}" ]; then
   printf 'First time only: send this link to the phone and tap it once — %s\n' "$APP_LINK"
+fi
+# Broker login state, in plain words. The password itself is never printed.
+if [ "${SKIP_MT5:-0}" != "1" ]; then
+  if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
+    printf 'MT5 broker login: set for login %s on %s. MT5 logs in by itself; no VNC click needed.\n' "$MT5_LOGIN" "$MT5_SERVER"
+  else
+    printf 'MT5 broker login: not set yet. To log in with no VNC click, set MT5_LOGIN, MT5_SERVER, MT5_PASSWORD, then run ./drive.sh again.\n'
+  fi
 fi
