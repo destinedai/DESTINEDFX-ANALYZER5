@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "managed-worker"))
 sys.path.insert(0, str(ROOT / "scripts" / "linux-host"))
 
+import host_capacity  # noqa: E402
 import worker  # noqa: E402
 from linux_isolation import (  # noqa: E402
     IsolationError,
@@ -183,32 +184,17 @@ def _require_config() -> None:
         raise SlotWorkerError("EA_SOURCE_MISSING")
 
 
-def _memory_bytes(field: str) -> int:
-    try:
-        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-            if line.startswith(field + ":"):
-                return int(line.split()[1]) * 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0
-
-
 def _memory_available_bytes() -> int:
-    return _memory_bytes("MemAvailable")
+    return host_capacity.meminfo_bytes("MemAvailable")
 
 
 def _memory_total_bytes() -> int:
-    return _memory_bytes("MemTotal")
+    return host_capacity.meminfo_bytes("MemTotal")
 
 
 def capacity() -> int:
-    """Static concurrent capacity with a 2 GiB OS reserve and 3 GiB per slot."""
-    cpus = os.cpu_count() or 1
-    total_bytes = _memory_total_bytes()
-    memory_slots = max(0, (total_bytes - 2 * 1024 ** 3) // (3 * 1024 ** 3))
-    if cpus < 1 or memory_slots < 1:
-        return 0
-    return min(MAX_SLOT_CONFIG, cpus, int(memory_slots))
+    """Static concurrent capacity; the rules live in host_capacity."""
+    return host_capacity.static_slots(_memory_total_bytes(), os.cpu_count() or 1, MAX_SLOT_CONFIG)
 
 
 def _api(method: str, path: str, payload: dict | None = None, timeout: int = 20) -> dict:
@@ -721,7 +707,7 @@ def _run_once_unlocked() -> str:
     # The Bridge still accepts REVOKE jobs while provisioning is paused.
     main_bridge_online = _refresh_main_discovery()
     pause_provisioning = (
-        _memory_available_bytes() < 3 * 1024 ** 3 or not main_bridge_online
+        _memory_available_bytes() < host_capacity.MIN_AVAILABLE_BYTES or not main_bridge_online
     )
     payload = {
         "worker_id": WORKER_ID,

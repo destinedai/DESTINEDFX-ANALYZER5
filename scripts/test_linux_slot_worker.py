@@ -129,9 +129,8 @@ def test_worker_token_file_with_group_or_other_access_is_rejected(monkeypatch, t
 
 def test_codespaces_start_script_fails_closed_when_memory_floor_not_met():
     script = (ROOT / "deploy" / "codespaces" / "start.sh").read_text(encoding="utf-8")
-    assert "memory_slots = max(0, (total - 2 * 1024**3) // (3 * 1024**3))" in script
-    assert "if available < 3 * 1024**3:" in script
+    assert 'host_capacity.py" admit --max' in script
     assert "DESTINEDFX_WORKER_TOKEN_FILE" in script
     assert "owner_ctl.py ensure-worker" in script
-    assert "DESTINEDFX_SLOT_MAX_TERMINALS < 1" in script
+    assert "if ! DESTINEDFX_SLOT_MAX_TERMINALS=" in script
     assert "No broker credentials will be provisioned" in script

@@ -367,31 +367,15 @@ SLOT_MAX_CONFIG="${DESTINEDFX_SLOT_MAX_TERMINALS:-2}"
 if [[ ! "$SLOT_MAX_CONFIG" =~ ^[0-9]+$ ]] || (( SLOT_MAX_CONFIG < 1 || SLOT_MAX_CONFIG > 8 )); then
   fail 'DESTINEDFX_SLOT_MAX_TERMINALS must be from 1 to 8.'; exit 1
 fi
-DESTINEDFX_SLOT_MAX_TERMINALS="$(python3 - "$SLOT_MAX_CONFIG" <<'PY'
-import os, sys
-values = {}
-try:
-    for line in open('/proc/meminfo', encoding='ascii'):
-        if ':' in line:
-            key, value = line.split(':', 1)
-            values[key] = int(value.split()[0]) * 1024
-except (OSError, ValueError, IndexError):
-    pass
-available = values.get('MemAvailable', 0)
-total = values.get('MemTotal', 0)
-# Keep 2 GiB for the OS and reserve 3 GiB per slot. Also require 3 GiB
-# currently available before launching the first MT5 session.
-memory_slots = max(0, (total - 2 * 1024**3) // (3 * 1024**3))
-if available < 3 * 1024**3:
-    memory_slots = 0
-print(min(int(sys.argv[1]), os.cpu_count() or 1, memory_slots))
-PY
-)"
-export DESTINEDFX_SLOT_MAX_TERMINALS
-if (( DESTINEDFX_SLOT_MAX_TERMINALS < 1 )); then
-  fail 'Insufficient available memory for one isolated MT5 terminal; at least 3 GiB available RAM is required. No broker credentials will be provisioned.'
+CAPACITY_ERROR_FILE="$(mktemp)"
+if ! DESTINEDFX_SLOT_MAX_TERMINALS="$(python3 "$ROOT/scripts/linux-host/host_capacity.py" admit --max "$SLOT_MAX_CONFIG" 2>"$CAPACITY_ERROR_FILE")"; then
+  CAPACITY_REASON="$(cat "$CAPACITY_ERROR_FILE")"
+  rm -f "$CAPACITY_ERROR_FILE"
+  fail "Insufficient capacity for one isolated MT5 terminal: ${CAPACITY_REASON:-capacity check did not run}. No broker credentials will be provisioned."
   exit 1
 fi
+rm -f "$CAPACITY_ERROR_FILE"
+export DESTINEDFX_SLOT_MAX_TERMINALS
 mkdir -p "$DESTINEDFX_SLOT_RUNTIME"
 chmod 700 "$DESTINEDFX_SLOT_RUNTIME"
 sudo -n install -d -o root -g root -m 0711 "$DESTINEDFX_SLOT_ROOT"

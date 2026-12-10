@@ -64,6 +64,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     broker_specs = read_text(root, "app/src/main/java/com/example/data/broker/BrokerLoginSpec.kt")
     linux_slots = read_text(root, "scripts/linux-host/linux-slot-worker.py")
     codespaces_start = read_text(root, "deploy/codespaces/start.sh")
+    host_capacity = read_text(root, "scripts/linux-host/host_capacity.py")
     codespaces_management = read_text(root, "deploy/codespaces/start-management-api.sh")
     codespaces_builder = read_text(root, "scripts/linux-host/build-self-hosted-apk.sh")
     management_api = read_text(root, "backend/app/main.py")
@@ -325,11 +326,12 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     )
 
     slot_memory_ok = (
-        "3 * 1024 ** 3" in linux_slots
+        "OS_RESERVE_BYTES = 2 * GIB" in host_capacity
+        and "SLOT_BYTES = 3 * GIB" in host_capacity
+        and "MIN_AVAILABLE_BYTES = 3 * GIB" in host_capacity
+        and "host_capacity.MIN_AVAILABLE_BYTES" in linux_slots
         and "INSUFFICIENT_MEMORY_FOR_MT5_SLOT" in linux_slots
-        and "memory_slots = max(0, (total - 2 * 1024**3) // (3 * 1024**3))" in codespaces_start
-        and "if available < 3 * 1024**3:" in codespaces_start
-        and "DESTINEDFX_SLOT_MAX_TERMINALS < 1" in codespaces_start
+        and 'host_capacity.py" admit --max' in codespaces_start
         and "DESTINEDFX_WORKER_TOKEN_FILE" in codespaces_start
     )
     add_check(

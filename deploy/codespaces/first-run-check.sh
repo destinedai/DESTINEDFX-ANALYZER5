@@ -103,8 +103,10 @@ else
   record pairing_code NOT_VERIFIED 'database not found' 'Run start.sh, issue a fresh owner code, and rerun this check.'
 fi
 
-free_disk="$(df -Pk "$STATE" 2>/dev/null | awk 'NR==2 {print $4}')"
-[[ "${free_disk:-0}" =~ ^[0-9]+$ && "$free_disk" -gt 1048576 ]] && record free_disk PASS "available_kib=$free_disk" 'Stop the Codespace or remove owner-approved temporary files if low.' || record free_disk FAIL "available_kib=${free_disk:-unknown}" 'Stop the Codespace and free disk before installing or pairing.'
+CAPACITY="$ROOT/scripts/linux-host/host_capacity.py"
+if disk_detail="$(python3 "$CAPACITY" disk --path "$STATE" 2>&1)"; then record free_disk PASS "$disk_detail" 'No action.'; else record free_disk FAIL "$disk_detail" 'Stop the Codespace and free disk before installing or pairing.'; fi
+slots="$(python3 "$CAPACITY" static 2>/dev/null || true)"
+[[ "$slots" =~ ^[0-9]+$ && "$slots" -ge 1 ]] && record terminal_capacity PASS "total_ram_and_cpu_slots=$slots" 'No action.' || record terminal_capacity FAIL "total_ram_and_cpu_slots=${slots:-unknown}" 'Use a machine with at least 5 GiB total RAM (2 GiB OS reserve + 3 GiB per terminal).'
 mem="$(awk '/MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
 [[ "${mem:-0}" =~ ^[0-9]+$ && "$mem" -gt 524288 ]] && record free_ram PASS "available_kib=$mem" 'Stop other processes if memory is low.' || record free_ram FAIL "available_kib=${mem:-unknown}" 'Stop other processes or recreate the Codespace.'
 record idle_timeout PASS "configured_minutes=${DESTINEDFX_IDLE_TIMEOUT_MINUTES:-240}" 'Codespaces maximum is 240 minutes; stop the Codespace when finished.'
