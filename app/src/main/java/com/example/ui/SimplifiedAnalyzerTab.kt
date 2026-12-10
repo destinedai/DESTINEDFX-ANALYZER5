@@ -83,7 +83,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "MN")
+private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")
 
 private fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
     "M1" -> "M5"
@@ -92,8 +92,7 @@ private fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe
     "M30" -> "H4"
     "H1" -> "H4"
     "H4" -> "D1"
-    "D1" -> "MN"
-    "MN" -> "MN"
+    "D1" -> "D1"
     else -> "H1"
 }
 
@@ -159,17 +158,8 @@ private fun analyzerPipSize(symbol: String): Double = when {
     else -> 0.0001
 }
 
-private fun analyzerInterval(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
-    "M1" -> "1m"
-    "M5" -> "5m"
-    "M15" -> "15m"
-    "M30" -> "30m"
-    "H1" -> "1h"
-    "H4" -> "4h"
-    "D1" -> "1d"
-    "MN" -> "1M"
-    else -> "15m"
-}
+private fun analyzerInterval(timeframe: String): String =
+    com.example.data.market.BiquoteService.normalizeInterval(timeframe)
 
 @Composable
 fun SimplifiedAnalyzerTab(
@@ -288,7 +278,7 @@ fun SimplifiedAnalyzerTab(
     val updatedAgoSeconds = quote?.receivedAgoMs(clockNowMs)?.div(1000L)
     val statusText = when {
         marketClosed -> "Market Closed"
-        quoteLive -> "LIVE • Updated ${updatedAgoSeconds ?: 0}s ago"
+        quoteLive -> "FEED FRESH • Updated ${updatedAgoSeconds ?: 0}s ago"
         priceAvailable -> "Reconnecting... (no tick ${updatedAgoSeconds ?: 0}s)"
         else -> "Connecting..."
     }
@@ -314,7 +304,12 @@ fun SimplifiedAnalyzerTab(
             onSelect = { selectedSymbol = it }
         )
 
-        Mt5ConnectionQuality(streamStats, clockNowMs)
+        MarketDataConnectionQuality(streamStats, clockNowMs)
+        Text(
+            "Indicative third-party prices may be delayed, incomplete, or differ from your broker's quotes.",
+            color = TextMuted,
+            fontSize = 10.sp
+        )
 
         Mt5PairBadges(selectedSymbol, quote, clockNowMs)
 
@@ -359,19 +354,30 @@ internal fun formatAnalyzerTerminalPrice(value: Double, digits: Int): String =
     String.format(Locale.US, "%.${digits.coerceIn(0, 12)}f", value)
 
 @Composable
-private fun Mt5ConnectionQuality(stats: com.example.data.market.BiquoteStreamStats, nowMs: Long) {
-    val lastTickAgo = if (stats.lastTickAtMs > 0L) ((nowMs - stats.lastTickAtMs).coerceAtLeast(0L) / 1000L) else null
+private fun MarketDataConnectionQuality(stats: com.example.data.market.BiquoteStreamStats, nowMs: Long) {
+    val streamFresh = com.example.data.market.isSignalRStreamFresh(
+        stats.hubConnected, stats.lastTickAtMs, nowMs
+    )
+    val lastTickAgo = if (stats.lastTickAtMs > 0L && nowMs >= stats.lastTickAtMs) {
+        (nowMs - stats.lastTickAtMs) / 1000L
+    } else null
     Row(
         Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(6.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp).testTag("mt5_connection_quality"),
+            .padding(horizontal = 10.dp, vertical = 6.dp).testTag("market_data_connection_quality"),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(7.dp).background(if (stats.hubConnected) ProfitGreen else WarningAmber, CircleShape))
-        Text(if (stats.hubConnected) "Stream" else "REST", color = TextSecondary, fontSize = 11.sp)
-        Text("Ping ${stats.handshakeRttMs?.let { "${it}ms" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        Text(String.format(Locale.US, "%.1f ticks/s", stats.ticksPerSecond), color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-        Text("Last ${lastTickAgo?.let { "${it}s" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        Box(Modifier.size(7.dp).background(if (streamFresh) ProfitGreen else WarningAmber, CircleShape))
+        Text(if (streamFresh) "SignalR stream" else "REST fallback", color = TextSecondary, fontSize = 11.sp)
+        Text(
+            "Handshake RTT ${stats.handshakeRttMs?.takeIf { stats.hubConnected }?.let { "${it}ms" } ?: "—"}",
+            color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+        )
+        Text(
+            if (streamFresh) String.format(Locale.US, "%.1f hub ticks/s", stats.ticksPerSecond) else "— hub ticks/s",
+            color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+        )
+        Text("Last hub tick ${lastTickAgo?.let { "${it}s" } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
     }
 }
 

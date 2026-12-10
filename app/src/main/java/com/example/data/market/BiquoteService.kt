@@ -36,23 +36,40 @@ data class BiquoteTick(
     val receivedAtMs: Long,
     val marketState: String,
     val stale: Boolean,
-    val quoteAgeSeconds: Long,
+    val quoteAgeSeconds: Double,
     val dayDiffPercent: Double?,
     val high: Double?,
     val low: Double?,
     val direction: String
 ) {
-    fun ageMs(nowMs: Long = System.currentTimeMillis()): Long =
-        max(0L, nowMs - max(timestampMs, receivedAtMs.takeIf { timestampMs <= 0L } ?: timestampMs))
+    /**
+     * Effective quote age combines the provider-reported age at receipt with elapsed local time.
+     * The provider event timestamp remains available separately as timestampMs.
+     */
+    fun ageMs(nowMs: Long = System.currentTimeMillis()): Long {
+        val providerAgeSeconds = quoteAgeSeconds.coerceAtLeast(0.0)
+        val providerAgeMs = if (!providerAgeSeconds.isFinite() ||
+            providerAgeSeconds >= Long.MAX_VALUE.toDouble() / 1_000.0) {
+            Long.MAX_VALUE
+        } else {
+            (providerAgeSeconds * 1_000.0).toLong()
+        }
+        val receivedAgeMs = receivedAgoMs(nowMs)
+        return if (Long.MAX_VALUE - providerAgeMs < receivedAgeMs) {
+            Long.MAX_VALUE
+        } else {
+            providerAgeMs + receivedAgeMs
+        }
+    }
 
     /**
-     * Liveness uses the phone's own receive clock, never the server's second-truncated quote
-     * timestamp. Comparing server time with the phone clock made any 1-3 s clock skew flip the
-     * UI to "Reconnecting..." while ticks were streaming normally.
+     * Freshness uses the provider's age plus local receive time, not server-vs-phone timestamp
+     * comparison. Small local clock skew is tolerated, but cannot reset an already old quote.
      */
     fun isLive(nowMs: Long = System.currentTimeMillis()): Boolean =
         !stale && marketState.equals("open", true) &&
             receivedAtMs > 0L && nowMs - receivedAtMs in -LIVE_SKEW_MS..LIVE_WINDOW_MS &&
+            ageMs(nowMs) < LIVE_WINDOW_MS &&
             bid.isFinite() && ask.isFinite() && bid > 0.0 && ask > 0.0
 
     fun receivedAgoMs(nowMs: Long = System.currentTimeMillis()): Long = max(0L, nowMs - receivedAtMs)
@@ -345,11 +362,16 @@ class BiquoteService(
         val ask = if (hasTwoSidedQuote) rawAsk else mid
         val timestampText = row.optString("timestamp").ifBlank { row.optString("lastQuoteAt").ifBlank { row.optString("time") } }
         val timestamp = parseTimestampMs(timestampText)
-        // Server-reported age is clock-independent. A hub push without that field is fresh by
-        // definition: the server just emitted it. Never derive staleness from the phone clock.
-        val ageSeconds = if (row.has("quoteAgeSeconds")) row.optLong("quoteAgeSeconds", 0L).coerceAtLeast(0L) else 0L
-        val stale = row.optBoolean("stale", false) ||
-            ageSeconds * 1000L >= BiquoteTick.LIVE_WINDOW_MS || timestamp <= 0L || !hasTwoSidedQuote
+        // Provider freshness metadata is authoritative for both REST and SignalR ticks.
+        // Receive time is used for local display liveness, never to replace missing provider age.
+        // Missing or malformed metadata must never be silently upgraded to a live quote.
+        val ageSecondsValue = (row.opt("quoteAgeSeconds") as? Number)?.toDouble()
+        val validAge = ageSecondsValue != null && ageSecondsValue.isFinite() && ageSecondsValue >= 0.0
+        val ageSeconds = if (validAge) ageSecondsValue!! else 0.0
+        val providerStale = row.opt("stale") as? Boolean
+        val stale = providerStale != false || !validAge ||
+            ageSecondsValue!! >= BiquoteTick.LIVE_WINDOW_MS / 1_000.0 ||
+            timestamp <= 0L || !hasTwoSidedQuote
         return BiquoteTick(
             symbol = symbol,
             bid = bid,
@@ -373,7 +395,11 @@ class BiquoteService(
     private fun parseTimestampMs(raw: String): Long {
         val value = raw.trim()
         val numeric = value.toLongOrNull()
-        if (numeric != null) return if (numeric < 10_000_000_000L) numeric * 1_000L else numeric
+        if (numeric != null) {
+            // Only positive epoch-second timestamps are scaled. Negative/malformed values
+            // remain invalid instead of overflowing during multiplication.
+            return if (numeric in 1 until 10_000_000_000L) numeric * 1_000L else numeric
+        }
         return runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
     }
 
@@ -442,8 +468,7 @@ class BiquoteService(
             "H1", "1H", "60" -> "1h"
             "H4", "4H", "240" -> "4h"
             "D1", "1D", "D" -> "1d"
-            // Biquote verified live: interval=1M returns monthly bars; 1w/w1 return HTTP 400.
-            "MN", "MN1" -> "1M"
+            // The documented OHLC API supports M1 through D1 only.
             else -> throw IllegalArgumentException("Unsupported candle interval")
         }
     }
