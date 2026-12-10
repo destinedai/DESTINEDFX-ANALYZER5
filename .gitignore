@@ -15,11 +15,16 @@
 .cxx
 local.properties
 .env
+# Local runtime data (SQLite DB, host control files, Fernet keys). Never commit.
+.data/
 debug.keystore
 
 __pycache__/
 *.pyc
 .pytest_cache/
+.venv/
+.venv-*/
+
 /bridge/.env.owner
 /bridge/certs/
 deploy/codespaces/public-code-ready

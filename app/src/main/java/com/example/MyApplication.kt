@@ -50,11 +50,27 @@ class MyApplication : Application() {
     val storageAvailable = MutableStateFlow(false)
     val bridgePairingStartupStatus = MutableStateFlow("Saved Bridge pairings have not been checked yet.")
     private val bridgePairingStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bridgeNotificationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var bridgeNotificationPollingStarted = false
     val cTraderCallback = MutableStateFlow<android.net.Uri?>(null)
     fun acceptCTraderCallback(uri: android.net.Uri) {
         if (_cTraderOAuthClient?.isCallbackRedirectAllowed(uri) == true) cTraderCallback.value = uri
     }
     fun clearCTraderCallback() { cTraderCallback.value = null }
+
+    /**
+     * Accept a Bridge link from ./drive.sh: destinedfx://bridge?url=https://...
+     * The URL is checked against the approved Lightning and Codespaces hosts
+     * before it is saved, so a link cannot point the app at an unknown host.
+     */
+    fun acceptBridgeLink(uri: android.net.Uri) {
+        if (!uri.scheme.equals("destinedfx", true) || !uri.host.equals("bridge", true)) return
+        val origin = com.example.data.trade.MT5RemoteBridgeClient.validServiceOrigin(
+            uri.getQueryParameter("url").orEmpty()
+        ) ?: return
+        if (!com.example.data.codespaces.isApprovedBridgeOrigin(origin)) return
+        runCatching { secretsManager.saveManagedMT5ServiceUrl(origin) }
+    }
     
     private var _secretsManager: SecretsManager? = null
     val secretsManager: SecretsManager get() = _secretsManager ?: throw IllegalStateException("SecretsManager not initialized")
@@ -393,7 +409,41 @@ class MyApplication : Application() {
             }
         }
         super.onCreate()
+        com.example.data.trade.BridgeNotificationChannels.ensure(this)
         initializeDependencies()
+        startBridgeNotificationPolling()
+    }
+
+    /**
+     * Real Bridge events become Android notifications through authenticated polling.
+     * No FCM project or server key is required. Only stored pairings are polled.
+     */
+    private fun startBridgeNotificationPolling() {
+        if (bridgeNotificationPollingStarted) return
+        val secrets = _secretsManager ?: return
+        if (!secrets.isSecureStorageAvailable) return
+        bridgeNotificationPollingStarted = true
+        bridgeNotificationScope.launch {
+            while (true) {
+                runCatching {
+                    for (brand in listOf("FBS", "EXNESS", "HFM", "DERIV")) {
+                        for (mode in listOf("DEMO", "LIVE")) {
+                            val profile = "${brand}_${mode}"
+                            if (!secrets.isMT5BridgeAutoPaired(profile)) continue
+                            val client = runCatching {
+                                com.example.data.trade.MT5RemoteBridgeClient(
+                                    secrets = secrets, profile = profile,
+                                    accountMode = mode, brokerBrand = brand
+                                )
+                            }.getOrNull() ?: continue
+                            if (!client.hasPairing() || !client.managedConfigured()) continue
+                            com.example.data.trade.BridgeNotificationPoller(this@MyApplication, client).pollOnce()
+                        }
+                    }
+                }
+                delay(15_000L)
+            }
+        }
     }
 
     fun initializeDependencies() {

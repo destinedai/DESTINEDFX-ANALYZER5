@@ -15,7 +15,8 @@ client = httpx.AsyncClient(base_url=BASE_URL, timeout=httpx.Timeout(6.0, connect
 lock = asyncio.Lock()
 cache: dict[tuple[str, ...], tuple[float, Any]] = {}
 symbol_pattern = re.compile(r"^[A-Z0-9._]{1,32}$")
-intervals = {"1m", "5m", "15m", "30m", "1h", "4h", "1d"}
+# Biquote is case-sensitive: 1m is one minute, 1M is one month.
+intervals = {"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1M"}
 
 
 def normalize_symbol(raw: str) -> str:
@@ -70,7 +71,7 @@ async def ohlc(
     limit: int = Query(100, ge=1, le=1000),
 ) -> Any:
     clean_symbol = normalize_symbol(symbol)
-    clean_interval = interval.strip().lower()
+    clean_interval = interval.strip()
     if clean_interval not in intervals:
         raise HTTPException(400, detail="Unsupported interval")
     return await upstream(

@@ -397,6 +397,17 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         derivAppId = secrets.getDerivAppId()
         derivSaveToken = secrets.isDerivApiTokenSaveEnabled()
     }
+    // Lightning: on open, connect and pair with no tap when a URL is already saved.
+    LaunchedEffect(Unit) {
+        val saved = secrets.getManagedMT5ServiceUrl()
+        if (!MT5RemoteBridgeClient.isLightningBridgeOrigin(saved)) return@LaunchedEffect
+        runCatching {
+            val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
+            val paired = client.autoConnect()
+            serviceUrl = paired.bridgeUrl
+            message = "READY · Lightning Bridge connected and paired."
+        }
+    }
     LaunchedEffect(context) {
         DerivDemoBotService.restorePersistedStatus(context)
         while (true) {
@@ -796,6 +807,30 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             onSearchServers = { spec, mode, query ->
                 val brand = spec.id.removeSuffix("_MT5")
                 mt5Client("${brand}_${mode.name}", mode.name, brand).searchServerCatalog(mode.name, query)
+            },
+            onStoredServers = { spec, mode, query ->
+                val brand = spec.id.removeSuffix("_MT5")
+                runCatching {
+                    val payload = mt5Client("${brand}_${mode.name}", mode.name, brand)
+                        .servers(brand, mode.name, query)
+                    val rows = payload.optJSONArray("servers") ?: org.json.JSONArray()
+                    (0 until rows.length()).mapNotNull { index ->
+                        rows.optJSONObject(index)?.optString("server")?.takeIf(String::isNotBlank)
+                    }
+                }.getOrDefault(emptyList())
+            },
+            onSaveServer = { spec, mode, server ->
+                val brand = spec.id.removeSuffix("_MT5")
+                try {
+                    mt5Client("${brand}_${mode.name}", mode.name, brand)
+                        .createServer(brand, server, "", mode.name)
+                    null
+                } catch (already: com.example.data.trade.MT5RemoteBridgeClient.BridgeHttpException) {
+                    if (already.status == 409) null
+                    else com.example.data.trade.MT5RemoteBridgeClient.connectionFailureMessage(already)
+                } catch (failure: Exception) {
+                    com.example.data.trade.MT5RemoteBridgeClient.connectionFailureMessage(failure)
+                }
             },
             onConnect = { spec, form, onStage ->
                 when (spec.connector) {
@@ -1934,6 +1969,31 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         }
                     }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("CHECK CONNECTION") }
                 }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val client = bridge
+                                    ?: MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
+                                val paired = client.autoConnect()
+                                serviceUrl = paired.bridgeUrl
+                                serviceReadiness = refreshManagedHostReadiness(client)
+                                message = "READY · Lightning Bridge /health passed. Pairing token saved" +
+                                    paired.expiresAt.takeIf { it.isNotBlank() }?.let { "; expires $it" }.orEmpty() + "."
+                            } catch (error: Exception) {
+                                message = error.message ?: "Bridge auto-connect failed."
+                            } finally { busy = false }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen)
+                ) { Text("CONNECT", color = DarkSurface, fontWeight = FontWeight.Bold) }
+                Text(
+                    "One tap. The app finds the Bridge and reads the pairing token from /v1/pairing/auto over HTTPS. No URL paste, no token copy.",
+                    color = TextSecondary, fontSize = 9.sp
+                )
                 Text("Service status: ${if (serviceReadiness?.httpReachable == true) "reachable" else "not verified"} · host status: ${serviceReadiness?.serviceStatus ?: "not checked"}", color = WarningAmber, fontSize = 10.sp)
                 Text("Durable storage: ${serviceReadiness?.database ?: "not checked"} · Execution config: ${serviceReadiness?.managedExecution ?: "not checked"}", color = TextSecondary, fontSize = 10.sp)
                 serviceReadiness?.errorCode?.takeIf { it.isNotBlank() }?.let {

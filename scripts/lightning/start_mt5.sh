@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Start the Wine MT5 terminal on the VNC desktop (display :1 by default).
+#   ./scripts/lightning/start_mt5.sh
+set -uo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")/../.."
+ROOT="$(pwd)"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+export DISPLAY="${DISPLAY:-:1}"
+
+TERMINAL="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+if [ ! -f "$TERMINAL" ]; then
+  echo "MT5 is not installed yet. Run ./scripts/lightning/setup_wine_mt5.sh first."
+  exit 1
+fi
+if ! command -v wine >/dev/null 2>&1; then
+  echo "Wine is not installed. Run ./scripts/lightning/setup_wine_mt5.sh first."
+  exit 1
+fi
+
+# The terminal needs an X server. VNC normally owns :1; start Xvfb if not.
+if ! command -v xdpyinfo >/dev/null 2>&1 || ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
+  if command -v Xvfb >/dev/null 2>&1; then
+    echo "No X server on $DISPLAY. Starting Xvfb."
+    nohup Xvfb "$DISPLAY" -screen 0 1600x900x24 > "$ROOT/.data/logs/xvfb.log" 2>&1 &
+    sleep 2
+  else
+    echo "ERROR: no X server. Install xvfb or start VNC first." >&2
+    exit 1
+  fi
+fi
+
+if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+  echo "MT5 is already running on $DISPLAY."
+  exit 0
+fi
+
+echo "Starting MT5 on $DISPLAY"
+nohup wine "$TERMINAL" > "$ROOT/.data/logs/mt5.log" 2>&1 &
+sleep 5
+if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+  echo "MT5 started. It is visible in the VNC desktop."
+else
+  echo "MT5 did not start. See $ROOT/.data/logs/mt5.log" >&2
+  exit 1
+fi

@@ -1,4 +1,5 @@
 import asyncio, signal, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
+import shutil, socket
 import httpx
 import re
 import threading
@@ -37,6 +38,7 @@ from quantitative import STRATEGY_RULESETS, analyze_json
 from mt5_server_catalog import search_mt5_servers
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
 from biquote_client import router as biquote_router
+import notifications
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
@@ -91,6 +93,11 @@ def configured_host_profile(value=None):
         raise ValueError('BRIDGE_HOST_PROFILE must be PERSISTENT or EPHEMERAL')
     return profile
 
+# AUTO_WAKE=true keeps a Lightning studio awake: no idle timeout and no 12h
+# lifetime shutdown. It is ignored on a public deployment.
+AUTO_WAKE=(os.getenv('AUTO_WAKE','false').strip().lower() in ('1','true','yes','on')
+           and os.getenv('BRIDGE_PUBLIC_EXPOSURE','false').strip().lower()!='true')
+
 HOST_PROFILE=configured_host_profile()
 HOST_GENERATION=os.getenv('HOST_GENERATION','persistent-default').strip()
 if not HOST_GENERATION or len(HOST_GENERATION)>128:
@@ -104,6 +111,15 @@ LIFECYCLE_LOG=logging.getLogger('destinedfx.bridge.host-lifecycle')
 
 def host_lifecycle_state(now_epoch=None):
     """Describe the absolute Codespaces lifetime separately from resettable idle timeout."""
+    if AUTO_WAKE:
+        return {
+            'host_lifecycle_status':'AUTO_WAKE',
+            'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS or None,
+            'max_lifetime_seconds':None,'host_warning_seconds':0,
+            'host_emergency_stop_lead_seconds':0,
+            'host_expiry_at_epoch_seconds':None,'host_remaining_seconds':None,
+            'host_shutdown_pending':False,
+        }
     if HOST_PROFILE != 'EPHEMERAL' or HOST_STARTED_AT_EPOCH_SECONDS <= 0:
         return {
             'host_lifecycle_status':'PERSISTENT' if HOST_PROFILE == 'PERSISTENT' else 'UNKNOWN',
@@ -131,6 +147,29 @@ def host_lifecycle_state(now_epoch=None):
         'host_shutdown_pending':pending,
     }
 ALLOW_LOOPBACK=os.getenv('ALLOW_LOOPBACK_HTTP','false').lower()=='true'
+# Plain-HTTP opt-in for local hosts (Lightning AI Studio, a laptop, CI). It is
+# ignored whenever BRIDGE_PUBLIC_EXPOSURE=true, so public deployments still
+# require HTTPS end to end.
+ALLOW_LOCAL_HTTP=(os.getenv('ALLOW_LOCAL_HTTP','').strip().lower() in ('1','true','yes','on')
+                  or ALLOW_LOOPBACK)
+
+def configured_trusted_proxies():
+    """Parse the front-proxy allow-list; only these peers may declare a scheme."""
+    raw=os.getenv('BRIDGE_TRUSTED_PROXIES',
+        '127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16')
+    networks=[]
+    for entry in raw.split(','):
+        entry=entry.strip()
+        if not entry:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(entry,strict=False))
+        except ValueError:
+            logging.getLogger('destinedfx.bridge.transport').warning(
+                'Ignoring invalid BRIDGE_TRUSTED_PROXIES entry')
+    return tuple(networks)
+
+TRUSTED_PROXY_NETWORKS=configured_trusted_proxies()
 MAX_BODY=int(os.getenv('MAX_BODY_BYTES','524288'))
 PAIR_RATE=int(os.getenv('PAIR_RATE_LIMIT','10'))
 OWNER_BOOTSTRAP_RATE=int(os.getenv('OWNER_BOOTSTRAP_RATE_LIMIT','10'))
@@ -157,6 +196,24 @@ def _isolation_evidence_verified():
     hook to exercise legacy downstream flows without claiming production isolation.
     """
     return False
+
+
+def utc_day_key(epoch=None):
+    return datetime.fromtimestamp(epoch if epoch is not None else time.time(),timezone.utc).date().isoformat()
+
+
+def notify_event(pairing_id,event,payload,dedupe_key=None):
+    """Queue one real notification after the triggering database change is committed."""
+    if BRIDGE_ROLE!='MAIN':
+        return 0
+    try:
+        with tx(True) as c:
+            return notifications.enqueue(c,pairing_id,event,payload,dedupe_key)
+    except Exception:
+        # Never let an alerting failure change execution state or leak payload data.
+        logging.getLogger('destinedfx.bridge.notifications').error(
+            'Notification enqueue failed for event %s',str(event)[:64])
+        return 0
 
 
 def _attestation_signature(secret, evidence):
@@ -513,22 +570,89 @@ async def _host_lifecycle_guard():
             LIFECYCLE_LOG.error("Host-expiry safety stop scheduling failed; retrying")
         await asyncio.sleep(5)
 
+def scan_stale_terminal_heartbeats(now_epoch=None):
+    """Queue one real disconnected alert per stale-heartbeat episode."""
+    current=time.time() if now_epoch is None else now_epoch
+    with tx() as c:
+        rows=c.execute("""SELECT p.id,p.heartbeat,m.account_mode FROM pairings p
+                          JOIN managed_accounts m ON m.pairing_id=p.id
+                          JOIN worker_jobs j ON j.pairing_id=p.id
+                          WHERE p.consumed=1 AND m.revoked=0 AND m.account_mode IN ('DEMO','LIVE')
+                            AND j.status='READY'""").fetchall()
+    queued=0
+    for row in rows:
+        try:
+            body=json.loads(row['heartbeat'])
+            stamp=body['timestamp']
+            age=current-datetime.fromisoformat(stamp.replace('Z','+00:00')).timestamp()
+        except Exception:
+            continue
+        if age>STALE:
+            account=body.get('account') or {}
+            queued+=notify_event(row['id'],'terminal.heartbeat_stale',
+                {'login':account.get('login'),'server':account.get('server'),
+                 'account_mode':row['account_mode'],'heartbeat_age_seconds':int(age),'status':'STALE'},
+                f"terminal.heartbeat_stale:{row['id']}:{stamp}")
+    return queued
+
+
+_NOTIFY_WATCH_TASK=None
+
+
+async def _notification_watchdog():
+    while True:
+        try:
+            await asyncio.wait_for(asyncio.to_thread(scan_stale_terminal_heartbeats),timeout=5.0)
+        except Exception:
+            logging.getLogger('destinedfx.bridge.notifications').error(
+                'Stale-heartbeat watchdog failed; retrying')
+        await asyncio.sleep(5)
+
+
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
-    global _HOST_LIFECYCLE_TASK
+    global _HOST_LIFECYCLE_TASK,_NOTIFY_WATCH_TASK
+    global PAIRING_VAULT_STATUS
     if BRIDGE_ROLE!='MAIN':
+        PAIRING_VAULT_STATUS='DISABLED_ROLE_%s'%BRIDGE_ROLE
         return
     try:
         auto_pair_on_boot()
-    except Exception:
+    except Exception as exc:
         # Never expose or log the vault key, generated credentials, or database row contents.
-        LIFECYCLE_LOG.error('Automatic pairing vault initialization failed; auto-pairing is disabled')
-    if HOST_PROFILE == 'EPHEMERAL' and HOST_STARTED_AT_EPOCH_SECONDS > 0 and _HOST_LIFECYCLE_TASK is None:
+        reason=_pairing_failure_code(exc)
+        PAIRING_VAULT_STATUS='FAILED_%s'%reason
+        LIFECYCLE_LOG.error(
+            'Automatic pairing vault initialization failed (%s); manual pairing token remains available',
+            reason)
+    if PAIRING_VAULT_STATUS=='READY':
+        try:
+            if bridge_public_url():
+                save_public_url(bridge_public_url())
+            rotate_on_boot=os.getenv('AUTO_PAIR_ROTATE_ON_BOOT','true').strip().lower() in ('1','true','yes','on')
+            ensure_auto_pairing(force=rotate_on_boot)
+        except Exception as exc:
+            LIFECYCLE_LOG.error('Automatic app pairing failed (%s); manual pairing still works',
+                                _pairing_failure_code(exc))
+    notifications.start(DB_PATH)
+    if _NOTIFY_WATCH_TASK is None:
+        _NOTIFY_WATCH_TASK=asyncio.create_task(_notification_watchdog())
+    if (HOST_PROFILE == 'EPHEMERAL' and not AUTO_WAKE
+            and HOST_STARTED_AT_EPOCH_SECONDS > 0 and _HOST_LIFECYCLE_TASK is None):
         _HOST_LIFECYCLE_TASK=asyncio.create_task(_host_lifecycle_guard())
 
 @app.on_event('shutdown')
 async def _stop_host_lifecycle_guard():
-    global _HOST_LIFECYCLE_TASK
+    global _HOST_LIFECYCLE_TASK,_NOTIFY_WATCH_TASK
+    notifications.stop()
+    watch=_NOTIFY_WATCH_TASK
+    _NOTIFY_WATCH_TASK=None
+    if watch is not None:
+        watch.cancel()
+        try:
+            await watch
+        except asyncio.CancelledError:
+            pass
     task=_HOST_LIFECYCLE_TASK
     _HOST_LIFECYCLE_TASK=None
     if task is not None:
@@ -793,7 +917,32 @@ def db():
         broker_brand TEXT NOT NULL, login TEXT NOT NULL, server TEXT NOT NULL,
         credential_generation TEXT NOT NULL, created_at REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
     )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS broker_servers(
+        id TEXT PRIMARY KEY,
+        broker_brand TEXT NOT NULL,
+        server TEXT NOT NULL,
+        company TEXT NOT NULL DEFAULT '',
+        account_mode TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'MANUAL',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created REAL NOT NULL,
+        updated REAL NOT NULL,
+        UNIQUE(broker_brand,server)
+    )''')
+    c.execute('''CREATE TABLE IF NOT EXISTS broker_server_events(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id TEXT,
+        action TEXT NOT NULL,
+        broker_brand TEXT NOT NULL DEFAULT '',
+        server TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        created REAL NOT NULL
+    )''')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_broker_servers_lookup ON broker_servers(broker_brand,account_mode,enabled)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_pairings_app_hash ON pairings(app_hash)')
+    # Old auto-pair tokens stay valid for a short grace window after a rotation.
+    c.execute('''CREATE TABLE IF NOT EXISTS pairing_token_grace(
+        app_hash TEXT PRIMARY KEY, pairing_id TEXT NOT NULL, expires REAL NOT NULL)''')
     c.execute('CREATE INDEX IF NOT EXISTS idx_pairings_terminal_hash ON pairings(terminal_hash)')
     pairing_columns={r['name'] for r in c.execute('PRAGMA table_info(pairings)').fetchall()}
     for name, definition in (('live_authorized_until','REAL'),('live_authorized_login','TEXT'),('live_authorized_server','TEXT'),('heartbeat_seq','INTEGER NOT NULL DEFAULT 0'),('revocation_pending','INTEGER NOT NULL DEFAULT 0')):
@@ -847,11 +996,32 @@ def tx(immediate=False):
     except: c.rollback(); raise
     finally: c.close()
 
+# Non-secret state of the automatic pairing vault, reported by /health so an
+# operator can see why auto-pairing is off without reading logs.
+PAIRING_VAULT_STATUS='NOT_STARTED'
+
+def _pairing_failure_code(error):
+    """Reduce a vault failure to a short code; never include key or row data."""
+    if isinstance(error,HTTPException):
+        detail=error.detail
+        if isinstance(detail,dict) and detail.get('code'):
+            return str(detail['code'])[:64]
+        return 'HTTP_%s'%error.status_code
+    if isinstance(error,PermanentPairingError):
+        return str(error.code)[:64]
+    text=str(error)
+    if text.startswith('AUTO_PAIR_'):
+        return text[:64]
+    return type(error).__name__
+
 def auto_pair_on_boot():
-    """Initialize the encrypted pairing vault on Codespaces Main only."""
+    """Initialize the encrypted pairing vault on the persistent Main host only."""
+    global PAIRING_VAULT_STATUS
     if BRIDGE_ROLE!='MAIN':
+        PAIRING_VAULT_STATUS='DISABLED_ROLE_%s'%BRIDGE_ROLE
         return False
     if os.getenv('AUTO_PAIR_ON_BOOT','true').strip().lower() not in ('1','true','yes','on'):
+        PAIRING_VAULT_STATUS='DISABLED_BY_ENV'
         return False
     require_durable_execution()
     raw_key=secret_value('CREDENTIALS_FERNET_KEY')
@@ -863,7 +1033,138 @@ def auto_pair_on_boot():
         raise RuntimeError('AUTO_PAIR_ENCRYPTION_KEY_INVALID') from exc
     with tx(True) as c:
         ensure_auto_pairing_vault(c,fernet,time.time())
+    PAIRING_VAULT_STATUS='READY'
     return True
+
+# --- Automatic app pairing: host-side token, saved in .data/pairing/ ---------
+PAIRING_STATE_DIR=os.path.join(os.path.dirname(os.path.abspath(DB_PATH)),'pairing')
+PAIRING_STATE_FILE=os.path.join(PAIRING_STATE_DIR,'pairing.json')
+PUBLIC_URL_FILE=os.path.join(os.path.dirname(os.path.abspath(DB_PATH)),'bridge_public_url.txt')
+AUTO_PAIRING_ENABLED=(os.getenv('AUTO_PAIRING','true').strip().lower() in ('1','true','yes','on'))
+AUTO_PAIR_TOKEN_TTL_SECONDS=max(3600,int(os.getenv('AUTO_PAIR_TOKEN_TTL_SECONDS','86400')))
+AUTO_PAIR_GRACE_SECONDS=max(60,min(7200,int(os.getenv('AUTO_PAIR_ROTATE_GRACE_SECONDS','3600'))))
+AUTO_PAIRING_STATE={}
+
+def _write_private_text(path,text):
+    directory=os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory,exist_ok=True)
+    try:
+        os.chmod(directory,0o700)
+    except OSError:
+        pass
+    temporary=path+'.tmp'
+    fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|getattr(os,'O_NOFOLLOW',0),0o600)
+    with os.fdopen(fd,'w',encoding='utf-8') as stream:
+        stream.write(text)
+    os.replace(temporary,path)
+
+def _read_pairing_state():
+    try:
+        with open(PAIRING_STATE_FILE,'r',encoding='utf-8') as stream:
+            data=json.load(stream)
+        return data if isinstance(data,dict) else {}
+    except (OSError,ValueError):
+        return {}
+
+def bridge_public_url():
+    """Public origin for this host: env first, then the saved URL file."""
+    for name in ('BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
+        value=os.getenv(name,'').strip()
+        if value:
+            return value.rstrip('/')
+    try:
+        with open(PUBLIC_URL_FILE,'r',encoding='utf-8') as stream:
+            saved=stream.read().strip()
+        if saved:
+            return saved.rstrip('/')
+    except OSError:
+        pass
+    # Never advertise a loopback address to the app.
+    return ''
+
+def save_public_url(value):
+    """Remember the current public origin so a restart keeps the same address."""
+    value=str(value or '').strip().rstrip('/')
+    if not value.startswith(('http://','https://')):
+        return False
+    try:
+        _write_private_text(PUBLIC_URL_FILE,value+'\n')
+        return True
+    except OSError:
+        return False
+
+def ensure_auto_pairing(force=False):
+    """Create or rotate the host pairing token; keep the old token for 1 hour."""
+    global AUTO_PAIRING_STATE
+    if not AUTO_PAIRING_ENABLED:
+        raise RuntimeError('AUTO_PAIRING_DISABLED')
+    if PAIRING_VAULT_STATUS!='READY':
+        raise RuntimeError('AUTO_PAIRING_VAULT_%s'%PAIRING_VAULT_STATUS)
+    raw_key=secret_value('CREDENTIALS_FERNET_KEY')
+    try:
+        fernet=Fernet(raw_key.encode('ascii'))
+    except Exception as exc:
+        raise RuntimeError('AUTO_PAIR_KEY_INVALID') from exc
+    now=time.time()
+    with tx(True) as c:
+        c.execute('DELETE FROM pairing_token_grace WHERE expires<=?',(now,))
+        state=_read_pairing_state()
+        pairing_id=str(state.get('pairing_id') or '')
+        row=c.execute('SELECT * FROM pairings WHERE id=?',(pairing_id,)).fetchone() if pairing_id else None
+        token_value=''
+        if row is not None and state.get('token_enc'):
+            try:
+                token_value=fernet.decrypt(str(state['token_enc']).encode('ascii')).decode('ascii')
+            except Exception:
+                token_value=''
+        if token_value and not hmac.compare_digest(digest(token_value),str(row['app_hash'] or '')):
+            token_value=''  # another process rotated it
+        if row is None:
+            pairing_id=str(uuid.uuid4())
+            token_value=token()
+            c.execute('INSERT INTO pairings(id,code_hash,app_hash,expires,created) VALUES(?,?,?,?,?)',
+                      (pairing_id,digest(secrets.token_urlsafe(12)),digest(token_value),now+600.0,now))
+            expires=now+AUTO_PAIR_TOKEN_TTL_SECONDS
+            created=now
+        elif not token_value or force or float(state.get('expires_at') or 0)<=now:
+            old_hash=str(row['app_hash'] or '')
+            if old_hash:
+                c.execute('INSERT OR REPLACE INTO pairing_token_grace(app_hash,pairing_id,expires) VALUES(?,?,?)',
+                          (old_hash,pairing_id,now+AUTO_PAIR_GRACE_SECONDS))
+            token_value=token()
+            c.execute('UPDATE pairings SET app_hash=? WHERE id=?',(digest(token_value),pairing_id))
+            expires=now+AUTO_PAIR_TOKEN_TTL_SECONDS
+            created=float(state.get('created') or now)
+        else:
+            expires=float(state.get('expires_at') or 0)
+            created=float(state.get('created') or now)
+    _write_private_text(PAIRING_STATE_FILE,json.dumps({
+        'pairing_id':pairing_id,
+        'token_enc':fernet.encrypt(token_value.encode()).decode('ascii'),
+        'created':created,'rotated_at':now,'expires_at':expires,
+    }))
+    AUTO_PAIRING_STATE={'paired':True,'pairing_id':pairing_id,'expires_at':expires}
+    return {'pairing_id':pairing_id,'pairing_token':token_value,'expires_at':expires}
+
+def auto_pairing_health():
+    state=AUTO_PAIRING_STATE or _read_pairing_state()
+    expires=float(state.get('expires_at') or 0)
+    return {
+        'auto_pairing':'ENABLED' if AUTO_PAIRING_ENABLED and PAIRING_VAULT_STATUS=='READY' else 'DISABLED',
+        'paired_app':bool(expires),
+        'pairing_expires_at':iso(datetime.fromtimestamp(expires,timezone.utc)) if expires else '',
+    }
+
+def auto_sleep_idle_seconds():
+    """0 disables host auto-sleep; AUTO_WAKE always disables it."""
+    if AUTO_WAKE:
+        return 0
+    raw=os.getenv('DESTINEDFX_AUTO_SLEEP_IDLE_SECONDS','1200').strip() or '1200'
+    try:
+        value=int(raw)
+    except ValueError:
+        value=1200
+    return 0 if value<=0 else max(120,min(86400,value))
 
 
 def _host_stop_prepared(connection):
@@ -914,17 +1215,76 @@ def queue_host_expiry_safety_stops(now_epoch=None):
             queued += max(0,inserted.rowcount)
     return queued
 
+def forwarded_proto(request):
+    """Return the scheme declared by a front proxy, or an empty string."""
+    header=request.headers.get('x-forwarded-proto','').split(',')[0].strip().lower()
+    if header in ('http','https'):
+        return header
+    match=re.search(r'(?:^|[;,\s])proto\s*=\s*"?([A-Za-z]+)"?',request.headers.get('forwarded',''))
+    if match and match.group(1).lower() in ('http','https'):
+        return match.group(1).lower()
+    return ''
+
+def trusted_proxy_peer(request):
+    """True when the direct peer is loopback or inside BRIDGE_TRUSTED_PROXIES."""
+    peer=request.client.host if request.client else ''
+    try:
+        address=ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return any(address in network for network in TRUSTED_PROXY_NETWORKS)
+
+def host_is_local(request):
+    """True for loopback, private-range, .local or bare local host names."""
+    host=request_host(request)
+    if not host:
+        return False
+    if host=='localhost' or host.endswith('.local') or host.endswith('.localhost'):
+        return True
+    try:
+        address=ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (address.is_loopback or address.is_private or address.is_reserved
+            or address.is_link_local)
+
+def configured_public_hosts():
+    """Host names this Bridge may legitimately serve; used with forwarded HTTPS."""
+    hosts=set()
+    for name in ('RENDER_EXTERNAL_URL','BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
+        raw=os.getenv(name,'').strip()
+        if not raw:
+            continue
+        try:
+            host=(urlparse(raw if '://' in raw else 'https://'+raw).hostname or '').lower().rstrip('.')
+        except ValueError:
+            continue
+        if host:
+            hosts.add(host)
+    if EXPECTED_PUBLIC_HOST:
+        hosts.add(EXPECTED_PUBLIC_HOST)
+    return hosts
+
 def secure(request):
     if request.url.scheme=='https': return
+    peer=request.client.host if request.client else ''
+    # A local host (Lightning AI Studio, a laptop, CI) reaches the Bridge over
+    # plain HTTP, directly or through its own TLS proxy. Accept it only while the
+    # Bridge is not publicly exposed; a public deployment still needs HTTPS.
+    if not PUBLIC_EXPOSURE:
+        if forwarded_proto(request)=='https' and trusted_proxy_peer(request):
+            # A trusted proxy may declare HTTPS, but it must not turn an unknown
+            # public host into a trusted origin.
+            known=configured_public_hosts()
+            if not known or request_host(request) in known or host_is_local(request): return
+        if (ALLOW_LOCAL_HTTP or HOST_PROFILE=='EPHEMERAL') and host_is_local(request): return
     # Render terminates public TLS and forwards HTTP to its private container.
     # Trust forwarded HTTPS only when the server-generated origin and Host match.
     render_origin=os.getenv('RENDER_EXTERNAL_URL','').strip()
-    forwarded_proto=request.headers.get('x-forwarded-proto','').split(',')[0].strip().lower()
-    if render_origin.lower().startswith('https://') and forwarded_proto=='https':
+    if render_origin.lower().startswith('https://') and forwarded_proto(request)=='https':
         expected_host=(urlparse(render_origin).hostname or '').lower().rstrip('.')
         actual_host=request.headers.get('host','').split(':')[0].strip('[]').lower().rstrip('.')
         if expected_host and actual_host==expected_host: return
-    peer=request.client.host if request.client else ''
     # Only the local MT5 market publisher uses plain HTTP; these routes cannot place trades.
     local_analyzer_path=request.url.path in (
         '/v1/analyzer/market-heartbeat',
@@ -1020,7 +1380,12 @@ async def limits(request:Request, call_next):
     stop_marker=os.path.join(HOST_CONTROL_DIR,'stop.request')
     if request.method in ('POST','PUT','PATCH','DELETE') and os.path.exists(stop_marker) and request.url.path not in ('/v1/app/host/cancel-stop',):
         return JSONResponse({'detail':{'code':'HOST_DRAINING','message':'Host shutdown is pending; new commands are temporarily blocked'}},503)
-    secure(request)
+    try:
+        secure(request)
+    except HTTPException as exc:
+        # A rejected transport is a clean 4xx. Raising it here would escape the
+        # middleware stack and surface as an unhandled 500 on /health and /docs.
+        return JSONResponse({'detail':exc.detail},status_code=exc.status_code)
     blocked=public_host_guard(request)
     if blocked is not None: return blocked
     blocked=ip_guard_precheck(request)
@@ -1564,11 +1929,18 @@ def auth(header, kind, allow_revoked=False):
     field='app_hash' if kind=='app' else 'terminal_hash'
     wanted=digest(raw)
     revoked=False
+    via_grace=False
     with tx() as c:
         row=c.execute(f'SELECT * FROM pairings WHERE {field}=? LIMIT 1',(wanted,)).fetchone()
+        if row is None and kind=='app':
+            # A token rotated less than one hour ago still authenticates.
+            grace=c.execute('SELECT pairing_id FROM pairing_token_grace WHERE app_hash=? AND expires>?',(wanted,time.time())).fetchone()
+            if grace is not None:
+                row=c.execute('SELECT * FROM pairings WHERE id=?',(grace['pairing_id'],)).fetchone()
+                via_grace=row is not None
         if row is not None and kind=='app' and not allow_revoked:
             revoked=bool(row['revocation_pending'])
-    if row is not None and hmac.compare_digest(row[field] or '',wanted):
+    if row is not None and (via_grace or hmac.compare_digest(row[field] or '',wanted)):
         if revoked: raise HTTPException(401,'Unauthorized')
         if kind=='app' or (row['consumed'] and row['terminal_hash']):
             return dict(row)
@@ -2335,7 +2707,14 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
                               (job_id,attestation['id']))
             if updated.rowcount != 1:
                 raise HTTPException(409,'Isolation attestation was consumed concurrently')
+    _notify_enrolment(p,x.login,x.server,brand,x.account_mode or 'UNVERIFIED',job_id)
     return {'job_id':job_id,'status':'AWAITING_WORKER_ATTESTATION' if isolation_pending else 'QUEUED'}
+
+
+def _notify_enrolment(p,login,server,brand,mode,job_id):
+    notify_event(p['id'],'account.enrolled',
+                 {'login':login,'server':server,'broker_brand':brand,'account_mode':mode,'job_id':job_id,'status':'QUEUED'},
+                 f"account.enrolled:{job_id}")
 
 
 @app.post('/v1/operator/workers',status_code=201)
@@ -2612,6 +2991,14 @@ def worker_update(job_id:str,x:WorkerUpdate,authorization:str|None=Header(defaul
                      AND status IN ('QUEUED','AWAITING_ATTESTATION','LEASED','PROVISIONING','AUTHENTICATING','READY')""",
                 (r['pairing_id'],)
             )
+    if x.status=='READY':
+        notify_event(r['pairing_id'],'worker.ready',
+                     {'job_id':job_id,'worker_id':x.worker_id,'status':'READY'},
+                     f"worker.ready:{job_id}")
+    elif x.status=='FAILED':
+        notify_event(r['pairing_id'],'job.failed',
+                     {'job_id':job_id,'worker_id':x.worker_id,'error_code':code,'status':'FAILED'},
+                     f"job.failed:{job_id}:{code}")
     return {'updated':True}
 
 
@@ -2670,6 +3057,46 @@ def worker_job_status(job_id:str,worker_id:str=Query(min_length=1,max_length=128
 
 @app.get('/health/live')
 def live_health(): return {'status':'ok','bridge_role':BRIDGE_ROLE}
+def _tcp_reachable(host, port, timeout=0.5):
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+def mt5_bridge_status():
+    """Non-secret view of the local Wine MT5 link (TCP port or unix socket)."""
+    host=os.getenv('MT5_BRIDGE_HOST','127.0.0.1').strip() or '127.0.0.1'
+    raw_port=os.getenv('MT5_BRIDGE_PORT','').strip()
+    socket_path=os.getenv('MT5_BRIDGE_SOCKET','').strip()
+    port=int(raw_port) if raw_port.isdigit() and 0<int(raw_port)<65536 else None
+    if port is not None:
+        reachable=_tcp_reachable(host,port)
+        mode='tcp'
+    elif socket_path:
+        reachable=os.path.exists(socket_path)
+        mode='socket'
+    else:
+        reachable=False
+        mode='unconfigured'
+    return {'configured':mode!='unconfigured','reachable':reachable,'mode':mode,
+            'host':host if mode=='tcp' else None,'port':port,
+            'socket_present':bool(socket_path)}
+
+def wine_status():
+    """Non-secret view of Wine, the prefix and the MT5 terminal process."""
+    prefix=os.getenv('WINEPREFIX','').strip() or os.path.join(os.path.expanduser('~'),'.wine')
+    wine=shutil.which('wine') or shutil.which('wine64') or ''
+    running=False
+    try:
+        found=subprocess.run(['pgrep','-f','terminal64.exe'],capture_output=True,timeout=2)
+        running=found.returncode==0 and bool(found.stdout.strip())
+    except (OSError,subprocess.SubprocessError):
+        running=False
+    return {'installed':bool(wine),'prefix_present':os.path.isdir(prefix),
+            'prefix_configured':bool(os.getenv('WINEPREFIX','').strip()),
+            'terminal_running':running,'display':os.getenv('DISPLAY','')}
+
 @app.get('/health')
 def health():
     lease=main_bridge_lease_status()
@@ -2679,13 +3106,79 @@ def health():
         'live_execution_enabled':live_execution_enabled(),
         'main_lease_status':lease['status'],'last_main_heartbeat':lease['last_heartbeat'],
         'host_profile':HOST_PROFILE,'public_exposure':PUBLIC_EXPOSURE,
+        # Non-secret diagnostics: why auto-pairing is on or off on this host.
+        'pairing_vault':PAIRING_VAULT_STATUS,
+        **auto_pairing_health(),
+        'bridge_public_url':bridge_public_url(),
+        'local_http_allowed':bool(not PUBLIC_EXPOSURE and (ALLOW_LOCAL_HTTP or HOST_PROFILE=='EPHEMERAL')),
+        # Wine/MT5 link on a VNC host. Both never expose a password or a key.
+        'mt5_status':mt5_bridge_status(),
+        'wine_status':wine_status(),
         # The mobile app compares this non-secret value with the URL host before saving it.
         'expected_forwarded_host':EXPECTED_PUBLIC_HOST if PUBLIC_EXPOSURE else '',
         'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
-        'auto_sleep_idle_seconds':max(120,min(86400,int(os.getenv('DESTINEDFX_AUTO_SLEEP_IDLE_SECONDS','1200')))),
+        'auto_sleep_idle_seconds':auto_sleep_idle_seconds(),
+        'auto_wake':AUTO_WAKE,
         'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,
         **host_lifecycle_state(),
     }
+@app.get('/v1/pairing/auto')
+def auto_pairing_endpoint():
+    """Hand the owner app the host pairing token; no copy-paste step.
+
+    Disabled on a public deployment: there the token must be supplied by the
+    owner through the normal account flow, never by an open GET.
+    """
+    if BRIDGE_ROLE!='MAIN':
+        raise HTTPException(409,detail={'code':'AUTO_PAIRING_MAIN_ONLY',
+            'message':'Automatic pairing exists on the Main Bridge only'})
+    if PUBLIC_EXPOSURE:
+        raise HTTPException(403,detail={'code':'AUTO_PAIRING_PUBLIC_MODE_BLOCKED',
+            'message':'Automatic pairing is disabled on a public deployment'})
+    if not AUTO_PAIRING_ENABLED:
+        raise HTTPException(503,detail={'code':'AUTO_PAIRING_DISABLED',
+            'message':'Automatic pairing is turned off on this host'})
+    if PAIRING_VAULT_STATUS!='READY':
+        raise HTTPException(503,detail={'code':'PAIRING_VAULT_'+PAIRING_VAULT_STATUS,
+            'message':'The pairing vault is not ready; manual pairing still works'})
+    try:
+        info=ensure_auto_pairing(force=False)
+    except Exception as exc:
+        raise HTTPException(503,detail={'code':'AUTO_PAIRING_UNAVAILABLE',
+            'message':'Automatic pairing failed: '+_pairing_failure_code(exc)}) from exc
+    payload={
+        'paired':True,'auto_pairing':'ENABLED','bridge_role':BRIDGE_ROLE,
+        'bridge_url':bridge_public_url(),'pairing_id':info['pairing_id'],
+        'pairing_token':info['pairing_token'],
+        'expires_at':iso(datetime.fromtimestamp(info['expires_at'],timezone.utc)),
+        'expires_epoch':info['expires_at'],
+    }
+    return JSONResponse(payload,headers={'Cache-Control':'no-store','Pragma':'no-cache'})
+
+@app.post('/v1/pairing/rotate')
+def rotate_auto_pairing(authorization:str|None=Header(default=None)):
+    """Rotate the host token. The previous token keeps a short grace window."""
+    if BRIDGE_ROLE!='MAIN':
+        raise HTTPException(409,detail={'code':'AUTO_PAIRING_MAIN_ONLY',
+            'message':'Automatic pairing exists on the Main Bridge only'})
+    auth(authorization,'app')
+    if PAIRING_VAULT_STATUS!='READY':
+        raise HTTPException(503,detail={'code':'PAIRING_VAULT_'+PAIRING_VAULT_STATUS,
+            'message':'The pairing vault is not ready; rotation is blocked'})
+    try:
+        info=ensure_auto_pairing(force=True)
+    except Exception as exc:
+        raise HTTPException(503,detail={'code':'AUTO_PAIRING_UNAVAILABLE',
+            'message':'Automatic pairing failed: '+_pairing_failure_code(exc)}) from exc
+    payload={
+        'rotated':True,'auto_pairing':'ENABLED','bridge_url':bridge_public_url(),
+        'pairing_id':info['pairing_id'],'pairing_token':info['pairing_token'],
+        'expires_at':iso(datetime.fromtimestamp(info['expires_at'],timezone.utc)),
+        'expires_epoch':info['expires_at'],
+        'previous_token_grace_seconds':AUTO_PAIR_GRACE_SECONDS,
+    }
+    return JSONResponse(payload,headers={'Cache-Control':'no-store','Pragma':'no-cache'})
+
 @app.get('/health/config')
 def configuration_health():
     # Render Support remains queryable on Free ephemeral storage; readiness and
@@ -2782,6 +3275,10 @@ def readiness():
         isolation=linux_slot_isolation(host)
         if not isolation.get('enabled') or not isolation.get('ready'):
             raise HTTPException(503,detail={'code':'PER_USER_TERMINAL_ISOLATION_REQUIRED','message':'Root host agent has not verified isolated per-user MT5 slot capacity'})
+        # Isolated slot capacity alone is not account readiness: the same READY
+        # worker, consumed pairing and fresh authenticated heartbeat are required.
+        if not verified_terminal_pairing_exists():
+            raise HTTPException(503, detail={'code':'NO_VERIFIED_TERMINAL_PAIRING','message':'Isolated slots are healthy, but no real terminal pairing has a fresh authenticated EA heartbeat and READY worker state'})
         return {'status':'ready','database':'ok','managed_execution':'configured',
                 'per_user_terminal_isolation':'VERIFIED','isolated_slots':int(isolation.get('active_slots',0)),
                 'max_isolated_slots':int(isolation.get('max_slots',1)),
@@ -2885,6 +3382,14 @@ def auto_pair_app(request:Request, body:dict,
         'reused':result['reused'],
         'permanent':True,
     }
+    if not result['reused']:
+        notify_event(result['pairing_id'],'pairing.created',
+                     {'broker_brand':brand,'account_mode':mode,'status':'PAIRING'},
+                     f"pairing.created:{result['pairing_id']}")
+
+
+def _notify_after_commit(pairing_id,event,payload,dedupe_key=None):
+    return notify_event(pairing_id,event,payload,dedupe_key)
 
 
 @app.post('/v1/terminal/claim')
@@ -2916,7 +3421,16 @@ def claim(x:Claim):
                 raise HTTPException(401,'Terminal-reported broker, login, server or mode does not match the managed account')
         c.execute('UPDATE pairings SET consumed=1,terminal_hash=?,terminal_id=?,instance_id=?,account=? WHERE id=? AND consumed=0',(digest(terminal_token),terminal_id,x.terminal_instance_id,json.dumps(x.account,separators=(',',':')),found['id']))
         if c.total_changes<1: raise HTTPException(409,'Pairing code already consumed')
+    _notify_terminal_claimed(found['id'],x.account,terminal_id)
     return {'terminal_id':terminal_id,'terminal_token':terminal_token,'poll_seconds':2}
+
+
+def _notify_terminal_claimed(pairing_id,account,terminal_id):
+    notify_event(pairing_id,'terminal.claimed',
+                 {'login':account.get('login'),'server':account.get('server'),
+                  'company':account.get('company'),'account_mode':account.get('account_mode'),
+                  'status':'CONNECTED'},
+                 f"terminal.claimed:{terminal_id}")
 def _stable_signal(signal):
     if not isinstance(signal,dict): return None
     fields=('state','strategy','execution_state','symbol','timeframe','direction','entry','actual_entry','submitted_at','opened_at','stop_loss','take_profit','risk_percent','requested_volume','executed_volume','order_retcode','order','deal','position','cost_model','news_status','news_detail','news_source','news_event','news_currency')
@@ -2938,7 +3452,7 @@ def _trade_event_signature(identity,status,payload):
         stable['position']=[{key:x[key] for key in pos_fields if key in x} for x in payload.get('positions',[]) if isinstance(x,dict) and str(x.get('position_id',''))==wanted]
     return digest(json.dumps({'identity':identity,'snapshot':stable},sort_keys=True,separators=(',',':'),default=str))
 
-def _append_trade_ledger_event(c,pairing_id,identity):
+def _append_trade_ledger_event(c,pairing_id,identity,events=None):
     row=c.execute('SELECT * FROM trade_ledger WHERE pairing_id=? AND identity=?',(pairing_id,identity)).fetchone()
     if not row: return
     payload=json.loads(row['payload'])
@@ -2948,8 +3462,27 @@ def _append_trade_ledger_event(c,pairing_id,identity):
     c.execute('''INSERT INTO trade_ledger_events(pairing_id,identity,account_mode,position_id,order_ticket,deal_ticket,symbol,direction,status,payload,signature,created)
                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
               (pairing_id,identity,row['account_mode'],row['position_id'],row['order_ticket'],row['deal_ticket'],row['symbol'],row['direction'],row['status'],row['payload'],signature,row['updated']))
+    if events is not None:
+        deals=[d for d in payload.get('deals',[]) if isinstance(d,dict)]
+        def total(key):
+            values=[]
+            for deal in deals:
+                try: values.append(float(deal.get(key,0) or 0))
+                except (TypeError,ValueError): pass
+            return round(sum(values),2)
+        events.append({
+            'event':'trade.closed' if row['status']=='CLOSED' else 'trade.opened',
+            'dedupe_key':f'trade:{pairing_id}:{signature}',
+            'payload':{'login':(payload.get('account') or {}).get('login'),
+                       'symbol':row['symbol'],'direction':row['direction'],
+                       'volume':payload.get('closed_volume') or next((p.get('volume') for p in payload.get('positions',[]) if str(p.get('position_id'))==str(row['position_id'])),None),
+                       'profit':total('profit') if row['status']=='CLOSED' else None,
+                       'commission':total('commission') if row['status']=='CLOSED' else None,
+                       'position_id':row['position_id'],'deal_ticket':row['deal_ticket'],
+                       'account_mode':row['account_mode']},
+        })
 
-def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
+def ingest_trade_ledger(c, pairing_id, account_mode, payload, received, events=None):
     account=payload.get('account') or {}
     open_positions={str(x.get('position_id')):x for x in payload.get('open_positions',[]) if isinstance(x,dict) and x.get('position_id') is not None}
     signal=payload.get('last_signal') or {}
@@ -2975,7 +3508,7 @@ def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
                 c.execute('''INSERT OR IGNORE INTO trade_ledger(pairing_id,identity,account_mode,position_id,order_ticket,deal_ticket,symbol,direction,status,payload,first_seen,updated)
                              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
                           (pairing_id,identity,account_mode,position,str(signal.get('order','')) or None,str(signal.get('deal','')) or None,str(signal.get('symbol',deal.get('symbol',''))),str(signal.get('direction','')) or None,'OPEN',json.dumps(fill_doc,separators=(',',':')),received,received))
-                _append_trade_ledger_event(c,pairing_id,identity)
+                _append_trade_ledger_event(c,pairing_id,identity,events)
                 preserved_signal=signal
         doc={'kind':'closed_position','account':account,'deals':deals,'positions':payload.get('open_positions',[]),'signal':preserved_signal or (signal if position and signal_position==position and executed>0 else None)}
         try: closed_volume=sum(float(x.get('volume',0)) for x in deals)
@@ -2988,7 +3521,7 @@ def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
         c.execute('''INSERT INTO trade_ledger(pairing_id,identity,account_mode,position_id,order_ticket,deal_ticket,symbol,direction,status,payload,first_seen,updated)
                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(pairing_id,identity) DO UPDATE SET payload=excluded.payload,updated=excluded.updated,status=excluded.status,deal_ticket=excluded.deal_ticket''',
                   (pairing_id,identity,account_mode,position,str(preserved_signal.get('order','')) if isinstance(preserved_signal,dict) and preserved_signal.get('order') else None,str(deal.get('ticket','')),str(deal.get('symbol','')),str((preserved_signal or {}).get('direction') or deal.get('direction') or '') or None,lifecycle,json.dumps(doc,separators=(',',':')),received,received))
-        _append_trade_ledger_event(c,pairing_id,identity)
+        _append_trade_ledger_event(c,pairing_id,identity,events)
     if signal and signal.get('position') and executed>0:
         position=str(signal.get('position')); identity='position:'+position
         exists=c.execute('SELECT status FROM trade_ledger WHERE pairing_id=? AND identity=?',(pairing_id,identity)).fetchone()
@@ -2997,7 +3530,7 @@ def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
             c.execute('''INSERT INTO trade_ledger(pairing_id,identity,account_mode,position_id,order_ticket,deal_ticket,symbol,direction,status,payload,first_seen,updated)
                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(pairing_id,identity) DO UPDATE SET payload=excluded.payload,updated=excluded.updated,status=excluded.status,order_ticket=excluded.order_ticket,deal_ticket=excluded.deal_ticket''',
                       (pairing_id,identity,account_mode,position,str(signal.get('order','')) or None,str(signal.get('deal','')) or None,str(signal.get('symbol','')),str(signal.get('direction','')) or None,'OPEN',json.dumps(document,separators=(',',':')),received,received))
-            _append_trade_ledger_event(c,pairing_id,identity)
+            _append_trade_ledger_event(c,pairing_id,identity,events)
 
 BROKER_QUOTE_MAX_AGE_MS = 15_000
 BROKER_QUOTE_FUTURE_SKEW_MS = 3_000
@@ -3616,6 +4149,215 @@ def terminal_news_verdict(symbol:str=Query(min_length=1,max_length=64),authoriza
     verdict['detail']=detail; verdict['blackout_before_seconds']=NEWS_BEFORE; verdict['blackout_after_seconds']=NEWS_AFTER
     return verdict
 
+SERVER_NAME_PATTERN=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+SUPPORTED_BROKER_BRANDS=('FBS','EXNESS','HFM','DERIV')
+
+
+def _server_event(c,action,server_id='',brand='',server='',detail=''):
+    c.execute('INSERT INTO broker_server_events(server_id,action,broker_brand,server,detail,created) VALUES(?,?,?,?,?,?)',
+              (server_id,action,brand,server,detail[:200],time.time()))
+
+
+def _server_row(row):
+    return {'id':row['id'],'broker_brand':row['broker_brand'],'server':row['server'],
+            'company':row['company'],'account_mode':row['account_mode'],
+            'source':row['source'],'enabled':bool(row['enabled']),
+            'created':row['created'],'updated':row['updated']}
+
+
+def _validate_server_fields(brand,server,account_mode,company):
+    brand=str(brand or '').strip().upper()
+    server=str(server or '').strip()
+    mode=str(account_mode or '').strip().upper()
+    company=str(company or '').strip()
+    if brand not in SUPPORTED_BROKER_BRANDS:
+        raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A supported broker brand is required'})
+    if not SERVER_NAME_PATTERN.fullmatch(server):
+        raise HTTPException(422,detail={'code':'SERVER_INVALID','message':'Server must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ with no spaces or brackets'})
+    if mode not in ('DEMO','LIVE'):
+        raise HTTPException(422,detail={'code':'SERVER_MODE_INVALID','message':'Account mode must be DEMO or LIVE'})
+    if company and not broker_company_matches(brand,company):
+        raise HTTPException(422,detail={'code':'SERVER_COMPANY_MISMATCH','message':'Company does not match the selected broker brand'})
+    return brand,server,mode,company
+
+
+@app.get('/v1/app/servers')
+def list_broker_servers(broker_brand:str=Query(default=''),account_mode:str=Query(default=''),
+                        q:str=Query(default=''),include_disabled:bool=False,
+                        authorization:str|None=Header(default=None)):
+    """List stored broker servers. Optional filters never invent a server."""
+    auth(authorization,'app')
+    brand=str(broker_brand or '').strip().upper()
+    mode=str(account_mode or '').strip().upper()
+    search=str(q or '').strip()
+    if brand and brand not in SUPPORTED_BROKER_BRANDS:
+        raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A supported broker brand is required'})
+    if mode and mode not in ('DEMO','LIVE'):
+        raise HTTPException(422,detail={'code':'SERVER_MODE_INVALID','message':'Account mode must be DEMO or LIVE'})
+    if len(search)>96:
+        raise HTTPException(422,detail={'code':'SERVER_QUERY_INVALID','message':'Search text is too long'})
+    clauses=['1=1']; params=[]
+    if brand: clauses.append('broker_brand=?'); params.append(brand)
+    if mode: clauses.append('account_mode=?'); params.append(mode)
+    if not include_disabled: clauses.append('enabled=1')
+    if search: clauses.append('server LIKE ?'); params.append('%'+search.replace('%','').replace('_','')+'%')
+    with tx() as c:
+        rows=c.execute('SELECT * FROM broker_servers WHERE '+' AND '.join(clauses)+' ORDER BY broker_brand,server',params).fetchall()
+    return {'servers':[_server_row(row) for row in rows],'count':len(rows)}
+
+
+@app.post('/v1/app/servers',status_code=201)
+def create_broker_server(body:dict,authorization:str|None=Header(default=None)):
+    auth(authorization,'app')
+    brand,server,mode,company=_validate_server_fields(body.get('broker_brand'),body.get('server'),
+                                                      body.get('account_mode'),body.get('company'))
+    server_id=str(uuid.uuid4()); now_epoch=time.time()
+    with tx(True) as c:
+        if c.execute('SELECT 1 FROM broker_servers WHERE broker_brand=? AND server=?',(brand,server)).fetchone():
+            raise HTTPException(409,detail={'code':'SERVER_EXISTS','message':'This server is already stored for the broker'})
+        c.execute('INSERT INTO broker_servers(id,broker_brand,server,company,account_mode,source,enabled,created,updated) VALUES(?,?,?,?,?,?,1,?,?)',
+                  (server_id,brand,server,company,mode,'MANUAL',now_epoch,now_epoch))
+        _server_event(c,'CREATE',server_id,brand,server,'company='+(company or 'UNSET'))
+        row=c.execute('SELECT * FROM broker_servers WHERE id=?',(server_id,)).fetchone()
+    return _server_row(row)
+
+
+@app.patch('/v1/app/servers/{server_id}')
+def update_broker_server(server_id:str,body:dict,authorization:str|None=Header(default=None)):
+    auth(authorization,'app')
+    with tx(True) as c:
+        row=c.execute('SELECT * FROM broker_servers WHERE id=?',(server_id,)).fetchone()
+        if not row:
+            raise HTTPException(404,detail={'code':'SERVER_NOT_FOUND','message':'Server was not found'})
+        brand,server,mode,company=_validate_server_fields(
+            body.get('broker_brand',row['broker_brand']),body.get('server',row['server']),
+            body.get('account_mode',row['account_mode']),body.get('company',row['company']))
+        enabled=body.get('enabled',bool(row['enabled']))
+        if not isinstance(enabled,bool):
+            raise HTTPException(422,detail={'code':'SERVER_ENABLED_INVALID','message':'enabled must be true or false'})
+        if c.execute('SELECT 1 FROM broker_servers WHERE broker_brand=? AND server=? AND id<>?',(brand,server,server_id)).fetchone():
+            raise HTTPException(409,detail={'code':'SERVER_EXISTS','message':'This server is already stored for the broker'})
+        c.execute('UPDATE broker_servers SET broker_brand=?,server=?,company=?,account_mode=?,enabled=?,updated=? WHERE id=?',
+                  (brand,server,company,mode,int(enabled),time.time(),server_id))
+        _server_event(c,'UPDATE',server_id,brand,server,f'enabled={int(enabled)} company={company or "UNSET"}')
+        row=c.execute('SELECT * FROM broker_servers WHERE id=?',(server_id,)).fetchone()
+    return _server_row(row)
+
+
+@app.delete('/v1/app/servers/{server_id}')
+def delete_broker_server(server_id:str,authorization:str|None=Header(default=None)):
+    auth(authorization,'app')
+    with tx(True) as c:
+        row=c.execute('SELECT * FROM broker_servers WHERE id=?',(server_id,)).fetchone()
+        if not row:
+            raise HTTPException(404,detail={'code':'SERVER_NOT_FOUND','message':'Server was not found'})
+        c.execute('DELETE FROM broker_servers WHERE id=?',(server_id,))
+        _server_event(c,'DELETE',server_id,row['broker_brand'],row['server'],'deleted')
+    return {'deleted':True,'id':server_id}
+
+
+@app.post('/v1/app/servers/sync')
+def sync_broker_servers(body:dict,authorization:str|None=Header(default=None)):
+    """Import readable server labels from the installed MT5 catalogue into the database."""
+    auth(authorization,'app')
+    brand=str(body.get('broker_brand','')).strip().upper()
+    mode=str(body.get('account_mode','')).strip().upper()
+    if brand not in SUPPORTED_BROKER_BRANDS or mode not in ('DEMO','LIVE'):
+        raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A supported broker brand and DEMO/LIVE mode are required'})
+    labels=search_mt5_servers(brand,mode,brand)
+    imported=[]
+    now_epoch=time.time()
+    with tx(True) as c:
+        for label in labels:
+            if not SERVER_NAME_PATTERN.fullmatch(label):
+                continue
+            existing=c.execute('SELECT id FROM broker_servers WHERE broker_brand=? AND server=?',(brand,label)).fetchone()
+            if existing:
+                continue
+            server_id=str(uuid.uuid4())
+            c.execute('INSERT INTO broker_servers(id,broker_brand,server,company,account_mode,source,enabled,created,updated) VALUES(?,?,?,?,?,?,1,?,?)',
+                      (server_id,brand,label,'',mode,'MT5_CATALOGUE',now_epoch,now_epoch))
+            _server_event(c,'IMPORT',server_id,brand,label,'source=MT5_CATALOGUE')
+            imported.append(label)
+    return {'imported':imported,'count':len(imported),'catalogue_labels':len(labels)}
+
+
+@app.get('/v1/app/servers/events')
+def broker_server_events(limit:int=Query(default=50,ge=1,le=200),authorization:str|None=Header(default=None)):
+    auth(authorization,'app')
+    with tx() as c:
+        rows=c.execute('SELECT * FROM broker_server_events ORDER BY id DESC LIMIT ?',(limit,)).fetchall()
+    return {'events':[dict(row) for row in rows]}
+
+
+@app.get('/v1/app/worker/status')
+def app_worker_status(authorization:str|None=Header(default=None)):
+    """Expose real worker, job, attestation and heartbeat state without any secret."""
+    p=auth(authorization,'app')
+    with tx() as c:
+        job=c.execute("""SELECT id,kind,status,worker_id,lease_until,lease_started,error_code,error_message,created
+                           FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1""",(p['id'],)).fetchone()
+        managed=c.execute('SELECT access_type,revoked,account_mode,broker_brand FROM managed_accounts WHERE pairing_id=?',
+                          (p['id'],)).fetchone()
+        attestation=c.execute("""SELECT id,finalized,used,issued_at,expires_at FROM worker_attestations
+                                 WHERE pairing_id=? ORDER BY issued_at DESC LIMIT 1""",(p['id'],)).fetchone()
+    beat=fresh_heartbeat(p)
+    age=None
+    if p['heartbeat']:
+        try:
+            age=max(0,int(time.time()-datetime.fromisoformat(json.loads(p['heartbeat'])['timestamp'].replace('Z','+00:00')).timestamp()))
+        except Exception:
+            age=None
+    return {
+        'pairing_id':p['id'],
+        'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING',
+        'terminal_id':p['terminal_id'],
+        'terminal_connected':bool(beat and beat.get('terminal_connected')),
+        'heartbeat_age_seconds':age,
+        'heartbeat_stale_seconds':STALE,
+        'heartbeat_fresh':bool(beat),
+        'job':({'job_id':job['id'],'kind':job['kind'],'status':job['status'],'worker_id':job['worker_id'],
+                'lease_until':job['lease_until'],'lease_started':job['lease_started'],
+                'error_code':job['error_code'],'error_message':job['error_message']} if job else None),
+        'attestation':({'attestation_id':attestation['id'],'finalized':bool(attestation['finalized']),
+                        'leased_to_job':bool(attestation['used']),
+                        'expires_at':attestation['expires_at']} if attestation else None),
+        'managed_account':({'access_type':managed['access_type'],'account_mode':managed['account_mode'],
+                            'broker_brand':managed['broker_brand'],'revoked':bool(managed['revoked'])}
+                           if managed else None),
+        'ready':bool(job and job['status']=='READY' and verified_terminal_pairing_exists()),
+    }
+
+
+@app.get('/v1/app/notifications')
+def notification_history(authorization:str|None=Header(default=None)):
+    """Return real delivery attempts recorded by the Bridge; never a simulated status."""
+    p=auth(authorization,'app')
+    return {'configuration':notifications.status(),
+            'events':notifications.history(DB_PATH,p['id'])}
+
+
+@app.get('/v1/app/notifications/history')
+def notification_history_alias(authorization:str|None=Header(default=None)):
+    """Explicit history path used by the Android client."""
+    return notification_history(authorization)
+
+
+@app.post('/v1/app/notifications/test',status_code=202)
+def notification_test(authorization:str|None=Header(default=None)):
+    """Send one real test notification now and return the provider response."""
+    p=auth(authorization,'app')
+    configuration=notifications.status()
+    if not configuration['configured']:
+        raise HTTPException(503,detail={'code':'NOTIFICATIONS_NOT_CONFIGURED',
+            'message':'No real delivery channel is configured','missing':configuration['missing']})
+    notify_event(p['id'],'test',{'status':'test','channels':configuration['channels']},
+                 f"test:{p['id']}:{uuid.uuid4().hex}")
+    notifications.deliver_pending(DB_PATH,limit=5)
+    return {'queued':True,'channels':configuration['channels'],
+            'events':notifications.history(DB_PATH,p['id'],limit=3)}
+
+
 @app.get('/v1/app/trades')
 def app_trades(limit:int=Query(default=50,ge=1,le=200),cursor:int=Query(default=0,ge=0),updated_after:float=Query(default=0,ge=0),authorization:str|None=Header(default=None)):
     p=auth(authorization,'app'); watermark=time.time()
@@ -3945,6 +4687,10 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
         until=253402300799.0
         c.execute('UPDATE pairings SET live_authorized_until=?,live_authorized_login=?,live_authorized_server=? WHERE id=?',
                   (until,account['login'],account['server'],p['id']))
+    notify_event(p['id'],'live.authorized',
+                 {'login':account.get('login'),'server':account.get('server'),'account_mode':'LIVE',
+                  'broker_brand':managed['broker_brand'],'status':'AUTHORIZED'},
+                 f"live.authorized:{p['id']}:{x.challenge_id}")
     return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':None}
 @app.delete('/v1/app/live-authorization')
 def revoke_live_authorization(authorization:str|None=Header(default=None)):
@@ -4493,6 +5239,8 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
         raise HTTPException(409,'Terminal account identity or mode mismatch')
     payload=x.model_dump(); payload['account']=x.account.model_dump(); payload['open_positions']=[v.model_dump() for v in x.open_positions]; payload['closed_deals']=[v.model_dump() for v in x.closed_deals]; payload['timestamp']=iso(dt.astimezone(timezone.utc))
     for cancelled_ticket in x.cancelled_order_tickets: canonical_ticket(cancelled_ticket)
+    previous_beat=fresh_heartbeat(p)
+    trade_events=[]
     with tx(True) as c:
         c.execute('UPDATE pairings SET heartbeat=?,heartbeat_seq=heartbeat_seq+1 WHERE id=?',(json.dumps(payload,separators=(',',':'),allow_nan=False),p['id']))
         seq=c.execute('SELECT heartbeat_seq FROM pairings WHERE id=?',(p['id'],)).fetchone()['heartbeat_seq']
@@ -4508,7 +5256,7 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
             and broker_company_matches(managed['broker_brand'],x.account.company)
             and job and job['status']=='READY' and x.terminal_connected and terminal_identity_matches(p,managed['account_mode'],payload)):
             received=time.time()
-            ingest_trade_ledger(c,p['id'],x.account.account_mode,payload,received)
+            ingest_trade_ledger(c,p['id'],x.account.account_mode,payload,received,trade_events)
             reconcile_command_items(c,p['id'],payload,seq)
             worker=c.execute('SELECT generation,status,expires_at FROM worker_identities WHERE worker_id=?',(job['worker_id'],)).fetchone() if job['worker_id'] else None
             if (x.account.account_mode=='DEMO' and worker and worker['status']=='ACTIVE' and
@@ -4520,6 +5268,28 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
         # otherwise mark a job reclaimed by another worker as READY.  Only the
         # lease-owning worker's authenticated status poll may perform that
         # transition (see worker_job_status above).
+    for item in trade_events:
+        notify_event(p['id'],item['event'],item['payload'],item['dedupe_key'])
+    if x.terminal_connected and not (previous_beat and previous_beat.get('terminal_connected')):
+        notify_event(p['id'],'terminal.connected',
+                     {'login':x.account.login,'server':x.account.server,
+                      'account_mode':x.account.account_mode,'status':'CONNECTED'},
+                     f"terminal.connected:{p['id']}:{payload['timestamp']}")
+    if not x.terminal_connected and previous_beat and previous_beat.get('terminal_connected'):
+        notify_event(p['id'],'terminal.disconnected',
+                     {'login':x.account.login,'server':x.account.server,
+                      'account_mode':x.account.account_mode,'status':'DISCONNECTED'},
+                     f"terminal.disconnected:{p['id']}:{payload['timestamp']}")
+    if x.account.account_mode=='LIVE':
+        controls=live_risk_controls(payload)
+        if not controls['authorized']:
+            day=utc_day_key()
+            notify_event(p['id'],'risk.daily_loss_breach',
+                         {'login':x.account.login,'account_mode':'LIVE',
+                          'daily_risk_status':controls['daily_risk_status'],
+                          'daily_loss_used_percent':controls['daily_loss_used_percent'],
+                          'reasons':controls['reasons'],'status':'BLOCKED'},
+                         f"risk.daily_loss_breach:{p['id']}:{day}:{controls['daily_risk_status']}")
     with tx() as c:
         row=c.execute('SELECT live_authorized_until,live_authorized_login,live_authorized_server FROM pairings WHERE id=?',(p['id'],)).fetchone()
     live_until=row['live_authorized_until'] if row and x.account.account_mode=='LIVE' and row['live_authorized_login']==x.account.login and row['live_authorized_server']==x.account.server else None
@@ -4540,6 +5310,7 @@ def revoke_pairing(authorization:str|None=Header(default=None)):
             c.execute("INSERT INTO worker_jobs(id,pairing_id,kind,status,created) VALUES(?,?,'REVOKE','QUEUED',?)",(job_id,p['id'],time.time()))
         c.execute('UPDATE pairings SET revocation_pending=1,terminal_hash=NULL,consumed=1,heartbeat=NULL,live_authorized_until=NULL,live_authorized_login=NULL,live_authorized_server=NULL WHERE id=?',(p['id'],))
         c.execute('DELETE FROM commands WHERE pairing_id=?',(p['id'],))
+    notify_event(p['id'],'pairing.revoked',{'status':'REVOKED','job_id':job_id},f"pairing.revoked:{job_id}")
     return {'revoked':True,'deprovision_queued':True,'job_id':job_id}
 
 

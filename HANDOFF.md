@@ -291,6 +291,34 @@ Host agent readiness, controller verification, generation matching, per-terminal
 - Tests (scripts/test_strip_mt5_tail.py): 10 pass incl. a REAL osslsigncode round trip: a signed PE + the tail + directory size +112 reports "invalid PE checksum" (the owner's symptom), strip gives back the signed file byte-for-byte and it verifies.
 - Does NOT run the finalizer, does NOT write installer-completed.json / installer-verified, does NOT delete anything. The finalizer is still blocked by the exit-1 guard (installer_completion.py accepts only exit 0): a stripped copy proves the binaries are genuine, it does not by itself change that guard.
 
+## PR-04z: tail-pinned ADOPT route (owner-approved 2026-12-09 ~15:10 WAT; agent wrote and pushed it)
+- Why now: the owner proved on their own host that the pinned 112-byte tail is the ONLY defect (stripped copies verify, originals untouched, exit 0). The exit-1 adopt route therefore has a real use. It is an EXPLICIT opt-in flag, not a weaker default guard.
+- `record_completion` is UNCHANGED: it still accepts only `gui`/`headless` with exit status 0. Adoption is a SEPARATE record, `$STATE/installer-adopted.json` (next to installer-completed.json).
+- New `scripts/linux-host/adopt-tail-pinned-install.sh` (dry-run by default, `--apply` writes the record): requires the provenance file, the installer log, and a real nonzero `INFO: setup ended ... status N` line from the LAST run. It refuses exit 0. It requires terminal64.exe, MetaEditor64.exe and metatester64.exe, non-symlink, and runs strip_mt5_tail.py on a COPY of each. Only if all three stripped copies verify with osslsigncode (MetaQuotes Ltd) does it write the record. It never touches the originals and never writes installer-verified.
+- `installer_completion.py`: added `TAIL_LEN`, `TAIL_SHA256`, `ADOPT_MODE`, `ADOPT_FILES`, `_tail_pinned_hashes`, `_adoption_manifest`, `_adoption_checks`, `record_adoption`, `verify_adoption`, and CLI `verify-adoption --manifest --provenance --terminal --metaeditor --metatester`. Verification re-runs the strip on a copy and re-checks the pinned tail hash for every file; it does not trust the record alone.
+- `finalize-mt5-install.sh`: new `--adopt-tail-pin` flag; unknown arguments now fail with exit 2. Route order: a valid installer-completed.json wins; else the adopt flag runs the adopt script (if `installer-adopted.json` is missing) and then `verify-adoption`; else it fails as before.
+- Marker `$STATE/installer-verified` on the adopt route records `installer_completion=adopted-tail-pinned`, the REAL `installer_exit_code`, `tail_pin_sha256`, and `metatester=verified`. It never says the installer exited 0.
+- Tests: new `scripts/test_adopt_tail_pinned_install.py`, 10 tests (synthetic PE + fake osslsigncode). Clean worktree of the branch head: 36 passed, 1 skipped (skip = real osslsigncode round trip, not installed in that sandbox). `bash -n` OK on both shell scripts.
+- Commits on branch `fix/codespaces-metaeditor-terminal-root-fallback`: `8b525be` (adopt script), `c8dd574` (installer_completion.py), `e902404` (finalizer flag), `29c5f96` (tests). Pushed through the GitHub contents API (this sandbox has no git push credentials).
+
+## PR #56 and the main-branch restore (2026-12-09)
+- PR #56 is a DRAFT and marked DO NOT MERGE until the readiness gate PASSes.
+- `data/bridge.db`, `-shm`, `-wal` were deleted from the branch at `c66c395`, because the committed DB could hold broker credentials. Deleting the file does NOT remove it from history.
+- ACCIDENT DISCLOSED: a mistyped branch name sent the one-byte content `x` to `scripts/linux-host/installer_completion.py` on `main` (`dcca80a`). It was restored in `1404a91`; the restored blob sha `809c0bb110a04be6541110c22effbf2a9edd1ab7` equals the blob from `cc1ebb7`, so `main` is byte-identical to before. No force-push was used.
+
+## History purge and credential rotation (owner action, not done by the agent)
+- Required before this repo can be treated as public: rotate EVERY broker login, password, server name and token that was inside `data/bridge.db`. Purging history does not un-leak a secret. The agent's answer to the owner: YES, rotate first.
+- Purge command (owner machine, after the rotation):
+`cd /workspaces/DESTINEDFX-ANALYZER5 && python3 -m pip install --user git-filter-repo && git pull --ff-only && git filter-repo --force --invert-paths --path data/bridge.db --path data/bridge.db-shm --path data/bridge.db-wal && git remote add origin https://github.com/destinedai/DESTINEDFX-ANALYZER5.git && git push --force --all && git push --force --tags`
+- This rewrites every commit id. Everyone with a clone must re-clone. Branch protection and open PRs on old ids need attention.
+
+## Status of the goal (unchanged): readiness gate = NOT PASS
+- Step 1 (finalizer) has a path that can now pass on the owner's host, but it has NOT run there yet. Steps 2-4 (EA compile, broker login, heartbeat) need the owner's Wine host and have never run. Step 5 (PR-03 #49/#50/#51, #52/#53/#55, PR-05 to PR-09 merge/retarget) is not done. No go-live.
+- The agent cannot run MT5, Wine, MetaEditor or a broker login: this sandbox has none of them. Broker credentials must be entered in the MT5 window over the private VNC, never in chat.
+
 ## Next command for user
-Read-only check of the tail-pin tool on the real files (writes only new copies in ~/pe-strip-pinned):
-`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && mkdir -p ~/pe-strip-pinned && for f in terminal64.exe MetaEditor64.exe metatester64.exe; do python3 scripts/linux-host/strip_mt5_tail.py --input "$HOME/.mt5/drive_c/Program Files/MetaTrader 5/$f" --output ~/pe-strip-pinned/$f; echo "$f exit $?"; done`
+Full PR-04z check on the owner's host: unit tests, adopt dry run, then the adopt finalizer (dry run first, then apply):
+`cd /workspaces/DESTINEDFX-ANALYZER5 && git pull --ff-only && python3 -m pytest scripts/test_adopt_tail_pinned_install.py -q && bash scripts/linux-host/adopt-tail-pinned-install.sh && bash scripts/linux-host/finalize-mt5-install.sh --adopt-tail-pin`
+- Expect: 10 passed (1 skipped without osslsigncode), adopt PASS on all three binaries, EA compile `0 errors`, then `PASS: installer acceptance marker created`.
+- Then check the marker: `cat ~/.local/share/destinedfx-codespaces/installer-verified` must show `installer_completion=adopted-tail-pinned` and a nonzero `installer_exit_code`.
+- After that: EA attach (template/profile), WebRequest allowlist for http://127.0.0.1:8000, durable bridge DB (`/health/ready` 200), broker login in the MT5 window only, then heartbeat.

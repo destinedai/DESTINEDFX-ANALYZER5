@@ -70,13 +70,12 @@ else
   compile_rc=$?
 fi
 set -e
-# MetaEditor/Wine may return 1 even on successful compile; log + .ex5 below are authoritative.
-# [[ "$compile_rc" == 0 ]] || fail "MetaEditor returned nonzero exit $compile_rc."
+[[ "$compile_rc" == 0 ]] || fail "MetaEditor returned nonzero exit $compile_rc."
 [[ -s "$tmp/DestinedFXTraderEA.ex5" ]] || fail "MetaEditor did not produce the EA binary (exit $compile_rc)."
 [[ -f "$tmp/metaeditor.log" ]] || fail 'MetaEditor compile log was not produced.'
-if ! iconv -f UTF-16 -t UTF-8 "$tmp/metaeditor.log" 2>/dev/null | grep -Eiq '0 errors|0 error(s)?'; then
+if ! grep -Eiq '0 errors|0 error(s)?' "$tmp/metaeditor.log"; then
   printf 'FAIL: EA compilation was not verified; redacted compiler summary follows.\n' >&2
-  iconv -f UTF-16 -t UTF-8 "$tmp/metaeditor.log" 2>/dev/null | grep -E 'error|warning|Result|result' | tail -n 20 >&2 || true
+  grep -E 'error|warning|Result|result' "$tmp/metaeditor.log" | tail -n 20 >&2 || true
   exit 1
 fi
 
@@ -95,13 +94,12 @@ else
   analyzer_compile_rc=$?
 fi
 set -e
-# See above: log + .ex5 are authoritative.
-# [[ "$analyzer_compile_rc" == 0 ]] || fail "MetaEditor Analyzer EA compile returned nonzero exit $analyzer_compile_rc."
+[[ "$analyzer_compile_rc" == 0 ]] || fail "MetaEditor Analyzer EA compile returned nonzero exit $analyzer_compile_rc."
 [[ -s "$tmp/AnalyzerMarketFeedEA.ex5" ]] || fail 'MetaEditor did not create AnalyzerMarketFeedEA.ex5.'
 [[ -f "$tmp/AnalyzerMarketFeedEA.log" ]] || fail 'Analyzer EA compiler log was not produced.'
-if ! iconv -f UTF-16 -t UTF-8 "$tmp/AnalyzerMarketFeedEA.log" 2>/dev/null | grep -Eiq '0 errors|0 error(s)?'; then
+if ! grep -Eiq '0 errors|0 error(s)?' "$tmp/AnalyzerMarketFeedEA.log"; then
   printf 'FAIL: Analyzer feed EA compilation was not verified; compiler summary follows.\n' >&2
-  iconv -f UTF-16 -t UTF-8 "$tmp/AnalyzerMarketFeedEA.log" 2>/dev/null | grep -E 'error|warning|Result|result' | tail -n 20 >&2 || true
+  grep -E 'error|warning|Result|result' "$tmp/AnalyzerMarketFeedEA.log" | tail -n 20 >&2 || true
   exit 1
 fi
 EXPERTS="$PREFIX/drive_c/Program Files/MetaTrader 5/MQL5/Experts"

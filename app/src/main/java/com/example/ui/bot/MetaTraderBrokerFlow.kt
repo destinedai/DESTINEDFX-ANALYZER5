@@ -96,6 +96,8 @@ fun MetaTraderBrokerFlow(
     onGrantAccess: (BrokerLoginSpec, LoginForm) -> String?,
     onConnect: suspend (BrokerLoginSpec, LoginForm, (ConnectStage) -> Unit) -> ConnectOutcome,
     onSearchServers: suspend (BrokerLoginSpec, LoginMode, String) -> List<String> = { _, _, _ -> emptyList() },
+    onStoredServers: suspend (BrokerLoginSpec, LoginMode, String) -> List<String> = { _, _, _ -> emptyList() },
+    onSaveServer: suspend (BrokerLoginSpec, LoginMode, String) -> String? = { _, _, _ -> null },
     onRefreshAccount: suspend (BrokerLoginSpec, LoginForm) -> VerifiedAccountDetails?,
     onAccountCommand: suspend (BrokerLoginSpec, LoginForm, String, String?) -> String,
     onEmergencyStop: suspend (BrokerLoginSpec, LoginForm) -> String,
@@ -559,7 +561,13 @@ fun MetaTraderBrokerFlow(
                         }
                         serverSearchBusy = true
                         serverSearchError = ""
-                        serverResults = OfflineMt5ServerCatalog.search(form.mode, searchText).take(5)
+                        // Stored servers come from the Bridge database; the MT5 catalogue is the
+                        // second real source. No hardcoded provider list is used here.
+                        val stored = runCatching { onStoredServers(spec, form.mode, searchText) }
+                            .getOrDefault(emptyList())
+                        val catalogue = runCatching { onSearchServers(spec, form.mode, searchText) }
+                            .getOrDefault(emptyList())
+                        serverResults = (stored + catalogue).distinct().take(8)
                         serverSelectionVerified = form.server.trim().length >= 4
                         serverSearchBusy = false
                     }
@@ -611,10 +619,20 @@ fun MetaTraderBrokerFlow(
                             form = form.copy(server = candidate)
                             serverSearch = candidate
                             serverSelectionVerified = candidate.isNotEmpty()
-                            serverSaveStatus = when {
-                                candidate.isEmpty() -> "Type the MT5 server name first."
-                                secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate) -> "Server saved"
-                                else -> "Server could not be saved to encrypted storage."
+                            if (candidate.isEmpty()) {
+                                serverSaveStatus = "Type the MT5 server name first."
+                            } else {
+                                scope.launch {
+                                    serverSaveStatus = "Saving..."
+                                    val local = secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)
+                                    val remoteError = runCatching { onSaveServer(spec, form.mode, candidate) }
+                                        .getOrElse { it.message ?: "Server could not be stored in the Bridge database." }
+                                    serverSaveStatus = when {
+                                        !local -> "Server could not be saved to encrypted storage."
+                                        remoteError != null -> remoteError
+                                        else -> "Server saved"
+                                    }
+                                }
                             }
                         },
                         enabled = form.server.isNotBlank(),

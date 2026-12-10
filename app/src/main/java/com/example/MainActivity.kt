@@ -106,7 +106,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        (application as MyApplication).let { app -> intent?.data?.let(app::acceptCTraderCallback) }
+        (application as MyApplication).let { app ->
+            intent?.data?.let(app::acceptCTraderCallback)
+            intent?.data?.let(app::acceptBridgeLink)
+        }
         com.example.autobot.AutoBotRuntime.init(this)
         com.example.autobot.AutoBotRuntime.routeTo(intent?.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
         enableEdgeToEdge()
@@ -255,6 +258,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.data?.let { (application as MyApplication).acceptCTraderCallback(it) }
+        intent.data?.let { (application as MyApplication).acceptBridgeLink(it) }
         com.example.autobot.AutoBotRuntime.routeTo(intent.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
     }
 

@@ -2,6 +2,8 @@ package com.example.data.trade
 
 import com.example.security.SecretsManager
 import com.example.data.codespaces.isCodespacesForwardedBridgeOrigin
+import com.example.data.codespaces.isLightningBridgeOrigin
+import com.example.data.codespaces.isApprovedBridgeOrigin
 import com.example.data.broker.ModeArmingPolicy
 import com.example.data.broker.ModeAccountIdentity
 import com.example.data.broker.ModePath
@@ -363,7 +365,8 @@ class MT5RemoteBridgeClient(
             val codespaceName = discoveryBody.optString("codespace_name")
             val autoWake = discoveryBody.optString("auto_wake_status")
             val mainUrl = discoveryBody.optString("main_bridge_url")
-            if (status != "ONLINE" || mainUrl.isBlank() || codespaceName.isBlank()) {
+            val lightningOrigin = isLightningBridgeOrigin(mainUrl)
+            if (status != "ONLINE" || mainUrl.isBlank() || (codespaceName.isBlank() && !lightningOrigin)) {
                 mainDiscoveryOnline = false
                 return@withContext BridgeDiscovery(
                     "OFFLINE", lastHeartbeat = lastHeartbeat, codespaceName = codespaceName,
@@ -375,20 +378,29 @@ class MT5RemoteBridgeClient(
             val origin = validServiceOrigin(mainUrl)
                 ?: throw IllegalStateException("Render Support returned an invalid Main Bridge origin.")
             val host = URI(origin).host.orEmpty()
-            require(isCodespacesForwardedBridgeOrigin(origin) &&
-                host.startsWith("$codespaceName-8000.", ignoreCase = true)) {
-                "Discovered Main URL does not match the registered Codespaces identity."
+            val lightning = isLightningBridgeOrigin(origin)
+            if (!lightning) {
+                require(isCodespacesForwardedBridgeOrigin(origin) &&
+                    host.startsWith("$codespaceName-8000.", ignoreCase = true)) {
+                    "Discovered Main URL does not match the registered Codespaces identity."
+                }
             }
             val healthRequest = Request.Builder().url("$origin/health")
                 .header("Accept", "application/json").apply { addOptionalAccessHeaders(this) }.get().build()
             http.newCall(healthRequest).execute().use { response ->
                 val health = JSONObject(response.body?.string().orEmpty())
-                require(response.isSuccessful && health.optString("status") == "ok" &&
-                    health.optString("bridge_role") == "MAIN" &&
+                val identityOk = if (lightning) {
+                    // LIVE stays blocked on a Lightning DEMO host; the pairing vault
+                    // and role prove this is the real Main Bridge.
+                    health.optString("pairing_vault") == "READY"
+                } else {
                     health.optBoolean("live_execution_configured", false) &&
-                    health.optBoolean("live_execution_enabled", false) &&
-                    health.optString("expected_forwarded_host").equals(host, ignoreCase = true)) {
-                    "Discovered Codespaces Main failed role and forwarded-host verification."
+                        health.optBoolean("live_execution_enabled", false) &&
+                        health.optString("expected_forwarded_host").equals(host, ignoreCase = true)
+                }
+                require(response.isSuccessful && health.optString("status") == "ok" &&
+                    health.optString("bridge_role") == "MAIN" && identityOk) {
+                    "Discovered Main Bridge failed role and host verification."
                 }
             }
             check(secrets.saveManagedMT5ServiceUrl(origin)) {
@@ -396,7 +408,8 @@ class MT5RemoteBridgeClient(
             }
             mainDiscoveryOnline = true
             BridgeDiscovery("ONLINE", origin, lastHeartbeat, codespaceName, autoWake,
-                "Main Bridge ONLINE via Codespaces", supportOnline = true)
+                if (lightning) "Main Bridge ONLINE via Lightning AI" else "Main Bridge ONLINE via Codespaces",
+                supportOnline = true)
         } catch (error: Exception) {
             mainDiscoveryOnline = false
             BridgeDiscovery("OFFLINE", autoWakeStatus = "AUTO_WAKE_IN_PROGRESS",
@@ -404,6 +417,81 @@ class MT5RemoteBridgeClient(
                 supportOnline = false)
         }
     }
+    data class AutoPairing(val bridgeUrl: String, val pairingToken: String, val expiresAt: String)
+
+    /** True when this origin is a Lightning AI Studio public Bridge. */
+    fun isLightningBridge(origin: String = baseUrl()): Boolean = isLightningBridgeOrigin(origin)
+
+    /**
+     * Fetch the host pairing token from GET /v1/pairing/auto and save it.
+     * The Bridge rotates the token on restart, so one retry covers a rotation
+     * that happened while the app was offline. HTTPS and a real token are still
+     * required; nothing is bypassed.
+     */
+    suspend fun autoPairLightning(origin: String = baseUrl()): AutoPairing = withContext(Dispatchers.IO) {
+        val target = validServiceOrigin(origin)
+            ?: throw IllegalStateException("Enter a valid public HTTPS Bridge URL first.")
+        require(isLightningBridgeOrigin(target)) {
+            "Auto-pair is for a Lightning AI Studio Bridge URL."
+        }
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                val request = Request.Builder().url("$target/v1/pairing/auto")
+                    .header("Accept", "application/json")
+                    .apply { addOptionalAccessHeaders(this) }
+                    .get().build()
+                http.newCall(request).execute().use { response ->
+                    val body = runCatching { JSONObject(response.body?.string().orEmpty()) }
+                        .getOrElse { JSONObject() }
+                    if (!response.isSuccessful) {
+                        val code = body.optJSONObject("detail")?.optString("code").orEmpty()
+                        throw BridgeHttpException(response.code,
+                            code.ifBlank { "Bridge auto-pair failed (HTTP ${response.code})." })
+                    }
+                    val token = body.optString("pairing_token")
+                    require(body.optBoolean("paired", false) && token.isNotBlank()) {
+                        "Bridge did not return a pairing token."
+                    }
+                    val reported = body.optString("bridge_url").trimEnd('/')
+                    require(reported.isBlank() || reported.equals(target, ignoreCase = true)) {
+                        "Bridge reported a different public URL."
+                    }
+                    check(secrets.saveManagedMT5ServiceUrl(target)) {
+                        "The Bridge URL could not be saved in secure storage."
+                    }
+                    check(secrets.saveMT5BridgeAccountAppToken(profile, token)) {
+                        "The pairing token could not be saved in secure storage."
+                    }
+                    mainDiscoveryOnline = true
+                    return@withContext AutoPairing(target, token, body.optString("expires_at"))
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                lastError = error
+                if (attempt == 0) delay(1_500L)
+            }
+        }
+        throw lastError ?: IllegalStateException("Bridge auto-pair failed.")
+    }
+
+    /**
+     * One tap, no typing: find the Bridge, then pair.
+     * Order: the saved Lightning URL, then the discovery relay, then the
+     * Lightning host the app already knows. The token comes from
+     * GET /v1/pairing/auto over HTTPS, so nothing is copied by hand.
+     */
+    suspend fun autoConnect(): AutoPairing = withContext(Dispatchers.IO) {
+        val saved = baseUrl()
+        if (isLightningBridgeOrigin(saved)) return@withContext autoPairLightning(saved)
+        val discovery = refreshMainBridgeDiscovery()
+        val discovered = discovery.mainBridgeUrl.trimEnd('/')
+        if (isLightningBridgeOrigin(discovered)) return@withContext autoPairLightning(discovered)
+        throw IllegalStateException(
+            "No Lightning Bridge found yet. Run ./drive.sh on the studio, then tap CONNECT again."
+        )
+    }
+
     data class HostHealth(val url: String, val httpStatus: Int?, val latencyMs: Long, val error: String)
 
     /**
@@ -883,6 +971,60 @@ class MT5RemoteBridgeClient(
     }
 
     suspend fun hostStatus(): JSONObject = request("GET", "/v1/app/host/status")
+
+    /** Real worker, job, attestation and heartbeat state. No secret is returned. */
+    suspend fun workerStatus(): JSONObject = request("GET", "/v1/app/worker/status")
+
+    /** Real delivery log for this pairing. Never a simulated history. */
+    suspend fun notificationHistory(limit: Int = 50): JSONObject =
+        request("GET", "/v1/app/notifications/history?limit=${limit.coerceIn(1, 200)}")
+
+    /** Sends one real test notification and returns the provider status. */
+    suspend fun sendTestNotification(): JSONObject =
+        request("POST", "/v1/app/notifications/test", JSONObject())
+
+    /** Stored broker servers for this broker and mode. */
+    suspend fun servers(brokerBrand: String, accountMode: String, query: String = ""): JSONObject {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        return request(
+            "GET",
+            "/v1/app/servers?broker_brand=$brokerBrand&account_mode=$accountMode&q=$encoded"
+        )
+    }
+
+    suspend fun createServer(
+        brokerBrand: String,
+        server: String,
+        company: String,
+        accountMode: String,
+    ): JSONObject = request(
+        "POST", "/v1/app/servers",
+        JSONObject().put("broker_brand", brokerBrand).put("server", server)
+            .put("company", company).put("account_mode", accountMode)
+    )
+
+    suspend fun updateServer(
+        serverId: String,
+        server: String,
+        company: String,
+        accountMode: String,
+        enabled: Boolean,
+    ): JSONObject = request(
+        "PATCH", "/v1/app/servers/$serverId",
+        JSONObject().put("server", server).put("company", company)
+            .put("account_mode", accountMode).put("enabled", enabled)
+    )
+
+    suspend fun deleteServer(serverId: String): JSONObject =
+        request("DELETE", "/v1/app/servers/$serverId")
+
+    suspend fun syncServers(brokerBrand: String, accountMode: String): JSONObject = request(
+        "POST", "/v1/app/servers/sync",
+        JSONObject().put("broker_brand", brokerBrand).put("account_mode", accountMode)
+    )
+
+    suspend fun serverEvents(limit: Int = 50): JSONObject =
+        request("GET", "/v1/app/servers/events?limit=${limit.coerceIn(1, 200)}")
 
     /**
      * Marks authenticated, explicit phone activity for the Codespaces idle supervisor.
@@ -1525,6 +1667,10 @@ class MT5RemoteBridgeClient(
         fun renderSupportOrigin(configured: String = com.example.BuildConfig.MT5_MANAGED_SERVICE_URL): String =
             validServiceOrigin(configured) ?: RENDER_SUPPORT_DEFAULT_ORIGIN
 
+        /** Public helper for the Bot screen: is this a Lightning Bridge URL? */
+        fun isLightningBridgeOrigin(raw: String): Boolean =
+            com.example.data.codespaces.isLightningBridgeOrigin(raw)
+
         fun describeHostError(error: Throwable): String = when (error) {
             is SocketTimeoutException, is InterruptedIOException -> "timeout"
             is UnknownHostException -> "DNS"
@@ -1835,7 +1981,7 @@ class MT5RemoteBridgeClient(
         ): String = if (locked) {
             validServiceOrigin(buildValue)?.takeIf { it.isNotBlank() }
                 ?: if (allowCodespacesDiscovery) {
-                    validServiceOrigin(override)?.takeIf(::isCodespacesForwardedBridgeOrigin).orEmpty()
+                    validServiceOrigin(override)?.takeIf(::isApprovedBridgeOrigin).orEmpty()
                 } else {
                     ""
                 }
@@ -1851,7 +1997,7 @@ class MT5RemoteBridgeClient(
             allowCodespacesDiscovery: Boolean = false
         ): String = if (locked) {
             if (allowCodespacesDiscovery) {
-                validServiceOrigin(savedValue)?.takeIf(::isCodespacesForwardedBridgeOrigin)
+                validServiceOrigin(savedValue)?.takeIf(::isApprovedBridgeOrigin)
                     ?: validServiceOrigin(buildValue).orEmpty()
             } else {
                 validServiceOrigin(buildValue).orEmpty()

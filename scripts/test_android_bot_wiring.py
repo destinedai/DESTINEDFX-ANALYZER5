@@ -87,7 +87,12 @@ def test_mt5_login_is_trade_only_and_server_must_come_from_real_terminal_catalog
     assert "mt5_type_trade_only" in BROKER_FLOW
     assert "serverSelectionVerified" in BROKER_FLOW
     assert "server_results" in BROKER_FLOW or "serverResults" in BROKER_FLOW
-    assert "OfflineMt5ServerCatalog.search" in BROKER_FLOW
+    # The login server list must come from the Bridge database and the MT5 catalogue,
+    # never from a hardcoded provider list in the UI.
+    assert "OfflineMt5ServerCatalog.search" not in BROKER_FLOW
+    assert "onStoredServers(spec, form.mode, searchText)" in BROKER_FLOW
+    assert "onSearchServers(spec, form.mode, searchText)" in BROKER_FLOW
+    assert "onSaveServer(spec, form.mode, candidate)" in BROKER_FLOW
     assert "Type exact server name" not in BROKER_FLOW
     assert "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo" in BROKER_FLOW
     assert "/v1/mt5/server-catalog" in BRIDGE_CLIENT

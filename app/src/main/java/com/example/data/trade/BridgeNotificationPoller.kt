@@ -1,0 +1,176 @@
+package com.example.data.trade
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import org.json.JSONObject
+
+/**
+ * Real Bridge events become real Android notifications.
+ *
+ * Transport: authenticated polling of GET /v1/app/notifications/history. No FCM project or
+ * server key is required, and it works on every device. The poller only posts events that the
+ * Bridge already delivered or attempted, and it never invents an event.
+ */
+object BridgeNotificationChannels {
+    const val TRADES = "destinedfx_trades"
+    const val TERMINAL = "destinedfx_terminal"
+    const val ACCOUNT = "destinedfx_account"
+    const val ERRORS = "destinedfx_errors"
+    const val RISK = "destinedfx_risk"
+
+    fun ensure(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(TRADES, "Trades", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Trade opened and closed, with real profit and loss"
+                enableVibration(true)
+            }
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(TERMINAL, "Terminal and connection", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Terminal connected, disconnected and stale heartbeat"
+            }
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(ACCOUNT, "Account and ready", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Pairing, account enrolment and worker READY"
+            }
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(ERRORS, "Errors", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Failed jobs, revocation and backend errors"
+                enableVibration(true)
+            }
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(RISK, "Risk", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Daily-loss and risk-cap breaches"
+                enableVibration(true)
+            }
+        )
+    }
+
+    fun canPost(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun channelFor(event: String): String = when {
+        event.startsWith("trade.") -> TRADES
+        event.startsWith("terminal.") -> TERMINAL
+        event.startsWith("risk.") -> RISK
+        event.startsWith("job.") || event.startsWith("pairing.revoked") -> ERRORS
+        else -> ACCOUNT
+    }
+
+    fun titleFor(event: String): String = when (event) {
+        "pairing.created" -> "Pairing created"
+        "account.enrolled" -> "Account enrolled"
+        "worker.ready" -> "Worker READY"
+        "job.failed" -> "Provisioning failed"
+        "terminal.claimed" -> "Terminal claimed"
+        "terminal.connected" -> "Terminal connected"
+        "terminal.disconnected" -> "Terminal disconnected"
+        "terminal.heartbeat_stale" -> "Terminal heartbeat stale"
+        "trade.opened" -> "Trade opened"
+        "trade.closed" -> "Trade closed"
+        "pairing.revoked" -> "Pairing revoked"
+        "live.authorized" -> "LIVE authorized"
+        "risk.daily_loss_breach" -> "Risk limit reached"
+        else -> event.replace('.', ' ').replaceFirstChar { it.uppercase() }
+    }
+}
+
+class BridgeNotificationPoller(
+    private val context: Context,
+    private val client: MT5RemoteBridgeClient,
+) {
+    private val prefs = context.getSharedPreferences("destinedfx_bridge_notifications", Context.MODE_PRIVATE)
+
+    /** Returns the number of new events posted. Safe to call repeatedly. */
+    suspend fun pollOnce(): Int {
+        val payload = runCatching { client.notificationHistory(50) }.getOrNull() ?: return 0
+        val events = payload.optJSONArray("events") ?: return 0
+        val lastSeen = prefs.getLong(KEY_LAST_EVENT_ID, 0L)
+        var highest = lastSeen
+        var posted = 0
+        // Newest first: walk backwards so the oldest new event is posted first.
+        for (index in events.length() - 1 downTo 0) {
+            val event = events.optJSONObject(index) ?: continue
+            val id = event.optLong("id", 0L)
+            if (id <= 0L) continue
+            if (id > highest) highest = id
+            if (id <= lastSeen) continue
+            if (lastSeen == 0L) continue // first run: record the cursor, do not replay history
+            if (post(event)) posted += 1
+        }
+        prefs.edit().putLong(KEY_LAST_EVENT_ID, highest).apply()
+        return posted
+    }
+
+    private fun post(event: JSONObject): Boolean {
+        if (!BridgeNotificationChannels.canPost(context)) return false
+        val name = event.optString("event")
+        val body = event.optJSONObject("payload") ?: JSONObject()
+        val channel = BridgeNotificationChannels.channelFor(name)
+        val text = describe(name, body)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TARGET, if (name.startsWith("trade.")) "TRADES" else "TERMINAL")
+        }
+        val pending = PendingIntent.getActivity(
+            context, event.optInt("id", 0),
+            intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setContentTitle(BridgeNotificationChannels.titleFor(name))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (channel == BridgeNotificationChannels.TRADES || channel == BridgeNotificationChannels.RISK) {
+            builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(event.optInt("id", 0), builder.build())
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun describe(name: String, payload: JSONObject): String {
+        val parts = mutableListOf<String>()
+        fun add(label: String, key: String) {
+            val value = payload.optString(key)
+            if (value.isNotBlank() && value != "null") parts += "$label $value"
+        }
+        add("Login", "login")
+        add("Symbol", "symbol")
+        add("Direction", "direction")
+        add("Volume", "volume")
+        add("Profit", "profit")
+        add("Server", "server")
+        add("Status", "status")
+        add("Error", "error_code")
+        add("Age", "heartbeat_age_seconds")
+        if (name == "terminal.heartbeat_stale" && parts.isNotEmpty()) parts[parts.lastIndex] += "s"
+        return if (parts.isEmpty()) "Open DestinedFX for details." else parts.joinToString(" · ")
+    }
+
+    companion object {
+        const val EXTRA_OPEN_TARGET = "destinedfx_open_target"
+        private const val KEY_LAST_EVENT_ID = "last_event_id"
+    }
+}

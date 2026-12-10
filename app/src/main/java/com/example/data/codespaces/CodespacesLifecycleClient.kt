@@ -66,6 +66,35 @@ private val DESTINEDFX_CODESPACES_FORWARDING_DOMAINS = listOf(
     "githubpreview.dev"
 )
 
+private val DESTINEDFX_LIGHTNING_FORWARDING_DOMAINS = listOf(
+    "cloudspaces.litng.ai",
+    "lightning.ai"
+)
+
+/**
+ * A Lightning AI Studio public Bridge origin. HTTPS only, no path, no query.
+ * Accepts "8000-<studio>.cloudspaces.litng.ai", "<studio>-8000.<domain>" and
+ * any public HTTPS origin on port 8000. Plain HTTP is never accepted here.
+ */
+internal fun isLightningBridgeOrigin(raw: String): Boolean {
+    return try {
+        val uri = URI(raw.trim()).normalize()
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (!uri.scheme.equals("https", true) || uri.userInfo != null ||
+            uri.query != null || uri.fragment != null ||
+            uri.path.orEmpty().trimEnd('/').isNotEmpty() ||
+            uri.port !in setOf(-1, 443, 8000)) return false
+        if (uri.port == 8000) return true
+        DESTINEDFX_LIGHTNING_FORWARDING_DOMAINS.any { host.endsWith(".$it") }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/** A trusted Bridge origin: GitHub Codespaces or Lightning AI Studio. */
+internal fun isApprovedBridgeOrigin(raw: String): Boolean =
+    isCodespacesForwardedBridgeOrigin(raw) || isLightningBridgeOrigin(raw)
+
 internal fun codespacesBridgeOrigin(
     codespaceName: String,
     forwardingDomain: String = "app.github.dev"
@@ -277,6 +306,27 @@ class CodespacesLifecycleClient(
      */
     suspend fun discoverAndSaveBridge(timeoutMs: Long = 180_000L): String = withContext(Dispatchers.IO) {
         require(timeoutMs in 5_000L..300_000L) { "Bridge discovery timeout is outside the allowed range." }
+        // 1) Lightning AI Studio: the owner saved the public URL once. Verify it
+        //    over HTTPS and keep it; no GitHub token is needed for this host.
+        val savedOrigin = secrets.getManagedMT5ServiceUrl().trim()
+        if (isLightningBridgeOrigin(savedOrigin)) {
+            try {
+                val health = bridgeJson(savedOrigin, "/health")
+                val body = health.second
+                check(health.first == 200 && body.optString("status") == "ok" &&
+                    body.optString("bridge_role") == "MAIN" &&
+                    body.optString("pairing_vault") == "READY") {
+                    "Lightning Bridge /health did not pass."
+                }
+                check(secrets.saveManagedMT5ServiceUrl(savedOrigin)) {
+                    "The verified Lightning Bridge URL could not be saved."
+                }
+                return@withContext savedOrigin
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                // Fall through to GitHub Codespaces discovery.
+            }
+        }
         val accessToken = validAccessToken()
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastFailure = "Codespace has not reached Available state."
