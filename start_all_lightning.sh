@@ -61,17 +61,16 @@ step "6/6 Auto-wake supervisor"
 start_autowake_bg
 
 PUBLIC="$(public_url || true)"
-if [ -z "$PUBLIC" ]; then
-  PUBLIC="https://${BRIDGE_PORT}-<studio-id>.cloudspaces.litng.ai"
-fi
-
 echo
 echo "================ DestinedFX on Lightning ================"
 echo "Bridge health:  http://localhost:$BRIDGE_PORT/health"
-echo "Bridge public:  $PUBLIC"
-echo "                paste this in Android: Bot -> Managed MT5 -> Bridge URL"
-echo "VNC public:     ${VNC_PUBLIC_URL:-https://${VNC_PORT}-<studio-id>.cloudspaces.litng.ai}"
-echo "noVNC public:   ${NOVNC_PUBLIC_URL:-https://${NOVNC_PORT}-<studio-id>.cloudspaces.litng.ai/vnc.html?autoconnect=1&resize=scale}"
+if [ -n "$PUBLIC" ]; then
+  echo "Bridge public:  $PUBLIC"
+  echo "                paste this in Android: Bot -> Managed MT5 -> Bridge URL"
+  echo "Desktop:        $PUBLIC/vnc/vnc.html?autoconnect=1&resize=scale"
+else
+  echo "Bridge public:  not found yet; check /health bridge_public_url"
+fi
 echo "VNC password:   $SECRETS/vnc_password"
 echo "Logs:           $LOGS"
 echo "Status:         ./status_lightning.sh"
