@@ -1,0 +1,1 @@
+  (or `MT5_BRIDGE_SOCKET`). `/health` shows `mt5_status.reachable`.

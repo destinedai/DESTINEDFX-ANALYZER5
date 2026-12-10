@@ -1,0 +1,29 @@
+| `FAILED_NON_DURABLE_STORAGE` | use `./start_bridge_lightning.sh` |
+| `FAILED_AUTO_PAIR_VAULT_UNREADABLE` | restore the key, or delete `.data/bridge.sqlite3` |
+| `DISABLED_BY_ENV` | remove `AUTO_PAIR_ON_BOOT=false` |
+| `DISABLED_ROLE_SUPPORT` | remove `BRIDGE_ROLE=SUPPORT` |
+
+Manual pairing: `python scripts/lightning/manual_pairing.py`.
+
+## VNC and MT5
+
+- Desktop (VNC), no Ports panel needed: Lightning exposes port 8000 only,
+  so the old 6080 link returns 000 here. Use the Bridge link instead:
+  `<public URL printed by drive.sh>/vnc/vnc.html?autoconnect=1&resize=scale`.
+  The Bridge proxies the page and the websocket to the local noVNC on
+  127.0.0.1:6080. The VNC password still protects the desktop. `/vnc/status`
+  and `/health` (`vnc_status`) show whether it is reachable. `./drive.sh`
+  step 8 checks locally (Bridge `/health` + `/vnc/status`) and by DNS only.
+  It never curls its own public name from inside the studio, so it never
+  prints `VNC NOT PUBLIC` from an inside-Studio curl.
+- MT5 broker login, no VNC click: set `MT5_LOGIN`, `MT5_SERVER`,
+  `MT5_PASSWORD` once, then run `./drive.sh`. `scripts/lightning/mt5_login.sh`
+  writes the official MT5 config (mode 600, password never printed) and
+  starts `terminal64.exe` with `/config:`. `/health` shows it under
+  `mt5_status.broker_login`. Note: `mt5_status.configured` is about the
+  local MT5 socket link, a different thing from the broker login.
+- MT5 starts on the desktop with the host. If it is missing, run
+  `DISPLAY=:1 ./scripts/lightning/start_mt5.sh`.
+- If the MT5 installer asked for a click, finish it on the desktop, then run
+  `./scripts/lightning/setup_wine_mt5.sh` again.
+- Link the Bridge to Wine MT5 with `MT5_BRIDGE_HOST` and `MT5_BRIDGE_PORT`
