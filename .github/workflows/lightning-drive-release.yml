@@ -11,7 +11,7 @@ on:
 
 concurrency:
   group: lightning-drive-release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -73,8 +73,10 @@ jobs:
       - name: Report the Gradle error
         if: failure()
         run: |
-          lines="$(grep -nE 'FAILURE:|What went wrong|error:|Caused by' gradle-build.log | tail -6 || true)"
-          [ -n "$lines" ] || lines="$(tail -6 gradle-build.log || true)"
+          # Kotlin reports compiler errors on lines that start with "e: ", so
+          # show those first; they name the exact file and line to fix.
+          lines="$(grep -nE '^e: |error:|FAILURE:|What went wrong' gradle-build.log | head -25 || true)"
+          [ -n "$lines" ] || lines="$(tail -25 gradle-build.log || true)"
           while IFS= read -r line; do echo "::error::$line"; done <<< "$lines"
       - name: Upload the Gradle log
         if: always()
