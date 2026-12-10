@@ -80,11 +80,15 @@ fi
 
 VNC_PUBLIC="${VNC_PUBLIC_URL:-}"
 NOVNC_PUBLIC="${NOVNC_PUBLIC_URL:-}"
-if [ -z "$VNC_PUBLIC" ]; then
-  VNC_PUBLIC="https://${VNC_PORT}-<studio-id>.cloudspaces.litng.ai"
+BRIDGE_PUBLIC=""
+if [ -s "$DATA/bridge_public_url.txt" ]; then
+  BRIDGE_PUBLIC="$(tr -d ' \n' < "$DATA/bridge_public_url.txt")"
 fi
-if [ -z "$NOVNC_PUBLIC" ]; then
-  NOVNC_PUBLIC="https://${NOVNC_PORT}-<studio-id>.cloudspaces.litng.ai/vnc.html?autoconnect=1&resize=scale"
+if [ -n "$BRIDGE_PUBLIC" ] && [ -z "$NOVNC_PUBLIC" ]; then
+  NOVNC_PUBLIC="${BRIDGE_PUBLIC%/}/vnc/vnc.html?autoconnect=1&resize=scale"
+fi
+if [ -z "$VNC_PUBLIC" ] && [ -n "$NOVNC_PUBLIC" ]; then
+  VNC_PUBLIC="$NOVNC_PUBLIC"
 fi
 
 echo "VNC ready on display $VNC_DISPLAY (port $VNC_PORT)"
