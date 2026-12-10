@@ -11,8 +11,8 @@ from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse, quote, urlencode
-from fastapi import FastAPI, Request, HTTPException, Header, Query
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Request, HTTPException, Header, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import serialization
@@ -3055,6 +3055,101 @@ def worker_job_status(job_id:str,worker_id:str=Query(min_length=1,max_length=128
     return {'job_id':job_id,'kind':job['kind'],'status':job['status'],'error_code':job['error_code'],'error_message':job['error_message']}
 
 
+# --- noVNC through the Bridge port (Option 1: only port 8000 is public) ---
+# Lightning exposes port 8000 only, so the desktop page and its websocket are
+# served here and proxied to the local noVNC on 127.0.0.1:6080. The VNC
+# password still protects the desktop itself. MAIN + loopback only: a public
+# deployment or the Render SUPPORT relay never exposes a desktop.
+NOVNC_HOST='127.0.0.1'
+NOVNC_PORT=int(os.getenv('NOVNC_PORT','6080').strip() or '6080') \
+    if os.getenv('NOVNC_PORT','6080').strip().isdigit() else 6080
+VNC_PROXY_ENABLED=os.getenv('VNC_PROXY_ENABLED','true').strip().lower() in ('1','true','yes','on')
+
+def vnc_proxy_allowed():
+    return bool(VNC_PROXY_ENABLED and BRIDGE_ROLE=='MAIN' and not PUBLIC_EXPOSURE)
+
+def vnc_proxy_status():
+    if not vnc_proxy_allowed():
+        return {'enabled':False,'reachable':False,'port':NOVNC_PORT,'path':'/vnc/'}
+    return {'enabled':True,'reachable':_tcp_reachable(NOVNC_HOST,NOVNC_PORT),
+            'port':NOVNC_PORT,'path':'/vnc/'}
+
+def _vnc_unavailable():
+    return JSONResponse({'detail':{'code':'VNC_UNAVAILABLE',
+        'message':'The desktop proxy is off on this host, or noVNC is not running yet.'}},503)
+
+@app.get('/vnc/status')
+def vnc_status_endpoint():
+    if not vnc_proxy_allowed():
+        raise HTTPException(404,detail={'code':'VNC_PROXY_DISABLED',
+            'message':'The desktop proxy serves the Main Bridge on a studio host only'})
+    return {'status':'ok',**vnc_proxy_status(),
+            'url':f'/vnc/vnc.html?autoconnect=1&resize=scale'}
+
+@app.api_route('/vnc/{path:path}',methods=['GET','HEAD','POST'])
+async def vnc_http_proxy(path:str,request:Request):
+    if not vnc_proxy_allowed() or not _tcp_reachable(NOVNC_HOST,NOVNC_PORT):
+        return _vnc_unavailable()
+    target=f'http://{NOVNC_HOST}:{NOVNC_PORT}/{path}'
+    if request.url.query: target+=f'?{request.url.query}'
+    headers={k:v for k,v in request.headers.items()
+             if k.lower() not in ('host','connection','content-length')}
+    headers['host']=f'{NOVNC_HOST}:{NOVNC_PORT}'
+    try:
+        async with httpx.AsyncClient(timeout=30.0,follow_redirects=False) as client:
+            upstream=await client.request(request.method,target,headers=headers,
+                                          content=await request.body())
+    except httpx.HTTPError:
+        return JSONResponse({'detail':{'code':'VNC_UNREACHABLE',
+            'message':'Local noVNC did not answer. Restart with ./drive.sh.'}},502)
+    skip={'connection','transfer-encoding','content-length'}
+    return StreamingResponse(upstream.aiter_bytes(),status_code=upstream.status_code,
+        headers={k:v for k,v in upstream.headers.items() if k.lower() not in skip})
+
+@app.websocket('/vnc/{path:path}')
+async def vnc_websocket_proxy(ws:WebSocket,path:str):
+    if not vnc_proxy_allowed():
+        await ws.close(code=1008); return
+    import websockets
+    from websockets.asyncio.client import connect as ws_connect
+    offered=[p.strip() for p in ws.headers.get('sec-websocket-protocol','').split(',') if p.strip()]
+    subprotocols=offered
+    selected=subprotocols[0] if subprotocols else None
+    try:
+        upstream=await ws_connect(
+            f'ws://{NOVNC_HOST}:{NOVNC_PORT}/{path}',
+            subprotocols=subprotocols or None,max_size=None)
+    except Exception:
+        await ws.close(code=1011); return
+    await ws.accept(subprotocol=upstream.subprotocol or selected)
+    async def pump_in():
+        while True:
+            message=await ws.receive()
+            if message['type']=='websocket.disconnect':
+                await upstream.close(); return
+            if message.get('bytes') is not None:
+                await upstream.send(message['bytes'])
+            elif message.get('text') is not None:
+                await upstream.send(message['text'])
+    async def pump_out():
+        async for message in upstream:
+            if isinstance(message,bytes):
+                await ws.send_bytes(message)
+            else:
+                await ws.send_text(message)
+    tasks=[asyncio.create_task(pump_in()),asyncio.create_task(pump_out())]
+    try:
+        done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+        for task in pending: task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+    except Exception:
+        pass
+    finally:
+        try: await upstream.close()
+        except Exception: pass
+        try: await ws.close()
+        except Exception: pass
+
 @app.get('/health/live')
 def live_health(): return {'status':'ok','bridge_role':BRIDGE_ROLE}
 def _tcp_reachable(host, port, timeout=0.5):
@@ -3063,6 +3158,19 @@ def _tcp_reachable(host, port, timeout=0.5):
             return True
     except OSError:
         return False
+
+def mt5_broker_login_status():
+    """Broker login configured by env on this host. Never returns the password."""
+    login=os.getenv('MT5_LOGIN','').strip()
+    server=os.getenv('MT5_SERVER','').strip()
+    password_set=bool(os.getenv('MT5_PASSWORD','').strip())
+    configured=bool(login and server and password_set)
+    return {'configured':configured,'login_set':bool(login),
+            'server_set':bool(server),'password_set':password_set,
+            'server':server or None,
+            'missing':[name for name,present in
+                       (('MT5_LOGIN',bool(login)),('MT5_SERVER',bool(server)),
+                        ('MT5_PASSWORD',password_set)) if not present]}
 
 def mt5_bridge_status():
     """Non-secret view of the local Wine MT5 link (TCP port or unix socket)."""
@@ -3081,7 +3189,8 @@ def mt5_bridge_status():
         mode='unconfigured'
     return {'configured':mode!='unconfigured','reachable':reachable,'mode':mode,
             'host':host if mode=='tcp' else None,'port':port,
-            'socket_present':bool(socket_path)}
+            'socket_present':bool(socket_path),
+            'broker_login':mt5_broker_login_status()}
 
 def wine_status():
     """Non-secret view of Wine, the prefix and the MT5 terminal process."""
@@ -3114,6 +3223,7 @@ def health():
         # Wine/MT5 link on a VNC host. Both never expose a password or a key.
         'mt5_status':mt5_bridge_status(),
         'wine_status':wine_status(),
+        'vnc_status':vnc_proxy_status(),
         # The mobile app compares this non-secret value with the URL host before saving it.
         'expected_forwarded_host':EXPECTED_PUBLIC_HOST if PUBLIC_EXPOSURE else '',
         'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
