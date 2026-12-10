@@ -47,7 +47,7 @@ data class ConnectorVerification(
     val readOnlyVerification: ModeReadOnlyVerification? = null,
     val demoAcceptance: ModeDemoAcceptance? = null,
     val currentDemoCredentialGeneration: String = "",
-    val hostProfile: HostProfile = HostProfile.PERSISTENT
+    val hostProfile: HostProfile = HostProfile.EPHEMERAL
 )
 
 data class ConnectorCapabilityRow(

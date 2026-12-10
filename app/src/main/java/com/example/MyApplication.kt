@@ -333,6 +333,9 @@ class MyApplication : Application() {
         // A previously discovered healthy host is a cache hit: do not call GitHub or start it again.
         val cachedReadiness = bridge.checkServiceReadiness()
         if (ready(cachedReadiness)) return cachedReadiness
+        check(!bridge.ownerHostPaired()) {
+            "OWNER HOST NOT READY: check the paired host. Codespaces is not started while a host is paired."
+        }
 
         val github = com.example.data.codespaces.GitHubCodespacesClient(secrets)
         val lifecycle = com.example.data.codespaces.CodespacesLifecycleClient(secrets)

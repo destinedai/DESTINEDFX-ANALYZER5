@@ -116,3 +116,41 @@ The existing PC plus private proxy has the lowest new-cash cost only if the owne
 - [Docker Desktop licensing](https://www.docker.com/legal/docker-subscription-service-agreement/)
 
 All prices and terms can change; re-check before a later owner decision. Vendor security and availability statements are not independent verification.
+
+## Host identity enrolment (required before the Bridge can be PERSISTENT)
+
+The Bridge refuses `BRIDGE_HOST_PROFILE=PERSISTENT` unless an owner-enrolled host identity exists. Enrolment is a
+deliberate, one-time owner action performed as **real root** on the host, never by the Bridge service itself.
+
+```bash
+sudo install -d -o root -g root -m 0755 /etc/destinedfx/host-enrolment
+docker compose -f compose.owner.yaml build bridge
+# One-shot as container root (uid 0). The enrolment directory is a root-owned host bind mount.
+docker compose -f compose.owner.yaml run --rm --no-deps --user 0:0 \
+  -v /etc/destinedfx/host-enrolment:/enrol \
+  --entrypoint python bridge enrol_host.py enrol --data-dir /data --enrolment-dir /enrol --bridge-gid 10001
+docker compose -f compose.owner.yaml up -d
+```
+
+The running service mounts the same directory **read-only** at `/enrolment` as uid 10001: it can read the record and
+(through group 10001) the signing key, but cannot change either. Replacing an identity needs
+`enrol_host.py replace --confirm REPLACE-HOST-IDENTITY` as root and invalidates every phone pairing.
+
+Show the phone pairing link (public information, safe to display as a QR):
+
+```bash
+docker compose -f compose.owner.yaml run --rm --no-deps -v /etc/destinedfx/host-enrolment:/enrol:ro \
+  --entrypoint python bridge enrol_host.py pairing-uri --enrolment-dir /enrol --https-url "$BRIDGE_BASE_URL"
+```
+
+This needs a Linux Docker host with the data volume on a local Linux filesystem. A Windows folder mounted into
+Docker Desktop cannot provide root-owned enrolment files and is not supported. The Windows owner stack
+(`managed-worker/windows`) therefore runs as EPHEMERAL: DEMO and read-only only.
+
+### What this does and does not prove
+Verified at runtime: the root-owned marker is present in the data volume and matches the root-owned record (and, on
+ext4/btrfs, the filesystem id pinned at enrolment); the signing key is protected and matches the enrolled key; the filesystem
+backing the data directory is a local allow-listed type (ext4, xfs, btrfs, zfs, f2fs) and writable; the host is not
+Codespaces; the host key signs a fresh single-use challenge. **Not proven:** that the disk survives power loss or is
+backed up, that a VM or volume snapshot will not be rolled back, or that Docker Desktop/WSL2 storage is durable.
+fsync and a filesystem-type allowlist cannot establish physical durability; that remains the owner's responsibility.

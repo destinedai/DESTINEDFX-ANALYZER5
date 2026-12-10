@@ -57,22 +57,34 @@ class ModeArmingPolicyTest {
         assertFalse(policy.liveDecision(live.identity.copy(mode = AccountMode.UNKNOWN)).allowed)
     }
 
-    @Test fun mt5LiveRequiresOnlyFreshExactLiveSessionAndExplicitConfirmation() {
+    @Test fun mt5LiveRequiresPersistentHostFreshExactSessionRiskAndConfirmation() {
         val policy = ModeArmingPolicy(nowMs = { 1_000_000L })
-        val good = request(hostProfile = HostProfile.EPHEMERAL)
+        val good = request()
         val lease = policy.armLive(good).getOrThrow()
-        assertEquals(Long.MAX_VALUE, lease.expiresAtMs)
-        assertTrue(policy.liveDecision(good.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
-        assertTrue(policy.liveLease(good.identity, hostProfile = HostProfile.EPHEMERAL) != null)
-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL, confirmation = "YES")).isSuccess)
-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
+        assertEquals(15L * 60L * 1000L, lease.expiresAtMs - lease.armedAtMs)
+        assertTrue(policy.liveDecision(good.identity, hostProfile = HostProfile.PERSISTENT).allowed)
+        assertFalse(policy.armLive(request(confirmation = "YES")).isSuccess)
+        assertFalse(policy.armLive(request(dailyRisk = false)).isSuccess)
+        assertFalse(policy.armLive(request(riskCaps = false)).isSuccess)
+        assertFalse(policy.armLive(request(
             liveVerified = verified(good.identity).copy(accountIdentityMatched = false))).isSuccess)
-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
+        assertFalse(policy.armLive(request(
             liveVerified = verified(good.identity).copy(checkedAtMs = 900_000L))).isSuccess)
-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
+        assertFalse(policy.armLive(request(
             liveVerified = verified(good.identity).copy(authenticatedSession = false))).isSuccess)
-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
+        assertFalse(policy.armLive(request(
             liveVerified = verified(good.identity).copy(freshAccountData = false))).isSuccess)
+    }
+
+    @Test fun mt5LiveIsBlockedOnEphemeralHost() {
+        val policy = ModeArmingPolicy(nowMs = { 1_000_000L })
+        val result = policy.armLive(request(hostProfile = HostProfile.EPHEMERAL))
+        assertFalse(result.isSuccess)
+        assertEquals("LIVE_REQUIRES_PERSISTENT_HOST", result.exceptionOrNull()?.message)
+        val live = request()
+        policy.armLive(live).getOrThrow()
+        assertFalse(policy.liveDecision(live.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
+        assertEquals(0, policy.activeLeaseCount())
     }
 
     @Test fun mt5LiveDoesNotRequireASeparateDemoPairOrDemoPass() {
@@ -88,27 +100,27 @@ class ModeArmingPolicyTest {
             typedConfirmation = "CONFIRM REAL TRADE",
             ownerReauthenticated = false,
             firstMinimumSizeVerified = false,
-            dailyRiskClear = false,
-            riskCapsClear = false,
-            hostProfile = HostProfile.EPHEMERAL,
+            dailyRiskClear = true,
+            riskCapsClear = true,
+            hostProfile = HostProfile.PERSISTENT,
             demoProfileAssociation = null
         )
         assertTrue(policy.armLive(request).isSuccess)
-        assertTrue(policy.liveDecision(live, hostProfile = HostProfile.EPHEMERAL).allowed)
+        assertTrue(policy.liveDecision(live, hostProfile = HostProfile.PERSISTENT).allowed)
     }
 
-    @Test fun mt5HostProfileDoesNotDisarmConfirmedLiveButCredentialChangeDoes() {
+    @Test fun mt5CredentialChangeDisarmsLive() {
         val policy = ModeArmingPolicy(nowMs = { 1_000_000L })
-        val live = request(hostProfile = HostProfile.EPHEMERAL)
+        val live = request()
         policy.armLive(live).getOrThrow()
         assertTrue(policy.liveDecision(live.identity, hostProfile = HostProfile.PERSISTENT).allowed)
-        assertTrue(policy.liveDecision(live.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
         policy.onCredentialChanged(live.identity.path, live.identity.broker, live.identity.accountId)
-        assertFalse(policy.liveDecision(live.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
+        assertFalse(policy.liveDecision(live.identity, hostProfile = HostProfile.PERSISTENT).allowed)
         assertEquals(0, policy.activeLeaseCount())
         val demo = identity()
         assertTrue(policy.demoDecision(demo, verified(demo), accepted(demo), "cred-demo").allowed)
     }
+
     @Test fun derivLeaseIsSixtyMinutesAndCtraderCannotArm() {
         val policy = ModeArmingPolicy(nowMs = { 2_000_000L })
         val demo = identity(ModePath.DERIV_OPTIONS, AccountMode.DEMO, "CR123", "deriv-gen", "")
@@ -120,20 +132,25 @@ class ModeArmingPolicyTest {
         assertFalse(policy.armLive(request(ctLive, ctDemo, verified(ctLive))).isSuccess)
     }
 
-    @Test fun mt5LiveLeasePersistsUntilAccountChangeOrEmergencyStop() {
+    @Test fun mt5LiveLeaseExpiresAfterFifteenMinutesAndIsRevokedByAccountChangeOrEmergencyStop() {
         var now = 1_000_000L
         val policy = ModeArmingPolicy(nowMs = { now })
-        val req = request(hostProfile = HostProfile.EPHEMERAL)
+        val req = request()
         policy.armLive(req).getOrThrow()
-        now += 365L * 24L * 60L * 60L * 1000L
-        assertTrue(policy.liveDecision(req.identity, now, HostProfile.EPHEMERAL).allowed)
+        now += 14L * 60L * 1000L
+        assertTrue(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
+        now += 2L * 60L * 1000L
+        assertFalse(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
+        policy.armLive(req.copy(
+            liveVerification = req.liveVerification.copy(checkedAtMs = now)
+        )).getOrThrow()
         policy.onAccountSwitch(req.identity.path, req.identity.broker, "another-account")
-        assertFalse(policy.liveDecision(req.identity, now, HostProfile.EPHEMERAL).allowed)
+        assertFalse(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
         policy.armLive(req.copy(
             liveVerification = req.liveVerification.copy(checkedAtMs = now)
         )).getOrThrow()
         assertEquals(1, policy.emergencyStop())
-        assertFalse(policy.liveDecision(req.identity, now, HostProfile.EPHEMERAL).allowed)
+        assertFalse(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
     }
 
     @Test fun emergencyStopDisarmsAllPathsAndAuditContainsOnlyFingerprints() {

@@ -350,7 +350,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                 bridgeServiceReadiness = null
                 mainBridgeWakeMessage = mainBridgeDiscovery.message.ifBlank { "Main Bridge OFFLINE - Auto-wake in progress" }
                 val now = System.currentTimeMillis()
-                if (now - lastWakeAttempt >= 60_000L) {
+                if (!bridgeClient.ownerHostPaired() && now - lastWakeAttempt >= 60_000L) {
                     lastWakeAttempt = now
                     runCatching { codespacesLifecycleClient.startRepositoryCodespace() }
                         .onFailure { mainBridgeWakeMessage = "GitHub authorization is needed before Codespaces can be started. DestinedFX will keep the existing broker connection unchanged." }

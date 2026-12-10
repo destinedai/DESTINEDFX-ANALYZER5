@@ -16,6 +16,7 @@ permissions:
 jobs:
   build-release:
     name: Build and sign release APK
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -95,7 +96,8 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: build-release
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_tag != ''
+    environment: production
     runs-on: ubuntu-24.04
     permissions:
       contents: write

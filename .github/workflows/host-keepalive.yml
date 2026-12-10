@@ -47,8 +47,9 @@ jobs:
           set -u
           summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           if [ -z "${CODESPACES_PAT}" ]; then
-            summary "CODESPACES_PAT secret not set · Codespace start skipped."
-            exit 0
+            summary "### Codespace NOT verified · CODESPACES_PAT secret is not set"
+            echo "::error::CODESPACES_PAT is not set; the Codespace host cannot be started or verified."
+            exit 1
           fi
           export GH_TOKEN="$CODESPACES_PAT"
           state_of() { gh api "/user/codespaces/$1" --jq '.state' 2>/tmp/state.err || echo "ERROR:$(head -c 200 /tmp/state.err)"; }
@@ -74,6 +75,10 @@ jobs:
             summary "Codespaces list FAILED · $(head -c 300 /tmp/list.err)"; exit 1
           fi
           name=$(echo "$list_json" | jq -r '[.codespaces[] | select(.git_status.ref=="main" or .git_status.ref=="refs/heads/main")] | sort_by(.last_used_at) | reverse | .[0].name // empty')
+          if [ -z "$name" ]; then
+            name=$(echo "$list_json" | jq -r '[.codespaces[]] | sort_by(.last_used_at) | reverse | .[0].name // empty')
+            [ -n "$name" ] && summary "No Codespace on main · reusing existing Codespace $name instead of creating a new one."
+          fi
 
           if [ -z "$name" ]; then
             summary "No Codespace on main · creating one."; create_fresh || exit 1
@@ -91,16 +96,8 @@ jobs:
           done
 
           if [ "$ok" != 1 ]; then
-            summary "Codespace $name stuck in $(state_of "$name") after 2 start tries · deleting stale Codespace (this repo only) and creating fresh."
-            repo_of=$(gh api "/user/codespaces/$name" --jq '.repository.full_name' 2>/dev/null || echo "")
-            if [ "$repo_of" = "$GITHUB_REPOSITORY" ]; then
-              gh api -X DELETE "/user/codespaces/$name" 2>/tmp/del.err || summary "Delete FAILED · $(head -c 300 /tmp/del.err)"
-              sleep 15
-            else
-              summary "Refusing delete: $name repo=$repo_of is not $GITHUB_REPOSITORY"
-            fi
-            create_fresh || exit 1
-            wait_running "$name" && ok=1
+            # Never delete: the Codespace holds the Bridge database, credentials and Wine/MT5 state.
+            summary "Codespace $name did not reach Available after 2 start tries (state $(state_of "$name")) · left untouched; not deleted."
           fi
 
           final=$(state_of "$name")

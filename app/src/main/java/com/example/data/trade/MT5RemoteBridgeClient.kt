@@ -215,16 +215,16 @@ class MT5RemoteBridgeClient(
         val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException("CONFIGURATION_REQUIRED")
         val req = Request.Builder().url(base + "/health").header("Accept", "application/json")
             .apply { addOptionalAccessHeaders(this) }.get().build()
+        ownerHost.verifiedOrigin(base)
         http.newCall(req).execute().use { response ->
             val body = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrElse { JSONObject() }
             if (!response.isSuccessful || body.optString("status") != "ok") {
                 throw BridgeHttpException(response.code, "HOST_STATUS_UNAVAILABLE")
             }
-            val hostProfile = when (body.optString("host_profile").uppercase()) {
-                "PERSISTENT" -> HostProfile.PERSISTENT
-                "EPHEMERAL" -> HostProfile.EPHEMERAL
-                else -> HostProfile.EPHEMERAL
-            }
+            // /health is not a cryptographic owner-host attestation; resolveHostProfile requires one.
+            val reported = body.optString("host_profile")
+            val hostProfile = com.example.data.broker.HostProfileTrustPolicy.resolve(
+                reported, reported.trim().uppercase() == "PERSISTENT" && ownerHost.isVerifiedCached(base))
             HostLifecycle(
                 hostProfile = hostProfile,
                 lifecycleStatus = body.optString("host_lifecycle_status", "UNKNOWN"),
@@ -256,6 +256,14 @@ class MT5RemoteBridgeClient(
         .writeTimeout(5, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS)
         .addInterceptor(BridgeGateway.interceptor).build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+    /** Owner-host pin and live attestation; the only way a Bridge can be treated as PERSISTENT. */
+    private val ownerHost by lazy { com.example.data.host.OwnerHostPairingManager.forSecrets(secrets, http) }
+
+    fun ownerHostPaired(): Boolean = ownerHost.hasPairing()
+    fun ownerHostVerifiedCached(): Boolean = ownerHost.isVerifiedCached(baseUrl())
+    /** New challenge, no reuse: for decisions that arm LIVE. */
+    suspend fun freshOwnerHostProfile(): HostProfile =
+        if (ownerHost.verifiedOrigin(baseUrl(), fresh = true)) HostProfile.PERSISTENT else HostProfile.EPHEMERAL
     @Volatile private var mainDiscoveryOnline: Boolean = false
 
     data class BridgeDiscovery(
@@ -349,6 +357,15 @@ class MT5RemoteBridgeClient(
     suspend fun refreshMainBridgeDiscovery(): BridgeDiscovery = withContext(Dispatchers.IO) {
         // v1.0.15 shipped with an empty MT5_MANAGED_SERVICE_URL variable, so discovery returned
         // before any network call. Fall back to the deployed Render Support relay from render.yaml.
+        if (ownerHost.hasPairing()) {
+            // A paired owner host is never replaced by Codespaces discovery; its identity is re-verified live.
+            val status = ownerHost.verify()
+            mainDiscoveryOnline = status.verifiedPersistent
+            return@withContext BridgeDiscovery(
+                if (status.verifiedPersistent) "ONLINE" else "OFFLINE",
+                ownerHost.record()?.origin.orEmpty(), message = status.title + " · " + status.action
+            )
+        }
         val support = renderSupportOrigin()
         try {
             val discoveryRequest = Request.Builder().url("$support/bridge/discovery")
@@ -433,6 +450,7 @@ class MT5RemoteBridgeClient(
         val base = validateBaseUrl(baseUrl()) ?: return@withContext ServiceReadiness(false, null, "CONFIGURATION_REQUIRED", "unknown", "unknown")
         val req = Request.Builder().url(base + "/health/config").header("Accept", "application/json")
             .apply { addOptionalAccessHeaders(this) }.get().build()
+        val ownerHostAttested = ownerHost.verifiedOrigin(base)
         try {
             http.newCall(req).execute().use { response ->
                 val body = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrElse { JSONObject() }
@@ -445,7 +463,8 @@ class MT5RemoteBridgeClient(
                     managedExecution = body.optString("managed_execution", "unknown"),
                     errorCode = detail?.optString("code").orEmpty(),
                     perUserTerminalIsolation = body.optString("per_user_terminal_isolation", "unknown"),
-                    hostProfile = body.optString("host_profile", "UNKNOWN"),
+                    hostProfile = com.example.data.broker.HostProfileTrustPolicy
+                        .resolve(body.optString("host_profile"), ownerHostAttested).name,
                     backupStatus = body.optJSONObject("backup")?.optString("status", "NOT_VERIFIED") ?: "NOT_VERIFIED",
                     isolatedSlots = body.optInt("isolated_slots", 0),
                     maxIsolatedSlots = body.optInt("max_isolated_slots", 0),
@@ -466,6 +485,7 @@ class MT5RemoteBridgeClient(
         val base = validateBaseUrl(baseUrl()) ?: return@withContext ServiceReadiness(false, null, "CONFIGURATION_REQUIRED", "unknown", "unknown")
         val req = Request.Builder().url(base + "/health/ready").header("Accept", "application/json")
             .apply { addOptionalAccessHeaders(this) }.get().build()
+        val ownerHostAttested = ownerHost.verifiedOrigin(base)
         try {
             http.newCall(req).execute().use { response ->
                 val body = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrElse { JSONObject() }
@@ -477,7 +497,8 @@ class MT5RemoteBridgeClient(
                     managedExecution = body.optString("managed_execution", "unknown"),
                     errorCode = detail?.optString("code").orEmpty(),
                     perUserTerminalIsolation = body.optString("per_user_terminal_isolation", "unknown"),
-                    hostProfile = body.optString("host_profile", "UNKNOWN"),
+                    hostProfile = com.example.data.broker.HostProfileTrustPolicy
+                        .resolve(body.optString("host_profile"), ownerHostAttested).name,
                     isolatedSlots = body.optInt("isolated_slots", 0),
                     maxIsolatedSlots = body.optInt("max_isolated_slots", 0)
                 )
@@ -500,6 +521,10 @@ class MT5RemoteBridgeClient(
         costEvidence: String = "",
         ownerBootstrapCode: String = ""
     ): Snapshot {
+        // Once a host is pinned, broker credentials go only to it, and only after it verifies.
+        check(!ownerHost.hasPairing() || ownerHost.verifiedOrigin(baseUrl(), fresh = true)) {
+            "OWNER_HOST_NOT_VERIFIED: broker credentials were not sent. Check or forget the owner-host pairing."
+        }
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
         require(managedConfigured()) { "CONFIGURATION_REQUIRED" }
         val managementIdentityAssertion = managementIdentityAssertionProvider?.invoke().orEmpty()
@@ -807,11 +832,11 @@ class MT5RemoteBridgeClient(
         val workerStatus = managed?.optString("worker_status", "UNKNOWN").orEmpty().uppercase()
         val access = managed?.optString("access_type", "").orEmpty().uppercase()
         val mode = managed?.optString("account_mode", "").orEmpty().uppercase()
-        val hostProfile = when (obj.optString("BRIDGE_HOST_PROFILE", obj.optString("host_profile")).uppercase()) {
-            "PERSISTENT" -> HostProfile.PERSISTENT
-            "EPHEMERAL" -> HostProfile.EPHEMERAL
-            else -> HostProfile.EPHEMERAL
-        }
+        // An authenticated account-state response still does not prove owner-host storage identity.
+        val reportedProfile = obj.optString("BRIDGE_HOST_PROFILE", obj.optString("host_profile"))
+        val hostProfile = com.example.data.broker.HostProfileTrustPolicy.resolve(
+            reportedProfile,
+            reportedProfile.trim().uppercase() == "PERSISTENT" && ownerHost.verifiedOrigin(baseUrl()))
         return Snapshot(
             hostProfile, managedState, workerStatus, access, mode,
             online && freshness && terminalConnected && verified && brokerIdentityVerified &&
@@ -924,6 +949,11 @@ class MT5RemoteBridgeClient(
             }
             val reason = tradeActionFailure(fresh, action, config)
             if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
+            // Only new exposure is gated: closing and tightening stay available if attestation fails.
+            if (accountMode == "LIVE" && action in OPENING_ACTIONS && freshOwnerHostProfile() != HostProfile.PERSISTENT) {
+                return CommandResult(requestId, false,
+                    "LIVE_REQUIRES_PERSISTENT_HOST: the paired owner host did not pass verification.", rejected = true)
+            }
         } else if (action == "SET_ANALYZER_CHART") {
             val symbol = config.optString("symbol").trim()
             val timeframe = config.optString("timeframe").trim().uppercase(Locale.ROOT)
@@ -963,6 +993,10 @@ class MT5RemoteBridgeClient(
                 }
                 reason = gateFailure(latest, requireLiveAuthorization = true)
                 if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
+                if (accountMode == "LIVE" && freshOwnerHostProfile() != HostProfile.PERSISTENT) {
+                    return CommandResult(requestId, false,
+                        "LIVE_REQUIRES_PERSISTENT_HOST: the paired owner host did not pass verification.", rejected = true)
+                }
                 val identity = modeIdentity(fresh)
                 if (!identity.isValid() || identity.mode.name != accountMode || identity.broker != brokerBrand ||
                     identity.accountId != secrets.getManagedMT5AccountLogin(profile) ||
@@ -1359,6 +1393,7 @@ class MT5RemoteBridgeClient(
 
     suspend fun liveChallenge(): LiveChallenge {
         require(accountMode == "LIVE") { "LIVE authorization is available only for the LIVE profile." }
+        requireAttestedOwnerHost()
         val fresh = state()
         val reason = gateFailure(fresh, requireLiveAuthorization = false)
         require(reason == null) { reason ?: "LIVE profile is not ready." }
@@ -1382,11 +1417,18 @@ class MT5RemoteBridgeClient(
         require(challengeId.isNotBlank() && typedConfirmation == "CONFIRM REAL TRADE") {
             "Confirm REAL trade on the authenticated LIVE MT5 account."
         }
+        requireAttestedOwnerHost()
         val result = request("POST", "/v1/app/live-authorization", JSONObject()
             .put("challenge_id", challengeId)
             .put("typed_confirmation", typedConfirmation))
         return result.optString("expires_at").takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Bridge returned no LIVE lease expiry.")
+    }
+
+    private suspend fun requireAttestedOwnerHost() {
+        require(freshOwnerHostProfile() == HostProfile.PERSISTENT) {
+            "LIVE_REQUIRES_PERSISTENT_HOST: pair and verify your owner host before arming LIVE."
+        }
     }
 
     suspend fun clearLiveAuthorization() {

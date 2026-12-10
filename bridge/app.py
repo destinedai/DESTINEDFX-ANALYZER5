@@ -18,6 +18,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 import jwt
 from jwt import PyJWKClient
+from pathlib import Path as _HostPath
+import host_identity
 # --- Turso shim - use Turbo if set, else local sqlite ---
 import sqlite3 as _sqlite3
 sqlite3 = _sqlite3
@@ -83,15 +85,55 @@ def text_setting(name):
         return ''
 
 
-def configured_host_profile(value=None):
-    """Resolve an explicit host profile; an unspecified deployment is never trusted as persistent."""
+HOST_ENROLMENT_DIR=os.getenv('HOST_ENROLMENT_DIR','/etc/destinedfx/host-enrolment')
+
+def configured_host_profile(value=None, db_path=None):
+    """Resolve the host profile. PERSISTENT is granted only after enrolled storage verification.
+
+    The database path defaults to DB_PATH, so callers cannot bypass verification by omitting it.
+    """
     configured=os.getenv('BRIDGE_HOST_PROFILE','EPHEMERAL') if value is None else value
     profile=str(configured).strip().upper()
     if profile not in ('PERSISTENT','EPHEMERAL'):
         raise ValueError('BRIDGE_HOST_PROFILE must be PERSISTENT or EPHEMERAL')
+    if profile=='PERSISTENT':
+        # The profile gates LIVE trading, so an environment variable alone must never confer it.
+        if os.getenv('CODESPACES','').strip().lower()=='true' or os.getenv('CODESPACE_NAME','').strip():
+            raise ValueError('BRIDGE_HOST_PROFILE=PERSISTENT is refused inside GitHub Codespaces, which is EPHEMERAL')
+        if os.getenv('EXECUTION_STORAGE_DURABLE','false').strip().lower()!='true':
+            raise ValueError('BRIDGE_HOST_PROFILE=PERSISTENT requires EXECUTION_STORAGE_DURABLE=true on durable storage')
+        data_dir=_HostPath(db_path if db_path is not None else DB_PATH).parent
+        try:
+            host_identity.verify_storage(_HostPath(HOST_ENROLMENT_DIR), data_dir)
+        except host_identity.IdentityError as exc:
+            raise ValueError('BRIDGE_HOST_PROFILE=PERSISTENT refused: storage identity not verified ('+exc.code+')') from None
     return profile
 
 HOST_PROFILE=configured_host_profile()
+HOST_CHALLENGES=host_identity.ChallengeBook()
+_HOST_PROFILE_CHECK={'at':0.0,'profile':HOST_PROFILE}
+_HOST_PROFILE_LOCK=threading.Lock()
+HOST_REVERIFY_SECONDS=15
+
+def host_profile_now(fresh=False):
+    """Current profile. A PERSISTENT start is re-verified and downgrades on failure.
+
+    Reporting may reuse a result for a few seconds; trade authorisation passes fresh=True.
+    """
+    if HOST_PROFILE!='PERSISTENT':
+        return 'EPHEMERAL'
+    now=time.monotonic()
+    with _HOST_PROFILE_LOCK:
+        if not fresh and now-_HOST_PROFILE_CHECK['at']<HOST_REVERIFY_SECONDS:
+            return _HOST_PROFILE_CHECK['profile']
+        try:
+            host_identity.verify_storage(_HostPath(HOST_ENROLMENT_DIR),_HostPath(DB_PATH).parent)
+            result='PERSISTENT'
+        except host_identity.IdentityError as exc:
+            LIFECYCLE_LOG.error('host identity verification failed: %s',exc.code)
+            result='EPHEMERAL'
+        _HOST_PROFILE_CHECK.update(at=now,profile=result)
+        return result
 HOST_GENERATION=os.getenv('HOST_GENERATION','persistent-default').strip()
 if not HOST_GENERATION or len(HOST_GENERATION)>128:
     raise ValueError('HOST_GENERATION must be a bounded non-empty identifier')
@@ -106,7 +148,7 @@ def host_lifecycle_state(now_epoch=None):
     """Describe the absolute Codespaces lifetime separately from resettable idle timeout."""
     if HOST_PROFILE != 'EPHEMERAL' or HOST_STARTED_AT_EPOCH_SECONDS <= 0:
         return {
-            'host_lifecycle_status':'PERSISTENT' if HOST_PROFILE == 'PERSISTENT' else 'UNKNOWN',
+            'host_lifecycle_status':'PERSISTENT' if host_profile_now() == 'PERSISTENT' else 'UNKNOWN',
             'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS or None,
             'max_lifetime_seconds':None,
             'host_warning_seconds':HOST_WARNING_SECONDS,
@@ -1840,9 +1882,23 @@ def require_live_risk_evidence(beat):
         })
     return evidence
 
+LIVE_LEASE_SECONDS=900
+
+
+def require_live_persistent_host():
+    """LIVE is permitted only on a host explicitly configured as PERSISTENT."""
+    if host_profile_now(fresh=True) != 'PERSISTENT':
+        raise HTTPException(409, detail={
+            'code': 'LIVE_REQUIRES_PERSISTENT_HOST',
+            'message': 'LIVE trading is available only on a persistent owner-operated host; this host is EPHEMERAL',
+        })
+
+
 def live_authorization_valid(p, managed, beat, now_epoch=None):
-    """LIVE is authorized by one explicit confirmation bound to the active REAL MT5 login."""
+    """LIVE needs a persistent host, a bounded unexpired lease bound to the active REAL MT5 login, and clear risk evidence."""
     now_epoch = time.time() if now_epoch is None else now_epoch
+    if host_profile_now(fresh=True) != 'PERSISTENT':
+        return False
     if not p or not managed or managed['revoked'] or managed['access_type'] != 'MASTER':
         return False
     if managed['account_mode'] != 'LIVE' or not beat:
@@ -1851,10 +1907,13 @@ def live_authorization_valid(p, managed, beat, now_epoch=None):
         return False
     if not terminal_identity_matches(p, 'LIVE', beat):
         return False
+    if not live_risk_controls(beat)['authorized']:
+        return False
     account = beat.get('account') or {}
     return bool(
         p['live_authorized_until'] is not None
         and p['live_authorized_until'] > now_epoch
+        and p['live_authorized_until'] <= now_epoch + LIVE_LEASE_SECONDS + 5
         and p['live_authorized_login'] == account.get('login')
         and p['live_authorized_server'] == account.get('server')
         and account.get('account_mode') == 'LIVE'
@@ -2678,7 +2737,7 @@ def health():
         'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),
         'main_lease_status':lease['status'],'last_main_heartbeat':lease['last_heartbeat'],
-        'host_profile':HOST_PROFILE,'public_exposure':PUBLIC_EXPOSURE,
+        'host_profile':host_profile_now(),'public_exposure':PUBLIC_EXPOSURE,
         # The mobile app compares this non-secret value with the URL host before saving it.
         'expected_forwarded_host':EXPECTED_PUBLIC_HOST if PUBLIC_EXPOSURE else '',
         'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
@@ -2686,6 +2745,41 @@ def health():
         'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,
         **host_lifecycle_state(),
     }
+@app.get('/v1/host/identity')
+def host_public_identity():
+    """Public key and ids only. NOT a trust anchor: the phone pins the key from the owner's QR."""
+    if HOST_PROFILE!='PERSISTENT':
+        raise HTTPException(404,detail={'code':'HOST_IDENTITY_NOT_ENROLLED'})
+    try:
+        return host_identity.public_identity(_HostPath(HOST_ENROLMENT_DIR))
+    except host_identity.IdentityError as exc:
+        raise HTTPException(503,detail={'code':exc.code})
+
+@app.post('/v1/host/challenge')
+def host_issue_challenge():
+    if HOST_PROFILE!='PERSISTENT':
+        raise HTTPException(404,detail={'code':'HOST_IDENTITY_NOT_ENROLLED'})
+    try:
+        challenge,ttl=HOST_CHALLENGES.issue()
+    except host_identity.IdentityError as exc:
+        raise HTTPException(429,detail={'code':exc.code})
+    return {'challenge':challenge,'expires_in_seconds':ttl}
+
+class HostAttestRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    challenge:StrictStr=Field(min_length=43,max_length=43)
+
+@app.post('/v1/host/attest')
+def host_attest(x:HostAttestRequest):
+    """Sign a fresh, single-use server challenge after re-verifying enrolled storage. Fails closed."""
+    if HOST_PROFILE!='PERSISTENT':
+        raise HTTPException(404,detail={'code':'HOST_IDENTITY_NOT_ENROLLED'})
+    try:
+        return host_identity.signed_statement(_HostPath(HOST_ENROLMENT_DIR),_HostPath(DB_PATH).parent,HOST_CHALLENGES,x.challenge)
+    except host_identity.IdentityError as exc:
+        LIFECYCLE_LOG.error('host attestation refused: %s',exc.code)
+        raise HTTPException(409 if exc.code.startswith('CHALLENGE') else 503,detail={'code':exc.code})
+
 @app.get('/health/config')
 def configuration_health():
     # Render Support remains queryable on Free ephemeral storage; readiness and
@@ -2734,7 +2828,7 @@ def configuration_health():
         'automatic_pairing_blockers': pairing_blockers,
         'worker_bootstrap_configured': len(secret_value('WORKER_BOOTSTRAP_TOKEN')) >= 32,
         'management_identity_configured': bool(key_fingerprint),
-        'host_profile': HOST_PROFILE,
+        'host_profile': host_profile_now(),
         # Render supplies these non-secret deployment identifiers automatically.
         'render_service_name': os.getenv('RENDER_SERVICE_NAME',''),
         'render_git_repo_slug': os.getenv('RENDER_GIT_REPO_SLUG',''),
@@ -2785,13 +2879,13 @@ def readiness():
         return {'status':'ready','database':'ok','managed_execution':'configured',
                 'per_user_terminal_isolation':'VERIFIED','isolated_slots':int(isolation.get('active_slots',0)),
                 'max_isolated_slots':int(isolation.get('max_slots',1)),
-                'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
+                'host_profile':host_profile_now(),'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
                 'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state()}
     if not verified_terminal_pairing_exists():
         raise HTTPException(503, detail={'code':'NO_VERIFIED_TERMINAL_PAIRING','message':'Durable storage and configuration are present, but no real terminal pairing has a fresh authenticated EA heartbeat and READY worker state'})
     return {'status':'ready','database':'ok','managed_execution':'configured',
             'per_user_terminal_isolation':'WORKER_ATTESTATION_REQUIRED','verified_terminal_pairing':'healthy',
-            'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
+            'host_profile':host_profile_now(),'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
             'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state()}
 
 
@@ -3299,7 +3393,7 @@ def state(authorization:str|None=Header(default=None)):
             'code':'ACCOUNT_BALANCE_UNAVAILABLE',
             'message':'The authenticated terminal did not provide a finite positive balance and equity snapshot; quote display may continue, but order execution remains blocked.'
         }
-    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS}
+    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':host_profile_now(),'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS}
     if managed is not None: result['managed_execution']=managed
     return result
 
@@ -3471,7 +3565,7 @@ def revoke_github_app_authorization(
 def app_host_activity(authorization:str|None=Header(default=None)):
     auth(authorization,'app')
     touch_activity(HOST_CONTROL_DIR)
-    return {'status':'ACTIVE','host_profile':HOST_PROFILE}
+    return {'status':'ACTIVE','host_profile':host_profile_now()}
 
 
 @app.get('/host-status')
@@ -3481,7 +3575,7 @@ def app_host_status(authorization:str|None=Header(default=None)):
     with tx() as c:
         shutdown_prepared = _host_stop_prepared(c)
     isolation=linux_slot_isolation(linux_host_report()) if LINUX_HOST_MODE else {'enabled':False,'ready':True,'active_slots':0,'max_slots':0}
-    return {'host_profile':HOST_PROFILE,'shutdown_prepared':shutdown_prepared,
+    return {'host_profile':host_profile_now(),'shutdown_prepared':shutdown_prepared,
             'slot_isolation':isolation,**host_lifecycle_state(),**read_status(HOST_CONTROL_DIR)}
 
 
@@ -3877,6 +3971,7 @@ def revoke_demo_acceptance(authorization:str|None=Header(default=None)):
 
 @app.post('/v1/app/live-challenge')
 def create_live_challenge(authorization:str|None=Header(default=None)):
+    require_live_persistent_host()
     require_durable_execution()
     require_live_host_isolation(minimum_active_slots=1)
     p=auth(authorization,'app')
@@ -3908,6 +4003,7 @@ def create_live_challenge(authorization:str|None=Header(default=None)):
 
 @app.post('/v1/app/live-authorization')
 def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=None)):
+    require_live_persistent_host()
     require_durable_execution()
     require_live_host_isolation(minimum_active_slots=1)
     p=auth(authorization,'app')
@@ -3922,6 +4018,7 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
     managed,job,worker,beat=_current_ready_context(p,'LIVE')
     if managed['account_mode']!='LIVE' or managed['access_type']!='MASTER':
         raise HTTPException(409,detail={'code':'REAL_MT5_SESSION_REQUIRED','message':'The active terminal is not a REAL MASTER MT5 session'})
+    require_live_risk_evidence(beat)
     account=beat.get('account') or {}
     if any((
         managed['broker_brand'] != challenge['broker_brand'],
@@ -3942,10 +4039,10 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
                           (x.challenge_id,now_epoch))
         if changed.rowcount!=1:
             raise HTTPException(409,detail={'code':'LIVE_CHALLENGE_REPLAY','message':'REAL trade confirmation was already consumed'})
-        until=253402300799.0
+        until=now_epoch+LIVE_LEASE_SECONDS
         c.execute('UPDATE pairings SET live_authorized_until=?,live_authorized_login=?,live_authorized_server=? WHERE id=?',
                   (until,account['login'],account['server'],p['id']))
-    return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':None}
+    return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':LIVE_LEASE_SECONDS}
 @app.delete('/v1/app/live-authorization')
 def revoke_live_authorization(authorization:str|None=Header(default=None)):
     p=auth(authorization,'app')
@@ -4404,6 +4501,11 @@ def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=
             # Never deliver a previously queued START/RESUME from an ephemeral
             # database. Keep emergency stop controls available as a safe fallback.
             rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
+        if HOST_PROFILE=='PERSISTENT' and host_profile_now(fresh=True)!='PERSISTENT':
+            # Identity broke after commands were queued: never deliver new LIVE exposure. Stops still flow.
+            account=c.execute('SELECT account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+            if not account or account['account_mode']!='DEMO':
+                rows=[r for r in rows if r['action'] not in ('START','RESUME') and r['action'] not in OPENING_ACTIONS]
         if HOST_PROFILE=='EPHEMERAL':
             rows=[r for r in rows if r['action'] not in ('START','RESUME') or
                   (r['host_generation']==HOST_GENERATION and mode in ('DEMO','LIVE'))]

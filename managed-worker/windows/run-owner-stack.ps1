@@ -28,7 +28,9 @@ try {
     $env:BRIDGE_BASE_URL=$bridgeOrigin.Trim()
     $env:ALLOW_LOOPBACK_HTTP='true'
     $env:BRIDGE_HOST_MODE='windows-owner'
-    $env:BRIDGE_HOST_PROFILE='PERSISTENT'
+    # PERSISTENT needs the root-owned Linux host enrolment (bridge/host_identity.py), which Windows cannot
+    # provide yet. DEMO and read-only use keep working; LIVE stays blocked on this stack.
+    $env:BRIDGE_HOST_PROFILE='EPHEMERAL'
     $env:EXECUTION_STORAGE_DURABLE='true'
     # Without a configured economic calendar, the Bridge correctly reports NEWS UNKNOWN
     # and blocks every new entry. Use the documented no-key public calendar by default;

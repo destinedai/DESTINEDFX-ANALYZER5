@@ -127,6 +127,7 @@ class SecretsManager internal constructor(
         private const val RISK_START_WEEK_EQUITY = "risk_start_week_equity_v1"
         private const val RISK_LAST_ROLLOVER = "risk_last_rollover_v1"
         private const val LIVE_LEASE_REMINDER_PREFIX = "live_lease_reminder_v1_"
+        private const val OWNER_HOST_PAIRING = "owner_host_pairing_v1"
     }
 
     val isSecureStorageAvailable: Boolean
@@ -978,8 +979,16 @@ class SecretsManager internal constructor(
         if (!isSecureStorageAvailable) return false
         val origin = value.trim().trimEnd('/')
         if (origin.isBlank()) return false
+        val pinned = com.example.data.host.PairingRecord.fromJson(getOwnerHostPairingJson())?.origin
+        if (pinned != null && !pinned.equals(origin, ignoreCase = true)) return false
         return prefs.edit().putString(MT5_MANAGED_SERVICE_URL, origin).commit()
     }
+
+    /** Owner-host pairing pin (public key and ids, no secret) in Keystore-backed encrypted preferences. */
+    fun getOwnerHostPairingJson(): String? = if (isSecureStorageAvailable) prefs.getString(OWNER_HOST_PAIRING, null) else null
+    fun saveOwnerHostPairingJson(json: String): Boolean =
+        isSecureStorageAvailable && prefs.edit().putString(OWNER_HOST_PAIRING, json).commit()
+    fun clearOwnerHostPairing(): Boolean = isSecureStorageAvailable && prefs.edit().remove(OWNER_HOST_PAIRING).commit()
 
     /** Cloudflare Access service credentials remain in encrypted preferences and are never logged. */
     fun getCloudflareAccessClientId(): String = if (isSecureStorageAvailable) prefs.getString(CF_ACCESS_CLIENT_ID, "") ?: "" else ""

@@ -43,7 +43,9 @@ def test_worker_credential_is_not_written_to_worker_config_or_logged():
 
 def test_windows_supervisor_declares_host_mode_and_loads_validated_step_up_public_key():
     assert "$env:BRIDGE_HOST_MODE='windows-owner'" in SUPERVISOR
-    assert "$env:BRIDGE_HOST_PROFILE='PERSISTENT'" in SUPERVISOR
+    # Windows cannot satisfy the root-owned host enrolment, so this stack must not claim PERSISTENT.
+    assert "$env:BRIDGE_HOST_PROFILE='EPHEMERAL'" in SUPERVISOR
+    assert "$env:BRIDGE_HOST_PROFILE='PERSISTENT'" not in SUPERVISOR
     assert "$env:EXECUTION_STORAGE_DURABLE='true'" in SUPERVISOR
     assert "management_step_up_public_key" in SUPERVISOR
     assert "MANAGEMENT_STEP_UP_PUBLIC_KEY" in SUPERVISOR

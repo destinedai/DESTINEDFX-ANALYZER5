@@ -140,7 +140,7 @@ object LoginRules {
     fun availableTypes(
         spec: BrokerLoginSpec,
         mode: LoginMode = LoginMode.DEMO,
-        hostProfile: HostProfile = HostProfile.PERSISTENT,
+        hostProfile: HostProfile = HostProfile.EPHEMERAL,
     ): List<AccessType> = listOf(AccessType.TRADE)
 
     fun modeForServer(server: String): LoginMode =
