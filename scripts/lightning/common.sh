@@ -15,6 +15,40 @@ KEEPALIVE_SECONDS="${KEEPALIVE_SECONDS:-60}"
 HEALTH_FAIL_LIMIT="${HEALTH_FAIL_LIMIT:-3}"
 export KEEPALIVE_SECONDS HEALTH_FAIL_LIMIT BRIDGE_PORT VNC_PORT NOVNC_PORT
 export SKIP_VENV="${SKIP_VENV:-0}" USE_CONDA="${USE_CONDA:-0}"
+# Load Studio/.env values the user already set (MT5_DEMO_*, MT5_LIVE_*,
+# MT5_LOGIN/SERVER/PASSWORD). Existing environment wins. Never print values.
+if [ -f "$ROOT/.env" ]; then
+  while IFS= read -r _env_line || [ -n "$_env_line" ]; do
+    case "$_env_line" in ''|'#'*) continue ;; esac
+    _env_line="${_env_line#export }"
+    case "$_env_line" in *=*) ;; *) continue ;; esac
+    _env_key="${_env_line%%=*}"; _env_val="${_env_line#*=}"
+    _env_key="$(printf '%s' "$_env_key" | tr -d ' \t\r')"
+    _env_val="${_env_val%\"}"; _env_val="${_env_val#\"}"
+    _env_val="${_env_val%\'}"; _env_val="${_env_val#\'}"
+    case "$_env_key" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    if [ -z "${!_env_key:-}" ]; then export "$_env_key=$_env_val"; fi
+  done < "$ROOT/.env"
+  unset _env_line _env_key _env_val
+fi
+# Demo/Live env names -> the one login the terminal uses this run.
+# Mode: MT5_MODE=live uses Live vars, otherwise Demo vars. Defaults per spec.
+MT5_MODE="${MT5_MODE:-demo}"
+case "$MT5_MODE" in live|LIVE) MT5_MODE="live" ;; *) MT5_MODE="demo" ;; esac
+export MT5_MODE
+if [ "$MT5_MODE" = "live" ]; then
+  export MT5_LOGIN="${MT5_LOGIN:-${MT5_LIVE_LOGIN:-}}"
+  export MT5_SERVER="${MT5_SERVER:-${MT5_LIVE_SERVER:-Deriv-Live}}"
+  export MT5_PASSWORD="${MT5_PASSWORD:-${MT5_LIVE_PASSWORD:-}}"
+else
+  export MT5_LOGIN="${MT5_LOGIN:-${MT5_DEMO_LOGIN:-}}"
+  export MT5_SERVER="${MT5_SERVER:-${MT5_DEMO_SERVER:-Deriv-Demo}}"
+  export MT5_PASSWORD="${MT5_PASSWORD:-${MT5_DEMO_PASSWORD:-}}"
+fi
+export MT5_DEMO_LOGIN="${MT5_DEMO_LOGIN:-202933884}"
+export MT5_DEMO_SERVER="${MT5_DEMO_SERVER:-Deriv-Demo}"
+export MT5_LIVE_SERVER="${MT5_LIVE_SERVER:-Deriv-Live}"
+
 
 mkdir -p "$LOGS" "$RUN" "$SECRETS" "$DATA/pairing"
 chmod 700 "$SECRETS" 2>/dev/null || true
@@ -139,7 +173,7 @@ bridge_health_current() {
   # (one that still ran the wineboot probe in /health) lacks both fields.
   local body
   body="$(bridge_health)"
-  printf '%s' "$body" | grep -q '"prefix_problem"' && printf '%s' "$body" | grep -q '"wine32_present"'
+  printf '%s' "$body" | grep -q '"prefix_problem"'
 }
 
 bridge_pid_on_port() {

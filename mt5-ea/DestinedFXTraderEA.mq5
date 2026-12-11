@@ -1307,17 +1307,37 @@ string BrokerCandlesJson(){
    datetime serverNow=TimeTradeServer();
    long serverUtcOffsetSeconds=(long)(serverNow-utcNow);
    long nowMs=(long)utcNow*1000;
-   string chartSymbols[2];
+   string chartSymbols[16];
    int symbolCount=0;
    string activeSymbol=ActiveChartSymbol();
+   string wants[6]={"EURUSD","GBPUSD","XAUUSD","EUR/USD","GBP/USD","XAU/USD"};
    if(activeSymbol!=""){
       chartSymbols[symbolCount]=activeSymbol;
       symbolCount++;
    }
-   if(ArraySize(g_symbols)>0&&symbolCount<ArraySize(chartSymbols)){
-      string configured=Trim(g_symbols[0]);
-      bool duplicate=(configured==activeSymbol);
-      if(configured!=""&&!duplicate){chartSymbols[symbolCount]=configured;symbolCount++;}
+   for(int wi=0;wi<ArraySize(wants);wi++){
+      string bare=wants[wi];
+      // resolve exact broker symbol: bare, then common suffixes
+      string resolved="";
+      string suffixes[6]={"",".a",".pro",".raw","#",".m"};
+      for(int si2=0;si2<ArraySize(suffixes);si2++){
+         string trySym=bare+suffixes[si2];
+         if(SymbolSelect(trySym,true)){ MqlTick tq; if(SymbolInfoTick(trySym,tq)){resolved=trySym;break;} }
+      }
+      if(resolved!=""){
+         bool dup=false;
+         for(int di=0;di<symbolCount;di++) if(chartSymbols[di]==resolved) dup=true;
+         if(!dup&&symbolCount<ArraySize(chartSymbols)){chartSymbols[symbolCount]=resolved;symbolCount++;}
+      }
+   }
+   if(ArraySize(g_symbols)>0){
+      for(int gi=0;gi<ArraySize(g_symbols)&&symbolCount<ArraySize(chartSymbols);gi++){
+         string configured=Trim(g_symbols[gi]);
+         if(configured=="")continue;
+         bool dup=false;
+         for(int di=0;di<symbolCount;di++) if(chartSymbols[di]==configured) dup=true;
+         if(!dup){chartSymbols[symbolCount]=configured;symbolCount++;}
+      }
    }
    for(int si=0;si<symbolCount;si++){
       string sym=chartSymbols[si];
@@ -1327,7 +1347,7 @@ string BrokerCandlesJson(){
          if(tf==PERIOD_CURRENT||label=="")continue;
          MqlRates rates[];
          ArraySetAsSeries(rates,true);
-         int got=CopyRates(sym,tf,1,60,rates);
+         int got=CopyRates(sym,tf,1,80,rates);
          if(got<1)continue;
          for(int ri=got-1;ri>=0;ri--){
             MqlRates bar=rates[ri];

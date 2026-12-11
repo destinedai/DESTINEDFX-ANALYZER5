@@ -211,7 +211,7 @@ install_mt5_unattended() {
     sleep 2
   fi
   echo "Installing MT5 on $display. This can take a few minutes."
-  DISPLAY="$display" wine "$INSTALLER" /auto > "$log" 2>&1 &
+  DISPLAY="$display" "${STAGING_WINE:-wine}" "$INSTALLER" /auto > "$log" 2>&1 &
   local installer_pid=$!
   # Press the default button (Next / Install / Finish) until the terminal exists.
   # This replaces the click the wizard used to need.

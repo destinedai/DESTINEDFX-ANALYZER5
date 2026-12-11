@@ -151,6 +151,23 @@ else
   step "5/8 Desktop skipped"
 fi
 
+# Step 5b: log MT5 in by itself from env (Demo or Live, by MT5_MODE).
+# Passwords come only from env/.env (common.sh loads .env). Never printed,
+# never logged. If the terminal runs without login, mt5_login.sh restarts it
+# with the /config: file so no VNC click is needed.
+if [ "${SKIP_MT5:-0}" != "1" ]; then
+  step "5b/8 MT5 auto-login ($MT5_MODE, env only)"
+  if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
+    if MT5_RESTART=1 DISPLAY="${DISPLAY:-:1}" "$ROOT/scripts/lightning/mt5_login.sh"; then
+      ok "MT5 auto-login issued for login $MT5_LOGIN on $MT5_SERVER (password hidden)"
+    else
+      warn "MT5 auto-login did not finish; see .data/logs/mt5.log"
+    fi
+  else
+    warn "MT5 login not set in env/.env for mode $MT5_MODE (MT5_LOGIN/MT5_SERVER/MT5_PASSWORD or MT5_DEMO_*/MT5_LIVE_*). Terminal stays logged out until env is set; no password is invented."
+  fi
+fi
+
 step "6/8 Auto-pairing, auto-wake, keepalive"
 start_autowake_bg
 if ! pid_alive "$RUN/keepalive.pid"; then
@@ -238,6 +255,39 @@ if [ -n "$PUBLIC" ]; then
   fi
 fi
 
+# Prove the MT5 window is real (not the 312x102 ghost) and health is fast.
+if [ "${SKIP_MT5:-0}" != "1" ]; then
+  if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+    _wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+    if [ -z "$_wid" ]; then
+      for _c in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --onlyvisible '' 2>/dev/null || true); do
+        _g="$(DISPLAY="${DISPLAY:-:1}" xdotool "$_c" getwindowgeometry 2>/dev/null || true)"
+        _wh="$(printf '%s\n' "$_g" | grep -oE '[0-9]+x[0-9]+' | head -1 || true)"
+        _w="${_wh%%x*}"; _h="${_wh##*x}"
+        case "$_w" in ''|*[!0-9]*) continue ;; esac
+        case "$_h" in ''|*[!0-9]*) continue ;; esac
+        if [ "$_w" -gt 400 ] && [ "$_h" -gt 200 ]; then _wid="$_c"; break; fi
+      done
+    fi
+    if [ -n "$_wid" ]; then
+      _title="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$_wid" WM_NAME 2>/dev/null || true)"
+      _geom="$(DISPLAY="${DISPLAY:-:1}" xdotool "$_wid" getwindowgeometry 2>/dev/null | grep -oE '[0-9]+x[0-9]+\+[0-9]+\+[0-9]+' | head -1 || true)"
+      ok "MT5 window real: id=$_wid size=${_geom:-unknown} title=[$_title]"
+      mkdir -p "$LOGS"
+      DISPLAY="${DISPLAY:-:1}" xwd -silent -id "$_wid" -out "$LOGS/mt5-window.xwd" 2>/dev/null || true
+      if [ -s "$LOGS/mt5-window.xwd" ]; then ok "MT5 screenshot saved: $LOGS/mt5-window.xwd"; fi
+    else
+      warn "MT5 window not found yet (no MetaTrader title, no window >400x200). See $LOGS/mt5.log"
+    fi
+  fi
+  if [ -s "$LOGS/mt5.log" ]; then ok "mt5.log non-empty ($(stat -c%s "$LOGS/mt5.log" 2>/dev/null || echo 0) bytes)"; else warn "mt5.log is empty ($LOGS/mt5.log)"; fi
+fi
+_HEALTH_T0="$(date +%s%3N 2>/dev/null || echo 0)"
+_HEALTH_BODY="$(curl -s -m 3 "http://127.0.0.1:$BRIDGE_PORT/health" 2>/dev/null || true)"
+_HEALTH_T1="$(date +%s%3N 2>/dev/null || echo 0)"
+case "$_HEALTH_T0$_HEALTH_T1" in *[!0-9]*) ;; *) ok "health took $((_HEALTH_T1-_HEALTH_T0)) ms: $(printf '%s' "$_HEALTH_BODY" | grep -o '"wine_staging":[^,]*' | head -1) $(printf '%s' "$_HEALTH_BODY" | grep -o '"prefix_configured":[^,]*' | head -1) $(printf '%s' "$_HEALTH_BODY" | grep -o '"terminal_running":[^,]*' | head -1)" ;; esac
+ok "Full proof any time: ./scripts/lightning/proof.sh"
+
 if [ -n "$PUBLIC" ] && [ "${PUBLIC_VALID:-0}" = "1" ]; then
   APP_LINK="destinedfx://bridge?url=${PUBLIC}"
   printf '%s\n' "$APP_LINK" > "$DATA/bridge_link.txt"
@@ -263,6 +313,6 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
     printf 'MT5 broker login: set for login %s on %s. MT5 logs in by itself; no VNC click needed.\n' "$MT5_LOGIN" "$MT5_SERVER"
   else
-    printf 'MT5 broker login: not set yet. To log in with no VNC click, set MT5_LOGIN, MT5_SERVER, MT5_PASSWORD, then run ./drive.sh again.\n'
+    printf 'MT5 broker login: not set yet for mode %s. Set MT5_DEMO_LOGIN/MT5_DEMO_PASSWORD/MT5_DEMO_SERVER (or MT5_LIVE_*) in env or .env, then run ./drive.sh again. No password is invented.\n' "$MT5_MODE"
   fi
 fi

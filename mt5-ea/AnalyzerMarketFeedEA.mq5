@@ -216,10 +216,44 @@ string BuildQuotesJson(const string &symbols[], const int count, const bool term
    return out + "]";
 }
 
+string ResolveBrokerSymbol(const string bare)
+{
+   string suffixes[6] = {"", ".a", ".pro", ".raw", "#", ".m"};
+   for(int i = 0; i < 6; i++)
+   {
+      string trySym = bare + suffixes[i];
+      if(SymbolSelect(trySym, true))
+      {
+         MqlTick tq;
+         if(SymbolInfoTick(trySym, tq)) return trySym;
+      }
+   }
+   return "";
+}
+
 string BuildCandlesJson(const bool terminalConnected)
 {
    string out = "[";
-   if(!terminalConnected || g_selectedSymbol == "" || !SymbolSelect(g_selectedSymbol, true))
+   if(!terminalConnected)
+      return out + "]";
+
+   string symbols[8];
+   int symCount = 0;
+   if(g_selectedSymbol != "" && SymbolSelect(g_selectedSymbol, true))
+   {
+      symbols[symCount] = g_selectedSymbol;
+      symCount++;
+   }
+   string wants[6] = {"EURUSD", "GBPUSD", "XAUUSD", "EUR/USD", "GBP/USD", "XAU/USD"};
+   for(int wi = 0; wi < 6; wi++)
+   {
+      string resolved = ResolveBrokerSymbol(wants[wi]);
+      if(resolved == "") continue;
+      bool dup = false;
+      for(int di = 0; di < symCount; di++) if(symbols[di] == resolved) dup = true;
+      if(!dup && symCount < 8) { symbols[symCount] = resolved; symCount++; }
+   }
+   if(symCount == 0)
       return out + "]";
 
    ENUM_TIMEFRAMES timeframes[8] =
@@ -231,31 +265,35 @@ string BuildCandlesJson(const bool terminalConnected)
    datetime utcNow = TimeGMT();
    datetime serverNow = TimeTradeServer();
    long serverUtcOffsetSeconds = (long)(serverNow - utcNow);
-   int requested = (int)MathMax(60, MathMin(120, InpBarsPerTimeframe));
+   int requested = (int)MathMax(80, MathMin(120, InpBarsPerTimeframe));
    int emitted = 0;
 
-   for(int ti = 0; ti < 8; ti++)
+   for(int si = 0; si < symCount; si++)
    {
-      MqlRates rates[];
-      ArraySetAsSeries(rates, true);
-      int got = CopyRates(g_selectedSymbol, timeframes[ti], 1, requested, rates);
-      if(got < 1) continue;
-      for(int ri = got - 1; ri >= 0; ri--)
+      string sym = symbols[si];
+      for(int ti = 0; ti < 8; ti++)
       {
-         MqlRates bar = rates[ri];
-         long stamp = ((long)bar.time - serverUtcOffsetSeconds) * 1000;
-         double o = bar.open, h = bar.high, l = bar.low, c = bar.close;
-         double volume = (double)bar.tick_volume;
-         if(stamp <= 0 || stamp > (long)utcNow * 1000 ||
-            !MathIsValidNumber(o) || !MathIsValidNumber(h) ||
-            !MathIsValidNumber(l) || !MathIsValidNumber(c) ||
-            !MathIsValidNumber(volume) || o <= 0 || h < MathMax(o, c) ||
-            l > MathMin(o, c) || h < l || volume < 0) continue;
-         if(emitted > 0) out += ",";
-         out += StringFormat("{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"timestamp_ms\":%I64d,\"open\":%.15f,\"high\":%.15f,\"low\":%.15f,\"close\":%.15f,\"volume\":%.0f,\"complete\":true}",
-                             JsonEscape(g_selectedSymbol), labels[ti], stamp,
-                             o, h, l, c, volume);
-         emitted++;
+         MqlRates rates[];
+         ArraySetAsSeries(rates, true);
+         int got = CopyRates(sym, timeframes[ti], 1, requested, rates);
+         if(got < 1) continue;
+         for(int ri = got - 1; ri >= 0; ri--)
+         {
+            MqlRates bar = rates[ri];
+            long stamp = ((long)bar.time - serverUtcOffsetSeconds) * 1000;
+            double o = bar.open, h = bar.high, l = bar.low, c = bar.close;
+            double volume = (double)bar.tick_volume;
+            if(stamp <= 0 || stamp > (long)utcNow * 1000 ||
+               !MathIsValidNumber(o) || !MathIsValidNumber(h) ||
+               !MathIsValidNumber(l) || !MathIsValidNumber(c) ||
+               !MathIsValidNumber(volume) || o <= 0 || h < MathMax(o, c) ||
+               l > MathMin(o, c) || h < l || volume < 0) continue;
+            if(emitted > 0) out += ",";
+            out += StringFormat("{\"symbol\":\"%s\",\"timeframe\":\"%s\",\"timestamp_ms\":%I64d,\"open\":%.15f,\"high\":%.15f,\"low\":%.15f,\"close\":%.15f,\"volume\":%.0f,\"complete\":true}",
+                                JsonEscape(sym), labels[ti], stamp,
+                                o, h, l, c, volume);
+            emitted++;
+         }
       }
    }
    return out + "]";

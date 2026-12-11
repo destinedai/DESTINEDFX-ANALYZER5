@@ -298,6 +298,34 @@ ANALYSIS_SYMBOL_POLICY={
     'BTC/USD':('CRYPTO',2,200.0,0.05),
 }
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
+ANALYSIS_BROKER_SYMBOL_ALIASES={
+    'EURUSD':'EUR/USD','GBPUSD':'GBP/USD','USDJPY':'USD/JPY',
+    'XAUUSD':'XAU/USD','XAGUSD':'XAU/USD','BTCUSD':'BTC/USD',
+}
+def _analysis_symbol_key(symbol):
+    return ''.join(ch for ch in str(symbol or '').upper() if ch.isalnum())
+def _analysis_symbol_policy(symbol, quote_row=None):
+    key=_analysis_symbol_key(symbol)
+    bare=key
+    for suffix in ('A','PRO','RAW','STD','ECN','PLUS'):
+        if bare.endswith(suffix) and len(bare)>len(suffix)+3:
+            bare=bare[:-len(suffix)]; break
+    canonical=ANALYSIS_BROKER_SYMBOL_ALIASES.get(key) or ANALYSIS_BROKER_SYMBOL_ALIASES.get(bare)
+    if canonical and canonical in ANALYSIS_SYMBOL_POLICY:
+        return ANALYSIS_SYMBOL_POLICY[canonical]
+    if symbol in ANALYSIS_SYMBOL_POLICY:
+        return ANALYSIS_SYMBOL_POLICY[symbol]
+    # Any other broker symbol (EURUSD.a, GBPUSD.pro, Deriv majors/instruments):
+    # never raise KeyError. Use the quote digits for precision, FOREX session
+    # gaps, and a 5% quote-deviation guard; spread sanity uses quote_row.
+    digits=5
+    try:
+        digits=int((quote_row or {}).get('digits',5))
+    except (TypeError,ValueError):
+        digits=5
+    if digits<0 or digits>8: digits=5
+    return ('FOREX',digits,float('inf'),0.05)
+ANALYSIS_MIN_CANDLES=22
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0', telemetry={'tracing':False,'metrics':False,'logs':False,'operation_spans':False})
 app.include_router(biquote_router)
@@ -2246,19 +2274,19 @@ def fetch_mt5_terminal_snapshot(symbol, timeframe, authorization):
     candle_rows=[c for c in terminal.get('broker_candles',[])
                  if str(c.get('symbol','')).strip().upper()==terminal_symbol.upper() and
                     str(c.get('timeframe','')).strip().upper()==timeframe and c.get('complete') is True]
-    candle_rows=sorted(candle_rows,key=lambda c:int(c.get('timestamp_ms',0)))[-250:]
-    if len(candle_rows)<60:
-        raise HTTPException(503,detail={'code':'MT5_TERMINAL_OHLC_UNAVAILABLE','message':'The selected MT5 terminal has not supplied at least 60 closed bars for this symbol and timeframe'})
+    candle_rows=sorted(candle_rows,key=lambda c:int(c.get('timestamp_ms',0)))[-180:]
+    if len(candle_rows)<ANALYSIS_MIN_CANDLES:
+        raise HTTPException(503,detail={'code':'MT5_TERMINAL_OHLC_UNAVAILABLE','message':'The selected MT5 terminal has not supplied at least 22 closed bars for this symbol and timeframe'})
     try:
         quote=ProviderQuote.model_validate({k:quote_row[k] for k in ('symbol','bid','ask','timestamp_ms')})
         candles=[ProviderCandle.model_validate({k:c[k] for k in ('timestamp_ms','open','high','low','close','volume','complete')}) for c in candle_rows]
     except Exception as error:
         raise HTTPException(503,detail={'code':'MT5_TERMINAL_MARKET_DATA_INVALID','message':'MT5 terminal quote or OHLC data failed validation'}) from error
-    asset_class,decimals,max_spread,max_deviation=ANALYSIS_SYMBOL_POLICY[symbol]
+    asset_class,decimals,max_spread,max_deviation=_analysis_symbol_policy(symbol,quote_row)
     precision=10**(-decimals)
     if any(abs(value-round(value,decimals))>precision/10 for value in (quote.bid,quote.ask)):
         raise HTTPException(503,detail={'code':'MT5_TERMINAL_INVALID_PRECISION','message':'MT5 terminal quote exceeds the instrument precision policy'})
-    if quote.ask < quote.bid or quote.ask-quote.bid > max_spread:
+    if quote.ask < quote.bid or (max_spread!=float('inf') and quote.ask-quote.bid > max_spread):
         raise HTTPException(503,detail={'code':'MT5_TERMINAL_INVALID_SPREAD','message':'MT5 terminal quote spread is invalid or exceeds policy'})
     if quote.timestamp_ms>observed_ms+ANALYSIS_CLOCK_SKEW_MS or observed_ms-quote.timestamp_ms>ANALYSIS_QUOTE_MAX_AGE_MS:
         raise HTTPException(503,detail={'code':'MT5_TERMINAL_QUOTE_STALE','message':'MT5 terminal quote is stale or future-dated'})
@@ -2272,7 +2300,7 @@ def fetch_mt5_terminal_snapshot(symbol, timeframe, authorization):
         delta=current.timestamp_ms-previous.timestamp_ms
         if delta==interval_ms:
             continue
-        weekend_gap=asset_class in ('FOREX','METAL') and 2*86_400_000<=delta<=72*60*60*1000
+        weekend_gap=asset_class in ('FOREX','METAL') and delta>interval_ms and delta%interval_ms==0 and 2*86_400_000<=delta<=4*86_400_000
         if not weekend_gap:
             raise HTTPException(503,detail={'code':'MT5_TERMINAL_CANDLE_GAP','message':'MT5 terminal OHLC has an unexplained session gap'})
     if max(abs(quote.bid-latest.close),abs(quote.ask-latest.close))/latest.close>max_deviation:
@@ -3416,9 +3444,9 @@ def mt5_broker_login_status():
                 'broker_login':True,'server':selected['server'],'login':selected['login'],
                 'broker_brand':selected['broker_brand'],'account_mode':selected['account_mode'],
                 'source':'SAVED_ACCOUNT','missing':[]}
-    login=os.getenv('MT5_LOGIN','').strip()
-    server=os.getenv('MT5_SERVER','').strip()
-    password_set=bool(os.getenv('MT5_PASSWORD','').strip())
+    login=(os.getenv('MT5_LOGIN','') or os.getenv('MT5_DEMO_LOGIN','') or os.getenv('MT5_LIVE_LOGIN','')).strip()
+    server=(os.getenv('MT5_SERVER','') or os.getenv('MT5_DEMO_SERVER','Deriv-Demo') or os.getenv('MT5_LIVE_SERVER','Deriv-Live')).strip()
+    password_set=bool((os.getenv('MT5_PASSWORD','') or os.getenv('MT5_DEMO_PASSWORD','') or os.getenv('MT5_LIVE_PASSWORD','')).strip())
     configured=bool(login and server and password_set)
     return {'configured':configured,'broker_login':configured,'login_set':bool(login),
             'server_set':bool(server),'password_set':password_set,
@@ -3552,6 +3580,13 @@ def health():
         # Wine/MT5 link on a VNC host. Both never expose a password or a key.
         'mt5_status':mt5_bridge_status(),
         'wine_status':wine_status(),
+        'wine_staging':wine_status().get('wine_staging'),
+        'wine_version':wine_status().get('wine_version'),
+        'wine_installed':wine_status().get('installed'),
+        'wine_prefix_configured':wine_status().get('prefix_configured'),
+        'wine_terminal_running':wine_status().get('terminal_running'),
+        'prefix_configured':wine_status().get('prefix_configured'),
+        'terminal_running':wine_status().get('terminal_running'),
         'vnc_status':vnc_proxy_status(),
         # The mobile app compares this non-secret value with the URL host before saving it.
         'expected_forwarded_host':EXPECTED_PUBLIC_HOST if PUBLIC_EXPOSURE else '',
@@ -4560,7 +4595,7 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
             raise HTTPException(409,'request_id was already used for a different analysis payload')
         return json.loads(prior['response'])
     symbol=x.symbol.strip().upper(); timeframe=x.timeframe.strip().upper()
-    if symbol not in ANALYSIS_SYMBOL_POLICY:
+    if not re.fullmatch(r'[A-Z0-9._#/-]{1,64}',symbol):
         raise HTTPException(422,'Unsupported symbol')
     if timeframe not in ANALYSIS_TIMEFRAME_POLICY:
         raise HTTPException(422,'Unsupported timeframe; expected one of M1, M5, M15, M30, H1, H4, D1, W1')

@@ -126,7 +126,8 @@ def validate_ohlcv(candles: Iterable[OHLCV], *, now_ms: int, source: str,
             # weekend-scale closure also enforced by the authenticated provider
             # boundary; a missing intraday candle must never be called a session gap.
             if not (allow_session_gaps and delta > expected_interval_ms and
-                    2 * 24 * 60 * 60 * 1000 <= delta <= 72 * 60 * 60 * 1000):
+                    delta % expected_interval_ms == 0 and
+                    2 * 24 * 60 * 60 * 1000 <= delta <= 4 * 24 * 60 * 60 * 1000):
                 raise DataIntegrityError("CANDLE_GAP_OR_WRONG_INTERVAL")
     interval = intervals[0] if intervals and all(delta == intervals[0] for delta in intervals) else None
     return ValidatedSeries(rows, source, rows[-1].timestamp_ms, interval)

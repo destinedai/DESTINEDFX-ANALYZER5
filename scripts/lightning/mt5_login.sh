@@ -46,11 +46,33 @@ SECRETS="$DATA/secrets"
 mkdir -p "$SECRETS" "$DATA/logs"
 chmod 700 "$SECRETS" 2>/dev/null || true
 
+# .env (Studio) values the user set, env wins. Never print the password.
+if [ -f "$ROOT/.env" ]; then
+  while IFS= read -r _l || [ -n "$_l" ]; do
+    case "$_l" in ''|'#'*) continue ;; esac
+    _l="${_l#export }"
+    case "$_l" in *=*) ;; *) continue ;; esac
+    _k="${_l%%=*}"; _v="${_l#*=}"
+    _k="$(printf '%s' "$_k" | tr -d ' \t\r')"
+    _v="${_v%\"}"; _v="${_v#\"}"; _v="${_v%\'}"; _v="${_v#\'}"
+    case "$_k" in ''|*[!A-Za-z0-9_]*) continue ;; esac
+    if [ -z "${!_k:-}" ]; then export "$_k=$_v"; fi
+  done < "$ROOT/.env"
+  unset _l _k _v
+fi
+MT5_MODE="${MT5_MODE:-demo}"
 LOGIN="${MT5_LOGIN:-}"
 SERVER="${MT5_SERVER:-}"
 PASSWORD="${MT5_PASSWORD:-}"
 CERT_PASSWORD="${MT5_CERT_PASSWORD:-}"
 
+if [ -z "$LOGIN$SERVER$PASSWORD" ]; then
+  if [ "$MT5_MODE" = "live" ]; then
+    LOGIN="${MT5_LIVE_LOGIN:-}"; SERVER="${MT5_LIVE_SERVER:-Deriv-Live}"; PASSWORD="${MT5_LIVE_PASSWORD:-}"
+  else
+    LOGIN="${MT5_DEMO_LOGIN:-}"; SERVER="${MT5_DEMO_SERVER:-Deriv-Demo}"; PASSWORD="${MT5_DEMO_PASSWORD:-}"
+  fi
+fi
 missing=""
 [ -n "$LOGIN" ] || missing="$missing MT5_LOGIN"
 [ -n "$SERVER" ] || missing="$missing MT5_SERVER"
@@ -58,8 +80,7 @@ missing=""
 
 if [ -n "$missing" ]; then
   echo "MT5 login not set. Missing:$missing"
-  echo "Set them once, then run ./drive.sh again:"
-  echo "  export MT5_LOGIN=123456789 MT5_SERVER='YourBroker-Real-01' MT5_PASSWORD='...'"
+  echo "Set them in env or .env once, then run ./drive.sh again: MT5_DEMO_*/MT5_LIVE_* (MT5_MODE=live)"
   exit 0
 fi
 

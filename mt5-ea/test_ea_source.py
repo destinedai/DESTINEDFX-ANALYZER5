@@ -157,7 +157,7 @@ def test_analyzer_uses_active_terminal_chart_symbol_and_timeframe_from_mt5_heart
     assert "g_analyzerSymbol" in quotes and "g_analyzerTimeframe" in quotes
     assert 'action=="SET_ANALYZER_CHART"' in source
     assert "Analyzer selection requires an exact Market Watch symbol" in source
-    assert "CopyRates(sym,tf,1,60,rates)" in candles
+    assert "CopyRates(sym,tf,1,80,rates)" in candles
 
 
 def test_followup_safety_contracts():
