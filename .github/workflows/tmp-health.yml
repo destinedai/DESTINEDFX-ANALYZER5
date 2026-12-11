@@ -1,0 +1,81 @@
+name: tmp health
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-health.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Replace mt5_broker_login_status with saved-account view
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          LINES = [
+              'def selected_account_view():\n',
+              '    """The account the host is set up to log in with. Never returns a password."""\n',
+              '    try:\n',
+              '        with tx() as c:\n',
+              "            row=c.execute('SELECT login_enc,server_enc,broker_brand,account_mode,revoked FROM saved_accounts WHERE active=1 AND revoked=0 ORDER BY updated DESC LIMIT 1').fetchone()\n",
+              '            if row is None:\n',
+              "                row=c.execute('SELECT login_enc,server_enc,broker_brand,account_mode,revoked FROM managed_accounts WHERE revoked=0 ORDER BY rowid DESC LIMIT 1').fetchone()\n",
+              '        if row is None:\n',
+              '            return None\n',
+              '        fernet,_=managed_config()\n',
+              '        def dec(value):\n',
+              "            try: return fernet.decrypt((value or '').encode()).decode()\n",
+              "            except Exception: return ''\n",
+              "        login=dec(row['login_enc']); server=dec(row['server_enc'])\n",
+              '        if not login or not server:\n',
+              '            return None\n',
+              "        return {'login':login,'server':server,'broker_brand':row['broker_brand'],\n",
+              "                'account_mode':row['account_mode'],'password_set':True}\n",
+              '    except Exception:\n',
+              '        return None\n',
+              '\n',
+              '\n',
+              'def mt5_broker_login_status():\n',
+              '    """Broker login configured on this host. Never returns the password."""\n',
+              '    selected=selected_account_view()\n',
+              '    if selected:\n',
+              "        return {'configured':True,'login_set':True,'server_set':True,'password_set':True,\n",
+              "                'broker_login':True,'server':selected['server'],'login':selected['login'],\n",
+              "                'broker_brand':selected['broker_brand'],'account_mode':selected['account_mode'],\n",
+              "                'source':'SAVED_ACCOUNT','missing':[]}\n",
+              "    login=os.getenv('MT5_LOGIN','').strip()\n",
+              "    server=os.getenv('MT5_SERVER','').strip()\n",
+              "    password_set=bool(os.getenv('MT5_PASSWORD','').strip())\n",
+              '    configured=bool(login and server and password_set)\n',
+              "    return {'configured':configured,'broker_login':configured,'login_set':bool(login),\n",
+              "            'server_set':bool(server),'password_set':password_set,\n",
+              "            'server':server or None,'login':login or None,\n",
+              "            'missing':[name for name,present in\n",
+              "                       (('MT5_LOGIN',bool(login)),('MT5_SERVER',bool(server)),\n",
+              "                        ('MT5_PASSWORD',password_set)) if not present]}\n",
+              '\n',
+          ]
+          p = pathlib.Path('bridge/app.py')
+          s = p.read_text()
+          if 'def selected_account_view' not in s:
+              i = s.index('def mt5_broker_login_status():')
+              j = s.index('def mt5_bridge_status():', i)
+              s = s[:i] + ''.join(LINES) + s[j:]
+              p.write_text(s)
+          import py_compile; py_compile.compile(str(p), doraise=True)
+          print('health step ok')
+          PY
+          rm -f .github/workflows/tmp-health.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(lightning): health shows saved account login without password"
+          git push origin HEAD:lightning-drive
