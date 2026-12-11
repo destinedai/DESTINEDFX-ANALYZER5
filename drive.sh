@@ -89,18 +89,21 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   # check only asked whether terminal64.exe existed, so a broken prefix
   # (no syswow64, c0000135) passed silently and MT5 started as a ghost
   # process with no window while /health claimed all was well.
-  if [ "${FORCE_SETUP:-0}" = "1" ] || ! wine_prefix_ok "$WINEPREFIX_PATH" || [ ! -f "$MT5_TERMINAL" ]; then
+  if [ "${FORCE_SETUP:-0}" = "1" ] || ! wine_prefix_ok "$WINEPREFIX_PATH" || ! wine_prefix_is_staging "$WINEPREFIX_PATH" || [ ! -f "$MT5_TERMINAL" ]; then
     if [ "${FORCE_SETUP:-0}" != "1" ] && [ -e "$WINEPREFIX_PATH" ] && ! wine_prefix_ready "$WINEPREFIX_PATH"; then
       warn "Wine prefix is broken: $(wine_prefix_problem "$WINEPREFIX_PATH")"
       warn "setup_wine_mt5.sh will back it up to ~/.wine.broken.<date> and rebuild it by itself"
+    fi
+    if [ "${FORCE_SETUP:-0}" != "1" ] && wine_prefix_ready "$WINEPREFIX_PATH" && ! wine_prefix_is_staging "$WINEPREFIX_PATH"; then
+      warn "Wine prefix is not wine-staging WoW64 (MT5 blank window). setup_wine_mt5.sh will rebuild it with staging."
     fi
     "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"
   else
     ok "Wine and MT5 already installed"
   fi
   # Final proof for this step: wineboot works and the terminal is there.
-  if wine_prefix_ok "$WINEPREFIX_PATH" && [ -f "$MT5_TERMINAL" ]; then
-    ok "Wine check passed: wine32 present, syswow64/kernel32.dll present, wineboot runs, MT5 terminal present"
+  if wine_prefix_ok "$WINEPREFIX_PATH" && wine_prefix_is_staging "$WINEPREFIX_PATH" && [ -f "$MT5_TERMINAL" ]; then
+    ok "Wine check passed: wine-staging WoW64, syswow64/kernel32.dll present, wineboot runs, MT5 terminal present"
   else
     warn "Wine check FAILED: $(wine_prefix_problem "$WINEPREFIX_PATH")"
     warn "MT5 will not start as a ghost process; fix the cause above, then run ./drive.sh again"

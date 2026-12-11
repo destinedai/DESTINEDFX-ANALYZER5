@@ -26,7 +26,7 @@ fi
 if ! wine_prefix_ok "$WINEPREFIX"; then
   echo "ERROR: the Wine prefix is broken, so MT5 cannot start (no ghost process will be started)." >&2
   echo "Problem: $(wine_prefix_problem "$WINEPREFIX")" >&2
-  echo "Fix: run ./drive.sh (it installs wine32:i386 first, backs the broken prefix up to ~/.wine.broken.<date>, rebuilds it and reinstalls MT5 by itself)." >&2
+  echo "Fix: run ./drive.sh (it installs WineHQ staging WoW64 first, backs the broken prefix up to ~/.wine.broken.<date>, rebuilds it and reinstalls MT5 by itself)." >&2
   exit 1
 fi
 
@@ -69,11 +69,20 @@ nohup wine "$TERMINAL" > "$ROOT/.data/logs/mt5.log" 2>&1 &
 # stop the ghost process.
 if command -v xdotool >/dev/null 2>&1; then
   mt5_seen_window=""
+  mt5_window_id=""
   for _ in $(seq 1 30); do
-    if DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' >/dev/null 2>&1; then
-      mt5_seen_window=1
-      break
+    mt5_window_id="$(DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+    if [ -z "$mt5_window_id" ]; then
+      for _wid in $(DISPLAY="$DISPLAY" xdotool search --all --onlyvisible '' 2>/dev/null || true); do
+        _geom="$(DISPLAY="$DISPLAY" xdotool "$_wid" getwindowgeometry 2>/dev/null || true)"
+        _wh="$(printf '%s\n' "$_geom" | grep -oE '[0-9]+x[0-9]+' | head -1 || true)"
+        _w="${_wh%%x*}"; _h="${_wh##*x}"
+        case "$_w" in ''|*[!0-9]*) continue ;; esac
+        case "$_h" in ''|*[!0-9]*) continue ;; esac
+        if [ "$_w" -gt 400 ] && [ "$_h" -gt 200 ]; then mt5_window_id="$_wid"; break; fi
+      done
     fi
+    if [ -n "$mt5_window_id" ]; then mt5_seen_window=1; break; fi
     sleep 1
   done
   if [ -z "$mt5_seen_window" ]; then
@@ -82,7 +91,10 @@ if command -v xdotool >/dev/null 2>&1; then
     pkill -f 'terminal64.exe' >/dev/null 2>&1 || true
     exit 1
   fi
-  DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' windowactivate >/dev/null 2>&1 || true
+  DISPLAY="$DISPLAY" xdotool "$mt5_window_id" windowactivate >/dev/null 2>&1 || true
+  if command -v xprop >/dev/null 2>&1; then
+    echo "MT5 window: $(DISPLAY="$DISPLAY" xprop -id "$mt5_window_id" WM_NAME 2>/dev/null || echo unknown)"
+  fi
 else
   sleep 5
 fi

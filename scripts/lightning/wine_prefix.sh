@@ -9,6 +9,61 @@
 #   claimed the prefix was configured. These helpers make that state
 #   detectable, repairable and visible instead of silent.
 
+# --- Wine-Staging marker and detection (proven ghost fix) -----------------
+WINE_STAGING_MARKER_NAME="${WINE_STAGING_MARKER_NAME:-.wine-staging}"
+
+wine_staging_candidates() {
+  local cand
+  for cand in /opt/wine-staging/bin /opt/wine-staging /opt/wine-stable/bin /opt/wine-stable; do
+    if [ -x "$cand/wine" ]; then
+      printf '%s %s %s %s\n' "$cand/wine" "$cand/wineboot" "$cand/winecfg" "$cand/wineboot"
+      return 0
+    fi
+  done
+  local w=""
+  w="$(command -v wine-staging 2>/dev/null || true)"
+  [ -n "$w" ] && [ -x "$w" ] || w="$(command -v wine 2>/dev/null || true)"
+  if [ -n "$w" ] && [ -x "$w" ]; then
+    local d boot
+    d="$(dirname "$w")"; boot="$d/wineboot"
+    [ -x "$boot" ] || boot="$w"
+    printf '%s %s %s %s\n' "$w" "$boot" "$d/winecfg" "$boot"
+    return 0
+  fi
+  return 1
+}
+
+wine_is_staging() {
+  local bin
+  bin="${WINE_BIN:-}"
+  if [ -z "$bin" ] || [ ! -x "$bin" ]; then bin="$(command -v wine 2>/dev/null || true)"; fi
+  [ -n "$bin" ] && [ -x "$bin" ] || return 1
+  case "$bin" in *staging*|*winehq*) return 0 ;; esac
+  local v=""
+  v="$("$bin" --version 2>/dev/null || true)"
+  case "$v" in *staging*|*Staging*|*wow64*|*WoW64*) return 0 ;; esac
+  return 1
+}
+
+wine_prefix_is_staging() {
+  local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
+  [ -s "$prefix/$WINE_STAGING_MARKER_NAME" ] && return 0
+  wine_is_staging && wine_prefix_ready "$prefix"
+}
+
+mark_wine_prefix_staging() {
+  local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
+  printf 'wine-staging %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$prefix/$WINE_STAGING_MARKER_NAME" 2>/dev/null || true
+}
+
+wine_staging_bootcmd() {
+  local _w _b _c _bc _line=""
+  _line="$(wine_staging_candidates 2>/dev/null || true)"
+  read -r _w _b _c _bc <<< "$_line"
+  [ -n "${_b:-}" ] && [ -x "$_b" ] && { printf '%s\n' "$_b"; return 0; }
+  printf '%s\n' wineboot
+}
+
 # True when the 32-bit Wine build is usable: wine32/i386 installed, or a
 # WoW64 shipping binary that does not need it (/opt/wine-staging). Ubuntu
 # wine 9.x alone is NOT enough (no syswow64 in fresh prefixes).
@@ -47,11 +102,18 @@ wine_prefix_ready() {
 #   $1 = prefix path (default $WINEPREFIX or ~/.wine)
 wineboot_works() {
   local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
-  command -v wineboot >/dev/null 2>&1 || return 1
+  local bootcmd="wineboot"
+  if wine_is_staging; then
+    local _w _b _c _bc _line=""
+    _line="$(wine_staging_candidates 2>/dev/null || true)"
+    read -r _w _b _c _bc <<< "$_line"
+    [ -n "${_b:-}" ] && [ -x "$_b" ] && bootcmd="$_b"
+  fi
+  command -v "$bootcmd" >/dev/null 2>&1 || [ -x "$bootcmd" ] || return 1
   if command -v timeout >/dev/null 2>&1; then
-    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" timeout 120 wineboot -u >/dev/null 2>&1
+    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" timeout 120 "$bootcmd" -u >/dev/null 2>&1
   else
-    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" wineboot -u >/dev/null 2>&1
+    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" "$bootcmd" -u >/dev/null 2>&1
   fi
 }
 
@@ -84,10 +146,11 @@ repair_wine_prefix() {
   fi
   mkdir -p "$prefix"
   if command -v timeout >/dev/null 2>&1; then
-    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" WINEDLLOVERRIDES='mscoree,mshtml=' timeout 300 wineboot -u > "$log" 2>&1 || return 1
+    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" WINEDLLOVERRIDES='mscoree,mshtml=' timeout 300 "$(wine_staging_bootcmd "$prefix")" -u > "$log" 2>&1 || return 1
   else
     WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" WINEDLLOVERRIDES='mscoree,mshtml=' wineboot -u > "$log" 2>&1 || return 1
   fi
+  if wine_is_staging; then mark_wine_prefix_staging "$prefix"; fi
   wine_prefix_ready "$prefix"
 }
 
@@ -108,7 +171,11 @@ wine_prefix_problem() {
     return 0
   fi
   if ! wineboot_works "$prefix"; then
-    printf 'wineboot cannot run on prefix %s (it fails before creating the files). Run ./drive.sh; it will back it up and rebuild it by itself.\n' "$prefix"
+    if ! wine_is_staging && ! wine_prefix_is_staging "$prefix"; then
+    printf 'the Wine prefix was built with old Ubuntu wine, not wine-staging WoW64 (MT5 shows a blank window). Run ./drive.sh; it will rebuild it with wine-staging by itself.\n'
+    return 0
+  fi
+  printf 'wineboot cannot run on prefix %s (it fails before creating the files). Run ./drive.sh; it will back it up and rebuild it by itself.\n' "$prefix"
     return 0
   fi
   printf ''

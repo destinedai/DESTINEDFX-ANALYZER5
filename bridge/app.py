@@ -3481,7 +3481,9 @@ def wine_status():
     stamp_system32 = _wine_file_stamp(system32)
     stamp_reg = _wine_file_stamp(system_reg)
     display = os.getenv('DISPLAY', '')
-    key = (prefix, bool(wine), stamp_syswow, stamp_system32, stamp_reg, display)
+    staging_marker = os.path.join(prefix, '.wine-staging')
+    stamp_staging = _wine_file_stamp(staging_marker)
+    key = (prefix, bool(wine), wine, stamp_syswow, stamp_system32, stamp_reg, display, stamp_staging)
     now = time.monotonic()
     with _WINE_STATUS_LOCK:
         if (_WINE_STATUS_CACHE.get('key') == key
@@ -3509,9 +3511,23 @@ def wine_status():
         problem = 'wine prefix broken: system32/kernel32.dll missing or empty'
     elif not system_reg_ok:
         problem = 'wine prefix broken: system.reg missing or empty'
+    staging_version = ''
+    if wine:
+        try:
+            got = subprocess.run([wine, '--version'], capture_output=True, text=True, timeout=2)
+            staging_version = (got.stdout or '').strip()
+        except (OSError, subprocess.SubprocessError):
+            staging_version = ''
+    wine_low = wine.lower()
+    ver_low = staging_version.lower()
+    is_staging = bool(stamp_staging and stamp_staging[0] > 0)
+    if not is_staging:
+        is_staging = bool(staging_version and ('staging' in wine_low or 'winehq' in wine_low
+                           or 'staging' in ver_low or 'wow64' in ver_low))
     result = {'installed': bool(wine), 'prefix_present': os.path.isdir(prefix),
               'prefix_configured': configured, 'prefix_problem': problem,
               'wine32_present': bool(syswow_ok),
+              'wine_staging': is_staging, 'wine_version': staging_version,
               'terminal_running': running, 'display': display}
     with _WINE_STATUS_LOCK:
         _WINE_STATUS_CACHE['key'] = key
