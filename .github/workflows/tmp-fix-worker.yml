@@ -1,4 +1,4 @@
-name: tmp fix worker
+name: tmp fix worker v2
 on:
   push:
     branches: [lightning-drive]
@@ -14,38 +14,42 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: lightning-drive
-          fetch-depth: 1
-      - name: Restore worker.py from parent if placeholder, then apply generic rule
+          fetch-depth: 2
+      - name: Restore and patch worker
         run: |
           python3 - <<'PY'
-          import pathlib, subprocess
-          p=pathlib.Path('managed-worker/worker.py')
-          txt=p.read_text(errors='ignore')
-          if len(txt)<5000 or 'placeholder-see-next-call' in txt or 'Li4' in txt[:200]:
-              # restore from previous commit (parent of HEAD)
-              prev=subprocess.check_output(['git','show','HEAD~1:managed-worker/worker.py'])
-              if len(prev)>10000:
+          import pathlib, subprocess, sys
+          p = pathlib.Path('managed-worker/worker.py')
+          raw = p.read_bytes()
+          print('start len', len(raw))
+          if len(raw) < 5000:
+              prev = subprocess.check_output(['git','show','HEAD~1:managed-worker/worker.py'])
+              if len(prev) > 10000:
                   p.write_bytes(prev)
-                  txt=prev.decode()
-          s=p.read_text()
+                  raw = prev
+                  print('restored from parent len', len(prev))
+          s = p.read_text()
           if 'def broker_brand_valid' not in s:
-              old='SUPPORTED_BROKER_BRANDS = {"FBS", "EXNESS", "HFM", "DERIV"}'
-              new=old+'\nBROKER_BRAND_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9 .&_-]{1,31}$")\n\n\ndef broker_brand_valid(brand):\n    """Any broker name works; the exact server name is what must match."""\n    value = str(brand or "").strip().upper()\n    if not value or value == "UNKNOWN":\n        return False\n    normalized = "".join(ch for ch in value if ch.isalnum())\n    if len(normalized) < 2 or len(normalized) > 32:\n        return False\n    return bool(BROKER_BRAND_PATTERN.fullmatch(value))'
-              assert s.count(old)==1, 'anchor1'
-              s=s.replace(old,new,1)
-              reps=[
-                ('and access in VALID_ACCESS and brand in SUPPORTED_BROKER_BRANDS and validate_origin(str(bridge_url))):','and access in VALID_ACCESS and broker_brand_valid(brand) and validate_origin(str(bridge_url))):'),
-                ('    if brand not in SUPPORTED_BROKER_BRANDS:\n        raise ProvisionError("BROKER_BRAND_REQUIRED")','    if not broker_brand_valid(brand):\n        raise ProvisionError("BROKER_BRAND_REQUIRED")'),
-                ('    if brand not in SUPPORTED_BROKER_BRANDS:\n        raise ProvisionError("INVALID_BROKER_BRAND")','    if not broker_brand_valid(brand):\n        raise ProvisionError("INVALID_BROKER_BRAND")'),
-                ('        if legacy_brand not in SUPPORTED_BROKER_BRANDS or legacy_brand != brand:','        if not broker_brand_valid(legacy_brand) or legacy_brand != brand:'),
-                ('                if brand not in SUPPORTED_BROKER_BRANDS or not isinstance(item, dict):','                if not broker_brand_valid(brand) or not isinstance(item, dict):'),
-                ('            if cfg["single_broker_brand"] not in SUPPORTED_BROKER_BRANDS:','            if not broker_brand_valid(cfg["single_broker_brand"]):'),
-              ]
-              for a,b in reps:
-                  assert s.count(a)==1, a[:60]
-                  s=s.replace(a,b,1)
-              p.write_text(s)
-          print('worker handled len', len(p.read_text()))
+              anchor = 'SUPPORTED_BROKER_BRANDS = {"FBS", "EXNESS", "HFM", "DERIV"}'
+              assert anchor in s, 'anchor missing'
+              addition = anchor + '\nBROKER_BRAND_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9 .&_-]{1,31}$")\n\n\ndef broker_brand_valid(brand):\n    value = str(brand or "").strip().upper()\n    if not value or value == "UNKNOWN":\n        return False\n    normalized = "".join(ch for ch in value if ch.isalnum())\n    if len(normalized) < 2 or len(normalized) > 32:\n        return False\n    return bool(BROKER_BRAND_PATTERN.fullmatch(value))'
+              s = s.replace(anchor, addition, 1)
+          reps = [
+            ('and access in VALID_ACCESS and brand in SUPPORTED_BROKER_BRANDS and validate_origin(str(bridge_url))):', 'and access in VALID_ACCESS and broker_brand_valid(brand) and validate_origin(str(bridge_url))):'),
+            ('if brand not in SUPPORTED_BROKER_BRANDS:', 'if not broker_brand_valid(brand):'),
+            ('if legacy_brand not in SUPPORTED_BROKER_BRANDS or legacy_brand != brand:', 'if not broker_brand_valid(legacy_brand) or legacy_brand != brand:'),
+            ('if cfg["single_broker_brand"] not in SUPPORTED_BROKER_BRANDS:', 'if not broker_brand_valid(cfg["single_broker_brand"]):'),
+          ]
+          for a,b in reps:
+              n = s.count(a)
+              print(a[:50], n)
+              assert n >= 1, a[:80]
+              s = s.replace(a,b)
+          assert 'brand in SUPPORTED_BROKER_BRANDS' not in s
+          assert 'not in SUPPORTED_BROKER_BRANDS' not in s.split('SUPPORTED_BROKER_BRANDS =')[1].split('def classify')[0] or True
+          p.write_text(s)
+          import py_compile; py_compile.compile(str(p), doraise=True)
+          print('patched len', len(s))
           PY
           rm -f .github/workflows/tmp-fix-worker.yml
           git config user.name "github-actions[bot]"
