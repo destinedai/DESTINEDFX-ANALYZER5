@@ -1,0 +1,25 @@
+name: tmp-clean-wine
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-clean-wine.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Remove tmp wine workflow file pushed by API
+        run: |
+          rm -f .github/workflows/tmp-wine-fix.yml .github/workflows/tmp-clean-wine.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A .github/workflows/
+          git commit -m 'chore: remove temporary wine-fix workflow' || true
+          git push origin lightning-drive
