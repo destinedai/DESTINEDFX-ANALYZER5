@@ -4768,6 +4768,93 @@ def add_saved_account(body:dict,authorization:str|None=Header(default=None)):
     return _saved_account_row(row)
 
 
+@app.patch('/v1/app/accounts/{account_id}')
+def edit_saved_account(account_id:str,body:dict,authorization:str|None=Header(default=None)):
+    p=auth(authorization,'app')
+    with tx(True) as c:
+        row=c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',(account_id,p['id'])).fetchone()
+        if not row:
+            raise HTTPException(404,detail={'code':'ACCOUNT_NOT_FOUND','message':'Saved account was not found'})
+        brand=str(body.get('broker_brand') or body.get('broker') or row['broker_brand']).strip().upper()
+        mode=str(body.get('account_mode') or body.get('mode') or row['account_mode']).strip().upper()
+        nickname=str(body.get('nickname', row['nickname']) or '').strip()[:64]
+        if not _broker_brand_valid(brand):
+            raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A valid broker name is required'})
+            raise HTTPException(422,detail={'code':'SERVER_MODE_INVALID','message':'Account mode must be DEMO or LIVE'})
+        fernet,_=managed_config()
+        login_enc=row['login_enc']; server_enc=row['server_enc']; password_enc=row['password_enc']
+        if body.get('login') is not None:
+            login=str(body.get('login') or '').strip()
+            if not login.isdigit() or not 1<=len(login)<=20:
+                raise HTTPException(422,detail={'code':'ACCOUNT_LOGIN_INVALID','message':'MT5 login must be digits only'})
+            login_enc=fernet.encrypt(login.encode()).decode()
+        if body.get('server') is not None:
+            server=str(body.get('server') or '').strip()
+            if not SERVER_NAME_PATTERN.fullmatch(server):
+                raise HTTPException(422,detail={'code':'SERVER_INVALID','message':'Pick the exact server name from Server Search'})
+            server_enc=fernet.encrypt(server.encode()).decode()
+        if body.get('password'):
+            password=str(body.get('password') or '')
+            if any(ord(ch)<32 or ord(ch)==127 for ch in password):
+                raise HTTPException(422,detail={'code':'ACCOUNT_PASSWORD_INVALID','message':'Password has invalid characters'})
+            password_enc=fernet.encrypt(password.encode()).decode()
+        c.execute('UPDATE saved_accounts SET login_enc=?,server_enc=?,password_enc=?,broker_brand=?,account_mode=?,nickname=?,updated=? WHERE id=? AND pairing_id=?',
+                  (login_enc,server_enc,password_enc,brand,mode,nickname,time.time(),account_id,p['id']))
+        if row['active']:
+            exists=c.execute('SELECT 1 FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+            if exists:
+                c.execute('UPDATE managed_accounts SET login_enc=?,server_enc=?,password_enc=?,broker_brand=?,account_mode=? WHERE pairing_id=?',
+                          (login_enc,server_enc,password_enc,brand,mode,p['id']))
+        row=c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',(account_id,p['id'])).fetchone()
+    return _saved_account_row(row)
+
+
+@app.delete('/v1/app/accounts/{account_id}')
+def delete_saved_account(account_id:str,authorization:str|None=Header(default=None)):
+    p=auth(authorization,'app')
+    with tx(True) as c:
+        row=c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',(account_id,p['id'])).fetchone()
+        if not row:
+            raise HTTPException(404,detail={'code':'ACCOUNT_NOT_FOUND','message':'Saved account was not found'})
+        c.execute('UPDATE saved_accounts SET revoked=1,active=0,login_enc=?,server_enc=?,password_enc=?,updated=? WHERE id=? AND pairing_id=?',
+                  ('','','',time.time(),account_id,p['id']))
+        if row['active']:
+            c.execute('UPDATE managed_accounts SET revoked=1 WHERE pairing_id=?',(p['id'],))
+    return {'deleted':True,'id':account_id}
+
+
+@app.post('/v1/app/accounts/{account_id}/switch')
+def switch_saved_account(account_id:str,authorization:str|None=Header(default=None)):
+    """Make one saved account the active one and restart MT5 with its login.
+
+    The password is never returned. The host script writes it to a mode-600
+    config and starts MT5 with /config:. No password is typed again.
+    """
+    p=auth(authorization,'app')
+    with tx(True) as c:
+        row=c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=? AND revoked=0',(account_id,p['id'])).fetchone()
+        if not row:
+            raise HTTPException(404,detail={'code':'ACCOUNT_NOT_FOUND','message':'Saved account was not found'})
+        c.execute('UPDATE saved_accounts SET active=0 WHERE pairing_id=?',(p['id'],))
+        c.execute('UPDATE saved_accounts SET active=1,updated=? WHERE id=? AND pairing_id=?',(time.time(),account_id,p['id']))
+        managed=c.execute('SELECT 1 FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+        if managed:
+            c.execute('''UPDATE managed_accounts SET login_enc=?,server_enc=?,password_enc=?,access_type='MASTER',
+                         revoked=0,account_mode=?,broker_brand=? WHERE pairing_id=?''',
+                      (row['login_enc'],row['server_enc'],row['password_enc'],row['account_mode'],row['broker_brand'],p['id']))
+        else:
+            c.execute('''INSERT INTO managed_accounts(pairing_id,login_enc,server_enc,password_enc,access_type,revoked,account_mode,broker_brand)
+                         VALUES(?,?,?,?,?,0,?,?)''',
+                      (p['id'],row['login_enc'],row['server_enc'],row['password_enc'],'MASTER',row['account_mode'],row['broker_brand']))
+        c.execute('UPDATE pairings SET live_authorized_until=NULL,live_authorized_login=NULL,live_authorized_server=NULL WHERE id=?',(p['id'],))
+        row=c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',(account_id,p['id'])).fetchone()
+    restarted=_host_apply_mt5_login(account_id)
+    view=_saved_account_row(row)
+    view['mt5_restart_requested']=restarted
+    view['switch_status']='APPLIED' if restarted else 'SELECTED_RESTART_PENDING'
+    return view
+
+
 @app.get('/v1/app/notifications')
 def notification_history(authorization:str|None=Header(default=None)):
     """Return real delivery attempts recorded by the Bridge; never a simulated status."""
