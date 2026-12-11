@@ -1,6 +1,11 @@
 name: tmp wine stab apply
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - lightning-drive
+    paths:
+      - .github/workflows/tmp-wine-stab.yml
 permissions:
   contents: write
 jobs:
