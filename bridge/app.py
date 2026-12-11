@@ -4855,6 +4855,30 @@ def switch_saved_account(account_id:str,authorization:str|None=Header(default=No
     return view
 
 
+@app.websocket('/v1/app/signals/stream')
+async def signal_stream(websocket:WebSocket,authorization:str|None=Header(default=None)):
+    """Live signal push for the open app. Polling /v1/app/state stays as fallback."""
+    p=auth(authorization,'app')
+    await websocket.accept()
+    queue=asyncio.Queue()
+    with _signal_lock:
+        _signal_hubs.setdefault(p['id'],[]).append(queue)
+    try:
+        await websocket.send_json({'type':'connected','pairing_id':p['id']})
+        while True:
+            try:
+                message=await asyncio.wait_for(queue.get(),timeout=20)
+                await websocket.send_json(message)
+            except asyncio.TimeoutError:
+                await websocket.send_json({'type':'ping'})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        with _signal_lock:
+            hubs=_signal_hubs.get(p['id']) or []
+            if queue in hubs: hubs.remove(queue)
+
+
 @app.get('/v1/app/notifications')
 def notification_history(authorization:str|None=Header(default=None)):
     """Return real delivery attempts recorded by the Bridge; never a simulated status."""
@@ -5796,6 +5820,11 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
         # transition (see worker_job_status above).
     for item in trade_events:
         notify_event(p['id'],item['event'],item['payload'],item['dedupe_key'])
+    try:
+        _acct=x.account.model_dump() if hasattr(x.account,'model_dump') else dict(x.account)
+        relay_terminal_signal(p['id'], _acct, payload.get('last_signal'), x.account.account_mode)
+    except Exception:
+        pass
     if x.terminal_connected and not (previous_beat and previous_beat.get('terminal_connected')):
         notify_event(p['id'],'terminal.connected',
                      {'login':x.account.login,'server':x.account.server,
