@@ -18,6 +18,18 @@ if ! command -v wine >/dev/null 2>&1; then
   exit 1
 fi
 
+# Fail fast on a broken prefix (wine32 missing -> no syswow64/kernel32.dll,
+# c0000135). Without this check MT5 starts as a ghost process with no
+# window and only /health mt5_status.reachable:false shows the failure.
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_prefix.sh"
+if ! wine_prefix_ok "$WINEPREFIX"; then
+  echo "ERROR: the Wine prefix is broken, so MT5 cannot start (no ghost process will be started)." >&2
+  echo "Problem: $(wine_prefix_problem "$WINEPREFIX")" >&2
+  echo "Fix: run ./drive.sh (it installs wine32:i386 first, backs the broken prefix up to ~/.wine.broken.<date>, rebuilds it and reinstalls MT5 by itself)." >&2
+  exit 1
+fi
+
 # The terminal needs an X server. VNC normally owns :1; start Xvfb if not.
 if ! command -v xdpyinfo >/dev/null 2>&1 || ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
   if command -v Xvfb >/dev/null 2>&1; then
