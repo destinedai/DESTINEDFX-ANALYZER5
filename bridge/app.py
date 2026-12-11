@@ -918,6 +918,19 @@ def _saved_account_row(row):
         except Exception:
             return False
 
+    SIGNAL_NOTIFY_COOLDOWN_SECONDS=int(os.getenv('SIGNAL_NOTIFY_COOLDOWN_SECONDS','300'))
+    _last_signal_notify={}
+    _signal_lock=threading.Lock()
+    _signal_hubs={}
+
+    def _publish_signal(pairing_id, message):
+        """Push one signal message to every live WebSocket for this pairing."""
+        with _signal_lock:
+            hubs=list(_signal_hubs.get(pairing_id) or [])
+        for queue in hubs:
+            try: queue.put_nowait(message)
+            except Exception: pass
+
     def token(): return secrets.token_urlsafe(32)
 def db():
     os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)),exist_ok=True)
