@@ -832,10 +832,16 @@ def verify_linux_job_process(row, pid=None, start_ticks=None):
     host_agent_slot_request('/internal/slot/process',_slot_process_payload(row,pid,start_ticks))
     return True
 def broker_company_matches(brand, company):
-    """Bind an MT5 profile to the broker identity actually reported by its terminal."""
+    """Bind an MT5 profile to the broker identity actually reported by its terminal.
+
+    Any broker is accepted when the company the terminal reports contains the
+    broker name the user picked. The four built-in brands keep their known
+    company aliases. UNKNOWN/empty never match, and a different brand's known
+    alias never matches the picked brand.
+    """
     key=str(brand or 'UNKNOWN').strip().upper()
     normalized=''.join(ch for ch in str(company or '').upper() if ch.isalnum())
-    if key not in ('FBS', 'EXNESS', 'HFM', 'DERIV'):
+    if not key or key=='UNKNOWN' or not normalized:
         return False
     aliases={
         'FBS': ('FBS',),
@@ -843,8 +849,16 @@ def broker_company_matches(brand, company):
         'HFM': ('HFMARKETS', 'HOTFOREX'),
         'DERIV': ('DERIV',),
     }
-    markers=aliases.get(key)
-    return bool(normalized and markers and any(marker in normalized for marker in markers))
+    if key in aliases:
+        markers=aliases[key]
+        if any(marker in normalized for other, ms in aliases.items() if other!=key for marker in ms):
+            return False
+        return any(marker in normalized for marker in markers)
+    brand_key=''.join(ch for ch in key if ch.isalnum())
+    if brand_key in normalized:
+        return True
+    trimmed=brand_key.rstrip('S')
+    return bool(trimmed) and trimmed in normalized
 
 def broker_server_matches(brand, expected_server, actual_server):
     """Require the authenticated terminal to use the exact server pinned for this broker profile."""
