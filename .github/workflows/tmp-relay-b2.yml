@@ -1,4 +1,4 @@
-name: tmp relay B2
+name: tmp relay fix
 on:
   push:
     branches: [lightning-drive]
@@ -15,77 +15,67 @@ jobs:
         with:
           ref: lightning-drive
           fetch-depth: 1
-      - name: Insert relay_terminal_signal
+      - name: Fix indentation and insert relay
         run: |
           python3 - <<'PY'
-          import pathlib
+          import pathlib, base64
           p = pathlib.Path('bridge/app.py')
-          s = p.read_text()
-          if 'def relay_terminal_signal' not in s:
-              block = '''def relay_terminal_signal(pairing_id, account, signal, mode):
-              """Forward one reasonable EA signal to the phone at once, with no spam.
-
-              Only real signals (symbol, BUY/SELL, entry, SL, TP) pass. The same signal
-              key is pushed once; a short cooldown per symbol stops repeats. Push goes
-              through the existing notification channels plus a WebSocket when the app
-              is open. Auto-trade ON + an accepted order is reported by the existing
-              trade.opened event; a ready signal here is 'tap to execute' unless the EA
-              already filled it.
-              """
-              if not isinstance(signal, dict):
-                  return 0
-              state=str(signal.get('state') or '').strip().upper()
-              if state in ('WAIT','NONE',''):
-                  return 0
-              symbol=str(signal.get('symbol') or '').strip()
-              direction=str(signal.get('direction') or '').strip().upper()
-              if not symbol or direction not in ('BUY','SELL'):
-                  return 0
-              def num(key):
-                  try: return float(signal.get(key) or 0)
-                  except (TypeError,ValueError): return 0.0
-              entry, sl, tp = num('entry'), num('stop_loss'), num('take_profit')
-              if entry<=0 or sl<=0 or tp<=0:
-                  return 0
-              key=str(signal.get('signal_key') or '').strip()
-              now_epoch=time.time()
-              with _signal_lock:
-                  last=_last_signal_notify.get(symbol.upper(), 0)
-                  if key and _last_signal_notify.get('key:'+key, 0):
-                      return 0
-                  if now_epoch-last < SIGNAL_NOTIFY_COOLDOWN_SECONDS:
-                      return 0
-                  _last_signal_notify[symbol.upper()]=now_epoch
-                  if key: _last_signal_notify['key:'+key]=now_epoch
-              rationale=str(signal.get('rationale') or signal.get('reason') or '').strip()[:300]
-              confidence=str(signal.get('confidence') or signal.get('confidence_percent') or '').strip()
-              executed_state=str(signal.get('execution_state') or '').strip().upper()
-              ticket=str(signal.get('position') or signal.get('order') or '').strip()
-              auto_on = executed_state in ('FILLED','PARTIALLY_FILLED','ORDER_SUBMITTED','ORDER_ACCEPTED') or bool(ticket)
-              payload={'symbol':symbol,'direction':direction,'timeframe':str(signal.get('timeframe') or ''),
-                       'entry':entry,'stop_loss':sl,'take_profit':tp,'confidence':confidence,
-                       'reason':rationale,'account_mode':mode or '',
-                       'login':(account or {}).get('login'),'server':(account or {}).get('server'),
-                       'strategy':str(signal.get('strategy') or ''),'auto_trade':auto_on,
-                       'ticket':ticket,'execution_state':executed_state,
-                       'message':('Executed: Ticket #%s' % ticket if (auto_on and ticket) else 'Signal ready \u2014 Tap to execute')}
-              message={'type':'signal','pairing_id':pairing_id,'payload':payload,'created':now_epoch}
-              _publish_signal(pairing_id, message)
-              return notify_event(pairing_id,'signal.ready',payload,
-                                  'signal.ready:%s' % (key or '%s:%s:%s:%d' % (symbol,direction,mode or '',int(now_epoch))))
-
-              '''
-              anchor = "def token(): return secrets.token_urlsafe(32)"
-              assert s.count(anchor) == 1, 'token anchor'
-              s = s.replace(anchor, block + anchor, 1)
-              p.write_text(s)
+          lines = p.read_text().splitlines(keepends=True)
+          start = next(i for i,l in enumerate(lines) if l.startswith('    def _host_apply_mt5_login'))
+          tok = next(i for i,l in enumerate(lines) if l.startswith('    def token()'))
+          for i in range(start, tok+1):
+              if lines[i].startswith('    '):
+                  lines[i] = lines[i][4:]
+          if not any(l.startswith('def relay_terminal_signal') for l in lines):
+              block = base64.b64decode('''ZGVmIHJlbGF5X3Rlcm1pbmFsX3NpZ25hbChwYWlyaW5nX2lkLCBhY2NvdW50LCBzaWduYWwsIG1vZGUpOgogICAgIiIiRm9yd2Fy
+ZCBvbmUgcmVhc29uYWJsZSBFQSBzaWduYWwgdG8gdGhlIHBob25lIGF0IG9uY2UsIHdpdGggbm8gc3BhbS4KCiAgICBPbmx5IHJl
+YWwgc2lnbmFscyAoc3ltYm9sLCBCVVkvU0VMTCwgZW50cnksIFNMLCBUUCkgcGFzcy4gVGhlIHNhbWUgc2lnbmFsCiAgICBrZXkg
+aXMgcHVzaGVkIG9uY2U7IGEgc2hvcnQgY29vbGRvd24gcGVyIHN5bWJvbCBzdG9wcyByZXBlYXRzLiBQdXNoIGdvZXMKICAgIHRo
+cm91Z2ggdGhlIGV4aXN0aW5nIG5vdGlmaWNhdGlvbiBjaGFubmVscyBwbHVzIGEgV2ViU29ja2V0IHdoZW4gdGhlIGFwcAogICAg
+aXMgb3Blbi4gQXV0by10cmFkZSBPTiArIGFuIGFjY2VwdGVkIG9yZGVyIGlzIHJlcG9ydGVkIGJ5IHRoZSBleGlzdGluZwogICAg
+dHJhZGUub3BlbmVkIGV2ZW50OyBhIHJlYWR5IHNpZ25hbCBoZXJlIGlzICd0YXAgdG8gZXhlY3V0ZScgdW5sZXNzIHRoZSBFQQog
+ICAgYWxyZWFkeSBmaWxsZWQgaXQuCiAgICAiIiIKICAgIGlmIG5vdCBpc2luc3RhbmNlKHNpZ25hbCwgZGljdCk6CiAgICAgICAg
+cmV0dXJuIDAKICAgIHN0YXRlPXN0cihzaWduYWwuZ2V0KCdzdGF0ZScpIG9yICcnKS5zdHJpcCgpLnVwcGVyKCkKICAgIGlmIHN0
+YXRlIGluICgnV0FJVCcsJ05PTkUnLCcnKToKICAgICAgICByZXR1cm4gMAogICAgc3ltYm9sPXN0cihzaWduYWwuZ2V0KCdzeW1i
+b2wnKSBvciAnJykuc3RyaXAoKQogICAgZGlyZWN0aW9uPXN0cihzaWduYWwuZ2V0KCdkaXJlY3Rpb24nKSBvciAnJykuc3RyaXAo
+KS51cHBlcigpCiAgICBpZiBub3Qgc3ltYm9sIG9yIGRpcmVjdGlvbiBub3QgaW4gKCdCVVknLCdTRUxMJyk6CiAgICAgICAgcmV0
+dXJuIDAKICAgIGRlZiBudW0oa2V5KToKICAgICAgICB0cnk6IHJldHVybiBmbG9hdChzaWduYWwuZ2V0KGtleSkgb3IgMCkKICAg
+ICAgICBleGNlcHQgKFR5cGVFcnJvcixWYWx1ZUVycm9yKTogcmV0dXJuIDAuMAogICAgZW50cnksIHNsLCB0cCA9IG51bSgnZW50
+cnknKSwgbnVtKCdzdG9wX2xvc3MnKSwgbnVtKCd0YWtlX3Byb2ZpdCcpCiAgICBpZiBlbnRyeTw9MCBvciBzbDw9MCBvciB0cDw9
+MDoKICAgICAgICByZXR1cm4gMAogICAga2V5PXN0cihzaWduYWwuZ2V0KCdzaWduYWxfa2V5Jykgb3IgJycpLnN0cmlwKCkKICAg
+IG5vd19lcG9jaD10aW1lLnRpbWUoKQogICAgd2l0aCBfc2lnbmFsX2xvY2s6CiAgICAgICAgbGFzdD1fbGFzdF9zaWduYWxfbm90
+aWZ5LmdldChzeW1ib2wudXBwZXIoKSwgMCkKICAgICAgICBpZiBrZXkgYW5kIF9sYXN0X3NpZ25hbF9ub3RpZnkuZ2V0KCdrZXk6
+JytrZXksIDApOgogICAgICAgICAgICByZXR1cm4gMAogICAgICAgIGlmIG5vd19lcG9jaC1sYXN0IDwgU0lHTkFMX05PVElGWV9D
+T09MRE9XTl9TRUNPTkRTOgogICAgICAgICAgICByZXR1cm4gMAogICAgICAgIF9sYXN0X3NpZ25hbF9ub3RpZnlbc3ltYm9sLnVw
+cGVyKCldPW5vd19lcG9jaAogICAgICAgIGlmIGtleTogX2xhc3Rfc2lnbmFsX25vdGlmeVsna2V5Oicra2V5XT1ub3dfZXBvY2gK
+ICAgIHJhdGlvbmFsZT1zdHIoc2lnbmFsLmdldCgncmF0aW9uYWxlJykgb3Igc2lnbmFsLmdldCgncmVhc29uJykgb3IgJycpLnN0
+cmlwKClbOjMwMF0KICAgIGNvbmZpZGVuY2U9c3RyKHNpZ25hbC5nZXQoJ2NvbmZpZGVuY2UnKSBvciBzaWduYWwuZ2V0KCdjb25m
+aWRlbmNlX3BlcmNlbnQnKSBvciAnJykuc3RyaXAoKQogICAgZXhlY3V0ZWRfc3RhdGU9c3RyKHNpZ25hbC5nZXQoJ2V4ZWN1dGlv
+bl9zdGF0ZScpIG9yICcnKS5zdHJpcCgpLnVwcGVyKCkKICAgIHRpY2tldD1zdHIoc2lnbmFsLmdldCgncG9zaXRpb24nKSBvciBz
+aWduYWwuZ2V0KCdvcmRlcicpIG9yICcnKS5zdHJpcCgpCiAgICBhdXRvX29uID0gZXhlY3V0ZWRfc3RhdGUgaW4gKCdGSUxMRUQn
+LCdQQVJUSUFMTFlfRklMTEVEJywnT1JERVJfU1VCTUlUVEVEJywnT1JERVJfQUNDRVBURUQnKSBvciBib29sKHRpY2tldCkKICAg
+IHBheWxvYWQ9eydzeW1ib2wnOnN5bWJvbCwnZGlyZWN0aW9uJzpkaXJlY3Rpb24sJ3RpbWVmcmFtZSc6c3RyKHNpZ25hbC5nZXQo
+J3RpbWVmcmFtZScpIG9yICcnKSwKICAgICAgICAgICAgICdlbnRyeSc6ZW50cnksJ3N0b3BfbG9zcyc6c2wsJ3Rha2VfcHJvZml0
+Jzp0cCwnY29uZmlkZW5jZSc6Y29uZmlkZW5jZSwKICAgICAgICAgICAgICdyZWFzb24nOnJhdGlvbmFsZSwnYWNjb3VudF9tb2Rl
+Jzptb2RlIG9yICcnLAogICAgICAgICAgICAgJ2xvZ2luJzooYWNjb3VudCBvciB7fSkuZ2V0KCdsb2dpbicpLCdzZXJ2ZXInOihh
+Y2NvdW50IG9yIHt9KS5nZXQoJ3NlcnZlcicpLAogICAgICAgICAgICAgJ3N0cmF0ZWd5JzpzdHIoc2lnbmFsLmdldCgnc3RyYXRl
+Z3knKSBvciAnJyksJ2F1dG9fdHJhZGUnOmF1dG9fb24sCiAgICAgICAgICAgICAndGlja2V0Jzp0aWNrZXQsJ2V4ZWN1dGlvbl9z
+dGF0ZSc6ZXhlY3V0ZWRfc3RhdGUsCiAgICAgICAgICAgICAnbWVzc2FnZSc6KCdFeGVjdXRlZDogVGlja2V0ICMlcycgJSB0aWNr
+ZXQgaWYgKGF1dG9fb24gYW5kIHRpY2tldCkgZWxzZSAnU2lnbmFsIHJlYWR5IOKAlCBUYXAgdG8gZXhlY3V0ZScpfQogICAgbWVz
+c2FnZT17J3R5cGUnOidzaWduYWwnLCdwYWlyaW5nX2lkJzpwYWlyaW5nX2lkLCdwYXlsb2FkJzpwYXlsb2FkLCdjcmVhdGVkJzpu
+b3dfZXBvY2h9CiAgICBfcHVibGlzaF9zaWduYWwocGFpcmluZ19pZCwgbWVzc2FnZSkKICAgIHJldHVybiBub3RpZnlfZXZlbnQo
+cGFpcmluZ19pZCwnc2lnbmFsLnJlYWR5JyxwYXlsb2FkLAogICAgICAgICAgICAgICAgICAgICAgICAnc2lnbmFsLnJlYWR5OiVz
+JyAlIChrZXkgb3IgJyVzOiVzOiVzOiVkJyAlIChzeW1ib2wsZGlyZWN0aW9uLG1vZGUgb3IgJycsaW50KG5vd19lcG9jaCkpKSkK
+Cgo=''').decode()
+              lines.insert(tok, block)
+          p.write_text(''.join(lines))
           import py_compile; py_compile.compile(str(p), doraise=True)
-          print('relay B2 ok')
+          print('relay fix ok')
           PY
           rm -f .github/workflows/tmp-relay-b2.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then echo nothing; exit 0; fi
-          git commit -m "feat(lightning): relay terminal signals to phone with dedupe cooldown"
+          git commit -m "fix(lightning): dedent saved-account helpers, add signal relay"
           git push origin HEAD:lightning-drive
