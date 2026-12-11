@@ -19,6 +19,26 @@
 # so Bridge health stays honest: broker_login.configured=false.
 set -uo pipefail
 
+# Optional account switch: --account-id <id> (or MT5_ACCOUNT_ID)
+# Loads login/server/password for that saved account from the Bridge DB
+# through the host helper, restarts MT5 with the new /config:, and never
+# prints the password. Env login (MT5_LOGIN/MT5_SERVER/MT5_PASSWORD) still
+# works exactly as before when no account id is given.
+ACCOUNT_ID="${MT5_ACCOUNT_ID:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --account-id) ACCOUNT_ID="${2:-}"; shift 2 ;;
+    --account-id=*) ACCOUNT_ID="${1#--account-id=}"; shift ;;
+    *) echo "ERROR: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+if [ -n "$ACCOUNT_ID" ]; then
+  _root="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+  if [ -f "$_root/scripts/lightning/mt5_account_from_db.py" ]; then
+    eval "$(python3 "$_root/scripts/lightning/mt5_account_from_db.py" "$ACCOUNT_ID" 2>/dev/null || true)"
+  fi
+fi
+
 cd "$(dirname "$(readlink -f "$0")")/../.."
 ROOT="$(pwd)"
 DATA="$ROOT/.data"
@@ -79,10 +99,16 @@ cp -f "$SECRETS/mt5_login.ini" "$CONFIG_LINUX"
 chmod 600 "$CONFIG_LINUX" 2>/dev/null || true
 
 if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
-  echo "MT5 config written for login $LOGIN on $SERVER."
-  echo "MT5 already runs; restart it to use the new login:"
-  echo "  pkill -f terminal64.exe; ./scripts/lightning/start_mt5.sh"
-  exit 0
+  if [ -n "${ACCOUNT_ID:-}" ] || [ "${MT5_RESTART:-}" = "1" ]; then
+    echo "Restarting MT5 with login $LOGIN on $SERVER."
+    pkill -f 'terminal64.exe' 2>/dev/null || true
+    sleep 2
+  else
+    echo "MT5 config written for login $LOGIN on $SERVER."
+    echo "MT5 already runs; restart it to use the new login:"
+    echo "  pkill -f terminal64.exe; ./scripts/lightning/start_mt5.sh"
+    exit 0
+  fi
 fi
 
 export WINEPREFIX DISPLAY="${DISPLAY:-:1}"
