@@ -1,0 +1,61 @@
+name: tmp-wine-fix
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-wine-fix.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Apply wine prefix fix
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib
+          p = pathlib.Path('scripts/lightning/mt5_login.sh')
+          t = p.read_text()
+          t = t.replace(r"C:\\Program Files\\MetaTrader 5\\config\\destinedfx-login.ini", r"C:\Program Files\MetaTrader 5\config\destinedfx-login.ini")
+          t = t.replace(r"printf '[Common]\\n'", r"printf '[Common]\n'")
+          t = t.replace(r"printf 'Login=%s\\n'", r"printf 'Login=%s\n'")
+          t = t.replace(r"printf 'Server=%s\\n'", r"printf 'Server=%s\n'")
+          t = t.replace(r"printf 'Password=%s\\n'", r"printf 'Password=%s\n'")
+          t = t.replace(r"printf 'CertPassword=%s\\n'", r"printf 'CertPassword=%s\n'")
+          t = t.replace(r"printf 'KeepPrivate=1\\n'", r"printf 'KeepPrivate=1\n'")
+          p.write_text(t)
+          print('mt5_login fixed, len', len(t))
+          OLD_DRIVE = 'if [ "${SKIP_MT5:-0}" != "1" ]; then\n  step "3/8 Wine and MT5"\n  if [ "${FORCE_SETUP:-0}" = "1" ] || ! command -v wine >/dev/null 2>&1 || \\\n     [ ! -f "${WINEPREFIX:-$HOME/.wine}/drive_c/Program Files/MetaTrader 5/terminal64.exe" ]; then\n    "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"\n  else\n    ok "Wine and MT5 already installed"\n  fi'
+          NEW_DRIVE = 'if [ "${SKIP_MT5:-0}" != "1" ]; then\n  step "3/8 Wine and MT5"\n  WINEPREFIX_PATH="${WINEPREFIX:-$HOME/.wine}"\n  MT5_TERMINAL="$WINEPREFIX_PATH/drive_c/Program Files/MetaTrader 5/terminal64.exe"\n  # Full gate, not just "wine exists": wine32 must be present, the prefix\n  # must really have syswow64/kernel32.dll, and wineboot must run. The old\n  # check only asked whether terminal64.exe existed, so a broken prefix\n  # (no syswow64, c0000135) passed silently and MT5 started as a ghost\n  # process with no window while /health claimed all was well.\n  if [ "${FORCE_SETUP:-0}" = "1" ] || ! wine_prefix_ok "$WINEPREFIX_PATH" || [ ! -f "$MT5_TERMINAL" ]; then\n    if [ "${FORCE_SETUP:-0}" != "1" ] && [ -e "$WINEPREFIX_PATH" ] && ! wine_prefix_ready "$WINEPREFIX_PATH"; then\n      warn "Wine prefix is broken: $(wine_prefix_problem "$WINEPREFIX_PATH")"\n      warn "setup_wine_mt5.sh will back it up to ~/.wine.broken.<date> and rebuild it by itself"\n    fi\n    "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"\n  else\n    ok "Wine and MT5 already installed"\n  fi\n  # Final proof for this step: wineboot works and the terminal is there.\n  if wine_prefix_ok "$WINEPREFIX_PATH" && [ -f "$MT5_TERMINAL" ]; then\n    ok "Wine check passed: wine32 present, syswow64/kernel32.dll present, wineboot runs, MT5 terminal present"\n  else\n    warn "Wine check FAILED: $(wine_prefix_problem "$WINEPREFIX_PATH")"\n    warn "MT5 will not start as a ghost process; fix the cause above, then run ./drive.sh again"\n  fi'
+          p = pathlib.Path('drive.sh'); t = p.read_text()
+          assert t.count(OLD_DRIVE) == 1, t.count(OLD_DRIVE)
+          p.write_text(t.replace(OLD_DRIVE, NEW_DRIVE))
+          print('drive fixed')
+          OLD_COMMON = 'chmod 700 "$SECRETS" 2>/dev/null || true\n\nlog()'
+          NEW_COMMON = 'chmod 700 "$SECRETS" 2>/dev/null || true\n\n# shellcheck source=/dev/null\n. "$ROOT/scripts/lightning/wine_prefix.sh"\n\nlog()'
+          p = pathlib.Path('scripts/lightning/common.sh'); t = p.read_text()
+          assert t.count(OLD_COMMON) == 1, t.count(OLD_COMMON)
+          p.write_text(t.replace(OLD_COMMON, NEW_COMMON))
+          print('common fixed')
+          OLD_WINE = 'def wine_status():\n    """Non-secret view of Wine, the prefix and the MT5 terminal process."""\n    prefix=os.getenv(\'WINEPREFIX\',\'\').strip() or os.path.join(os.path.expanduser(\'~\'),\'.wine\')\n    wine=shutil.which(\'wine\') or shutil.which(\'wine64\') or \'\'\n    running=False\n    try:\n        found=subprocess.run([\'pgrep\',\'-f\',\'terminal64.exe\'],capture_output=True,timeout=2)\n        running=found.returncode==0 and bool(found.stdout.strip())\n    except (OSError,subprocess.SubprocessError):\n        running=False\n    return {\'installed\':bool(wine),\'prefix_present\':os.path.isdir(prefix),\n            \'prefix_configured\':bool(os.getenv(\'WINEPREFIX\',\'\').strip()),\n            \'terminal_running\':running,\'display\':os.getenv(\'DISPLAY\',\'\')}\n\n'
+          NEW_WINE = 'def wine_status():\n    """Non-secret view of Wine, the prefix and the MT5 terminal process.\n\n    prefix_configured is True only when the prefix really works:\n    syswow64/kernel32.dll and system32/kernel32.dll both present and\n    non-empty, and wineboot able to run on it. A folder that merely\n    exists (broken prefix from a run without wine32: no syswow64,\n    c0000135) reports False, with prefix_problem saying why in plain words.\n    """\n    prefix=os.getenv(\'WINEPREFIX\',\'\').strip() or os.path.join(os.path.expanduser(\'~\'),\'.wine\')\n    wine=shutil.which(\'wine\') or shutil.which(\'wine64\') or \'\'\n    running=False\n    try:\n        found=subprocess.run([\'pgrep\',\'-f\',\'terminal64.exe\'],capture_output=True,timeout=2)\n        running=found.returncode==0 and bool(found.stdout.strip())\n    except (OSError,subprocess.SubprocessError):\n        running=False\n    present=os.path.isdir(prefix)\n    syswow=os.path.join(prefix,\'drive_c\',\'windows\',\'syswow64\',\'kernel32.dll\')\n    system32=os.path.join(prefix,\'drive_c\',\'windows\',\'system32\',\'kernel32.dll\')\n    syswow_ok=os.path.isfile(syswow) and os.path.getsize(syswow)>0\n    system32_ok=os.path.isfile(system32) and os.path.getsize(system32)>0\n    boot_ok=False\n    if syswow_ok and system32_ok:\n        wineboot=shutil.which(\'wineboot\') or \'\'\n        if wineboot:\n            try:\n                probe=subprocess.run([wineboot,\'-u\'],env={**os.environ,\'WINEPREFIX\':prefix,\'WINEARCH\':os.getenv(\'WINEARCH\',\'win64\').strip() or \'win64\'},capture_output=True,timeout=120)\n                boot_ok=probe.returncode==0\n            except (OSError,subprocess.SubprocessError):\n                boot_ok=False\n    configured=bool(syswow_ok and system32_ok and boot_ok)\n    problem=\'\'\n    if not wine:\n        problem=\'wine is not installed\'\n    elif not present:\n        problem=\'wine prefix folder does not exist: \'+prefix\n    elif not syswow_ok:\n        problem=\'wine prefix broken: syswow64/kernel32.dll missing or empty (wine32 missing? error c0000135)\'\n    elif not system32_ok:\n        problem=\'wine prefix broken: system32/kernel32.dll missing or empty\'\n    elif not boot_ok:\n        problem=\'wineboot cannot run on this prefix\'\n    return {\'installed\':bool(wine),\'prefix_present\':present,\n            \'prefix_configured\':configured,\'prefix_problem\':problem,\n            \'wine32_present\':bool(syswow_ok),\n            \'terminal_running\':running,\'display\':os.getenv(\'DISPLAY\',\'\')}\n\n'
+          p = pathlib.Path('bridge/app.py'); t = p.read_text()
+          assert t.count(OLD_WINE) == 1, t.count(OLD_WINE)
+          p.write_text(t.replace(OLD_WINE, NEW_WINE))
+          print('bridge fixed')
+          PYEOF
+          python3 -m py_compile bridge/app.py && bash -n drive.sh scripts/lightning/mt5_login.sh scripts/lightning/common.sh scripts/lightning/setup_wine_mt5.sh scripts/lightning/start_mt5.sh scripts/lightning/wine_prefix.sh && echo CHECKS_OK
+      - name: Commit and self-delete
+        run: |
+          rm -f .github/workflows/tmp-wine-fix.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.grid.com'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add drive.sh scripts/lightning/common.sh scripts/lightning/mt5_login.sh bridge/app.py
+          git commit -m 'fix(wine): drive gate, common source line, mt5_login escapes, honest wine_status' || true
+          git push origin lightning-drive
