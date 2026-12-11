@@ -13,6 +13,9 @@ export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
 MODE64="${WINEDEBUG:--all}"
 export WINEDEBUG="$MODE64"
+# Shared prefix checks (wine32_ready, wine_prefix_ready, wineboot_works).
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_prefix.sh"
 
 PACKAGES=(
   wine64 wine32 winetricks cabextract winbind
@@ -28,11 +31,19 @@ if [ "${#missing[@]}" -gt 0 ]; then
   if [ "${LIGHTNING_DRY_RUN:-0}" = "1" ]; then
     echo "DRY RUN: would install ${missing[*]}"
   else
+    # FIX (real Studio root cause): add the i386 architecture BEFORE any
+    # apt install. Adding it after made "wine32" unresolvable, so the
+    # 32-bit Wine part was silently missing and every fresh prefix came
+    # out without syswow64/kernel32.dll (wineboot: c0000135).
+    $SUDO dpkg --add-architecture i386 || true
     $SUDO apt-get update -y
     DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y --no-install-recommends "${missing[@]}"
-    $SUDO dpkg --add-architecture i386 || true
-    $SUDO apt-get update -y || true
-    DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y --no-install-recommends wine32:i386 || true
+    # wine32 must really be there now; never swallow this failure.
+    if ! dpkg -s wine32:i386 >/dev/null 2>&1 && ! dpkg -s wine32 >/dev/null 2>&1; then
+      echo "ERROR: wine32:i386 did not install. The 32-bit Wine part is required for MT5." >&2
+      echo "Try by hand: sudo dpkg --add-architecture i386 && sudo apt-get update && sudo apt-get install -y wine32:i386" >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -48,8 +59,43 @@ if [ "${LIGHTNING_DRY_RUN:-0}" = "1" ]; then
   exit 0
 fi
 
-# A first wineboot creates the prefix. It prints harmless fixme lines.
-wineboot -u > "$ROOT/.data/logs/wineboot.log" 2>&1 || true
+# Make sure the prefix really works. A first wineboot creates it; it
+# prints harmless fixme lines. Errors are NOT swallowed: a prefix that
+# wineboot cannot build (missing syswow64/kernel32.dll, c0000135) must
+# fail loudly here, not later as a ghost MT5 process with no window.
+WINEBOOT_LOG="$ROOT/.data/logs/wineboot.log"
+if wine_prefix_ok "$WINEPREFIX"; then
+  echo "OK: Wine prefix already works (syswow64/kernel32.dll present, wineboot runs)."
+elif [ -n "$(ls -A "$WINEPREFIX" 2>/dev/null)" ]; then
+  # Broken leftovers from a run without wine32: back up, rebuild, and let
+  # the unattended MT5 install below run again into the fresh prefix.
+  # Nothing is deleted; the old folder moves to ~/.wine.broken.<date>.
+  echo "Wine prefix is broken: $(wine_prefix_problem "$WINEPREFIX")"
+  echo "Backing it up and rebuilding it by itself (no click needed)."
+  if ! repair_wine_prefix "$WINEPREFIX" "$WINEBOOT_LOG"; then
+    echo "ERROR: the Wine prefix could not be rebuilt automatically." >&2
+    tail -n 20 "$WINEBOOT_LOG" >&2 || true
+    echo "Most likely cause: wine32:i386 is missing. Install it, then run ./drive.sh again:" >&2
+    echo "  sudo dpkg --add-architecture i386 && sudo apt-get update && sudo apt-get install -y wine32:i386" >&2
+    exit 1
+  fi
+  echo "OK: Wine prefix rebuilt (syswow64/kernel32.dll present). MT5 will be installed into it now."
+else
+  mkdir -p "$WINEPREFIX"
+  if ! WINEPREFIX="$WINEPREFIX" WINEARCH="$WINEARCH" wineboot -u > "$WINEBOOT_LOG" 2>&1; then
+    echo "ERROR: wineboot failed. The Wine prefix cannot be built. Last log lines:" >&2
+    tail -n 20 "$WINEBOOT_LOG" >&2 || true
+    echo "Most likely cause: wine32:i386 is missing. Install it, then run this again:" >&2
+    echo "  sudo dpkg --add-architecture i386 && sudo apt-get update && sudo apt-get install -y wine32:i386" >&2
+    exit 1
+  fi
+  if ! wine_prefix_ready "$WINEPREFIX"; then
+    echo "ERROR: wineboot finished but the prefix is broken (syswow64/kernel32.dll missing or empty)." >&2
+    echo "Fix: install wine32:i386 (see wineboot.log), then run ./drive.sh again." >&2
+    exit 1
+  fi
+  echo "OK: Wine prefix built (syswow64/kernel32.dll present)."
+fi
 
 INSTALLER_URL="${MT5_INSTALLER_URL:-https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe}"
 INSTALLER="$ROOT/.data/downloads/mt5setup.exe"
