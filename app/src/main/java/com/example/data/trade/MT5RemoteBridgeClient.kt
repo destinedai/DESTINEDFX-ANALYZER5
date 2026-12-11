@@ -983,6 +983,57 @@ class MT5RemoteBridgeClient(
     suspend fun sendTestNotification(): JSONObject =
         request("POST", "/v1/app/notifications/test", JSONObject())
 
+    /** Search exact MT5 server names for any broker, from the host catalogue. */
+    suspend fun searchMt5Servers(broker: String, mode: String = "", query: String = ""): JSONObject {
+        val cleanBroker = broker.trim()
+        require(cleanBroker.length in 2..64) { "Type a broker name to search servers." }
+        val encodedBroker = java.net.URLEncoder.encode(cleanBroker, "UTF-8")
+        val encodedMode = java.net.URLEncoder.encode(mode.trim().uppercase(Locale.ROOT), "UTF-8")
+        val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        return request("GET", "/v1/mt5/servers?query=$encodedBroker&mode=$encodedMode")
+    }
+
+    /** All saved MT5 accounts for this phone. Passwords are never returned. */
+    suspend fun savedAccounts(): JSONObject = request("GET", "/v1/app/accounts")
+
+    /** Save one more MT5 account. The password is sent once and kept encrypted. */
+    suspend fun addSavedAccount(
+        login: String,
+        server: String,
+        password: String,
+        brokerBrand: String,
+        accountMode: String,
+        nickname: String = "",
+    ): JSONObject = request(
+        "POST", "/v1/app/accounts",
+        JSONObject().put("login", login).put("server", server).put("password", password)
+            .put("broker_brand", brokerBrand).put("account_mode", accountMode)
+            .put("nickname", nickname)
+    )
+
+    /** Edit a saved account. Leave password blank to keep the saved one. */
+    suspend fun editSavedAccount(
+        accountId: String,
+        brokerBrand: String? = null,
+        accountMode: String? = null,
+        nickname: String? = null,
+        password: String? = null,
+    ): JSONObject {
+        val body = JSONObject()
+        brokerBrand?.let { body.put("broker_brand", it) }
+        accountMode?.let { body.put("account_mode", it) }
+        nickname?.let { body.put("nickname", it) }
+        password?.takeIf { it.isNotEmpty() }?.let { body.put("password", it) }
+        return request("PATCH", "/v1/app/accounts/$accountId", body)
+    }
+
+    suspend fun deleteSavedAccount(accountId: String): JSONObject =
+        request("DELETE", "/v1/app/accounts/$accountId")
+
+    /** 1-tap switch: MT5 restarts with this saved account. No password typing. */
+    suspend fun switchSavedAccount(accountId: String): JSONObject =
+        request("POST", "/v1/app/accounts/$accountId/switch")
+
     /** Stored broker servers for this broker and mode. */
     suspend fun servers(brokerBrand: String, accountMode: String, query: String = ""): JSONObject {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")

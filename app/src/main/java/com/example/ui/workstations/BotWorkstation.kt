@@ -603,6 +603,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
     ) {
         item {
             WorkerStatusPanel(client = bridgeClient, profileKey = bridgeProfileKey)
+            SavedAccountsPanel(client = bridgeClient, profileKey = bridgeProfileKey)
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), modifier = Modifier.fillMaxWidth().testTag("mt5_remote_bridge_card")) {

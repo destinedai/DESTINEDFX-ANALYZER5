@@ -1270,10 +1270,11 @@ def test_bridge_claim_payload_validates_in_worker_for_all_canonical_brands_and_m
 def test_only_supported_mt5_broker_brands_can_be_registered(monkeypatch):
     managed_env(monkeypatch)
     p,ah=managed_pair()
+    # Generic rule: any real broker name works; UNKNOWN/empty still rejected.
     payload={'login':'123','server':'S','password':'secret','access_type':'MASTER',
-             'account_mode':'DEMO','broker_brand':'UNSUPPORTED','consent':True}
+             'account_mode':'DEMO','broker_brand':'UNKNOWN','consent':True}
     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==422
-    payload['broker_brand']='UNKNOWN'
+    payload['broker_brand']=''
     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==422
     payload['broker_brand']='DERIV'
     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==202
