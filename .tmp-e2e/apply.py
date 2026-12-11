@@ -8,7 +8,7 @@ import sys
 EXPECTED = "37c90d5884715f22bf84d3d604f079b467aafc30b24dfc98863e8479ff9a9196"
 root = pathlib.Path(__file__).resolve().parents[1]
 tmp = root / ".tmp-e2e"
-parts = "".join((tmp / f"p{i}.txt").read_text(encoding="ascii").strip() for i in range(6))
+parts = "".join((tmp / f"p{i:02d}.txt").read_text(encoding="ascii").strip() for i in range(17))
 digest = hashlib.sha256(parts.encode("ascii")).hexdigest()
 print("b64 sha256:", digest, "expected:", EXPECTED)
 if digest != EXPECTED:
