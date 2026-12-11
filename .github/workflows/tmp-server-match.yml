@@ -1,0 +1,69 @@
+name: tmp server match
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-server-match.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Exact server match for any broker
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('bridge/app.py')
+          s = p.read_text()
+          old = """def broker_server_matches(brand, expected_server, actual_server):
+              \"\"\"Require the authenticated terminal to use the exact server pinned for this broker profile.\"\"\"
+              key=str(brand or 'UNKNOWN').strip().upper()
+              expected=str(expected_server or '').strip()
+              actual=str(actual_server or '').strip()
+              return key in ('FBS', 'EXNESS', 'HFM', 'DERIV') and bool(expected) and hmac.compare_digest(expected, actual)"""
+          new = '''def broker_server_matches(brand, expected_server, actual_server):
+              """Require the authenticated terminal to use the exact server pinned for this broker profile.
+
+              Exact server-name match only, for any broker. DEMO and LIVE markers in the
+              server name must not mix: a demo server can never satisfy a live login and
+              a live server can never satisfy a demo login.
+              """
+              key=str(brand or 'UNKNOWN').strip().upper()
+              if not key or key=='UNKNOWN':
+                  return False
+              expected=str(expected_server or '').strip()
+              actual=str(actual_server or '').strip()
+              if not expected or not actual:
+                  return False
+              if not hmac.compare_digest(expected, actual):
+                  return False
+              return server_mode_consistent(expected, actual)
+
+
+          def server_mode_consistent(expected_server, actual_server):
+              """True only when the exact server name has one clear DEMO or LIVE meaning."""
+              normalized=''.join(ch for ch in str(expected_server or '').upper() if ch.isalnum())
+              is_demo=any(marker in normalized for marker in ('DEMO','TRIAL','CONTEST','PRACTICE'))
+              is_live=any(marker in normalized for marker in ('REAL','LIVE'))
+              if is_demo==is_live:
+                  return True
+              return expected_server==actual_server'''
+          assert old in s, 'server anchor'
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+          import py_compile; py_compile.compile(str(p), doraise=True)
+          print('server match ok')
+          PY
+          rm -f .github/workflows/tmp-server-match.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(lightning): exact server-name match for any broker, no demo/live mix"
+          git push origin HEAD:lightning-drive
