@@ -1,0 +1,148 @@
+name: tmp ea2
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-ea2.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: EA part 2
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          H2 = [
+              '// Move SL to breakeven, trail it, or bank part of the profit. Own magic only.\n',
+              '// Breakeven locks entry plus a small offset. Trailing only ever moves SL\n',
+              '// toward profit. Partial close happens once per position (broker spec must\n',
+              '// allow partial closes; volume is rounded down to the symbol step).\n',
+              'string g_partialDone[];\n',
+              'bool PartialAlreadyDone(ulong ticket){\n',
+              '   string key=(string)ticket;\n',
+              '   for(int i=0;i<ArraySize(g_partialDone);i++)if(g_partialDone[i]==key)return true;\n',
+              '   return false;\n',
+              '}\n',
+              'void MarkPartialDone(ulong ticket){\n',
+              '   int n=ArraySize(g_partialDone);ArrayResize(g_partialDone,n+1);g_partialDone[n]=(string)ticket;\n',
+              '}\n',
+              'void ManageOpenPositions(){\n',
+              '   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))return;\n',
+              '   if(!RiskDayOK())return;\n',
+              '   double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);\n',
+              '   for(int i=PositionsTotal()-1;i>=0;i--){\n',
+              '      ulong ticket=PositionGetTicket(i);\n',
+              '      if(ticket==0)continue;\n',
+              '      if((ulong)PositionGetInteger(POSITION_MAGIC)!=(ulong)InpMagic)continue;\n',
+              '      string sym=PositionGetString(POSITION_SYMBOL);\n',
+              '      double openPrice=PositionGetDouble(POSITION_PRICE_OPEN);\n',
+              '      double sl=PositionGetDouble(POSITION_SL);\n',
+              '      double tp=PositionGetDouble(POSITION_TP);\n',
+              '      double vol=PositionGetDouble(POSITION_VOLUME);\n',
+              '      long ptype=PositionGetInteger(POSITION_TYPE);\n',
+              '      bool isBuy=(ptype==POSITION_TYPE_BUY);\n',
+              '      MqlTick q;if(!SymbolInfoTick(sym,q))continue;\n',
+              '      double cur=isBuy?q.bid:q.ask;\n',
+              '      double riskDist=MathAbs(openPrice-sl);\n',
+              '      if(sl<=0||riskDist<=0)continue;\n',
+              '      double profitR=MathAbs(cur-openPrice)/riskDist;\n',
+              '      double symPoint=SymbolInfoDouble(sym,SYMBOL_POINT);\n',
+              '      if(symPoint<=0)symPoint=point;\n',
+              '      double minStop=(double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*symPoint;\n',
+              '      // Breakeven first: once price moved enough, protect the entry.\n',
+              '      if(InpUseBreakeven&&profitR>=InpBreakevenTriggerR){\n',
+              '         double be=isBuy?openPrice+InpBreakevenOffsetPoints*symPoint:openPrice-InpBreakevenOffsetPoints*symPoint;\n',
+              '         bool better=isBuy?(sl<openPrice&&be>sl):(sl>openPrice&&be<sl);\n',
+              '         if(better){\n',
+              '            if(isBuy&&be>=cur-minStop)be=cur-minStop;\n',
+              '            if(!isBuy&&be<=cur+minStop)be=cur+minStop;\n',
+              '            be=NormalizeDouble(be,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));\n',
+              '            if(be>0&&trade.PositionModify(ticket,be,tp)){g_lastReason="Breakeven applied to position "+(string)ticket+": "+DoubleToString(be,5);continue;}\n',
+              '         }\n',
+              '      }\n',
+              '      // Partial close once, at the configured R multiple.\n',
+              '      if(InpUsePartialClose&&profitR>=InpPartialTriggerR&&!PartialAlreadyDone(ticket)){\n',
+              '         double step=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP);\n',
+              '         double minLot=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN);\n',
+              '         double want=vol*InpPartialClosePercent/100.0;\n',
+              '         if(step>0)want=MathFloor(want/step)*step;\n',
+              '         if(want>=minLot&&want<vol){\n',
+              '            if(trade.PositionClosePartial(ticket,want)){\n',
+              '               MarkPartialDone(ticket);\n',
+              '               g_lastReason="Partial close applied to position "+(string)ticket+": "+DoubleToString(want,2)+" lots";\n',
+              '               continue;\n',
+              '            }\n',
+              '         }\n',
+              '      }\n',
+              '      // Trailing stop: only ever in the profit direction.\n',
+              '      if(InpUseTrailingStop&&profitR>=InpTrailTriggerR){\n',
+              '         double trailDist=riskDist*InpTrailDistanceR;\n',
+              '         double candidate=isBuy?cur-trailDist:cur+trailDist;\n',
+              '         bool better=isBuy?candidate>sl+symPoint:candidate<sl-symPoint;\n',
+              '         if(better){\n',
+              '            if(isBuy&&candidate>=cur-minStop)candidate=cur-minStop;\n',
+              '            if(!isBuy&&candidate<=cur+minStop)candidate=cur+minStop;\n',
+              '            candidate=NormalizeDouble(candidate,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));\n',
+              '            if(candidate>0&&trade.PositionModify(ticket,candidate,tp))\n',
+              '               g_lastReason="Trailing stop moved on position "+(string)ticket+": "+DoubleToString(candidate,5);\n',
+              '         }\n',
+              '      }\n',
+              '   }\n',
+              '}\n',
+          ]
+          ONTICK_LINES = [
+              'datetime g_lastTickScan=0;\n',
+              'void OnTick(){\n',
+              '   // Tick-driven scan across every watched pair, throttled so a flood of\n',
+              '   // ticks cannot rebuild indicators: at most once per InpTickScanSeconds.\n',
+              '   // The slow timer scan stays as the safety net and still owns heartbeats.\n',
+              '   if(g_state!="RUNNING")return;\n',
+              '   datetime now=TimeCurrent();\n',
+              '   int throttle=MathMax(1,InpTickScanSeconds);\n',
+              '   if(g_lastTickScan>0&&now-g_lastTickScan<throttle)return;\n',
+              '   g_lastTickScan=now;\n',
+              '   if(now-g_lastScan>=throttle){Scan();g_lastScan=now;}\n',
+              '}\n',
+          ]
+          p = pathlib.Path('mt5-ea/DestinedFXTraderEA.mq5')
+          s = p.read_text()
+          if 'void ManageOpenPositions()' not in s:
+              a = 'bool Place(string sym'
+              assert s.count(a) == 1, 'place anchor'
+              s = s.replace(a, ''.join(H2) + a, 1)
+          if 'g_sigConfidence=SignalConfidence' not in s:
+              a = 'g_sigRationale="Eligible "+g_strategy+" closed-candle setup";'
+              assert s.count(a) == 1, 'scan anchor'
+              s = s.replace(a, a + 'g_sigConfidence=SignalConfidence(sym,tf,bull,en,sl,tp);', 1)
+          if 'confidence_percent' not in s:
+              oldf = '\\"rationale\\":\\"%s\\",\\"order_retcode\\"'
+              newf = '\\"rationale\\":\\"%s\\",\\"reason\\":\\"%s\\",\\"confidence\\":%.2f,\\"confidence_percent\\":%.2f,\\"order_retcode\\"'
+              assert s.count(oldf) == 1, 'ls fmt anchor'
+              s = s.replace(oldf, newf, 1)
+              olda = 'Esc(g_sigRationale),Esc(g_sigRetcode)'
+              newa = 'Esc(g_sigRationale),Esc(g_sigRationale),g_sigConfidence,g_sigConfidence,Esc(g_sigRetcode)'
+              assert s.count(olda) == 1, 'ls args anchor'
+              s = s.replace(olda, newa, 1)
+          if 'ManageOpenPositions();' not in s:
+              k = s.index('ReconcileOrder();', s.index('void OnTimer()'))
+              s = s[:k] + 'ManageOpenPositions();\n   ' + s[k:]
+          oldt = 'void OnTick(){/* Timed multi-symbol scanner; intentionally no chart-only trade logic. */}'
+          if oldt in s:
+              s = s.replace(oldt, ''.join(ONTICK_LINES).rstrip('\n'), 1)
+          p.write_text(s)
+          print('ea2 ok', len(s))
+          PY
+          rm -f .github/workflows/tmp-ea2.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(ea): breakeven trailing partial management, confidence in signal, tick scan"
+          git push origin HEAD:lightning-drive
