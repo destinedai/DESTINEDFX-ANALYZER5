@@ -3386,15 +3386,43 @@ def _tcp_reachable(host, port, timeout=0.5):
     except OSError:
         return False
 
+def selected_account_view():
+    """The account the host is set up to log in with. Never returns a password."""
+    try:
+        with tx() as c:
+            row=c.execute('SELECT login_enc,server_enc,broker_brand,account_mode,revoked FROM saved_accounts WHERE active=1 AND revoked=0 ORDER BY updated DESC LIMIT 1').fetchone()
+            if row is None:
+                row=c.execute('SELECT login_enc,server_enc,broker_brand,account_mode,revoked FROM managed_accounts WHERE revoked=0 ORDER BY rowid DESC LIMIT 1').fetchone()
+        if row is None:
+            return None
+        fernet,_=managed_config()
+        def dec(value):
+            try: return fernet.decrypt((value or '').encode()).decode()
+            except Exception: return ''
+        login=dec(row['login_enc']); server=dec(row['server_enc'])
+        if not login or not server:
+            return None
+        return {'login':login,'server':server,'broker_brand':row['broker_brand'],
+                'account_mode':row['account_mode'],'password_set':True}
+    except Exception:
+        return None
+
+
 def mt5_broker_login_status():
-    """Broker login configured by env on this host. Never returns the password."""
+    """Broker login configured on this host. Never returns the password."""
+    selected=selected_account_view()
+    if selected:
+        return {'configured':True,'login_set':True,'server_set':True,'password_set':True,
+                'broker_login':True,'server':selected['server'],'login':selected['login'],
+                'broker_brand':selected['broker_brand'],'account_mode':selected['account_mode'],
+                'source':'SAVED_ACCOUNT','missing':[]}
     login=os.getenv('MT5_LOGIN','').strip()
     server=os.getenv('MT5_SERVER','').strip()
     password_set=bool(os.getenv('MT5_PASSWORD','').strip())
     configured=bool(login and server and password_set)
-    return {'configured':configured,'login_set':bool(login),
+    return {'configured':configured,'broker_login':configured,'login_set':bool(login),
             'server_set':bool(server),'password_set':password_set,
-            'server':server or None,
+            'server':server or None,'login':login or None,
             'missing':[name for name,present in
                        (('MT5_LOGIN',bool(login)),('MT5_SERVER',bool(server)),
                         ('MT5_PASSWORD',password_set)) if not present]}
