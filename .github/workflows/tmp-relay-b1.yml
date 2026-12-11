@@ -1,0 +1,52 @@
+name: tmp relay B1
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-relay-b1.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Insert signal relay constants
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('bridge/app.py')
+          s = p.read_text()
+          if 'SIGNAL_NOTIFY_COOLDOWN_SECONDS' not in s:
+              block = '''SIGNAL_NOTIFY_COOLDOWN_SECONDS=int(os.getenv('SIGNAL_NOTIFY_COOLDOWN_SECONDS','300'))
+              _last_signal_notify={}
+              _signal_lock=threading.Lock()
+              _signal_hubs={}
+
+              def _publish_signal(pairing_id, message):
+                  """Push one signal message to every live WebSocket for this pairing."""
+                  with _signal_lock:
+                      hubs=list(_signal_hubs.get(pairing_id) or [])
+                  for queue in hubs:
+                      try: queue.put_nowait(message)
+                      except Exception: pass
+
+              '''
+              anchor = "def token(): return secrets.token_urlsafe(32)"
+              assert s.count(anchor) == 1, 'token anchor'
+              s = s.replace(anchor, block + anchor, 1)
+              p.write_text(s)
+          import py_compile; py_compile.compile(str(p), doraise=True)
+          print('relay B1 ok')
+          PY
+          rm -f .github/workflows/tmp-relay-b1.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(lightning): signal relay constants + WebSocket publish helper"
+          git push origin HEAD:lightning-drive
