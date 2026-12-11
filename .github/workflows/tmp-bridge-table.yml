@@ -1,0 +1,70 @@
+name: tmp bridge table
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-bridge-table.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Add saved_accounts table and migration
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('bridge/app.py')
+          s = p.read_text()
+          old = "    c.execute('CREATE INDEX IF NOT EXISTS idx_broker_servers_lookup ON broker_servers(broker_brand,account_mode,enabled)')"
+          new = '''    # Multi-account store: many saved accounts per pairing. The old single
+      # row in managed_accounts stays the active execution profile, so every
+      # existing check keeps working. The table is seeded from it once.
+      c.execute("""CREATE TABLE IF NOT EXISTS saved_accounts(
+          id TEXT PRIMARY KEY,
+          pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE,
+          login_enc TEXT NOT NULL, server_enc TEXT NOT NULL, password_enc TEXT NOT NULL,
+          access_type TEXT NOT NULL DEFAULT 'MASTER',
+          broker_brand TEXT NOT NULL DEFAULT 'UNKNOWN',
+          account_mode TEXT NOT NULL DEFAULT 'UNVERIFIED',
+          nickname TEXT NOT NULL DEFAULT '',
+          active INTEGER NOT NULL DEFAULT 0,
+          revoked INTEGER NOT NULL DEFAULT 0,
+          created REAL NOT NULL, updated REAL NOT NULL,
+          UNIQUE(pairing_id, login_enc, server_enc)
+      )""")
+      c.execute('CREATE INDEX IF NOT EXISTS idx_saved_accounts_pairing ON saved_accounts(pairing_id, active)')
+  ''' + old
+          assert s.count(old) == 1, 'table anchor'
+          s = s.replace(old, new, 1)
+          old2 = "    attestation_columns={r['name'] for r in c.execute('PRAGMA table_info(worker_attestations)').fetchall()}"
+          new2 = '''    # One-time safe migration: copy the existing single managed account into
+      # saved_accounts (encrypted values copied as-is, never decrypted here).
+      try:
+          _now_ts=time.time()
+          c.execute("""INSERT OR IGNORE INTO saved_accounts(
+              id,pairing_id,login_enc,server_enc,password_enc,access_type,broker_brand,account_mode,nickname,active,revoked,created,updated)
+              SELECT 'migrated-'||pairing_id, pairing_id, login_enc, server_enc, password_enc,
+                     access_type, broker_brand, account_mode, '', 1, revoked, ?, ?
+              FROM managed_accounts WHERE login_enc<>''""", (_now_ts,_now_ts))
+      except Exception:
+          pass
+  ''' + old2
+          assert s.count(old2) == 1, 'migration anchor'
+          s = s.replace(old2, new2, 1)
+          p.write_text(s)
+          import py_compile; py_compile.compile(str(p), doraise=True)
+          print('table+migration ok', s.count('saved_accounts'))
+          PY
+          rm -f .github/workflows/tmp-bridge-table.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(lightning): saved_accounts table + one-time migration from managed_accounts"
+          git push origin HEAD:lightning-drive
