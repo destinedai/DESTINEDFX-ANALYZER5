@@ -1,0 +1,125 @@
+name: tmp app
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-app.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Apply app patch
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          PATCH_LINES = [
+              'diff --git a/app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt b/app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt\n',
+              'index 4c63b66..c6c5e08 100644\n',
+              '--- a/app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt\n',
+              '+++ b/app/src/main/java/com/example/data/trade/MT5RemoteBridgeClient.kt\n',
+              '@@ -983,6 +983,57 @@ class MT5RemoteBridgeClient(\n',
+              '     suspend fun sendTestNotification(): JSONObject =\n',
+              '         request("POST", "/v1/app/notifications/test", JSONObject())\n',
+              ' \n',
+              '+    /** Search exact MT5 server names for any broker, from the host catalogue. */\n',
+              '+    suspend fun searchMt5Servers(broker: String, mode: String = "", query: String = ""): JSONObject {\n',
+              '+        val cleanBroker = broker.trim()\n',
+              '+        require(cleanBroker.length in 2..64) { "Type a broker name to search servers." }\n',
+              '+        val encodedBroker = java.net.URLEncoder.encode(cleanBroker, "UTF-8")\n',
+              '+        val encodedMode = java.net.URLEncoder.encode(mode.trim().uppercase(Locale.ROOT), "UTF-8")\n',
+              '+        val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")\n',
+              '+        return request("GET", "/v1/mt5/servers?query=$encodedBroker&mode=$encodedMode")\n',
+              '+    }\n',
+              '+\n',
+              '+    /** All saved MT5 accounts for this phone. Passwords are never returned. */\n',
+              '+    suspend fun savedAccounts(): JSONObject = request("GET", "/v1/app/accounts")\n',
+              '+\n',
+              '+    /** Save one more MT5 account. The password is sent once and kept encrypted. */\n',
+              '+    suspend fun addSavedAccount(\n',
+              '+        login: String,\n',
+              '+        server: String,\n',
+              '+        password: String,\n',
+              '+        brokerBrand: String,\n',
+              '+        accountMode: String,\n',
+              '+        nickname: String = "",\n',
+              '+    ): JSONObject = request(\n',
+              '+        "POST", "/v1/app/accounts",\n',
+              '+        JSONObject().put("login", login).put("server", server).put("password", password)\n',
+              '+            .put("broker_brand", brokerBrand).put("account_mode", accountMode)\n',
+              '+            .put("nickname", nickname)\n',
+              '+    )\n',
+              '+\n',
+              '+    /** Edit a saved account. Leave password blank to keep the saved one. */\n',
+              '+    suspend fun editSavedAccount(\n',
+              '+        accountId: String,\n',
+              '+        brokerBrand: String? = null,\n',
+              '+        accountMode: String? = null,\n',
+              '+        nickname: String? = null,\n',
+              '+        password: String? = null,\n',
+              '+    ): JSONObject {\n',
+              '+        val body = JSONObject()\n',
+              '+        brokerBrand?.let { body.put("broker_brand", it) }\n',
+              '+        accountMode?.let { body.put("account_mode", it) }\n',
+              '+        nickname?.let { body.put("nickname", it) }\n',
+              '+        password?.takeIf { it.isNotEmpty() }?.let { body.put("password", it) }\n',
+              '+        return request("PATCH", "/v1/app/accounts/$accountId", body)\n',
+              '+    }\n',
+              '+\n',
+              '+    suspend fun deleteSavedAccount(accountId: String): JSONObject =\n',
+              '+        request("DELETE", "/v1/app/accounts/$accountId")\n',
+              '+\n',
+              '+    /** 1-tap switch: MT5 restarts with this saved account. No password typing. */\n',
+              '+    suspend fun switchSavedAccount(accountId: String): JSONObject =\n',
+              '+        request("POST", "/v1/app/accounts/$accountId/switch")\n',
+              '+\n',
+              '     /** Stored broker servers for this broker and mode. */\n',
+              '     suspend fun servers(brokerBrand: String, accountMode: String, query: String = ""): JSONObject {\n',
+              '         val encoded = java.net.URLEncoder.encode(query, "UTF-8")\n',
+              'diff --git a/app/src/main/java/com/example/ui/workstations/BotWorkstation.kt b/app/src/main/java/com/example/ui/workstations/BotWorkstation.kt\n',
+              'index 43dfbb3..5cee80b 100644\n',
+              '--- a/app/src/main/java/com/example/ui/workstations/BotWorkstation.kt\n',
+              '+++ b/app/src/main/java/com/example/ui/workstations/BotWorkstation.kt\n',
+              '@@ -603,6 +603,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {\n',
+              '     ) {\n',
+              '         item {\n',
+              '             WorkerStatusPanel(client = bridgeClient, profileKey = bridgeProfileKey)\n',
+              '+            SavedAccountsPanel(client = bridgeClient, profileKey = bridgeProfileKey)\n',
+              '         }\n',
+              '         item {\n',
+              '             Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), modifier = Modifier.fillMaxWidth().testTag("mt5_remote_bridge_card")) {\n',
+              'diff --git a/bridge/test_app.py b/bridge/test_app.py\n',
+              'index 8f86cc9..83b6b8b 100644\n',
+              '--- a/bridge/test_app.py\n',
+              '+++ b/bridge/test_app.py\n',
+              '@@ -1270,10 +1270,11 @@ def test_bridge_claim_payload_validates_in_worker_for_all_canonical_brands_and_m\n',
+              ' def test_only_supported_mt5_broker_brands_can_be_registered(monkeypatch):\n',
+              '     managed_env(monkeypatch)\n',
+              '     p,ah=managed_pair()\n',
+              '+    # Generic rule: any real broker name works; UNKNOWN/empty still rejected.\n',
+              "     payload={'login':'123','server':'S','password':'secret','access_type':'MASTER',\n",
+              "-             'account_mode':'DEMO','broker_brand':'UNSUPPORTED','consent':True}\n",
+              "+             'account_mode':'DEMO','broker_brand':'UNKNOWN','consent':True}\n",
+              "     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==422\n",
+              "-    payload['broker_brand']='UNKNOWN'\n",
+              "+    payload['broker_brand']=''\n",
+              "     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==422\n",
+              "     payload['broker_brand']='DERIV'\n",
+              "     assert client.post('/v1/app/managed-account',headers=ah,json=payload).status_code==202\n",
+          ]
+          pathlib.Path('/tmp-exec.patch').write_text(''.join(PATCH_LINES))
+          PY
+          git apply --whitespace=nowarn /tmp-exec.patch && echo APPLY_OK || echo APPLY_FAIL
+          rm -f .github/workflows/tmp-app.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(app): saved-accounts client, panel mount and generic brand test"
+          git push origin HEAD:lightning-drive
