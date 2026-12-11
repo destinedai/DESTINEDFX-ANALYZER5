@@ -544,6 +544,82 @@ double SignalConfidence(string sym,ENUM_TIMEFRAMES tf,bool bull,double entry,dou
    if(got>0)score+=5.0;
    return MathMax(0.0,MathMin(100.0,score));
 }
+// Move SL to breakeven, trail it, or bank part of the profit. Own magic only.
+// Breakeven locks entry plus a small offset. Trailing only ever moves SL
+// toward profit. Partial close happens once per position (broker spec must
+// allow partial closes; volume is rounded down to the symbol step).
+string g_partialDone[];
+bool PartialAlreadyDone(ulong ticket){
+   string key=(string)ticket;
+   for(int i=0;i<ArraySize(g_partialDone);i++)if(g_partialDone[i]==key)return true;
+   return false;
+}
+void MarkPartialDone(ulong ticket){
+   int n=ArraySize(g_partialDone);ArrayResize(g_partialDone,n+1);g_partialDone[n]=(string)ticket;
+}
+void ManageOpenPositions(){
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))return;
+   if(!RiskDayOK())return;
+   double point=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
+   for(int i=PositionsTotal()-1;i>=0;i--){
+      ulong ticket=PositionGetTicket(i);
+      if(ticket==0)continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC)!=(ulong)InpMagic)continue;
+      string sym=PositionGetString(POSITION_SYMBOL);
+      double openPrice=PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl=PositionGetDouble(POSITION_SL);
+      double tp=PositionGetDouble(POSITION_TP);
+      double vol=PositionGetDouble(POSITION_VOLUME);
+      long ptype=PositionGetInteger(POSITION_TYPE);
+      bool isBuy=(ptype==POSITION_TYPE_BUY);
+      MqlTick q;if(!SymbolInfoTick(sym,q))continue;
+      double cur=isBuy?q.bid:q.ask;
+      double riskDist=MathAbs(openPrice-sl);
+      if(sl<=0||riskDist<=0)continue;
+      double profitR=MathAbs(cur-openPrice)/riskDist;
+      double symPoint=SymbolInfoDouble(sym,SYMBOL_POINT);
+      if(symPoint<=0)symPoint=point;
+      double minStop=(double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*symPoint;
+      // Breakeven first: once price moved enough, protect the entry.
+      if(InpUseBreakeven&&profitR>=InpBreakevenTriggerR){
+         double be=isBuy?openPrice+InpBreakevenOffsetPoints*symPoint:openPrice-InpBreakevenOffsetPoints*symPoint;
+         bool better=isBuy?(sl<openPrice&&be>sl):(sl>openPrice&&be<sl);
+         if(better){
+            if(isBuy&&be>=cur-minStop)be=cur-minStop;
+            if(!isBuy&&be<=cur+minStop)be=cur+minStop;
+            be=NormalizeDouble(be,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));
+            if(be>0&&trade.PositionModify(ticket,be,tp)){g_lastReason="Breakeven applied to position "+(string)ticket+": "+DoubleToString(be,5);continue;}
+         }
+      }
+      // Partial close once, at the configured R multiple.
+      if(InpUsePartialClose&&profitR>=InpPartialTriggerR&&!PartialAlreadyDone(ticket)){
+         double step=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP);
+         double minLot=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN);
+         double want=vol*InpPartialClosePercent/100.0;
+         if(step>0)want=MathFloor(want/step)*step;
+         if(want>=minLot&&want<vol){
+            if(trade.PositionClosePartial(ticket,want)){
+               MarkPartialDone(ticket);
+               g_lastReason="Partial close applied to position "+(string)ticket+": "+DoubleToString(want,2)+" lots";
+               continue;
+            }
+         }
+      }
+      // Trailing stop: only ever in the profit direction.
+      if(InpUseTrailingStop&&profitR>=InpTrailTriggerR){
+         double trailDist=riskDist*InpTrailDistanceR;
+         double candidate=isBuy?cur-trailDist:cur+trailDist;
+         bool better=isBuy?candidate>sl+symPoint:candidate<sl-symPoint;
+         if(better){
+            if(isBuy&&candidate>=cur-minStop)candidate=cur-minStop;
+            if(!isBuy&&candidate<=cur+minStop)candidate=cur+minStop;
+            candidate=NormalizeDouble(candidate,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));
+            if(candidate>0&&trade.PositionModify(ticket,candidate,tp))
+               g_lastReason="Trailing stop moved on position "+(string)ticket+": "+DoubleToString(candidate,5);
+         }
+      }
+   }
+}
 bool Place(string sym,ENUM_TIMEFRAMES tf,bool bull,double entry,double sl,double tp,datetime bt,string key,bool preserveRequestedTarget=false,double requestedVolume=0.0){if(PhoneTradeOutcomeUnresolved()){g_state="STOPPED";g_lastError="Previous order outcome is unresolved; reconcile broker history before any new entry";g_lastReason=g_lastError;return false;}if(!AccountIdentityMatches()){g_state="STOPPED";g_lastError="Actual broker identity or account mode no longer matches the provisioned profile";g_lastReason=g_lastError;return false;}if(InpExpectedAccountMode=="LIVE"&&!MainExecutionLeaseReady()){g_lastError="Main Bridge OFFLINE — LIVE entries blocked; existing positions remain under broker-side protection";g_lastReason=g_lastError;return false;}if(g_state!="RUNNING"||g_lastAuthenticatedBridgeUtc==0||TimeGMT()-g_lastAuthenticatedBridgeUtc>=HEARTBEAT_STALE_SECONDS){g_state="STOPPED";g_lastError="No authenticated bridge response within HEARTBEAT_STALE_SECONDS=15; stopped without liquidation";g_lastReason=g_lastError;return false;}if(InpExpectedAccountMode=="LIVE"&&(g_liveAuthorizedUntil<=0||TimeGMT()>=g_liveAuthorizedUntil)){g_state="STOPPED";g_lastError="LIVE authorization is absent or expired at the order boundary";g_lastReason=g_lastError;return false;}if(!TerminalInfoInteger(TERMINAL_CONNECTED)||!MQLInfoInteger(MQL_TRADE_ALLOWED)||!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)){g_lastReason="Terminal/broker trade permission unavailable";return false;}if(!RiskDayOK()||CountOurPositions()>=g_maxConcurrent){g_lastReason="Daily loss or concurrent position limit";return false;}
 if(!SessionAllowed()){g_lastReason="Outside the configured trading session (server time)";return false;}
 if(InpMaxSpreadPoints>0){MqlTick qs;if(SymbolInfoTick(sym,qs)){double sp=SymbolInfoDouble(sym,SYMBOL_POINT);if(sp>0&&(qs.ask-qs.bid)/sp>InpMaxSpreadPoints){g_lastReason="Spread too wide for a new entry";return false;}}}if(!SymbolSelect(sym,true)){g_lastReason="Symbol unavailable";return false;}MqlTick q;if(!SymbolInfoTick(sym,q)||q.bid<=0||q.ask<=q.bid||!QuoteFresh(sym,q)){g_lastReason="Quote stale before order";return false;}double point=SymbolInfoDouble(sym,SYMBOL_POINT),tick=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE),stopLevel=SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*point;if(point<=0||tick<=0){g_lastReason="Invalid symbol tick size";return false;}entry=bull?q.ask:q.bid;if(!Finite(sl)||!Finite(tp)||sl<=0||tp<=0){g_lastReason="Broker submission requires finite positive stop-loss and take-profit";return false;} sl=bull?MathFloor(sl/tick)*tick:MathCeil(sl/tick)*tick; tp=bull?MathCeil(tp/tick)*tick:MathFloor(tp/tick)*tick;sl=NormalizeDouble(sl,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));tp=NormalizeDouble(tp,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));if(sl<=0||tp<=0||(bull&&(sl>=entry||tp<=entry))||(!bull&&(sl<=entry||tp>=entry))||MathAbs(entry-sl)<MathMax(tick,stopLevel)){g_lastReason="Fresh quote violates stop/target side, minimum stop, or 2R";return false;}double base=MathMin(AccountInfoDouble(ACCOUNT_BALANCE),AccountInfoDouble(ACCOUNT_EQUITY));if(!Finite(base)||base<=0||g_riskPercent<=0||g_riskPercent>1.0){g_lastReason="Invalid account/risk configuration";return false;}double loss=0;if(!OrderCalcProfit(bull?ORDER_TYPE_BUY:ORDER_TYPE_SELL,sym,1.0,entry,sl,loss)||!Finite(loss)||loss>=0){g_lastReason="Risk calculation failed";return false;}double commissionLot=VerifiedCommissionPerLot(sym);bool zeroCommissionModel=(InpCostModel=="ZERO_COMMISSION_SPREAD_ONLY");if(!Finite(commissionLot)||commissionLot<0||(!zeroCommissionModel&&commissionLot<=0)){g_lastReason="No verified broker commission cost for this symbol/account; trade blocked rather than assuming zero";return false;}ENUM_ORDER_TYPE orderType=bull?ORDER_TYPE_BUY:ORDER_TYPE_SELL;double spreadValue=0;if(!OrderCalcProfit(orderType,sym,1.0,bull?q.bid:q.ask,bull?q.ask:q.bid,spreadValue)||!Finite(spreadValue)||spreadValue<=0){g_lastReason="Unable to calculate live spread cost in account currency; trade blocked";return false;}double spreadCostPerLot=MathAbs(spreadValue);double conversionDistance=MathMin(1.0,entry*0.1);if(conversionDistance<tick)conversionDistance=tick;if(conversionDistance>=entry)conversionDistance=entry*0.5;double unitProfit=0;if(!Finite(conversionDistance)||conversionDistance<=0||!OrderCalcProfit(orderType,sym,1.0,entry,bull?entry+conversionDistance:entry-conversionDistance,unitProfit)||!Finite(unitProfit)||unitProfit<=0){g_lastReason="Unable to convert verified cost into target price";return false;}double adversePrice=entry+(bull?1.0:-1.0)*InpSlippageAllowancePoints*point,slippageOneLeg=0;if(!OrderCalcProfit(orderType,sym,1.0,entry,adversePrice,slippageOneLeg)||!Finite(slippageOneLeg)||slippageOneLeg<=0){g_lastReason="Unable to calculate conservative slippage allowance";return false;}double slippageAllowancePerLot=2.0*MathAbs(slippageOneLeg),costPerLot=commissionLot+spreadCostPerLot+slippageAllowancePerLot;double requiredGrossReward=2.0*MathAbs(loss)+3.0*costPerLot,requiredTargetDistance=requiredGrossReward*conversionDistance/MathAbs(unitProfit);if(preserveRequestedTarget){double suppliedDistance=MathAbs(tp-entry);if((bull&&tp<=entry)||(!bull&&tp>=entry)||suppliedDistance+tick*0.5<requiredTargetDistance){g_lastReason="Requested take-profit does not meet the cost-adjusted net 1:2 risk/reward requirement";return false;}}else{tp=bull?entry+requiredTargetDistance:entry-requiredTargetDistance;}tp=bull?MathCeil(tp/tick)*tick:MathFloor(tp/tick)*tick;tp=NormalizeDouble(tp,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));if((bull&&tp<=entry)||(!bull&&tp>=entry)||MathAbs(tp-entry)<MathMax(tick,stopLevel)){g_lastReason="Cost-adjusted target is not broker-valid";return false;}double budget=base*g_riskPercent/100.0,step=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP),vmin=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN),vmax=SymbolInfoDouble(sym,SYMBOL_VOLUME_MAX),raw=budget/(MathAbs(loss)+costPerLot);double volumeCap=ScalingEligible()?g_maxVolume:g_initialVolume;/* legacy safety invariant: g_scalingEnabled?g_maxVolume:g_initialVolume; actual scaling is additionally gated by ScalingEligible(). */raw=MathMin(raw,volumeCap);if(step<=0||vmin<=0||raw<vmin){g_lastReason="Risk size below broker minimum";return false;}double maxRiskSafeVolume=NormalizeDouble(MathMin(vmax,MathFloor(raw/step+1e-10)*step),VolDigits(step));double vol=maxRiskSafeVolume;if(requestedVolume>0){double normalizedRequested=NormalizeDouble(MathFloor(requestedVolume/step+1e-10)*step,VolDigits(step));if(!Finite(requestedVolume)||requestedVolume<0.01||MathAbs(normalizedRequested-requestedVolume)>step*0.001||normalizedRequested>maxRiskSafeVolume+step*0.001){g_lastReason="Requested phone volume exceeds the live EA risk-, cost- and broker-volume-safe maximum";return false;}vol=normalizedRequested;}double checked=0,reward=0;if(vol<vmin||!OrderCalcProfit(orderType,sym,vol,entry,sl,checked)||!OrderCalcProfit(orderType,sym,vol,entry,tp,reward)){g_lastReason="Fresh-price broker risk/reward calculation failed";return false;}double netRisk=MathAbs(checked)+costPerLot*vol,netReward=reward-costPerLot*vol;if(netRisk>budget+0.01||netReward<=0||netReward+0.01<2.0*netRisk){g_lastReason="Fresh-price risk, verified round-turn costs, slippage allowance, or net 2R validation failed";return false;}double margin=0;if(!OrderCalcMargin(bull?ORDER_TYPE_BUY:ORDER_TYPE_SELL,sym,vol,entry,margin)||AccountInfoDouble(ACCOUNT_MARGIN_FREE)<margin*1.10){g_lastReason="Insufficient margin";return false;}if(!RiskDayOK()){g_lastReason="Daily loss cap changed before order";return false;}if(!NewsClear(sym)){g_lastReason=g_newsDetail;g_sigState="REJECTED";g_sigExecutionState="NEWS_BLOCKED";g_sigRationale=g_newsDetail;return false;}if(!Remember(key)){g_lastReason="Signal deduplication state could not be persisted; order blocked";return false;}g_lastSignal=key;g_sigRequestedVolume=vol;g_sigExecutedVolume=0;g_sigOrder="";g_sigCommandId="";g_sigPosition="";g_sigEntry=entry;g_sigSL=sl;g_sigTP=tp;g_sigSubmittedAt=TimeGMT();g_sigExecutionState="SUBMISSION_INTENT";g_sigRationale="Durable order intent recorded; awaiting broker submission result";if(!PersistOrderState()){g_state="STOPPED";g_lastError="Order intent journal could not be verified; broker submission withheld";g_lastReason=g_lastError;g_sigExecutionState="JOURNAL_FAILURE";return false;}trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpDeviationPoints);trade.SetTypeFillingBySymbol(sym);bool ok=bull?trade.Buy(vol,sym,0,sl,tp,"DFX "+g_strategy):trade.Sell(vol,sym,0,sl,tp,"DFX "+g_strategy);uint rc=trade.ResultRetcode();ulong deal=trade.ResultDeal();ulong order=trade.ResultOrder();if(!ok||(rc!=TRADE_RETCODE_DONE&&rc!=TRADE_RETCODE_PLACED&&rc!=TRADE_RETCODE_DONE_PARTIAL)||((rc==TRADE_RETCODE_DONE||rc==TRADE_RETCODE_DONE_PARTIAL)&&deal==0)){g_lastError=StringFormat("Order not verified retcode %u deal %I64u: %s",rc,deal,trade.ResultRetcodeDescription());g_lastReason=g_lastError;return false;}g_lastSignal=key;g_sigState="ORDER_ACCEPTED";g_sigExecutionState=rc==TRADE_RETCODE_PLACED?"ORDER_SUBMITTED":(rc==TRADE_RETCODE_DONE_PARTIAL?"PARTIALLY_FILLED":"FILLED");g_sigRetcode=IntegerToString((int)rc);g_sigDeal=(string)deal;g_sigOrder=(string)order;g_sigRequestedVolume=vol;g_sigExecutedVolume=deal>0?HistoryDealGetDouble(deal,DEAL_VOLUME):0;g_lastReason="Order accepted for processing, retcode="+IntegerToString((int)rc);g_sigRationale=(rc==TRADE_RETCODE_PLACED?"Order submitted; broker fill not confirmed":(rc==TRADE_RETCODE_DONE_PARTIAL?"Partial broker fill confirmed":"Broker fill confirmed"));if(!PersistOrderState()){g_sigExecutionState="SUBMISSION_UNKNOWN";g_sigRationale="Broker accepted request but result journal failed; outcome UNKNOWN and new entries stopped pending broker reconciliation";g_state="STOPPED";g_lastError=g_sigRationale;g_lastReason=g_lastError;return true;}return true;}
@@ -890,7 +966,7 @@ void ReconcilePhonePositionStopState(){
 
 
 void SetWait(string sym,string tf,string why){g_sigState="WAIT";g_sigExecutionState="NONE";g_sigCommandId="";g_sigSymbol=sym;g_sigTf=tf;g_sigDirection="";g_sigEntry=0;g_sigSL=0;g_sigTP=0;g_sigRisk=g_riskPercent;g_sigRequestedVolume=0;g_sigExecutedVolume=0;g_sigRationale=why;g_sigRetcode="";g_sigDeal="";g_sigOrder="";g_sigPosition="";g_lastReason=why;}
-void Scan(){if(!g_startupRecoveryReady){g_state="STOPPED";g_lastError="Startup broker snapshot and persisted journals are not reconciled; new orders withheld";return;}if(PhoneTradeOutcomeUnresolved()){g_state="STOPPED";g_lastError="Unresolved MT5 trade result; reconcile before any new order";return;}if(g_sigExecutionState=="POSITION_SL_MODIFY_INTENT"||g_sigCommandId!=""){g_lastError="Position protection request is being reconciled; new entries held until broker acknowledgement";return;}if(g_state!="RUNNING"||g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)return;if((g_sigExecutionState=="POSITION_SL_TIGHTENED"||g_sigExecutionState=="POSITION_SL_NOT_APPLIED")&&g_sigSubmittedAt>0&&TimeGMT()-g_sigSubmittedAt<30)return;if(g_sigOrder!=""&&g_sigExecutionState!="CLOSED_DEAL_RECONCILED"&&g_sigExecutionState!="CANCELLED_OR_EXPIRED"&&g_sigExecutionState!="REJECTED"&&g_sigExecutionState!="UNKNOWN_REQUIRES_RECONCILIATION"&&g_sigExecutionState!="FILLED_POSITION_NOT_FOUND")return;SetWait("","","No eligible setup in active scan list");for(int s=0;s<ArraySize(g_symbols);s++){string sym=g_symbols[s];if(!SymbolSelect(sym,true)){SetWait(sym,"","Symbol unavailable");continue;}for(int t=0;t<ArraySize(g_tfs);t++){ENUM_TIMEFRAMES tf=ParseTF(g_tfs[t]);string why;bool bull;double en,sl,tp;datetime bt;if(!FindStrategySetup(sym,tf,bull,en,sl,tp,why,bt)){SetWait(sym,g_tfs[t],why);continue;}if(!ConfirmHigherTimeframeDirection(sym,tf,bull,why)){SetWait(sym,g_tfs[t],why);continue;}string key=SignalKey(sym,tf,bt);g_sigSymbol=sym;g_sigTf=g_tfs[t];g_sigDirection=bull?"BUY":"SELL";g_sigEntry=en;g_sigActualEntry=0;g_sigSubmittedAt=0;g_sigOpenedAt=0;g_sigSL=sl;g_sigTP=tp;g_sigRisk=g_riskPercent;g_sigRationale="Eligible "+g_strategy+" closed-candle setup";if(Seen(key)){SetWait(sym,g_tfs[t],"Duplicate signal suppressed");continue;}bool accepted=Place(sym,tf,bull,en,sl,tp,bt,key);if(accepted)return;if(!accepted){g_sigState="REJECTED";g_sigRationale=g_lastReason;g_sigRetcode=IntegerToString((int)trade.ResultRetcode());g_sigDeal=(string)trade.ResultDeal();}}}}
+void Scan(){if(!g_startupRecoveryReady){g_state="STOPPED";g_lastError="Startup broker snapshot and persisted journals are not reconciled; new orders withheld";return;}if(PhoneTradeOutcomeUnresolved()){g_state="STOPPED";g_lastError="Unresolved MT5 trade result; reconcile before any new order";return;}if(g_sigExecutionState=="POSITION_SL_MODIFY_INTENT"||g_sigCommandId!=""){g_lastError="Position protection request is being reconciled; new entries held until broker acknowledgement";return;}if(g_state!="RUNNING"||g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)return;if((g_sigExecutionState=="POSITION_SL_TIGHTENED"||g_sigExecutionState=="POSITION_SL_NOT_APPLIED")&&g_sigSubmittedAt>0&&TimeGMT()-g_sigSubmittedAt<30)return;if(g_sigOrder!=""&&g_sigExecutionState!="CLOSED_DEAL_RECONCILED"&&g_sigExecutionState!="CANCELLED_OR_EXPIRED"&&g_sigExecutionState!="REJECTED"&&g_sigExecutionState!="UNKNOWN_REQUIRES_RECONCILIATION"&&g_sigExecutionState!="FILLED_POSITION_NOT_FOUND")return;SetWait("","","No eligible setup in active scan list");for(int s=0;s<ArraySize(g_symbols);s++){string sym=g_symbols[s];if(!SymbolSelect(sym,true)){SetWait(sym,"","Symbol unavailable");continue;}for(int t=0;t<ArraySize(g_tfs);t++){ENUM_TIMEFRAMES tf=ParseTF(g_tfs[t]);string why;bool bull;double en,sl,tp;datetime bt;if(!FindStrategySetup(sym,tf,bull,en,sl,tp,why,bt)){SetWait(sym,g_tfs[t],why);continue;}if(!ConfirmHigherTimeframeDirection(sym,tf,bull,why)){SetWait(sym,g_tfs[t],why);continue;}string key=SignalKey(sym,tf,bt);g_sigSymbol=sym;g_sigTf=g_tfs[t];g_sigDirection=bull?"BUY":"SELL";g_sigEntry=en;g_sigActualEntry=0;g_sigSubmittedAt=0;g_sigOpenedAt=0;g_sigSL=sl;g_sigTP=tp;g_sigRisk=g_riskPercent;g_sigRationale="Eligible "+g_strategy+" closed-candle setup";g_sigConfidence=SignalConfidence(sym,tf,bull,en,sl,tp);if(Seen(key)){SetWait(sym,g_tfs[t],"Duplicate signal suppressed");continue;}bool accepted=Place(sym,tf,bull,en,sl,tp,bt,key);if(accepted)return;if(!accepted){g_sigState="REJECTED";g_sigRationale=g_lastReason;g_sigRetcode=IntegerToString((int)trade.ResultRetcode());g_sigDeal=(string)trade.ResultDeal();}}}}
 bool Ack(string id,string outcome,string msg,string resultJson){if(resultJson==""){for(int i=0;i<ArraySize(g_processed);i++)if(g_processed[i]==id){resultJson=g_ackResults[i];break;}}if(resultJson=="")resultJson="[]";string b=StringFormat("{\"outcome\":\"%s\",\"state\":\"%s\",\"message\":\"%s\",\"results\":%s}",outcome,g_state,Esc(msg),resultJson);string response=Api("POST","/v1/terminal/commands/"+id+"/ack",b);return response!=""&&StringFind(response,"\"acknowledged\":true")>=0;}
 bool SaveCursor(){return AtomicWrite("DestinedFX_cursor.txt",IntegerToString(g_cursor));}
 bool PersistProcessed(){string text="";for(int i=0;i<ArraySize(g_processed);i++)text+=g_processed[i]+"|"+g_ackOutcomes[i]+"|"+g_ackMessages[i]+"|"+g_ackResults[i]+"\n";return AtomicWrite("DestinedFX_processed.txt",text);}
@@ -1136,7 +1212,7 @@ string DealsJson()
    }
    return output+"]";
 }
-string LastSignalJson(){if(g_sigSymbol=="")return "null";return StringFormat("{\"state\":\"%s\",\"signal_key\":\"%s\",\"strategy\":\"%s\",\"execution_state\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"direction\":\"%s\",\"entry\":%.10f,\"actual_entry\":%.10f,\"submitted_at\":\"%s\",\"opened_at\":\"%s\",\"stop_loss\":%.10f,\"take_profit\":%.10f,\"risk_percent\":%.4f,\"requested_volume\":%.4f,\"executed_volume\":%.4f,\"rationale\":\"%s\",\"order_retcode\":\"%s\",\"order\":\"%s\",\"deal\":\"%s\",\"position\":\"%s\",\"cost_model\":\"%s\",\"news_status\":\"%s\",\"news_detail\":\"%s\",\"news_source\":\"%s\",\"news_event\":\"%s\",\"news_currency\":\"%s\",\"news_retrieved_at_ms\":%I64d}",g_sigState,Esc(g_lastSignal),Esc(g_strategy),g_sigExecutionState,Esc(g_sigSymbol),Esc(g_sigTf),Esc(g_sigDirection),g_sigEntry,g_sigActualEntry,(g_sigSubmittedAt>0?IsoUtc(g_sigSubmittedAt):"UNAVAILABLE"),(g_sigOpenedAt>0?BrokerTime(g_sigOpenedAt):"UNAVAILABLE"),g_sigSL,g_sigTP,g_sigRisk,g_sigRequestedVolume,g_sigExecutedVolume,Esc(g_sigRationale),Esc(g_sigRetcode),Esc(g_sigOrder),Esc(g_sigDeal),Esc(g_sigPosition),Esc(InpCostModel),Esc(g_newsStatus),Esc(g_newsDetail),Esc(g_newsSource),Esc(g_newsEvent),Esc(g_newsCurrency),g_newsRetrievedMs);}
+string LastSignalJson(){if(g_sigSymbol=="")return "null";return StringFormat("{\"state\":\"%s\",\"signal_key\":\"%s\",\"strategy\":\"%s\",\"execution_state\":\"%s\",\"symbol\":\"%s\",\"timeframe\":\"%s\",\"direction\":\"%s\",\"entry\":%.10f,\"actual_entry\":%.10f,\"submitted_at\":\"%s\",\"opened_at\":\"%s\",\"stop_loss\":%.10f,\"take_profit\":%.10f,\"risk_percent\":%.4f,\"requested_volume\":%.4f,\"executed_volume\":%.4f,\"rationale\":\"%s\",\"reason\":\"%s\",\"confidence\":%.2f,\"confidence_percent\":%.2f,\"order_retcode\":\"%s\",\"order\":\"%s\",\"deal\":\"%s\",\"position\":\"%s\",\"cost_model\":\"%s\",\"news_status\":\"%s\",\"news_detail\":\"%s\",\"news_source\":\"%s\",\"news_event\":\"%s\",\"news_currency\":\"%s\",\"news_retrieved_at_ms\":%I64d}",g_sigState,Esc(g_lastSignal),Esc(g_strategy),g_sigExecutionState,Esc(g_sigSymbol),Esc(g_sigTf),Esc(g_sigDirection),g_sigEntry,g_sigActualEntry,(g_sigSubmittedAt>0?IsoUtc(g_sigSubmittedAt):"UNAVAILABLE"),(g_sigOpenedAt>0?BrokerTime(g_sigOpenedAt):"UNAVAILABLE"),g_sigSL,g_sigTP,g_sigRisk,g_sigRequestedVolume,g_sigExecutedVolume,Esc(g_sigRationale),Esc(g_sigRationale),g_sigConfidence,g_sigConfidence,Esc(g_sigRetcode),Esc(g_sigOrder),Esc(g_sigDeal),Esc(g_sigPosition),Esc(InpCostModel),Esc(g_newsStatus),Esc(g_newsDetail),Esc(g_newsSource),Esc(g_newsEvent),Esc(g_newsCurrency),g_newsRetrievedMs);}
 string NewsJson(){return StringFormat("{\"status\":\"%s\",\"detail\":\"%s\",\"source\":\"%s\",\"event\":\"%s\",\"currency\":\"%s\",\"retrieved_at_ms\":%I64d,\"coverage_from_ms\":%I64d,\"coverage_to_ms\":%I64d,\"event_time_ms\":%I64d,\"blackout_start_ms\":%I64d,\"blackout_end_ms\":%I64d}",Esc(g_newsStatus),Esc(g_newsDetail),Esc(g_newsSource),Esc(g_newsEvent),Esc(g_newsCurrency),g_newsRetrievedMs,g_newsCoverageFromMs,g_newsCoverageToMs,g_newsEventMs,g_newsBlackoutStartMs,g_newsBlackoutEndMs);}
 string ActiveChartSymbol(){
    if(g_analyzerSymbol!="")return g_analyzerSymbol;
@@ -1337,6 +1413,7 @@ void OnTimer(){
          g_lastReason=g_lastError;
       }
    }
+   ManageOpenPositions();
    ReconcileOrder();
    if(!PersistOrderState()){
       g_state="STOPPED";
@@ -1358,4 +1435,15 @@ void OnTimer(){
       g_lastScan=now;
    }
 }
-void OnTick(){/* Timed multi-symbol scanner; intentionally no chart-only trade logic. */}
+datetime g_lastTickScan=0;
+void OnTick(){
+   // Tick-driven scan across every watched pair, throttled so a flood of
+   // ticks cannot rebuild indicators: at most once per InpTickScanSeconds.
+   // The slow timer scan stays as the safety net and still owns heartbeats.
+   if(g_state!="RUNNING")return;
+   datetime now=TimeCurrent();
+   int throttle=MathMax(1,InpTickScanSeconds);
+   if(g_lastTickScan>0&&now-g_lastTickScan<throttle)return;
+   g_lastTickScan=now;
+   if(now-g_lastScan>=throttle){Scan();g_lastScan=now;}
+}
