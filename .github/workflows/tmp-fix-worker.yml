@@ -1,4 +1,4 @@
-name: tmp fix worker v3
+name: tmp fix worker v4
 on:
   push:
     branches: [lightning-drive]
@@ -22,11 +22,9 @@ jobs:
           p = pathlib.Path('managed-worker/worker.py')
           raw = p.read_bytes()
           print('start len', len(raw))
-          if len(raw) < 5000 or b'placeholder' in raw:
+          if len(raw) < 5000:
               good = None
-              revs = subprocess.check_output(['git','rev-list','HEAD']).decode().splitlines()
-              print('revs', len(revs))
-              for rev in revs:
+              for rev in subprocess.check_output(['git','rev-list','HEAD']).decode().splitlines():
                   try:
                       cand = subprocess.check_output(['git','show',rev+':managed-worker/worker.py'], stderr=subprocess.DEVNULL)
                   except Exception:
@@ -45,6 +43,7 @@ jobs:
               s = s.replace(anchor, addition, 1)
           reps = [
             ('and access in VALID_ACCESS and brand in SUPPORTED_BROKER_BRANDS and validate_origin(str(bridge_url))):', 'and access in VALID_ACCESS and broker_brand_valid(brand) and validate_origin(str(bridge_url))):'),
+            ('if brand not in SUPPORTED_BROKER_BRANDS or not isinstance(item, dict):', 'if not broker_brand_valid(brand) or not isinstance(item, dict):'),
             ('if brand not in SUPPORTED_BROKER_BRANDS:', 'if not broker_brand_valid(brand):'),
             ('if legacy_brand not in SUPPORTED_BROKER_BRANDS or legacy_brand != brand:', 'if not broker_brand_valid(legacy_brand) or legacy_brand != brand:'),
             ('if cfg["single_broker_brand"] not in SUPPORTED_BROKER_BRANDS:', 'if not broker_brand_valid(cfg["single_broker_brand"]):'),
@@ -55,7 +54,7 @@ jobs:
               assert n >= 1, a[:80]
               s = s.replace(a,b)
           left = s.count('SUPPORTED_BROKER_BRANDS')
-          print('SUPPORTED occurrences left', left)
+          print('SUPPORTED left', left)
           assert left == 1, 'leftover brand checks'
           p.write_text(s)
           import py_compile; py_compile.compile(str(p), doraise=True)
