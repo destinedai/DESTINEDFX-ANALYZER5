@@ -1,4 +1,4 @@
-name: tmp relay fix
+name: tmp relay fix 1 dedent
 on:
   push:
     branches: [lightning-drive]
@@ -15,67 +15,30 @@ jobs:
         with:
           ref: lightning-drive
           fetch-depth: 1
-      - name: Fix indentation and insert relay
+      - name: Dedent helpers region
         run: |
           python3 - <<'PY'
-          import pathlib, base64
+          import pathlib
           p = pathlib.Path('bridge/app.py')
           lines = p.read_text().splitlines(keepends=True)
-          start = next(i for i,l in enumerate(lines) if l.startswith('    def _host_apply_mt5_login'))
-          tok = next(i for i,l in enumerate(lines) if l.startswith('    def token()'))
-          for i in range(start, tok+1):
-              if lines[i].startswith('    '):
-                  lines[i] = lines[i][4:]
-          if not any(l.startswith('def relay_terminal_signal') for l in lines):
-              block = base64.b64decode('''ZGVmIHJlbGF5X3Rlcm1pbmFsX3NpZ25hbChwYWlyaW5nX2lkLCBhY2NvdW50LCBzaWduYWwsIG1vZGUpOgogICAgIiIiRm9yd2Fy
-ZCBvbmUgcmVhc29uYWJsZSBFQSBzaWduYWwgdG8gdGhlIHBob25lIGF0IG9uY2UsIHdpdGggbm8gc3BhbS4KCiAgICBPbmx5IHJl
-YWwgc2lnbmFscyAoc3ltYm9sLCBCVVkvU0VMTCwgZW50cnksIFNMLCBUUCkgcGFzcy4gVGhlIHNhbWUgc2lnbmFsCiAgICBrZXkg
-aXMgcHVzaGVkIG9uY2U7IGEgc2hvcnQgY29vbGRvd24gcGVyIHN5bWJvbCBzdG9wcyByZXBlYXRzLiBQdXNoIGdvZXMKICAgIHRo
-cm91Z2ggdGhlIGV4aXN0aW5nIG5vdGlmaWNhdGlvbiBjaGFubmVscyBwbHVzIGEgV2ViU29ja2V0IHdoZW4gdGhlIGFwcAogICAg
-aXMgb3Blbi4gQXV0by10cmFkZSBPTiArIGFuIGFjY2VwdGVkIG9yZGVyIGlzIHJlcG9ydGVkIGJ5IHRoZSBleGlzdGluZwogICAg
-dHJhZGUub3BlbmVkIGV2ZW50OyBhIHJlYWR5IHNpZ25hbCBoZXJlIGlzICd0YXAgdG8gZXhlY3V0ZScgdW5sZXNzIHRoZSBFQQog
-ICAgYWxyZWFkeSBmaWxsZWQgaXQuCiAgICAiIiIKICAgIGlmIG5vdCBpc2luc3RhbmNlKHNpZ25hbCwgZGljdCk6CiAgICAgICAg
-cmV0dXJuIDAKICAgIHN0YXRlPXN0cihzaWduYWwuZ2V0KCdzdGF0ZScpIG9yICcnKS5zdHJpcCgpLnVwcGVyKCkKICAgIGlmIHN0
-YXRlIGluICgnV0FJVCcsJ05PTkUnLCcnKToKICAgICAgICByZXR1cm4gMAogICAgc3ltYm9sPXN0cihzaWduYWwuZ2V0KCdzeW1i
-b2wnKSBvciAnJykuc3RyaXAoKQogICAgZGlyZWN0aW9uPXN0cihzaWduYWwuZ2V0KCdkaXJlY3Rpb24nKSBvciAnJykuc3RyaXAo
-KS51cHBlcigpCiAgICBpZiBub3Qgc3ltYm9sIG9yIGRpcmVjdGlvbiBub3QgaW4gKCdCVVknLCdTRUxMJyk6CiAgICAgICAgcmV0
-dXJuIDAKICAgIGRlZiBudW0oa2V5KToKICAgICAgICB0cnk6IHJldHVybiBmbG9hdChzaWduYWwuZ2V0KGtleSkgb3IgMCkKICAg
-ICAgICBleGNlcHQgKFR5cGVFcnJvcixWYWx1ZUVycm9yKTogcmV0dXJuIDAuMAogICAgZW50cnksIHNsLCB0cCA9IG51bSgnZW50
-cnknKSwgbnVtKCdzdG9wX2xvc3MnKSwgbnVtKCd0YWtlX3Byb2ZpdCcpCiAgICBpZiBlbnRyeTw9MCBvciBzbDw9MCBvciB0cDw9
-MDoKICAgICAgICByZXR1cm4gMAogICAga2V5PXN0cihzaWduYWwuZ2V0KCdzaWduYWxfa2V5Jykgb3IgJycpLnN0cmlwKCkKICAg
-IG5vd19lcG9jaD10aW1lLnRpbWUoKQogICAgd2l0aCBfc2lnbmFsX2xvY2s6CiAgICAgICAgbGFzdD1fbGFzdF9zaWduYWxfbm90
-aWZ5LmdldChzeW1ib2wudXBwZXIoKSwgMCkKICAgICAgICBpZiBrZXkgYW5kIF9sYXN0X3NpZ25hbF9ub3RpZnkuZ2V0KCdrZXk6
-JytrZXksIDApOgogICAgICAgICAgICByZXR1cm4gMAogICAgICAgIGlmIG5vd19lcG9jaC1sYXN0IDwgU0lHTkFMX05PVElGWV9D
-T09MRE9XTl9TRUNPTkRTOgogICAgICAgICAgICByZXR1cm4gMAogICAgICAgIF9sYXN0X3NpZ25hbF9ub3RpZnlbc3ltYm9sLnVw
-cGVyKCldPW5vd19lcG9jaAogICAgICAgIGlmIGtleTogX2xhc3Rfc2lnbmFsX25vdGlmeVsna2V5Oicra2V5XT1ub3dfZXBvY2gK
-ICAgIHJhdGlvbmFsZT1zdHIoc2lnbmFsLmdldCgncmF0aW9uYWxlJykgb3Igc2lnbmFsLmdldCgncmVhc29uJykgb3IgJycpLnN0
-cmlwKClbOjMwMF0KICAgIGNvbmZpZGVuY2U9c3RyKHNpZ25hbC5nZXQoJ2NvbmZpZGVuY2UnKSBvciBzaWduYWwuZ2V0KCdjb25m
-aWRlbmNlX3BlcmNlbnQnKSBvciAnJykuc3RyaXAoKQogICAgZXhlY3V0ZWRfc3RhdGU9c3RyKHNpZ25hbC5nZXQoJ2V4ZWN1dGlv
-bl9zdGF0ZScpIG9yICcnKS5zdHJpcCgpLnVwcGVyKCkKICAgIHRpY2tldD1zdHIoc2lnbmFsLmdldCgncG9zaXRpb24nKSBvciBz
-aWduYWwuZ2V0KCdvcmRlcicpIG9yICcnKS5zdHJpcCgpCiAgICBhdXRvX29uID0gZXhlY3V0ZWRfc3RhdGUgaW4gKCdGSUxMRUQn
-LCdQQVJUSUFMTFlfRklMTEVEJywnT1JERVJfU1VCTUlUVEVEJywnT1JERVJfQUNDRVBURUQnKSBvciBib29sKHRpY2tldCkKICAg
-IHBheWxvYWQ9eydzeW1ib2wnOnN5bWJvbCwnZGlyZWN0aW9uJzpkaXJlY3Rpb24sJ3RpbWVmcmFtZSc6c3RyKHNpZ25hbC5nZXQo
-J3RpbWVmcmFtZScpIG9yICcnKSwKICAgICAgICAgICAgICdlbnRyeSc6ZW50cnksJ3N0b3BfbG9zcyc6c2wsJ3Rha2VfcHJvZml0
-Jzp0cCwnY29uZmlkZW5jZSc6Y29uZmlkZW5jZSwKICAgICAgICAgICAgICdyZWFzb24nOnJhdGlvbmFsZSwnYWNjb3VudF9tb2Rl
-Jzptb2RlIG9yICcnLAogICAgICAgICAgICAgJ2xvZ2luJzooYWNjb3VudCBvciB7fSkuZ2V0KCdsb2dpbicpLCdzZXJ2ZXInOihh
-Y2NvdW50IG9yIHt9KS5nZXQoJ3NlcnZlcicpLAogICAgICAgICAgICAgJ3N0cmF0ZWd5JzpzdHIoc2lnbmFsLmdldCgnc3RyYXRl
-Z3knKSBvciAnJyksJ2F1dG9fdHJhZGUnOmF1dG9fb24sCiAgICAgICAgICAgICAndGlja2V0Jzp0aWNrZXQsJ2V4ZWN1dGlvbl9z
-dGF0ZSc6ZXhlY3V0ZWRfc3RhdGUsCiAgICAgICAgICAgICAnbWVzc2FnZSc6KCdFeGVjdXRlZDogVGlja2V0ICMlcycgJSB0aWNr
-ZXQgaWYgKGF1dG9fb24gYW5kIHRpY2tldCkgZWxzZSAnU2lnbmFsIHJlYWR5IOKAlCBUYXAgdG8gZXhlY3V0ZScpfQogICAgbWVz
-c2FnZT17J3R5cGUnOidzaWduYWwnLCdwYWlyaW5nX2lkJzpwYWlyaW5nX2lkLCdwYXlsb2FkJzpwYXlsb2FkLCdjcmVhdGVkJzpu
-b3dfZXBvY2h9CiAgICBfcHVibGlzaF9zaWduYWwocGFpcmluZ19pZCwgbWVzc2FnZSkKICAgIHJldHVybiBub3RpZnlfZXZlbnQo
-cGFpcmluZ19pZCwnc2lnbmFsLnJlYWR5JyxwYXlsb2FkLAogICAgICAgICAgICAgICAgICAgICAgICAnc2lnbmFsLnJlYWR5OiVz
-JyAlIChrZXkgb3IgJyVzOiVzOiVzOiVkJyAlIChzeW1ib2wsZGlyZWN0aW9uLG1vZGUgb3IgJycsaW50KG5vd19lcG9jaCkpKSkK
-Cgo=''').decode()
-              lines.insert(tok, block)
-          p.write_text(''.join(lines))
+          starts = [i for i,l in enumerate(lines) if l.startswith('    def _host_apply_mt5_login')]
+          if starts:
+              start = starts[0]
+              tok = next(i for i,l in enumerate(lines) if l.startswith('    def token()'))
+              for i in range(start, tok+1):
+                  if lines[i].startswith('    '):
+                      lines[i] = lines[i][4:]
+              p.write_text(''.join(lines))
+              print('dedented', start, tok)
+          else:
+              print('already dedented')
           import py_compile; py_compile.compile(str(p), doraise=True)
-          print('relay fix ok')
+          print('compile ok')
           PY
           rm -f .github/workflows/tmp-relay-b2.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then echo nothing; exit 0; fi
-          git commit -m "fix(lightning): dedent saved-account helpers, add signal relay"
+          git commit -m "fix(lightning): dedent saved-account helpers mis-indented by insert"
           git push origin HEAD:lightning-drive
