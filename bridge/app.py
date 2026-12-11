@@ -2867,7 +2867,7 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
     fernet,worker_secret=managed_config()
     if not x.consent or x.access_type not in ('MASTER','INVESTOR') or x.account_mode not in (None,'DEMO','LIVE') or not x.login.isdigit() or not 1 <= len(x.login) <= 20 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',x.server) or any(ord(ch)<32 or ord(ch)==127 for ch in x.password): raise HTTPException(422,'Consent, account number, exact server name, account mode, and valid access_type are required')
     brand=x.broker_brand.strip().upper()
-    if brand not in ('FBS','EXNESS','HFM','DERIV'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
+    if not _broker_brand_valid(brand): raise HTTPException(422,'A valid broker name is required (2-32 letters/numbers, no UNKNOWN); pick the exact server from Server Search')
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -3687,7 +3687,7 @@ def auto_pair_app(request:Request, body:dict,
     brand=str(body.get('broker_brand','')).strip().upper()
     mode=str(body.get('account_mode','')).strip().upper()
     device_id=str(body.get('device_id','')).strip().lower()
-    if brand not in ('FBS','EXNESS','HFM','DERIV') or mode not in ('DEMO','LIVE'):
+    if not _broker_brand_valid(brand) or mode not in ('DEMO','LIVE'):
         raise HTTPException(422,detail={'code':'PROFILE_INVALID','message':'A supported broker and account mode are required'})
     ip=client_ip(request)
     timestamp=time.time()
@@ -4488,6 +4488,18 @@ def terminal_news_verdict(symbol:str=Query(min_length=1,max_length=64),authoriza
 
 SERVER_NAME_PATTERN=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 SUPPORTED_BROKER_BRANDS=('FBS','EXNESS','HFM','DERIV')
+BROKER_BRAND_PATTERN=re.compile(r'^[A-Z0-9][A-Z0-9 .&_-]{1,31}$')
+
+
+def _broker_brand_valid(brand):
+    """Any broker name works; the exact server name is what must match."""
+    value=str(brand or '').strip().upper()
+    if not value or value=='UNKNOWN':
+        return False
+    normalized=''.join(ch for ch in value if ch.isalnum())
+    if len(normalized)<2 or len(normalized)>32:
+        return False
+    return bool(BROKER_BRAND_PATTERN.fullmatch(value))
 
 
 def _server_event(c,action,server_id='',brand='',server='',detail=''):
@@ -4507,7 +4519,7 @@ def _validate_server_fields(brand,server,account_mode,company):
     server=str(server or '').strip()
     mode=str(account_mode or '').strip().upper()
     company=str(company or '').strip()
-    if brand not in SUPPORTED_BROKER_BRANDS:
+    if not _broker_brand_valid(brand):
         raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A supported broker brand is required'})
     if not SERVER_NAME_PATTERN.fullmatch(server):
         raise HTTPException(422,detail={'code':'SERVER_INVALID','message':'Server must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ with no spaces or brackets'})
@@ -4527,7 +4539,7 @@ def list_broker_servers(broker_brand:str=Query(default=''),account_mode:str=Quer
     brand=str(broker_brand or '').strip().upper()
     mode=str(account_mode or '').strip().upper()
     search=str(q or '').strip()
-    if brand and brand not in SUPPORTED_BROKER_BRANDS:
+    if brand and not _broker_brand_valid(brand):
         raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A supported broker brand is required'})
     if mode and mode not in ('DEMO','LIVE'):
         raise HTTPException(422,detail={'code':'SERVER_MODE_INVALID','message':'Account mode must be DEMO or LIVE'})
@@ -4599,7 +4611,7 @@ def sync_broker_servers(body:dict,authorization:str|None=Header(default=None)):
     auth(authorization,'app')
     brand=str(body.get('broker_brand','')).strip().upper()
     mode=str(body.get('account_mode','')).strip().upper()
-    if brand not in SUPPORTED_BROKER_BRANDS or mode not in ('DEMO','LIVE'):
+    if not _broker_brand_valid(brand) or mode not in ('DEMO','LIVE'):
         raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A supported broker brand and DEMO/LIVE mode are required'})
     labels=search_mt5_servers(brand,mode,brand)
     imported=[]
