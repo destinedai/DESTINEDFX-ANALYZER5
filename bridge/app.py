@@ -3984,6 +3984,27 @@ def safe_terminal_chart_symbol(value):
 
 
 
+@app.get('/v1/mt5/servers')
+def mt5_servers_search(query: str = Query(default='', max_length=96),
+                      mode: str = Query(default='', max_length=4)):
+    """Search MT5 servers by broker text. Returns exact catalogue labels only."""
+    broker_query=str(query or '').strip()
+    account_mode=str(mode or '').strip().upper()
+    normalized=re.sub(r'[^A-Za-z0-9]', '', broker_query)
+    if len(normalized)<2 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 .&_-]{1,63}', broker_query):
+        raise HTTPException(400, detail={'code':'INVALID_BROKER_SEARCH','message':'Server search needs a broker name of at least 2 letters'})
+    servers=[]
+    if account_mode in ('DEMO','LIVE'):
+        servers=search_mt5_servers(broker_query, account_mode, broker_query)
+    else:
+        for m in ('DEMO','LIVE'):
+            servers.extend(search_mt5_servers(broker_query, m, broker_query))
+    servers=sorted(set(servers))
+    return {'query':broker_query,'mode':account_mode or None,'servers':servers,
+            'count':len(servers),'catalog_available':bool(servers),
+            'source':'MT5 Config/servers.dat'}
+
+
 @app.get('/v1/mt5/server-catalog')
 def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
                        mode: str = Query(..., min_length=4, max_length=4),
