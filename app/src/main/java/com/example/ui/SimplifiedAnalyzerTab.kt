@@ -334,6 +334,8 @@ fun SimplifiedAnalyzerTab(
             takeProfit = insight.takeProfit.takeIf { levelsValid }
         )
 
+        Mt5IndicatorsCard(insight, selectedSymbol)
+
         Box(
             Modifier.fillMaxWidth().height(300.dp).background(ChartBackground, RoundedCornerShape(6.dp))
                 .border(1.dp, CardBorder, RoundedCornerShape(6.dp)).testTag("mt5_chart")
@@ -566,6 +568,40 @@ private fun Mt5SignalCard(
             Mt5LevelChip("S/L", stopLoss, symbol, LossRed, Modifier.weight(1f))
             Mt5LevelChip("T/P", takeProfit, symbol, ProfitGreen, Modifier.weight(1f))
         }
+    }
+}
+
+@Composable
+private fun Mt5IndicatorsCard(insight: MT5AnalyzerInsight, symbol: String) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("mt5_indicators"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Mt5Badge(
+            "RSI",
+            insight.rsi?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
+            when {
+                insight.rsi == null -> TextMuted
+                insight.rsi >= 70.0 -> LossRed
+                insight.rsi <= 30.0 -> ProfitGreen
+                else -> TextPrimary
+            }
+        )
+        Mt5Badge("EMA20", insight.ema20?.let { formatPrice(it, symbol) } ?: "—", TextPrimary)
+        Mt5Badge("EMA50", insight.ema50?.let { formatPrice(it, symbol) } ?: "—", TextPrimary)
+        Mt5Badge(
+            "MACD",
+            insight.macd?.let { String.format(Locale.US, "%.5f", it) } ?: "—",
+            when {
+                insight.macd == null -> TextMuted
+                insight.macd >= 0.0 -> ProfitGreen
+                else -> LossRed
+            }
+        )
+        Mt5Badge("STRUCT", insight.structure, TextSecondary)
+        Mt5Badge("STATE", insight.marketState, if (insight.marketState == "RANGING" || insight.marketState == "COOLING") WarningAmber else ElectricCyan)
+        Mt5Badge("HTF", insight.higherTimeframe, ElectricCyan)
+        Mt5Badge("SESSION", insight.session, TextSecondary)
     }
 }
 

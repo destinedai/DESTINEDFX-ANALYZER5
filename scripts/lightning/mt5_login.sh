@@ -101,6 +101,8 @@ export WINEPREFIX
 # say exactly what is broken and how to fix it, then stop.
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/wine_prefix.sh"
+# The same staging Wine that owns the prefix must start the terminal.
+wine_launch_path_fix
 if ! wine_prefix_ok "$WINEPREFIX"; then
   echo "ERROR: the Wine prefix is broken, so MT5 cannot start (no ghost process will be started)." >&2
   echo "Problem: $(wine_prefix_problem "$WINEPREFIX")" >&2
@@ -151,7 +153,7 @@ echo "Starting MT5 with login $LOGIN on $SERVER (config: $CONFIG_WIN). Password 
 # Clear the log on each start: old c0000135 lines must not look like the
 # result of this start.
 : > "$DATA/logs/mt5.log"
-nohup wine "$TERMINAL_DIR/terminal64.exe" "/config:$CONFIG_WIN" \
+nohup "$(wine_launch_bin)" "$TERMINAL_DIR/terminal64.exe" "/config:$CONFIG_WIN" \
   > "$DATA/logs/mt5.log" 2>&1 &
 # Wait for the real window, not just the process (proven ghost failure:
 # terminal64.exe ran with no window). Up to 30s in total: at 25s we try

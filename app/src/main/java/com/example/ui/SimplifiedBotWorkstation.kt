@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -89,6 +91,7 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.GoldPrimary
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.ProfitGreen
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
@@ -204,6 +207,29 @@ fun isValidDemoPassEvidence(
     soakDays in 5..7 && orderLifecyclePass && dailyReconciliationPass && restartTestPass && riskControlsPass && evidencePathCount > 0
 
 fun canSelectMt5Mode(mode: String, broker: String, acceptedDemoPassDigests: Map<String, String>): Boolean = true
+
+/**
+ * The Bot can trade one exact symbol from the live terminal. The EA accepts an
+ * exact broker symbol, so the app sends the chosen name only when a fresh quote
+ * proves it exists in this account's Market Watch. Otherwise it keeps the safe
+ * Market Watch AUTO scan.
+ */
+internal fun botStartSymbols(selected: String, brokerSymbols: List<String>): JSONArray {
+    val clean = selected.trim()
+    val exact = brokerSymbols.firstOrNull { it.equals(clean, ignoreCase = true) }
+    return JSONArray().put(exact ?: "AUTO")
+}
+
+/** Selected timeframe first, then the standard confirmation set. */
+internal fun botStartTimeframes(selected: String): JSONArray {
+    val clean = selected.trim().uppercase()
+    val ordered = (listOf(clean) + listOf("M5", "M15", "M30", "H1", "H4", "D1"))
+        .filter { it in setOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1") }
+        .distinct()
+    val array = JSONArray()
+    ordered.forEach { array.put(it) }
+    return array
+}
 
 fun liveLeaseStatusLabel(serverLeaseActive: Boolean): String = if (serverLeaseActive) {
     "LIVE ARMED · SERVER LEASE ACTIVE"
@@ -993,10 +1019,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         }
                         "START" -> {
                             val botConfig = viewModel.findBestBotOpportunity()
+                            val brokerSymbols = mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol }
+                            val symbols = botStartSymbols(botConfig.symbol, brokerSymbols)
                             val config = JSONObject()
                                 .put("strategy", botConfig.strategyId)
-                                .put("symbols", JSONArray().put("AUTO"))
-                                .put("timeframes", JSONArray().put("M5").put("M15").put("M30").put("H1").put("H4").put("D1"))
+                                .put("symbols", symbols)
+                                .put("timeframes", botStartTimeframes(botConfig.timeframe))
                                 .put("risk_percent", botConfig.riskPercent)
                                 .put("initial_volume", botConfig.lot)
                                 .put("max_volume", botConfig.lot)
@@ -1004,7 +1032,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 .put("max_daily_loss_percent", 5.0)
                                 .put("max_concurrent_positions", 2)
                             val result = client.command(UUID.randomUUID().toString(), "START", config)
-                            if (result.queued) "Bot start requested. Scanning up to 32 instruments from MT5 Market Watch." else "The MT5 Bridge did not accept the start request. No execution is confirmed."
+                            if (result.queued) "Bot start requested for ${symbols.optString(0)} on ${botConfig.timeframe}." else "The MT5 Bridge did not accept the start request. No execution is confirmed."
                         }
                         "STOP" -> stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
                         "CLOSE_POSITION_SELECTED", "CANCEL_PENDING_SELECTED" -> {
@@ -2534,6 +2562,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
 
         if (connected || broker.usesManagedMt5Terminal) {
             ConnectedBotDashboard(
+                viewModel = viewModel,
                 broker = broker,
                 mt5Snapshot = mt5Snapshot,
                 derivAccount = derivAccount,
@@ -2549,17 +2578,21 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 statusMessage = message,
                 onStart = {
                     scope.launch {
-                        busy = true; commandPending = true; message = "Starting the MT5 EA AUTO Market Watch scan…"
+                        busy = true; commandPending = true; message = "Starting the MT5 EA bot with the selected setup…"
                         try {
                             if (broker.usesManagedMt5Terminal) {
                                 val client = requireNotNull(bridge)
                                 require(mt5Mode != "LIVE" || mt5Snapshot?.liveAuthorized == true) {
                                     "LIVE START blocked: explicitly authorize this exact LIVE profile first."
                                 }
+                                val symbols = botStartSymbols(
+                                    viewModel.botSelectedTicker.value,
+                                    mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol },
+                                )
                                 val config = JSONObject()
                                     .put("strategy", viewModel.botSelectedStrategyId.value)
-                                    .put("symbols", JSONArray().put("AUTO"))
-                                    .put("timeframes", JSONArray().put("M5").put("M15").put("M30").put("H1").put("H4").put("D1"))
+                                    .put("symbols", symbols)
+                                    .put("timeframes", botStartTimeframes(viewModel.botSelectedTimeframe.value))
                                     .put("risk_percent", viewModel.botRiskPercent.value)
                                     .put("initial_volume", viewModel.botLot.value)
                                     .put("max_volume", viewModel.botLot.value)
@@ -2588,7 +2621,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         }
                                     }
                                     message = if (confirmed) {
-                                        "EA RUNNING · scanning up to 32 instruments selected in MT5 Market Watch. The EA chooses entries only after higher-timeframe confirmation."
+                                        if (symbols.optString(0) == "AUTO") {
+                                            "EA RUNNING · scanning up to 32 instruments selected in MT5 Market Watch. The EA chooses entries only after higher-timeframe confirmation."
+                                        } else {
+                                            "EA RUNNING · ${symbols.optString(0)} on ${viewModel.botSelectedTimeframe.value}. The EA chooses entries only after higher-timeframe confirmation."
+                                        }
                                     } else {
                                         "START queued, but a fresh EA RUNNING heartbeat was not confirmed. No trade execution is being claimed. " + latest?.connectionWarning.orEmpty()
                                     }
@@ -2785,6 +2822,7 @@ private fun LoginField(label: String, value: String, onChange: (String) -> Unit,
 
 @Composable
 private fun ConnectedBotDashboard(
+    viewModel: DestinedFXViewModel,
     broker: BrokerType,
     mt5Snapshot: MT5RemoteBridgeClient.Snapshot?,
     derivAccount: com.example.data.deriv.DerivAccountInfo?,
@@ -2872,6 +2910,95 @@ private fun ConnectedBotDashboard(
                 val statusText = if (broker.usesManagedMt5Terminal && !mt5Ready) "MT5 NOT CONNECTED" else if (running) "RUNNING" else "STOPPED"
                 Text("Status: $statusText", color = if (statusText == "RUNNING") ProfitGreen else TextSecondary,
                     fontSize = 15.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        if (broker.usesManagedMt5Terminal) {
+            val brokerSymbols = mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol }.distinct().sorted()
+            val effectiveSymbol = brokerSymbols.firstOrNull { it.equals(botSymbol, true) } ?: "AUTO"
+            val lastSignal = mt5Snapshot?.lastSignal
+            val lastSl = lastSignal?.optDouble("stop_loss", 0.0)?.takeIf { it.isFinite() && it > 0.0 }
+            val lastTp = lastSignal?.optDouble("take_profit", 0.0)?.takeIf { it.isFinite() && it > 0.0 }
+            Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("BOT SETUP", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    Text("PAIR · exact MT5 Market Watch symbol", color = TextSecondary, fontSize = 9.sp)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        (listOf("AUTO") + brokerSymbols).distinct().forEach { symbol ->
+                            FilterChip(
+                                selected = effectiveSymbol.equals(symbol, true),
+                                onClick = { viewModel.selectBotTicker(symbol) },
+                                label = { Text(symbol, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) },
+                                modifier = Modifier.testTag("bot_pair_$symbol"),
+                            )
+                        }
+                    }
+                    if (brokerSymbols.isEmpty()) {
+                        Text("No fresh MT5 quotes yet, so START safely falls back to a Market Watch scan.",
+                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
+                    } else if (effectiveSymbol == "AUTO") {
+                        Text("Selected pair is not in this account's Market Watch. START scans all Market Watch symbols.",
+                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("LOT", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = { viewModel.setBotLot((botLot - 0.01).coerceAtLeast(0.01)) },
+                            enabled = !commandPending,
+                            modifier = Modifier.testTag("bot_lot_minus"),
+                        ) { Text("−", fontSize = 16.sp) }
+                        Text(
+                            String.format(Locale.US, "%.2f", botLot),
+                            color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("bot_lot_value")
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.setBotLot((botLot + 0.01).coerceAtMost(100.0)) },
+                            enabled = !commandPending,
+                            modifier = Modifier.testTag("bot_lot_plus"),
+                        ) { Text("+", fontSize = 16.sp) }
+                    }
+                    Text("TIMEFRAME", color = TextSecondary, fontSize = 9.sp)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1").forEach { tf ->
+                            FilterChip(
+                                selected = botTimeframe.equals(tf, true),
+                                onClick = { viewModel.selectBotTimeframe(tf) },
+                                label = { Text(tf, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) },
+                                modifier = Modifier.testTag("bot_tf_$tf"),
+                            )
+                        }
+                    }
+                    Text("STRATEGY", color = TextSecondary, fontSize = 9.sp)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.destinedfx.core.strategy.StrategyRegistry.allStrategies
+                            .filter { it.botExecutionEligible }
+                            .forEach { strategy ->
+                                FilterChip(
+                                    selected = strategy.id == botStrategyId,
+                                    onClick = { viewModel.selectBotStrategy(strategy.id) },
+                                    label = { Text(strategy.name, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                                    modifier = Modifier.testTag("bot_strategy_${strategy.id}"),
+                                )
+                            }
+                    }
+                    Text(
+                        "SL " + (lastSl?.let { String.format(Locale.US, "%.5f", it) } ?: "set by EA on entry") +
+                            " · TP " + (lastTp?.let { String.format(Locale.US, "%.5f", it) } ?: "set by EA on entry"),
+                        color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.testTag("bot_sl_tp")
+                    )
+                    Text("SL/TP are calculated and sent by the EA for each entry from this account's live price, spread and risk.",
+                        color = TextMuted, fontSize = 8.5.sp, lineHeight = 12.sp)
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

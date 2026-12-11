@@ -33,6 +33,33 @@ wine_staging_candidates() {
   return 1
 }
 
+# The binary that must launch MT5. Prefer WineHQ Staging even when the
+# caller's PATH still points at Ubuntu wine: mixing them rebuilt the prefix
+# with one Wine and launched MT5 with the other, which is the proven ghost
+# window. Prints one path, or "wine" when no candidate exists.
+wine_launch_bin() {
+  local w=""
+  if [ -n "${WINE_BIN:-}" ] && [ -x "$WINE_BIN" ]; then printf '%s\n' "$WINE_BIN"; return 0; fi
+  w="$(wine_staging_candidates 2>/dev/null | awk '{print $1}') "
+  w="${w% }"
+  if [ -n "$w" ] && [ -x "$w" ]; then printf '%s\n' "$w"; return 0; fi
+  printf 'wine\n'
+}
+
+# Put the launch binary's folder first in PATH and export WINE_BIN, so every
+# child process (Bridge, login script, installer) uses the same Wine.
+wine_launch_path_fix() {
+  local bin
+  bin="$(wine_launch_bin)"
+  case "$bin" in
+    */*)
+      [ -x "$bin" ] || return 0
+      export WINE_BIN="$bin"
+      export PATH="$(dirname "$bin"):$PATH"
+      ;;
+  esac
+}
+
 wine_is_staging() {
   local bin
   bin="${WINE_BIN:-}"

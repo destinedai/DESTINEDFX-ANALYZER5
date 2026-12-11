@@ -13,17 +13,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,9 +112,48 @@ object TradeReviewCalculator {
         positions: List<JSONObject>,
         closedDeals: List<JSONObject>,
         today: LocalDate = LocalDate.now(ZoneOffset.UTC),
+    ): TradeReviewSummary = summarizeInternal(positions, closedDeals, today)
+
+    /** Every closed deal the terminal reported, for the date filter in Trade Review. */
+    fun summarizeAll(
+        positions: List<JSONObject>,
+        closedDeals: List<JSONObject>,
+    ): TradeReviewSummary = summarizeInternal(positions, closedDeals, null)
+
+    /** Recompute totals for the rows that survive the pair/result/date filters. */
+    fun summarizeRows(rows: List<TradeReviewRow>): TradeReviewSummary {
+        val open = rows.filter { it.open }
+        val closed = rows.filter { !it.open }
+        val closedProfit = closed.sumOf { it.profit }
+        val openProfit = open.sumOf { it.profit }
+        val winsList = closed.filter { it.profit > 0.0 }
+        val lossList = closed.filter { it.profit < 0.0 }
+        val equity = mutableListOf<Double>()
+        if (closed.isNotEmpty() || open.isNotEmpty()) {
+            var running = 0.0
+            equity += running
+            closed.forEach { running += it.profit; equity += running }
+            if (open.isNotEmpty()) equity += running + openProfit
+        }
+        return TradeReviewSummary(
+            rows = rows,
+            closedProfit = closedProfit,
+            openProfit = openProfit,
+            wins = winsList.size,
+            losses = lossList.size,
+            biggestWin = winsList.maxOfOrNull { it.profit },
+            biggestLoss = lossList.minOfOrNull { it.profit },
+            equityPoints = equity,
+        )
+    }
+
+    private fun summarizeInternal(
+        positions: List<JSONObject>,
+        closedDeals: List<JSONObject>,
+        today: LocalDate?,
     ): TradeReviewSummary {
         val closed = closedDeals
-            .filter { isToday(it.optString("closed_at"), today) }
+            .filter { today == null || isToday(it.optString("closed_at"), today) }
             .map { deal ->
                 val closedAt = deal.optString("closed_at")
                 TradeReviewRow(
@@ -183,7 +229,11 @@ private fun pnlColor(value: Double): Color = when {
 private sealed interface ModeState {
     data object Loading : ModeState
     data object NotLoggedIn : ModeState
-    data class Ready(val snapshot: MT5RemoteBridgeClient.Snapshot, val summary: TradeReviewSummary) : ModeState
+    data class Ready(
+        val snapshot: MT5RemoteBridgeClient.Snapshot,
+        val summary: TradeReviewSummary,
+        val allSummary: TradeReviewSummary,
+    ) : ModeState
 }
 
 @Composable
@@ -197,7 +247,11 @@ fun TradeReviewTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit) {
     suspend fun load(mode: String): ModeState {
         val snapshot = viewModel.fetchMt5SnapshotForMode(mode)
         return if (snapshot == null || !snapshot.isReviewReady()) ModeState.NotLoggedIn
-        else ModeState.Ready(snapshot, TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()))
+        else ModeState.Ready(
+            snapshot,
+            TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
+            TradeReviewCalculator.summarizeAll(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
+        )
     }
 
     suspend fun refreshBoth() {
@@ -304,16 +358,97 @@ private fun LoginPrompt(onOpenLogin: () -> Unit) {
 
 @Composable
 private fun ReadyContent(state: ModeState.Ready) {
-    val s = state.summary
     val cur = state.snapshot.currency
+    var symbolFilter by remember { mutableStateOf("ALL") }
+    var resultFilter by remember { mutableStateOf("ALL") }
+    var dateFilter by remember { mutableStateOf("TODAY") }
+    var selectedRow by remember { mutableStateOf<TradeReviewRow?>(null) }
+
+    val todayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toEpochSecond()
+    val cutoff = when (dateFilter) {
+        "TODAY" -> todayStart
+        "7D" -> todayStart - 6 * 86_400L
+        else -> 0L
+    }
+    val symbols = state.allSummary.rows.map { it.symbol }.filter { it.isNotBlank() }.distinct().sorted()
+    val rows = state.allSummary.rows.filter { row ->
+        (row.open || (row.closedAtEpochSec ?: 0L) >= cutoff) &&
+            (symbolFilter == "ALL" || row.symbol.equals(symbolFilter, true)) &&
+            when (resultFilter) {
+                "WIN" -> !row.open && row.profit > 0.0
+                "LOSS" -> !row.open && row.profit < 0.0
+                "OPEN" -> row.open
+                else -> true
+            }
+    }
+    val s = TradeReviewCalculator.summarizeRows(rows)
+
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp)).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("PAIR", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("ALL") + symbols) { option ->
+                        FilterChip(
+                            selected = symbolFilter == option,
+                            onClick = { symbolFilter = option },
+                            label = { Text(option, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = DarkBackground,
+                                containerColor = DarkSurfaceVariant,
+                                labelColor = TextSecondary,
+                            ),
+                            modifier = Modifier.testTag("trade_review_filter_symbol_$option")
+                        )
+                    }
+                }
+                Text("RESULT", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("ALL", "WIN", "LOSS", "OPEN").forEach { option ->
+                        FilterChip(
+                            selected = resultFilter == option,
+                            onClick = { resultFilter = option },
+                            label = { Text(option, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = DarkBackground,
+                                containerColor = DarkSurfaceVariant,
+                                labelColor = TextSecondary,
+                            ),
+                            modifier = Modifier.testTag("trade_review_filter_result_$option")
+                        )
+                    }
+                }
+                Text("DATE", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("TODAY" to "TODAY", "7D" to "7 DAYS", "ALL" to "ALL LOADED").forEach { (value, label) ->
+                        FilterChip(
+                            selected = dateFilter == value,
+                            onClick = { dateFilter = value },
+                            label = { Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GoldPrimary,
+                                selectedLabelColor = DarkBackground,
+                                containerColor = DarkSurfaceVariant,
+                                labelColor = TextSecondary,
+                            ),
+                            modifier = Modifier.testTag("trade_review_filter_date_$value")
+                        )
+                    }
+                }
+            }
+        }
         item {
             Column(
                 modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                StatRow("Total P/L Today", money(s.totalProfit, cur), pnlColor(s.totalProfit))
-                StatRow("Total Trades Today", s.totalTrades.toString(), TextPrimary)
+                StatRow("Total P/L (filter)", money(s.totalProfit, cur), pnlColor(s.totalProfit))
+                StatRow("Trades shown", s.totalTrades.toString(), TextPrimary)
                 StatRow("Wins / Losses", "${s.wins} / ${s.losses}", TextPrimary)
                 StatRow("Win Rate", s.winRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-", TextPrimary)
                 StatRow("Biggest Win", s.biggestWin?.let { money(it, cur) } ?: "-", s.biggestWin?.let { ProfitGreen } ?: TextPrimary)
@@ -325,15 +460,39 @@ private fun ReadyContent(state: ModeState.Ready) {
         if (s.rows.isEmpty()) {
             item {
                 Text(
-                    "No trades today",
+                    "No trades match these filters",
                     color = TextSecondary,
                     fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("trade_review_no_trades")
                 )
             }
         } else {
-            items(s.rows, key = { "${it.open}-${it.ticket}" }) { row -> TradeRowCard(row, cur) }
+            items(s.rows, key = { "${it.open}-${it.ticket}" }) { row ->
+                TradeRowCard(row, cur) { selectedRow = row }
+            }
         }
+    }
+
+    selectedRow?.let { row ->
+        AlertDialog(
+            onDismissRequest = { selectedRow = null },
+            title = { Text("${row.symbol} · ${row.direction}", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatRow("Ticket", row.ticket, TextPrimary)
+                    StatRow("State", if (row.open) "OPEN" else "CLOSED", if (row.open) GoldPrimary else TextPrimary)
+                    StatRow("Time", row.time, TextPrimary)
+                    StatRow("Volume (lots)", row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
+                    StatRow("Entry", price(row.entry), TextPrimary)
+                    StatRow(if (row.open) "Current" else "Exit", price(row.exitOrCurrent), TextPrimary)
+                    StatRow("Profit", money(row.profit, cur), pnlColor(row.profit))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedRow = null }) { Text("CLOSE") }
+            },
+            containerColor = DarkSurface,
+        )
     }
 }
 
@@ -374,10 +533,12 @@ private fun EquityCurve(points: List<Double>) {
 }
 
 @Composable
-private fun TradeRowCard(row: TradeReviewRow, currency: String) {
+private fun TradeRowCard(row: TradeReviewRow, currency: String, onClick: () -> Unit) {
     val dirColor = if (row.direction == "BUY") ProfitGreen else LossRed
     Column(
-        modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(10.dp)).padding(12.dp).testTag("trade_review_row_${row.ticket}"),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .background(DarkSurface, RoundedCornerShape(10.dp)).padding(12.dp)
+            .testTag("trade_review_row_${row.ticket}"),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

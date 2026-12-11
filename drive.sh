@@ -258,7 +258,15 @@ fi
 # Prove the MT5 window is real (not the 312x102 ghost) and health is fast.
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
-    _wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+    # MT5 needs up to ~90 s to paint its first real frame on a cold start.
+    # Wait for it here, so a re-run does not fail the proof just because the
+    # window is still opening.
+    _wid=""
+    for _try in $(seq 1 18); do
+      _wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+      [ -n "$_wid" ] && break
+      sleep 5
+    done
     if [ -z "$_wid" ]; then
       for _c in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --onlyvisible '' 2>/dev/null || true); do
         _g="$(DISPLAY="${DISPLAY:-:1}" xdotool "$_c" getwindowgeometry 2>/dev/null || true)"

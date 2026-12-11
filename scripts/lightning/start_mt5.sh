@@ -23,6 +23,9 @@ fi
 # window and only /health mt5_status.reachable:false shows the failure.
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/wine_prefix.sh"
+# Launch with the same Wine that built the prefix (staging), never whatever
+# "wine" happens to be first in PATH.
+wine_launch_path_fix
 if ! wine_prefix_ok "$WINEPREFIX"; then
   echo "ERROR: the Wine prefix is broken, so MT5 cannot start (no ghost process will be started)." >&2
   echo "Problem: $(wine_prefix_problem "$WINEPREFIX")" >&2
@@ -62,7 +65,7 @@ echo "Starting MT5 on $DISPLAY"
 # Clear the log on each start, so old c0000135 lines never masquerade as
 # this start's result.
 : > "$ROOT/.data/logs/mt5.log"
-nohup wine "$TERMINAL" > "$ROOT/.data/logs/mt5.log" 2>&1 &
+nohup "$(wine_launch_bin)" "$TERMINAL" > "$ROOT/.data/logs/mt5.log" 2>&1 &
 # Wait for the real window, not just the process (proven ghost failure).
 # Up to 30s total; windowactivate once it is found (and again at 25s if
 # it only just appeared). No window by 30s = fail with the log tail and

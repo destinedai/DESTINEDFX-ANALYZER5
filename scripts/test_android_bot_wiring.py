@@ -49,10 +49,14 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
     assert "const val MAX_ATTEMPTS = 12" in BACKEND
 
 
-def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():
+def test_mt5_dashboard_start_uses_an_exact_live_market_watch_symbol_else_auto():
     block = WORKSTATION.split("onStart = {", 1)[1].split("onStop = {", 1)[0]
-    assert 'put("symbols", JSONArray().put("AUTO"))' in block
-    assert 'put("symbols", JSONArray().put(botConfig.symbol))' not in block
+    assert "val symbols = botStartSymbols(" in block
+    assert 'put("symbols", symbols)' in block
+    assert 'botStartTimeframes(viewModel.botSelectedTimeframe.value)' in block
+    # A phone-selected name is only sent when a fresh terminal quote proves it exists.
+    assert 'brokerSymbols.firstOrNull { it.equals(clean, ignoreCase = true) }' in WORKSTATION
+    assert 'JSONArray().put(exact ?: "AUTO")' in WORKSTATION
     assert 'put("max_concurrent_positions", 2)' in block
     assert 'put("max_daily_loss_percent", 5.0)' in block
     assert 'val result = client.command(UUID.randomUUID().toString(), "START", config)' in block
