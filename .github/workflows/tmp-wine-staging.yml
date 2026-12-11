@@ -1,0 +1,31 @@
+name: tmp-wine-staging-apply
+on:
+  push:
+    branches: [lightning-drive]
+    paths: ["/.github/workflows/tmp-wine-staging.yml".replace("/", "", 1)]
+  workflow_dispatch:
+permissions: {contents: write}
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: lightning-drive, fetch-depth: 1}
+      - name: Apply staging files
+        run: |
+          set -euo pipefail
+          python3 .tmp-stab/patch_staging.py
+          chmod +x drive.sh scripts/lightning/*.sh
+          bash -n drive.sh scripts/lightning/setup_wine_mt5.sh scripts/lightning/wine_prefix.sh scripts/lightning/start_mt5.sh scripts/lightning/mt5_login.sh
+          python3 -m py_compile bridge/app.py
+          grep -q winehq-staging scripts/lightning/setup_wine_mt5.sh
+          grep -q "corefonts d3dcompiler_47 vcrun2019" scripts/lightning/setup_wine_mt5.sh
+          grep -q "wine_staging" bridge/app.py
+          grep -q "wine_prefix_is_staging" drive.sh
+          rm -rf .tmp-stab
+          rm -f .github/workflows/tmp-wine-staging.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(wine): switch to WineHQ Staging WoW64 - staging prefix rebuild, winetricks corefonts/d3dcompiler_47/vcrun2019, win10 mode, window+log verify, mt5 window accept >400x200"
+          git push origin HEAD:lightning-drive
