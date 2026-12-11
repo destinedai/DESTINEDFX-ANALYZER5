@@ -931,6 +931,59 @@ def _publish_signal(pairing_id, message):
         try: queue.put_nowait(message)
         except Exception: pass
 
+def relay_terminal_signal(pairing_id, account, signal, mode):
+    """Forward one reasonable EA signal to the phone at once, with no spam.
+
+    Only real signals (symbol, BUY/SELL, entry, SL, TP) pass. The same signal
+    key is pushed once; a short cooldown per symbol stops repeats. Push goes
+    through the existing notification channels plus a WebSocket when the app
+    is open. Auto-trade ON + an accepted order is reported by the existing
+    trade.opened event; a ready signal here is 'tap to execute' unless the EA
+    already filled it.
+    """
+    if not isinstance(signal, dict):
+        return 0
+    state=str(signal.get('state') or '').strip().upper()
+    if state in ('WAIT','NONE',''):
+        return 0
+    symbol=str(signal.get('symbol') or '').strip()
+    direction=str(signal.get('direction') or '').strip().upper()
+    if not symbol or direction not in ('BUY','SELL'):
+        return 0
+    def num(key):
+        try: return float(signal.get(key) or 0)
+        except (TypeError,ValueError): return 0.0
+    entry, sl, tp = num('entry'), num('stop_loss'), num('take_profit')
+    if entry<=0 or sl<=0 or tp<=0:
+        return 0
+    key=str(signal.get('signal_key') or '').strip()
+    now_epoch=time.time()
+    with _signal_lock:
+        last=_last_signal_notify.get(symbol.upper(), 0)
+        if key and _last_signal_notify.get('key:'+key, 0):
+            return 0
+        if now_epoch-last < SIGNAL_NOTIFY_COOLDOWN_SECONDS:
+            return 0
+        _last_signal_notify[symbol.upper()]=now_epoch
+        if key: _last_signal_notify['key:'+key]=now_epoch
+    rationale=str(signal.get('rationale') or signal.get('reason') or '').strip()[:300]
+    confidence=str(signal.get('confidence') or signal.get('confidence_percent') or '').strip()
+    executed_state=str(signal.get('execution_state') or '').strip().upper()
+    ticket=str(signal.get('position') or signal.get('order') or '').strip()
+    auto_on = executed_state in ('FILLED','PARTIALLY_FILLED','ORDER_SUBMITTED','ORDER_ACCEPTED') or bool(ticket)
+    payload={'symbol':symbol,'direction':direction,'timeframe':str(signal.get('timeframe') or ''),
+             'entry':entry,'stop_loss':sl,'take_profit':tp,'confidence':confidence,
+             'reason':rationale,'account_mode':mode or '',
+             'login':(account or {}).get('login'),'server':(account or {}).get('server'),
+             'strategy':str(signal.get('strategy') or ''),'auto_trade':auto_on,
+             'ticket':ticket,'execution_state':executed_state,
+             'message':('Executed: Ticket #%s' % ticket if (auto_on and ticket) else 'Signal ready - Tap to execute')}
+    message={'type':'signal','pairing_id':pairing_id,'payload':payload,'created':now_epoch}
+    _publish_signal(pairing_id, message)
+    return notify_event(pairing_id,'signal.ready',payload,
+                        'signal.ready:%s' % (key or '%s:%s:%s:%d' % (symbol,direction,mode or '',int(now_epoch))))
+
+
 def token(): return secrets.token_urlsafe(32)
 def db():
     os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)),exist_ok=True)
