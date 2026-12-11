@@ -4727,6 +4727,47 @@ def app_worker_status(authorization:str|None=Header(default=None)):
     }
 
 
+@app.get('/v1/app/accounts')
+def list_saved_accounts(authorization:str|None=Header(default=None)):
+    p=auth(authorization,'app')
+    with tx() as c:
+        rows=c.execute('SELECT * FROM saved_accounts WHERE pairing_id=? ORDER BY active DESC, updated DESC',(p['id'],)).fetchall()
+    return {'accounts':[_saved_account_row(r) for r in rows],'count':len(rows)}
+
+
+@app.post('/v1/app/accounts',status_code=201)
+def add_saved_account(body:dict,authorization:str|None=Header(default=None)):
+    p=auth(authorization,'app')
+    login=str(body.get('login') or '').strip()
+    server=str(body.get('server') or '').strip()
+    password=str(body.get('password') or '')
+    brand=str(body.get('broker_brand') or body.get('broker') or '').strip().upper()
+    mode=str(body.get('account_mode') or body.get('mode') or '').strip().upper()
+    nickname=str(body.get('nickname') or '').strip()[:64]
+    if not login.isdigit() or not 1<=len(login)<=20:
+        raise HTTPException(422,detail={'code':'ACCOUNT_LOGIN_INVALID','message':'MT5 login must be digits only'})
+    if not SERVER_NAME_PATTERN.fullmatch(server):
+        raise HTTPException(422,detail={'code':'SERVER_INVALID','message':'Pick the exact server name from Server Search'})
+    if not _broker_brand_valid(brand):
+        raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A valid broker name is required'})
+    if mode not in ('DEMO','LIVE'):
+        raise HTTPException(422,detail={'code':'SERVER_MODE_INVALID','message':'Account mode must be DEMO or LIVE'})
+    if not password or any(ord(ch)<32 or ord(ch)==127 for ch in password):
+        raise HTTPException(422,detail={'code':'ACCOUNT_PASSWORD_REQUIRED','message':'A password is required the first time you save an account'})
+    fernet,_=managed_config()
+    account_id=str(uuid.uuid4()); now_epoch=time.time()
+    with tx(True) as c:
+        existing=c.execute('SELECT id FROM saved_accounts WHERE pairing_id=? AND revoked=0 AND login_enc=? AND server_enc=?',
+                           (p['id'], fernet.encrypt(login.encode()).decode(), fernet.encrypt(server.encode()).decode())).fetchone()
+        if existing:
+            raise HTTPException(409,detail={'code':'ACCOUNT_EXISTS','message':'This login and server are already saved'})
+        c.execute('INSERT INTO saved_accounts(id,pairing_id,login_enc,server_enc,password_enc,access_type,broker_brand,account_mode,nickname,active,revoked,created,updated) VALUES(?,?,?,?,?,?,?,?,?,0,0,?,?)',
+                  (account_id,p['id'],fernet.encrypt(login.encode()).decode(),fernet.encrypt(server.encode()).decode(),
+                   fernet.encrypt(password.encode()).decode(),'MASTER',brand,mode,nickname,now_epoch,now_epoch))
+        row=c.execute('SELECT * FROM saved_accounts WHERE id=?',(account_id,)).fetchone()
+    return _saved_account_row(row)
+
+
 @app.get('/v1/app/notifications')
 def notification_history(authorization:str|None=Header(default=None)):
     """Return real delivery attempts recorded by the Bridge; never a simulated status."""
