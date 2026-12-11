@@ -92,17 +92,17 @@ if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   exit 1
 fi
 
-CONFIG_WIN='C:\\Program Files\\MetaTrader 5\\config\\destinedfx-login.ini'
+CONFIG_WIN='C:\Program Files\MetaTrader 5\config\destinedfx-login.ini'
 CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
 TMP="$SECRETS/.mt5_login.ini.tmp"
 umask 077
 {
-  printf '[Common]\\n'
-  printf 'Login=%s\\n' "$LOGIN"
-  printf 'Server=%s\\n' "$SERVER"
-  printf 'Password=%s\\n' "$PASSWORD"
-  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\\n' "$CERT_PASSWORD"
-  printf 'KeepPrivate=1\\n'
+  printf '[Common]\n'
+  printf 'Login=%s\n' "$LOGIN"
+  printf 'Server=%s\n' "$SERVER"
+  printf 'Password=%s\n' "$PASSWORD"
+  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\n' "$CERT_PASSWORD"
+  printf 'KeepPrivate=1\n'
 } > "$TMP"
 chmod 600 "$TMP"
 mv -f "$TMP" "$SECRETS/mt5_login.ini"

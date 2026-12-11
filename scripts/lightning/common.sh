@@ -19,6 +19,9 @@ export SKIP_VENV="${SKIP_VENV:-0}" USE_CONDA="${USE_CONDA:-0}"
 mkdir -p "$LOGS" "$RUN" "$SECRETS" "$DATA/pairing"
 chmod 700 "$SECRETS" 2>/dev/null || true
 
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_prefix.sh"
+
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 
 # One Python for every script. Lightning blocks venv, so use the python that

@@ -3448,7 +3448,14 @@ def mt5_bridge_status():
             'broker_login':mt5_broker_login_status()}
 
 def wine_status():
-    """Non-secret view of Wine, the prefix and the MT5 terminal process."""
+    """Non-secret view of Wine, the prefix and the MT5 terminal process.
+
+    prefix_configured is True only when the prefix really works:
+    syswow64/kernel32.dll and system32/kernel32.dll both present and
+    non-empty, and wineboot able to run on it. A folder that merely
+    exists (broken prefix from a run without wine32: no syswow64,
+    c0000135) reports False, with prefix_problem saying why in plain words.
+    """
     prefix=os.getenv('WINEPREFIX','').strip() or os.path.join(os.path.expanduser('~'),'.wine')
     wine=shutil.which('wine') or shutil.which('wine64') or ''
     running=False
@@ -3457,8 +3464,35 @@ def wine_status():
         running=found.returncode==0 and bool(found.stdout.strip())
     except (OSError,subprocess.SubprocessError):
         running=False
-    return {'installed':bool(wine),'prefix_present':os.path.isdir(prefix),
-            'prefix_configured':bool(os.getenv('WINEPREFIX','').strip()),
+    present=os.path.isdir(prefix)
+    syswow=os.path.join(prefix,'drive_c','windows','syswow64','kernel32.dll')
+    system32=os.path.join(prefix,'drive_c','windows','system32','kernel32.dll')
+    syswow_ok=os.path.isfile(syswow) and os.path.getsize(syswow)>0
+    system32_ok=os.path.isfile(system32) and os.path.getsize(system32)>0
+    boot_ok=False
+    if syswow_ok and system32_ok:
+        wineboot=shutil.which('wineboot') or ''
+        if wineboot:
+            try:
+                probe=subprocess.run([wineboot,'-u'],env={**os.environ,'WINEPREFIX':prefix,'WINEARCH':os.getenv('WINEARCH','win64').strip() or 'win64'},capture_output=True,timeout=120)
+                boot_ok=probe.returncode==0
+            except (OSError,subprocess.SubprocessError):
+                boot_ok=False
+    configured=bool(syswow_ok and system32_ok and boot_ok)
+    problem=''
+    if not wine:
+        problem='wine is not installed'
+    elif not present:
+        problem='wine prefix folder does not exist: '+prefix
+    elif not syswow_ok:
+        problem='wine prefix broken: syswow64/kernel32.dll missing or empty (wine32 missing? error c0000135)'
+    elif not system32_ok:
+        problem='wine prefix broken: system32/kernel32.dll missing or empty'
+    elif not boot_ok:
+        problem='wineboot cannot run on this prefix'
+    return {'installed':bool(wine),'prefix_present':present,
+            'prefix_configured':configured,'prefix_problem':problem,
+            'wine32_present':bool(syswow_ok),
             'terminal_running':running,'display':os.getenv('DISPLAY','')}
 
 @app.get('/health')
