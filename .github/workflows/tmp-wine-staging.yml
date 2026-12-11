@@ -2,7 +2,7 @@ name: tmp-wine-staging-apply
 on:
   push:
     branches: [lightning-drive]
-    paths: ["/.github/workflows/tmp-wine-staging.yml".replace("/", "", 1)]
+    paths: [".github/workflows/tmp-wine-staging.yml"]
   workflow_dispatch:
 permissions: {contents: write}
 jobs:
