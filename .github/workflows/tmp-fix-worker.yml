@@ -1,4 +1,4 @@
-name: tmp fix worker v2
+name: tmp fix worker v3
 on:
   push:
     branches: [lightning-drive]
@@ -14,20 +14,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: lightning-drive
-          fetch-depth: 2
+          fetch-depth: 12
       - name: Restore and patch worker
         run: |
           python3 - <<'PY'
-          import pathlib, subprocess, sys
+          import pathlib, subprocess
           p = pathlib.Path('managed-worker/worker.py')
           raw = p.read_bytes()
           print('start len', len(raw))
-          if len(raw) < 5000:
-              prev = subprocess.check_output(['git','show','HEAD~1:managed-worker/worker.py'])
-              if len(prev) > 10000:
-                  p.write_bytes(prev)
-                  raw = prev
-                  print('restored from parent len', len(prev))
+          if len(raw) < 5000 or b'placeholder' in raw:
+              good = None
+              revs = subprocess.check_output(['git','rev-list','HEAD']).decode().splitlines()
+              print('revs', len(revs))
+              for rev in revs:
+                  try:
+                      cand = subprocess.check_output(['git','show',rev+':managed-worker/worker.py'], stderr=subprocess.DEVNULL)
+                  except Exception:
+                      continue
+                  if len(cand) > 10000:
+                      good = cand
+                      print('found good at', rev[:12], len(cand))
+                      break
+              assert good, 'no good worker in history'
+              p.write_bytes(good)
           s = p.read_text()
           if 'def broker_brand_valid' not in s:
               anchor = 'SUPPORTED_BROKER_BRANDS = {"FBS", "EXNESS", "HFM", "DERIV"}'
@@ -45,8 +54,9 @@ jobs:
               print(a[:50], n)
               assert n >= 1, a[:80]
               s = s.replace(a,b)
-          assert 'brand in SUPPORTED_BROKER_BRANDS' not in s
-          assert 'not in SUPPORTED_BROKER_BRANDS' not in s.split('SUPPORTED_BROKER_BRANDS =')[1].split('def classify')[0] or True
+          left = s.count('SUPPORTED_BROKER_BRANDS')
+          print('SUPPORTED occurrences left', left)
+          assert left == 1, 'leftover brand checks'
           p.write_text(s)
           import py_compile; py_compile.compile(str(p), doraise=True)
           print('patched len', len(s))
