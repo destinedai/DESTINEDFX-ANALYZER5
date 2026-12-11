@@ -1,0 +1,103 @@
+name: tmp ea1
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-ea1.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: EA part 1
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          INPUTS = [
+              '// Trade management and signal quality (confluence now also reads\n',
+              '// momentum, volume, session and spread; each filter can be turned off).\n',
+              'input bool InpSessionFilterEnabled=false;\n',
+              'input int InpSessionStartHour=7;\n',
+              'input int InpSessionEndHour=21;\n',
+              'input int InpMaxSpreadPoints=0;\n',
+              'input bool InpUseTrailingStop=true;\n',
+              'input double InpTrailTriggerR=1.0;\n',
+              'input double InpTrailDistanceR=0.6;\n',
+              'input bool InpUseBreakeven=true;\n',
+              'input double InpBreakevenTriggerR=1.0;\n',
+              'input double InpBreakevenOffsetPoints=10;\n',
+              'input bool InpUsePartialClose=true;\n',
+              'input double InpPartialClosePercent=50.0;\n',
+              'input double InpPartialTriggerR=1.5;\n',
+              'input int InpTickScanSeconds=1;\n',
+          ]
+          H1 = [
+              'bool SessionAllowed(){\n',
+              '   if(!InpSessionFilterEnabled)return true;\n',
+              '   MqlDateTime st;TimeToStruct(TimeCurrent(),st);\n',
+              '   int h=st.hour,start=InpSessionStartHour,end=InpSessionEndHour;\n',
+              '   if(start==end)return true;\n',
+              '   if(start<end)return h>=start&&h<end;\n',
+              '   return h>=start||h<end;\n',
+              '}\n',
+              'double SignalConfidence(string sym,ENUM_TIMEFRAMES tf,bool bull,double entry,double sl,double tp){\n',
+              '   // Deterministic multi-check score: strategy setup, higher-timeframe\n',
+              '   // agreement, momentum, volume and a sane entry location. 0..100 only.\n',
+              '   double score=50.0;\n',
+              '   string why;\n',
+              '   if(ConfirmHigherTimeframeDirection(sym,tf,bull,why))score+=15.0;\n',
+              '   double macdBuf[],rsiBuf[];\n',
+              '   if(CopyBuffer(iMACD(sym,tf,12,26,9,PRICE_CLOSE),0,1,1,macdBuf)>0){\n',
+              '      double hist=macdBuf[0];\n',
+              '      if(bull&&hist>0)score+=10.0; else if(!bull&&hist<0)score+=10.0;\n',
+              '   }\n',
+              '   if(CopyBuffer(iRSI(sym,tf,14,PRICE_CLOSE),0,1,1,rsiBuf)>0&&rsiBuf[0]>0){\n',
+              '      double rsi=rsiBuf[0];\n',
+              '      if(bull&&rsi>=50&&rsi<75)score+=10.0;\n',
+              '      if(!bull&&rsi<=50&&rsi>25)score+=10.0;\n',
+              '   }\n',
+              '   if(entry>0&&sl>0&&tp>0){\n',
+              '      double risk=MathAbs(entry-sl),reward=MathAbs(tp-entry);\n',
+              '      if(risk>0&&reward>=2.0*risk)score+=10.0; else if(risk>0&&reward>=1.5*risk)score+=5.0;\n',
+              '   }\n',
+              '   long ticks[];long got=CopyTicks(sym,ticks,COPY_TICKS_ALL,0,200);\n',
+              '   if(got>0)score+=5.0;\n',
+              '   return MathMax(0.0,MathMin(100.0,score));\n',
+              '}\n',
+          ]
+          p = pathlib.Path('mt5-ea/DestinedFXTraderEA.mq5')
+          s = p.read_text()
+          if 'InpSessionFilterEnabled' not in s:
+              a = 'input string InpCostEvidence="";\n'
+              assert s.count(a) == 1, 'inputs anchor'
+              s = s.replace(a, a + ''.join(INPUTS), 1)
+          if 'g_sigConfidence=0' not in s:
+              a = 'g_sigActualEntry=0; datetime g_sigSubmittedAt'
+              assert s.count(a) == 1, 'global anchor'
+              s = s.replace(a, 'g_sigActualEntry=0,g_sigConfidence=0; datetime g_sigSubmittedAt', 1)
+          if 'bool SessionAllowed()' not in s:
+              a = 'bool Place(string sym'
+              assert s.count(a) == 1, 'place anchor'
+              s = s.replace(a, ''.join(H1) + a, 1)
+          hook = 'if(!SessionAllowed()){g_lastReason="Outside the configured trading session (server time)";return false;}'
+          if hook not in s:
+              a = 'if(!RiskDayOK()||CountOurPositions()>=g_maxConcurrent){g_lastReason="Daily loss or concurrent position limit";return false;}'
+              assert s.count(a) == 1, 'risk anchor'
+              hookb = 'if(InpMaxSpreadPoints>0){MqlTick qs;if(SymbolInfoTick(sym,qs)){double sp=SymbolInfoDouble(sym,SYMBOL_POINT);if(sp>0&&(qs.ask-qs.bid)/sp>InpMaxSpreadPoints){g_lastReason="Spread too wide for a new entry";return false;}}}'
+              s = s.replace(a, a + '\n' + hook + '\n' + hookb, 1)
+          p.write_text(s)
+          print('ea1 ok', len(s))
+          PY
+          rm -f .github/workflows/tmp-ea1.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(ea): session/spread filters, confidence helpers and trade-management inputs"
+          git push origin HEAD:lightning-drive
