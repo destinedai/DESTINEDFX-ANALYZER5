@@ -888,7 +888,37 @@ def server_mode_consistent(expected_server, actual_server):
         return True
     return expected_server==actual_server
 
-def token(): return secrets.token_urlsafe(32)
+def _saved_account_row(row):
+    fernet,_=managed_config()
+    def dec(value):
+        try: return fernet.decrypt((value or '').encode()).decode()
+        except Exception: return ''
+    return {'id':row['id'],'login':dec(row['login_enc']),'server':dec(row['server_enc']),
+            'broker_brand':row['broker_brand'],'account_mode':row['account_mode'],
+            'nickname':row['nickname'] or '', 'active':bool(row['active']),
+            'revoked':bool(row['revoked']),'access_type':row['access_type'],
+            'created':row['created'],'updated':row['updated']}
+
+    def _host_apply_mt5_login(account_id):
+        """Ask the local host script to restart MT5 with the saved login. Best effort.
+
+        The password is written by mt5_login.sh into a mode-600 config file and is
+        never logged. Returns True when the restart command was launched.
+        """
+        try:
+            root=Path(__file__).resolve().parent.parent
+            script=root/'scripts'/'lightning'/'mt5_login.sh'
+            if not script.is_file():
+                return False
+            env=dict(os.environ)
+            env['MT5_ACCOUNT_ID']=str(account_id or '')
+            subprocess.Popen(['bash',str(script),'--account-id',str(account_id or '')],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+            return True
+        except Exception:
+            return False
+
+    def token(): return secrets.token_urlsafe(32)
 def db():
     os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)),exist_ok=True)
     c=sqlite3.connect(DB_PATH, timeout=10, isolation_level=None)
