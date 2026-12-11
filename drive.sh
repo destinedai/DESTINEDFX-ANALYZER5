@@ -44,6 +44,11 @@ export BRIDGE_HOST_PROFILE="${BRIDGE_HOST_PROFILE:-EPHEMERAL}"
 export EXECUTION_STORAGE_DURABLE="${EXECUTION_STORAGE_DURABLE:-true}"
 export ALLOW_LOCAL_HTTP="${ALLOW_LOCAL_HTTP:-true}"
 export BRIDGE_TRUSTED_PROXIES="${BRIDGE_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+# Wine/MT5 env for every child (Bridge included). The Bridge must report
+# display :1 and the real prefix; a missing DISPLAY made /health lie.
+export DISPLAY="${DISPLAY:-:1}"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+export WINEARCH="${WINEARCH:-win64}"
 
 step() { printf '\n== %s ==\n' "$*"; }
 ok()   { printf '   ok: %s\n' "$*"; }
@@ -105,6 +110,19 @@ else
 fi
 
 step "4/8 Bridge on port $BRIDGE_PORT"
+# Low-memory warning: on this studio the code-server extensionHost can
+# take about 10 GB of RAM and starve the Bridge (health times out).
+FREE_KB="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
+case "$FREE_KB" in
+  ''|*[!0-9]*) ;;
+  *)
+    if [ "$FREE_KB" -lt 1048576 ]; then
+      warn "Low memory: less than 1 GB free now. The code-server extensionHost uses about 10 GB here; if the Bridge is slow or health times out, close unused editor windows/extensions first."
+    else
+      ok "memory free: $((FREE_KB / 1024)) MB available"
+    fi
+    ;;
+esac
 if start_bridge_bg; then
   ok "Bridge answers on $BRIDGE_PORT"
 else

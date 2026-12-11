@@ -125,13 +125,42 @@ if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
 fi
 
 export WINEPREFIX DISPLAY="${DISPLAY:-:1}"
+export WINEARCH="${WINEARCH:-win64}"
 echo "Starting MT5 with login $LOGIN on $SERVER (config: $CONFIG_WIN). Password stays hidden."
+# Clear the log on each start: old c0000135 lines must not look like the
+# result of this start.
+: > "$DATA/logs/mt5.log"
 nohup wine "$TERMINAL_DIR/terminal64.exe" "/config:$CONFIG_WIN" \
-  >> "$DATA/logs/mt5.log" 2>&1 &
-sleep 5
+  > "$DATA/logs/mt5.log" 2>&1 &
+# Wait for the real window, not just the process (proven ghost failure:
+# terminal64.exe ran with no window). Up to 30s in total: at 25s we try
+# xdotool windowactivate once, and if no MetaTrader window exists by 30s
+# we fail with the log tail and stop the ghost process.
+mt5_seen_window=""
+if command -v xdotool >/dev/null 2>&1; then
+  for _ in $(seq 1 30); do
+    if DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' >/dev/null 2>&1; then
+      mt5_seen_window=1
+      break
+    fi
+    sleep 1
+  done
+  if [ -n "$mt5_seen_window" ] && [ "$_" -ge 25 ]; then
+    DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' windowactivate >/dev/null 2>&1 || true
+  fi
+  if [ -z "$mt5_seen_window" ]; then
+    echo "ERROR: MT5 started no window in 30s (no ghost process left running). Last log lines:" >&2
+    tail -n 30 "$DATA/logs/mt5.log" >&2 || true
+    pkill -f 'terminal64.exe' >/dev/null 2>&1 || true
+    exit 1
+  fi
+  DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' windowactivate >/dev/null 2>&1 || true
+fi
+sleep 2
 if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
-  echo "MT5 started. It logs in by itself. Check /health wine_status.terminal_running."
+  echo "MT5 started and its window is on $DISPLAY. It logs in by itself. Check /health wine_status.terminal_running."
 else
-  echo "ERROR: MT5 did not start. See $DATA/logs/mt5.log" >&2
+  echo "ERROR: MT5 did not start. Last log lines:" >&2
+  tail -n 30 "$DATA/logs/mt5.log" >&2 || true
   exit 1
 fi

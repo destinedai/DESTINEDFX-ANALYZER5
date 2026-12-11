@@ -3447,53 +3447,77 @@ def mt5_bridge_status():
             'socket_present':bool(socket_path),
             'broker_login':mt5_broker_login_status()}
 
+_WINE_STATUS_CACHE = {'key': None, 'at': 0.0, 'value': None}
+_WINE_STATUS_TTL_SECONDS = 30.0
+_WINE_STATUS_LOCK = threading.Lock()
+
+
+def _wine_file_stamp(path):
+    try:
+        st = os.stat(path)
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
 def wine_status():
     """Non-secret view of Wine, the prefix and the MT5 terminal process.
 
-    prefix_configured is True only when the prefix really works:
-    syswow64/kernel32.dll and system32/kernel32.dll both present and
-    non-empty, and wineboot able to run on it. A folder that merely
-    exists (broken prefix from a run without wine32: no syswow64,
-    c0000135) reports False, with prefix_problem saying why in plain words.
+    Files-only and fast (proven on real Studio): syswow64/kernel32.dll,
+    system32/kernel32.dll and system.reg must exist and be non-empty,
+    plus pgrep for terminal64.exe. This never runs wineboot: the old
+    probe spawned wineboot.exe, rundll32 (wine.inf) and winedbg loops on
+    every /health call, blocked health past the gateway timeout (504)
+    and collided with the running MT5. Running wineboot stays only in
+    drive.sh Step 3 and setup_wine_mt5.sh. The result is cached for at
+    most 30 seconds and is re-checked when the files change.
     """
-    prefix=os.getenv('WINEPREFIX','').strip() or os.path.join(os.path.expanduser('~'),'.wine')
-    wine=shutil.which('wine') or shutil.which('wine64') or ''
-    running=False
+    prefix = os.getenv('WINEPREFIX', '').strip() or os.path.join(os.path.expanduser('~'), '.wine')
+    wine = shutil.which('wine') or shutil.which('wine64') or ''
+    syswow = os.path.join(prefix, 'drive_c', 'windows', 'syswow64', 'kernel32.dll')
+    system32 = os.path.join(prefix, 'drive_c', 'windows', 'system32', 'kernel32.dll')
+    system_reg = os.path.join(prefix, 'system.reg')
+    stamp_syswow = _wine_file_stamp(syswow)
+    stamp_system32 = _wine_file_stamp(system32)
+    stamp_reg = _wine_file_stamp(system_reg)
+    display = os.getenv('DISPLAY', '')
+    key = (prefix, bool(wine), stamp_syswow, stamp_system32, stamp_reg, display)
+    now = time.monotonic()
+    with _WINE_STATUS_LOCK:
+        if (_WINE_STATUS_CACHE.get('key') == key
+                and _WINE_STATUS_CACHE.get('value') is not None
+                and now - float(_WINE_STATUS_CACHE.get('at') or 0) < _WINE_STATUS_TTL_SECONDS):
+            return dict(_WINE_STATUS_CACHE['value'])
+    running = False
     try:
-        found=subprocess.run(['pgrep','-f','terminal64.exe'],capture_output=True,timeout=2)
-        running=found.returncode==0 and bool(found.stdout.strip())
-    except (OSError,subprocess.SubprocessError):
-        running=False
-    present=os.path.isdir(prefix)
-    syswow=os.path.join(prefix,'drive_c','windows','syswow64','kernel32.dll')
-    system32=os.path.join(prefix,'drive_c','windows','system32','kernel32.dll')
-    syswow_ok=os.path.isfile(syswow) and os.path.getsize(syswow)>0
-    system32_ok=os.path.isfile(system32) and os.path.getsize(system32)>0
-    boot_ok=False
-    if syswow_ok and system32_ok:
-        wineboot=shutil.which('wineboot') or ''
-        if wineboot:
-            try:
-                probe=subprocess.run([wineboot,'-u'],env={**os.environ,'WINEPREFIX':prefix,'WINEARCH':os.getenv('WINEARCH','win64').strip() or 'win64'},capture_output=True,timeout=120)
-                boot_ok=probe.returncode==0
-            except (OSError,subprocess.SubprocessError):
-                boot_ok=False
-    configured=bool(syswow_ok and system32_ok and boot_ok)
-    problem=''
+        found = subprocess.run(['pgrep', '-f', 'terminal64.exe'], capture_output=True, timeout=2)
+        running = found.returncode == 0 and bool(found.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        running = False
+    syswow_ok = bool(stamp_syswow and stamp_syswow[0] > 0)
+    system32_ok = bool(stamp_system32 and stamp_system32[0] > 0)
+    system_reg_ok = bool(stamp_reg and stamp_reg[0] > 0)
+    configured = bool(syswow_ok and system32_ok and system_reg_ok)
+    problem = ''
     if not wine:
-        problem='wine is not installed'
-    elif not present:
-        problem='wine prefix folder does not exist: '+prefix
+        problem = 'wine is not installed'
+    elif not os.path.isdir(prefix):
+        problem = 'wine prefix folder does not exist: ' + prefix
     elif not syswow_ok:
-        problem='wine prefix broken: syswow64/kernel32.dll missing or empty (wine32 missing? error c0000135)'
+        problem = 'wine prefix broken: syswow64/kernel32.dll missing or empty (wine32 missing? error c0000135)'
     elif not system32_ok:
-        problem='wine prefix broken: system32/kernel32.dll missing or empty'
-    elif not boot_ok:
-        problem='wineboot cannot run on this prefix'
-    return {'installed':bool(wine),'prefix_present':present,
-            'prefix_configured':configured,'prefix_problem':problem,
-            'wine32_present':bool(syswow_ok),
-            'terminal_running':running,'display':os.getenv('DISPLAY','')}
+        problem = 'wine prefix broken: system32/kernel32.dll missing or empty'
+    elif not system_reg_ok:
+        problem = 'wine prefix broken: system.reg missing or empty'
+    result = {'installed': bool(wine), 'prefix_present': os.path.isdir(prefix),
+              'prefix_configured': configured, 'prefix_problem': problem,
+              'wine32_present': bool(syswow_ok),
+              'terminal_running': running, 'display': display}
+    with _WINE_STATUS_LOCK:
+        _WINE_STATUS_CACHE['key'] = key
+        _WINE_STATUS_CACHE['at'] = now
+        _WINE_STATUS_CACHE['value'] = result
+    return dict(result)
 
 @app.get('/health')
 def health():

@@ -37,6 +37,14 @@ export AUTO_WAKE="${AUTO_WAKE:-true}"
 export DESTINEDFX_AUTO_SLEEP_IDLE_SECONDS="${DESTINEDFX_AUTO_SLEEP_IDLE_SECONDS:-0}"
 export AUTO_PAIRING="${AUTO_PAIRING:-true}"
 export BRIDGE_TRUSTED_PROXIES="${BRIDGE_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+# Wine/MT5 env, so the Bridge reports the real prefix and display (:1).
+export DISPLAY="${DISPLAY:-:1}"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+export WINEARCH="${WINEARCH:-win64}"
+# One worker only: the Bridge keeps its state in one process. Note: the
+# code-server extensionHost in this studio can take about 10 GB of RAM;
+# if the box runs out of memory, that host process is the first suspect.
+echo "Note: Bridge runs with --workers 1. The code-server extensionHost can use about 10 GB RAM on this studio; watch free memory if the Bridge is slow."
 export CREDENTIALS_FERNET_KEY_FILE="${CREDENTIALS_FERNET_KEY_FILE:-$SECRETS_DIR/CREDENTIALS_FERNET_KEY}"
 export WORKER_BOOTSTRAP_TOKEN_FILE="${WORKER_BOOTSTRAP_TOKEN_FILE:-$SECRETS_DIR/WORKER_BOOTSTRAP_TOKEN}"
 
@@ -99,5 +107,5 @@ else
 fi
 
 exec "$PYTHON_BIN" -m uvicorn bridge.app:app \
-  --host 0.0.0.0 --port "$BRIDGE_PORT" \
+  --host 0.0.0.0 --port "$BRIDGE_PORT" --workers 1 \
   --proxy-headers --forwarded-allow-ips "*"

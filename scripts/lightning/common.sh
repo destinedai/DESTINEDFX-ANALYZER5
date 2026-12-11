@@ -133,12 +133,59 @@ save_public_url() {
   chmod 600 "$PUBLIC_URL_FILE"
 }
 
-start_bridge_bg() {
-  if bridge_ok; then
-    log "Bridge already answers on $BRIDGE_PORT"
-    return 0
+bridge_health_current() {
+  # True only when the running Bridge is the current code: its /health
+  # wine_status carries prefix_problem and wine32_present. An old Bridge
+  # (one that still ran the wineboot probe in /health) lacks both fields.
+  local body
+  body="$(bridge_health)"
+  printf '%s' "$body" | grep -q '"prefix_problem"' && printf '%s' "$body" | grep -q '"wine32_present"'
+}
+
+bridge_pid_on_port() {
+  # Exact PID listening on the Bridge port: ss first, then lsof.
+  local pid=""
+  if command -v ss >/dev/null 2>&1; then
+    pid="$(ss -tlnp 2>/dev/null | grep ":$BRIDGE_PORT " | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)"
   fi
-  log "Starting Bridge on $BRIDGE_PORT"
+  if [ -z "$pid" ] && command -v lsof >/dev/null 2>&1; then
+    pid="$(lsof -t -i ":$BRIDGE_PORT" 2>/dev/null | head -1 || true)"
+  fi
+  printf '%s\n' "$pid"
+}
+
+stop_bridge_by_port() {
+  # Stop the Bridge by its exact PID on the port. Never pkill -f
+  # bridge/app.py: uvicorn runs as bridge.app:app, so that pattern
+  # never matches and the old Bridge keeps the port.
+  local pid
+  pid="$(bridge_pid_on_port)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    log "Stopping old Bridge (exact PID $pid on port $BRIDGE_PORT)"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 10); do
+      kill -0 "$pid" 2>/dev/null || return 0
+      sleep 1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+    sleep 1
+  fi
+  return 0
+}
+
+start_bridge_bg() {
+  export DISPLAY="${DISPLAY:-:1}"
+  export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+  export WINEARCH="${WINEARCH:-win64}"
+  if bridge_ok; then
+    if bridge_health_current; then
+      log "Bridge already answers on $BRIDGE_PORT (current code)"
+      return 0
+    fi
+    log "Bridge runs old code (health lacks prefix_problem/wine32_present). Restarting it by exact PID."
+    stop_bridge_by_port
+  fi
+  log "Starting Bridge on $BRIDGE_PORT (DISPLAY=$DISPLAY WINEPREFIX=$WINEPREFIX WINEARCH=$WINEARCH, 1 worker)"
   nohup "$ROOT/start_bridge_lightning.sh" >> "$LOGS/bridge.log" 2>&1 &
   write_pid bridge $!
   for _ in $(seq 1 60); do
