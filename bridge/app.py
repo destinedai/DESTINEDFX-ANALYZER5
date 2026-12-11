@@ -938,6 +938,23 @@ def db():
         detail TEXT NOT NULL DEFAULT '',
         created REAL NOT NULL
     )''')
+    # Multi-account store: many saved accounts per pairing. The old single
+    # row in managed_accounts stays the active execution profile, so every
+    # existing check keeps working. The table is seeded from it once.
+    c.execute('''CREATE TABLE IF NOT EXISTS saved_accounts(
+        id TEXT PRIMARY KEY,
+        pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE,
+        login_enc TEXT NOT NULL, server_enc TEXT NOT NULL, password_enc TEXT NOT NULL,
+        access_type TEXT NOT NULL DEFAULT 'MASTER',
+        broker_brand TEXT NOT NULL DEFAULT 'UNKNOWN',
+        account_mode TEXT NOT NULL DEFAULT 'UNVERIFIED',
+        nickname TEXT NOT NULL DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 0,
+        revoked INTEGER NOT NULL DEFAULT 0,
+        created REAL NOT NULL, updated REAL NOT NULL,
+        UNIQUE(pairing_id, login_enc, server_enc)
+    )''')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_saved_accounts_pairing ON saved_accounts(pairing_id, active)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_broker_servers_lookup ON broker_servers(broker_brand,account_mode,enabled)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_pairings_app_hash ON pairings(app_hash)')
     # Old auto-pair tokens stay valid for a short grace window after a rotation.
@@ -981,6 +998,17 @@ def db():
     if 'stale_since' not in job_columns: c.execute('ALTER TABLE worker_jobs ADD COLUMN stale_since REAL')
     if 'recovery_deadline' not in job_columns: c.execute('ALTER TABLE worker_jobs ADD COLUMN recovery_deadline REAL')
     if 'requested_account_mode' not in job_columns: c.execute("ALTER TABLE worker_jobs ADD COLUMN requested_account_mode TEXT")
+    # One-time safe migration: copy the existing single managed account into
+    # saved_accounts (encrypted values copied as-is, never decrypted here).
+    try:
+        _now_ts=time.time()
+        c.execute('''INSERT OR IGNORE INTO saved_accounts(
+            id,pairing_id,login_enc,server_enc,password_enc,access_type,broker_brand,account_mode,nickname,active,revoked,created,updated)
+            SELECT 'migrated-'||pairing_id, pairing_id, login_enc, server_enc, password_enc,
+                   access_type, broker_brand, account_mode, '', 1, revoked, ?, ?
+            FROM managed_accounts WHERE login_enc<>''', (_now_ts,_now_ts))
+    except Exception:
+        pass
     attestation_columns={r['name'] for r in c.execute('PRAGMA table_info(worker_attestations)').fetchall()}
     for name,definition in (
         ('finalized','INTEGER NOT NULL DEFAULT 0'),('linux_user','TEXT'),('slot_root','TEXT'),
