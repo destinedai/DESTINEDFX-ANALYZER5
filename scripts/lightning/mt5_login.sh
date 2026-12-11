@@ -73,23 +73,36 @@ esac
 # The terminal looks for the config in its own folder. On Wine that folder is
 # inside the prefix, so the Windows path is short and safe.
 WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+export WINEPREFIX
+# Fail fast on a broken prefix. With wine32 missing the prefix has no
+# syswow64/kernel32.dll: wineboot fails (c0000135) and terminal64.exe
+# becomes a ghost process with no window. Never start it in that state;
+# say exactly what is broken and how to fix it, then stop.
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_prefix.sh"
+if ! wine_prefix_ok "$WINEPREFIX"; then
+  echo "ERROR: the Wine prefix is broken, so MT5 cannot start (no ghost process will be started)." >&2
+  echo "Problem: $(wine_prefix_problem "$WINEPREFIX")" >&2
+  echo "Fix: run ./drive.sh (it installs wine32:i386 first, backs the broken prefix up to ~/.wine.broken.<date>, rebuilds it and reinstalls MT5 by itself)." >&2
+  exit 1
+fi
 TERMINAL_DIR="$WINEPREFIX/drive_c/Program Files/MetaTrader 5"
 if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   echo "ERROR: MT5 is not installed yet. Run ./scripts/lightning/setup_wine_mt5.sh first." >&2
   exit 1
 fi
 
-CONFIG_WIN='C:\Program Files\MetaTrader 5\config\destinedfx-login.ini'
+CONFIG_WIN='C:\\Program Files\\MetaTrader 5\\config\\destinedfx-login.ini'
 CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
 TMP="$SECRETS/.mt5_login.ini.tmp"
 umask 077
 {
-  printf '[Common]\n'
-  printf 'Login=%s\n' "$LOGIN"
-  printf 'Server=%s\n' "$SERVER"
-  printf 'Password=%s\n' "$PASSWORD"
-  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\n' "$CERT_PASSWORD"
-  printf 'KeepPrivate=1\n'
+  printf '[Common]\\n'
+  printf 'Login=%s\\n' "$LOGIN"
+  printf 'Server=%s\\n' "$SERVER"
+  printf 'Password=%s\\n' "$PASSWORD"
+  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\\n' "$CERT_PASSWORD"
+  printf 'KeepPrivate=1\\n'
 } > "$TMP"
 chmod 600 "$TMP"
 mv -f "$TMP" "$SECRETS/mt5_login.ini"
