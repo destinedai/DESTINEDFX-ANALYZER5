@@ -1,0 +1,81 @@
+name: tmp accounts1
+on:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - .github/workflows/tmp-accounts1.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Insert accounts part 1
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          LINES = [
+              "@app.get('/v1/app/accounts')\n",
+              'def list_saved_accounts(authorization:str|None=Header(default=None)):\n',
+              "    p=auth(authorization,'app')\n",
+              '    with tx() as c:\n',
+              "        rows=c.execute('SELECT * FROM saved_accounts WHERE pairing_id=? ORDER BY active DESC, updated DESC',(p['id'],)).fetchall()\n",
+              "    return {'accounts':[_saved_account_row(r) for r in rows],'count':len(rows)}\n",
+              '\n',
+              '\n',
+              "@app.post('/v1/app/accounts',status_code=201)\n",
+              'def add_saved_account(body:dict,authorization:str|None=Header(default=None)):\n',
+              "    p=auth(authorization,'app')\n",
+              "    login=str(body.get('login') or '').strip()\n",
+              "    server=str(body.get('server') or '').strip()\n",
+              "    password=str(body.get('password') or '')\n",
+              "    brand=str(body.get('broker_brand') or body.get('broker') or '').strip().upper()\n",
+              "    mode=str(body.get('account_mode') or body.get('mode') or '').strip().upper()\n",
+              "    nickname=str(body.get('nickname') or '').strip()[:64]\n",
+              '    if not login.isdigit() or not 1<=len(login)<=20:\n',
+              "        raise HTTPException(422,detail={'code':'ACCOUNT_LOGIN_INVALID','message':'MT5 login must be digits only'})\n",
+              '    if not SERVER_NAME_PATTERN.fullmatch(server):\n',
+              "        raise HTTPException(422,detail={'code':'SERVER_INVALID','message':'Pick the exact server name from Server Search'})\n",
+              '    if not _broker_brand_valid(brand):\n',
+              "        raise HTTPException(422,detail={'code':'SERVER_BRAND_UNSUPPORTED','message':'A valid broker name is required'})\n",
+              "    if mode not in ('DEMO','LIVE'):\n",
+              "        raise HTTPException(422,detail={'code':'SERVER_MODE_INVALID','message':'Account mode must be DEMO or LIVE'})\n",
+              '    if not password or any(ord(ch)<32 or ord(ch)==127 for ch in password):\n',
+              "        raise HTTPException(422,detail={'code':'ACCOUNT_PASSWORD_REQUIRED','message':'A password is required the first time you save an account'})\n",
+              '    fernet,_=managed_config()\n',
+              '    account_id=str(uuid.uuid4()); now_epoch=time.time()\n',
+              '    with tx(True) as c:\n',
+              "        existing=c.execute('SELECT id FROM saved_accounts WHERE pairing_id=? AND revoked=0 AND login_enc=? AND server_enc=?',\n",
+              "                           (p['id'], fernet.encrypt(login.encode()).decode(), fernet.encrypt(server.encode()).decode())).fetchone()\n",
+              '        if existing:\n',
+              "            raise HTTPException(409,detail={'code':'ACCOUNT_EXISTS','message':'This login and server are already saved'})\n",
+              "        c.execute('INSERT INTO saved_accounts(id,pairing_id,login_enc,server_enc,password_enc,access_type,broker_brand,account_mode,nickname,active,revoked,created,updated) VALUES(?,?,?,?,?,?,?,?,?,0,0,?,?)',\n",
+              "                  (account_id,p['id'],fernet.encrypt(login.encode()).decode(),fernet.encrypt(server.encode()).decode(),\n",
+              "                   fernet.encrypt(password.encode()).decode(),'MASTER',brand,mode,nickname,now_epoch,now_epoch))\n",
+              "        row=c.execute('SELECT * FROM saved_accounts WHERE id=?',(account_id,)).fetchone()\n",
+              '    return _saved_account_row(row)\n',
+              '\n',
+              '\n',
+          ]
+          p = pathlib.Path('bridge/app.py')
+          s = p.read_text()
+          if "@app.get('/v1/app/accounts')" not in s:
+              anchor = "@app.get('/v1/app/notifications')"
+              assert s.count(anchor) == 1, 'notifications anchor'
+              s = s.replace(anchor, ''.join(LINES) + anchor, 1)
+              p.write_text(s)
+          import py_compile; py_compile.compile(str(p), doraise=True)
+          print('accounts1 ok')
+          PY
+          rm -f .github/workflows/tmp-accounts1.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo nothing; exit 0; fi
+          git commit -m "feat(lightning): list and add saved MT5 accounts"
+          git push origin HEAD:lightning-drive
