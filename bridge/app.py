@@ -861,11 +861,32 @@ def broker_company_matches(brand, company):
     return bool(trimmed) and trimmed in normalized
 
 def broker_server_matches(brand, expected_server, actual_server):
-    """Require the authenticated terminal to use the exact server pinned for this broker profile."""
+    """Require the authenticated terminal to use the exact server pinned for this broker profile.
+
+    Exact server-name match only, for any broker. DEMO and LIVE markers in the
+    server name must not mix: a demo server can never satisfy a live login and
+    a live server can never satisfy a demo login.
+    """
     key=str(brand or 'UNKNOWN').strip().upper()
+    if not key or key=='UNKNOWN':
+        return False
     expected=str(expected_server or '').strip()
     actual=str(actual_server or '').strip()
-    return key in ('FBS', 'EXNESS', 'HFM', 'DERIV') and bool(expected) and hmac.compare_digest(expected, actual)
+    if not expected or not actual:
+        return False
+    if not hmac.compare_digest(expected, actual):
+        return False
+    return server_mode_consistent(expected, actual)
+
+
+def server_mode_consistent(expected_server, actual_server):
+    """True only when the exact server name has one clear DEMO or LIVE meaning."""
+    normalized=''.join(ch for ch in str(expected_server or '').upper() if ch.isalnum())
+    is_demo=any(marker in normalized for marker in ('DEMO','TRIAL','CONTEST','PRACTICE'))
+    is_live=any(marker in normalized for marker in ('REAL','LIVE'))
+    if is_demo==is_live:
+        return True
+    return expected_server==actual_server
 
 def token(): return secrets.token_urlsafe(32)
 def db():
