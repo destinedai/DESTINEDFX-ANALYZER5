@@ -372,3 +372,41 @@ the Studio; the script prints the exact broker answer when it fails.
 
 **Do not:** add a fifth brand, add a generic-broker path, or edit servers.dat
 by hand.
+
+## PR-MT5C — bounded MT5 install: it cannot hang (2026-12-12)
+
+The install stopped responding on the Studio. Every step now has a hard limit
+and prints the exact reason when it stops. Nothing is guessed and nothing is
+deleted except a broken broker folder that this same run made.
+
+| Broker | Old hang cause found? | Fixed how? | Install time? |
+|--------|----------------------|------------|---------------|
+| FBS, EXNESS, HFM, DERIV (same shared code path) | Found by audit, not yet observed on the Studio: old MT5/wineserver holds the prefix lock; `DISPLAY=:1` dead; mixed Wine; <2 GB free; modal EULA/WebView2 dialog; 100 MB web download that looks frozen; one broken folder poisoning later runs | stop MT5/MetaEditor/wineserver (10 s, then kill hard) and clear stale Wine locks; check the display and start Xvfb on :1; use only the Wine that owns the prefix; need 2 GB free; `/auto /norestart` + Return key + 180 s limit; print download percent every 5 s with a 60 s stall check and one resumed retry; delete the broken folder and retry once, then print the log to paste back | **not measured here** (no Wine, no MT5, no X on this machine) |
+
+**Code:**
+- `scripts/lightning/setup_broker_mt5.sh BROKER [--force]` — rewritten. It stops
+  old Wine/MT5 (`terminal64.exe`, `metaeditor64.exe`, wineserver, stale locks),
+  checks `rundll32.exe` (64-bit part), needs 2 GB free, ensures a live X server,
+  checks WebView2, downloads with a 120 s limit, a percent every 5 s and one
+  resume retry, verifies HTTP 200 / `application/exe` / MZ / PE32+ / >1 MB,
+  installs with `/auto /path: /norestart` under a 180 s limit and a 60 s stall
+  check, proves `terminal64.exe` and the broker server in `servers.dat`, and
+  deletes a broken folder and retries once. It always prints
+  `Install <BROKER> took Xs` or the step where it stopped plus the log lines.
+- `scripts/lightning/wine_prefix.sh` — `wine_owned_bin` (only the Wine that owns
+  the prefix), `ensure_display`/`try_start_xvfb` (dead `:1`, stale X lock).
+- `scripts/lightning/mt5_login.sh`, `start_mt5.sh` — use that one Wine, check the
+  display, and only count this broker's own terminal process.
+- `drive.sh`/`drivesh` — uses the bounded installer for every broker, adds
+  `--force-reinstall [BROKER]`.
+- `.devcontainer/postCreate.sh` — puts `/opt/wine-staging/bin` first before any
+  Wine call.
+
+**Tests:** 16 in `scripts/test_mt5_brokers.py` (all pass here). The new ones use
+a fake Wine: a fake installer that sleeps forever is killed by the limit; a
+stuck wineserver lock is killed and the locks are cleared; a dead `:1` starts
+Xvfb; a 404 link is never installed; `--force-reinstall` replaces a broken
+folder; a clean install works for all four brokers.
+
+**Still needed from the Studio:** one real run per broker. The code prints the
+exact log lines and file state to paste back when a step fails.

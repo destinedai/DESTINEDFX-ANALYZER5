@@ -60,6 +60,72 @@ wine_launch_path_fix() {
   esac
 }
 
+# The Wine that must install and launch MT5. Prints nothing when only a
+# plain Ubuntu wine exists: mixing the two rebuilds the prefix under one Wine
+# and launches under the other, which is the proven ghost window and install
+# hang. Used by the installer, the login script and the terminal start.
+wine_owned_bin() {
+  local bin
+  bin="$(wine_launch_bin)"
+  case "$bin" in
+    /opt/wine-staging/*) printf '%s\n' "$bin"; return 0 ;;
+  esac
+  if wine_is_staging; then printf '%s\n' "$bin"; return 0; fi
+  return 1
+}
+
+# True when a program answers on this X display.
+x_display_alive() {
+  local display="${1:-${DISPLAY:-:1}}"
+  command -v xdpyinfo >/dev/null 2>&1 || return 1
+  xdpyinfo -display "$display" >/dev/null 2>&1
+}
+
+# Make sure an X server answers on $1, and start Xvfb when it does not.
+# A dead DISPLAY is a proven install hang: the installer waits for a GUI that
+# no one will ever see. The started Xvfb is kept, because MT5 needs it later.
+#   $1 = display (default :1)   $2 = log file
+try_start_xvfb() {
+  local display="$1" log="$2" n pid i
+  command -v Xvfb >/dev/null 2>&1 || return 1
+  # Stop an Xvfb that exists but does not answer, and clear its stale lock.
+  if pgrep -f "Xvfb ${display}( |$)" >/dev/null 2>&1; then
+    echo "Xvfb for $display runs but does not answer; restarting it."
+    pkill -f "Xvfb ${display}( |$)" >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  n="${display#:}"
+  if ! pgrep -f "Xvfb ${display}( |$)" >/dev/null 2>&1; then
+    if [ -e "/tmp/.X${n}-lock" ] || [ -e "/tmp/.X11-unix/X${n}" ]; then
+      echo "Removing the stale X lock of display $display."
+      rm -f "/tmp/.X${n}-lock" "/tmp/.X11-unix/X${n}" 2>/dev/null || true
+    fi
+  fi
+  Xvfb "$display" -screen 0 1600x900x24 -nolisten tcp > "$log" 2>&1 &
+  pid=$!
+  for i in $(seq 1 20); do
+    sleep 0.5
+    if x_display_alive "$display"; then
+      echo "OK: Xvfb started on $display (pid $pid)"
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+  done
+  echo "ERROR: Xvfb did not start on $display. Last lines of $log:" >&2
+  tail -n 20 "$log" >&2 2>/dev/null || true
+  return 1
+}
+
+ensure_display() {
+  local display="${1:-${DISPLAY:-:1}}" log="${2:-/tmp/xvfb.log}"
+  if x_display_alive "$display"; then
+    echo "OK: X server is alive on $display"
+    return 0
+  fi
+  echo "No X server answers on $display (dead DISPLAY). Starting Xvfb $display."
+  try_start_xvfb "$display" "$log"
+}
+
 wine_is_staging() {
   local bin
   bin="${WINE_BIN:-}"

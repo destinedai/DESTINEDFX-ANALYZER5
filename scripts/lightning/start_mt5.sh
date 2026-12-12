@@ -26,10 +26,13 @@ if ! mt5_broker_has_servers "$BROKER"; then
   echo "Fix: ./drivesh --broker $BROKER installs the official $BROKER terminal." >&2
   exit 1
 fi
-if ! command -v wine >/dev/null 2>&1; then
-  echo "Wine is not installed. Run ./scripts/lightning/setup_wine_mt5.sh first."
+WINE_BIN="$(wine_owned_bin || true)"
+if [ -z "$WINE_BIN" ]; then
+  echo "ERROR: no wine-staging found. A plain 'wine' must not launch this prefix." >&2
+  echo "Run ./drivesh first; it installs WineHQ staging and owns the prefix with it." >&2
   exit 1
 fi
+export WINE_BIN
 
 # Fail fast on a broken prefix (wine32 missing -> no syswow64/kernel32.dll,
 # c0000135). Without this check MT5 starts as a ghost process with no
@@ -58,8 +61,17 @@ if ! command -v xdpyinfo >/dev/null 2>&1 || ! xdpyinfo -display "$DISPLAY" >/dev
   fi
 fi
 
-if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
-  echo "MT5 is already running on $DISPLAY."
+# Only this broker's terminal counts: all brokers share one prefix and one
+# terminal64.exe name, so a plain process match would hide a missing window.
+broker_running() {
+  local pid
+  for pid in $(pgrep -f 'terminal64.exe' 2>/dev/null); do
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$TERMINAL_DIR" && return 0
+  done
+  return 1
+}
+if broker_running; then
+  echo "$BROKER MT5 is already running on $DISPLAY."
   exit 0
 fi
 
@@ -73,12 +85,15 @@ if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-
   echo "NOTE: MT5 auto-login failed; starting MT5 without it. See .data/logs/mt5.log" >&2
 fi
 
+# A dead display is the proven reason the terminal starts no window.
+ensure_display "$DISPLAY" "$ROOT/.data/logs/xvfb.log" || exit 1
+
 export WINEARCH="${WINEARCH:-win64}"
 echo "Starting MT5 on $DISPLAY"
 # Clear the log on each start, so old c0000135 lines never masquerade as
 # this start's result.
 : > "$ROOT/.data/logs/mt5.log"
-nohup "$(wine_launch_bin)" "$TERMINAL" /portable > "$ROOT/.data/logs/mt5.log" 2>&1 &
+nohup "$WINE_BIN" "$TERMINAL" /portable > "$ROOT/.data/logs/mt5.log" 2>&1 &
 # Wait for the real window, not just the process (proven ghost failure).
 # Up to 30s total; windowactivate once it is found (and again at 25s if
 # it only just appeared). No window by 30s = fail with the log tail and

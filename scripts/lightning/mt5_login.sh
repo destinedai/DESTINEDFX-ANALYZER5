@@ -111,12 +111,25 @@ export WINEARCH="${WINEARCH:-win64}"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_terminal.sh"
 wine_launch_path_fix
+# The Wine that owns the prefix. A plain wine on PATH next to staging starts
+# the terminal as a ghost process with no window and no log line.
+WINE_BIN="$(wine_owned_bin || true)"
+if [ -z "$WINE_BIN" ]; then
+  echo "ERROR: no wine-staging found, so a plain wine must not launch this prefix." >&2
+  echo "Run ./drivesh first; it installs WineHQ staging and owns the prefix with it." >&2
+  exit 1
+fi
+export WINE_BIN
 
 if ! wine_prefix_ok "$WINEPREFIX"; then
   echo "ERROR: the Wine prefix is broken, so MT5 cannot start." >&2
   echo "Problem: $(wine_prefix_problem "$WINEPREFIX")" >&2
   exit 1
 fi
+
+# No live display means no window, no authorization and a 45 s wait for
+# nothing. Start Xvfb on :1 when the desktop display is dead.
+ensure_display "$DISPLAY" "$LOGS/xvfb.log" || exit 1
 
 TERMINAL_DIR="$(mt5_broker_dir "$BROKER")"
 if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
@@ -187,7 +200,7 @@ mkdir -p "$LOG_DIR"
 LAUNCH_LOG="$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5.log"
 : > "$LAUNCH_LOG"
 echo "Starting $BROKER MT5 for login $LOGIN on $SERVER (password hidden)"
-nohup "$(wine_launch_bin)" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" \
+nohup "$WINE_BIN" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" \
   >> "$LAUNCH_LOG" 2>&1 &
 sleep 3
 

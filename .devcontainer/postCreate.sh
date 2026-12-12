@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# One Wine for the prefix and every step below. WineHQ staging under
+# /opt/wine-staging owns the prefix; a plain wine from PATH next to it is the
+# proven ghost window and install hang. Put it first before any wine call.
+if [ -x /opt/wine-staging/bin/wine ]; then
+  export WINE_BIN=/opt/wine-staging/bin/wine
+  export PATH="/opt/wine-staging/bin:$PATH"
+  printf 'Wine for this setup: %s (%s)\n' "$WINE_BIN" "$("$WINE_BIN" --version 2>/dev/null || echo unknown)"
+fi
 # shellcheck disable=SC1091
 source "$ROOT/deploy/codespaces/installer-pins.env"
 
@@ -40,7 +48,7 @@ else
   exit 1
 fi
 
-if [[ -x /usr/bin/Xvfb && -x /usr/bin/wine && -x /usr/bin/python3 ]]; then
+if [[ -x /usr/bin/Xvfb && -x "${WINE_BIN:-/usr/bin/wine}" && -x /usr/bin/python3 ]]; then
   pass 'Xvfb, Wine, and Python runtime available.'
 else
   fail 'One or more required host runtime binaries are unavailable.'

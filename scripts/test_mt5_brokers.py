@@ -5,8 +5,10 @@ The real shell scripts run against a fake Wine prefix and a fake wine binary,
 so the logic is exercised without Wine, MT5 or a broker connection.
 """
 import os
+import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -37,6 +39,8 @@ def make_prefix(home: Path, *, installed=None) -> Path:
     for part in ("drive_c/windows/syswow64", "drive_c/windows/system32"):
         (prefix / part).mkdir(parents=True, exist_ok=True)
         (prefix / part / "kernel32.dll").write_bytes(b"MZ")
+    # The installer refuses a prefix without the 64-bit part.
+    (prefix / "drive_c/windows/system32/rundll32.exe").write_bytes(b"MZ")
     (prefix / "system.reg").write_text("WINE REGISTRY")
     installed = BROKERS if installed is None else installed
     for broker, (folder, label, other, _login, _server) in BROKERS.items():
@@ -82,16 +86,21 @@ exit 0
         0o755,
     )
     _write(bin_dir / "wineboot", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+    # The login script now checks the display; a live :99 keeps this test
+    # focused on the login itself.
+    _write(bin_dir / "xdpyinfo", "#!/usr/bin/env bash\nexit 0\n", 0o755)
     return bin_dir
 
 
 def make_repo(tmp: Path, *, installed=None, secrets=None, server_override=None) -> tuple[Path, Path]:
     repo = tmp / "repo"
-    for name in ("common.sh", "wine_prefix.sh", "mt5_terminal.sh", "mt5_brokers.sh", "mt5_login.sh"):
+    for name in ("common.sh", "wine_prefix.sh", "mt5_terminal.sh", "mt5_brokers.sh",
+                 "mt5_login.sh", "setup_broker_mt5.sh"):
         dest = repo / "scripts" / "lightning" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text((LIGHTNING / name).read_text())
     (repo / "scripts/lightning/mt5_login.sh").chmod(0o755)
+    (repo / "scripts/lightning/setup_broker_mt5.sh").chmod(0o755)
     (repo / ".data/secrets").mkdir(parents=True, exist_ok=True)
     for broker, (_folder, _label, _other, login, server) in BROKERS.items():
         if secrets is not None and broker not in secrets:
@@ -242,3 +251,196 @@ def test_drivesh_accepts_broker_and_mode_flags(tmp_path):
                          env=env, cwd=root, capture_output=True, text=True, timeout=180)
     assert out.returncode == 2
     assert "unknown broker" in (out.stdout + out.stderr).lower()
+
+
+# ---------------------------------------------------------------------------
+# Bounded install: hang, wineserver lock, dead display, bad link.
+# A fake wine plays the installer. It can finish, sleep forever or write a
+# folder without the broker servers. Each run must end by itself.
+# ---------------------------------------------------------------------------
+
+FAKE_INSTALL_WINE = r'''#!/usr/bin/env bash
+if [ "${1:-}" = "--version" ]; then echo "wine-11.21 (Staging)"; exit 0; fi
+exe=""; winpath=""
+for a in "$@"; do
+  case "$a" in
+    *.exe) exe="$a" ;;
+    /path:*) winpath="${a#/path:}" ;;
+  esac
+done
+case "$(basename "${exe:-}")" in
+  *setup.exe)
+    case "__MODE__" in
+      sleep)
+        echo "installer started and waits for a click that never comes"
+        sleep 600
+        exit 0 ;;
+    esac
+    rel="${winpath#C:\\}"
+    rel="${rel//\\//}"
+    dir="$WINEPREFIX/drive_c/$rel"
+    mkdir -p "$dir/config" "$dir/logs"
+    printf 'MZ fake terminal' > "$dir/terminal64.exe"
+    if [ "__MODE__" != "noservers" ]; then
+      case "$(basename "$dir")" in
+        "FBS MT5") label="FBS-Demo" ;;
+        "Exness MT5") label="Exness-MT5Trial5" ;;
+        "HFM MT5") label="HFMarketsGlobal-Demo" ;;
+        *) label="Deriv-Demo" ;;
+      esac
+      printf '%s' "$label" | iconv -f utf-8 -t utf-16le > "$dir/config/servers.dat"
+      printf '\0\0' >> "$dir/config/servers.dat"
+    fi
+    exit 0 ;;
+esac
+# Terminal start (login tests): write the MT5 log from the login config.
+dir="$(dirname "${exe:-.}")"
+cfg="$dir/config/destinedfx-login.ini"
+mkdir -p "$dir/logs"
+login="$(sed -n 's/^Login=//p' "$cfg" 2>/dev/null | head -1)"
+server="$(sed -n 's/^Server=//p' "$cfg" 2>/dev/null | head -1)"
+{
+  echo "Terminal started"
+  if [ -n "$login" ]; then
+    echo "0  12:00:00.001  Network  '$login': authorized on $server through Access Point 1"
+  fi
+} > "$dir/logs/$(date +%Y%m%d).log"
+exit 0
+'''
+
+
+def make_install_repo(tmp_path: Path, *, mode: str = "ok", xvfb: bool = False,
+                      curl_404: bool = False, installer: bool = True,
+                      wineserver_lock: bool = False):
+    """Fake Wine prefix + fake wine that installs, or hangs on purpose."""
+    repo = tmp_path / "repo"
+    for name in ("wine_prefix.sh", "mt5_terminal.sh", "mt5_brokers.sh", "setup_broker_mt5.sh"):
+        dest = repo / "scripts" / "lightning" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text((LIGHTNING / name).read_text())
+    for name in ("setup_broker_mt5.sh",):
+        (repo / "scripts/lightning" / name).chmod(0o755)
+    (repo / ".data/downloads").mkdir(parents=True)
+    (repo / ".data/logs").mkdir(parents=True)
+
+    home = tmp_path / "home"
+    home.mkdir()
+    prefix = make_prefix(home, installed=[])
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _write(bin_dir / "wine", FAKE_INSTALL_WINE.replace("__MODE__", mode), 0o755)
+    _write(bin_dir / "wineboot", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+    _write(bin_dir / "wineserver", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+    marker = tmp_path / "xvfb-started"
+    if xvfb:
+        _write(bin_dir / "xdpyinfo",
+               "#!/usr/bin/env bash\n[ -f \"$FAKE_XVFB_MARKER\" ] && exit 0\nexit 1\n", 0o755)
+        _write(bin_dir / "Xvfb",
+               "#!/usr/bin/env bash\ntouch \"$FAKE_XVFB_MARKER\"\nsleep 2\n", 0o755)
+    else:
+        _write(bin_dir / "xdpyinfo", "#!/usr/bin/env bash\nexit 0\n", 0o755)
+    if curl_404:
+        _write(bin_dir / "curl",
+               "#!/usr/bin/env bash\nprintf 'HTTP/1.1 404 Not Found\\r\\ncontent-length: 0\\r\\n"
+               "content-type: text/html\\r\\n\\r\\n'\nexit 0\n", 0o755)
+    if installer:
+        for url in ("fbs5setup.exe", "exness5setup.exe", "hfmarketsglobal5setup.exe", "deriv5setup.exe"):
+            (repo / ".data/downloads" / url).write_bytes(b"MZ" + b"\0" * 1_200_000)
+
+    lock_proc = None
+    if wineserver_lock:
+        # A real process whose name is wineserver, like a stuck Wine server.
+        lock_bin = tmp_path / "wineserver"
+        shutil.copy("/bin/sleep", lock_bin)
+        lock_bin.chmod(0o755)
+        lock_proc = subprocess.Popen([str(lock_bin), "600"])
+        time.sleep(0.3)
+    return repo, home, bin_dir, prefix, marker, lock_proc
+
+
+def run_setup(repo: Path, home: Path, bin_dir: Path, broker: str, **extra):
+    env = {
+        "HOME": str(home),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "WINEPREFIX": str(home / ".wine"),
+        "DISPLAY": ":1",
+        "MT5_INSTALL_TIMEOUT": "8",
+        "MT5_INSTALL_STALL": "4",
+        "MT5_DOWNLOAD_TIMEOUT": "30",
+    }
+    env.update({k: str(v) for k, v in extra.items()})
+    started = time.monotonic()
+    out = subprocess.run(
+        ["bash", str(repo / "scripts/lightning/setup_broker_mt5.sh"), broker],
+        env=env, cwd=repo, capture_output=True, text=True, timeout=180,
+    )
+    return out, time.monotonic() - started
+
+
+def test_install_works_for_all_four_brokers(tmp_path):
+    for broker, (folder, label, _other, _login, _server) in BROKERS.items():
+        work = tmp_path / broker
+        work.mkdir()
+        repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(work)
+        out, took = run_setup(repo, home, bin_dir, broker)
+        assert out.returncode == 0, f"{broker}: {out.stdout}{out.stderr}"
+        assert "PASS: " in out.stdout
+        assert f"Install {broker} took" in out.stdout
+        assert took < 60, f"{broker} install took {took:.1f}s"
+        terminal = home / ".wine/drive_c/Program Files" / folder / "terminal64.exe"
+        servers = terminal.parent / "config/servers.dat"
+        assert terminal.exists()
+        assert label in servers.read_bytes().decode("utf-16le", "ignore")
+
+
+def test_installer_that_sleeps_forever_is_killed_by_the_timeout(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(tmp_path, mode="sleep")
+    out, took = run_setup(repo, home, bin_dir, "DERIV")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "INSTALL STALLED" in out.stdout or "INSTALL TIMED OUT" in out.stdout
+    assert "NOT installed after 2 tries" in out.stderr
+    assert "last 50 lines" in out.stderr
+    assert took < 60, f"a hanging installer held the script for {took:.1f}s"
+    # The broken folder is deleted, so the next run starts clean.
+    assert not (home / ".wine/drive_c/Program Files/Deriv MT5").exists()
+
+
+def test_stuck_wineserver_is_killed_and_locks_are_cleared(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, lock = make_install_repo(
+        tmp_path, wineserver_lock=True)
+    assert lock is not None
+    out, _took = run_setup(repo, home, bin_dir, "DERIV")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "stale Wine locks cleared" in out.stdout
+    lock.wait(timeout=5)
+    assert lock.poll() is not None, "the stuck wineserver lock survived the install"
+
+
+def test_dead_display_starts_xvfb_before_install(tmp_path):
+    repo, home, bin_dir, _prefix, marker, _lock = make_install_repo(tmp_path, xvfb=True)
+    out, _took = run_setup(repo, home, bin_dir, "DERIV", FAKE_XVFB_MARKER=marker)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Starting Xvfb :1" in out.stdout
+    assert marker.exists(), "Xvfb was never started for a dead display"
+
+
+def test_404_installer_is_never_installed(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(
+        tmp_path, curl_404=True, installer=False)
+    out, _took = run_setup(repo, home, bin_dir, "DERIV")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "HTTP 404" in out.stdout
+    assert not (home / ".wine/drive_c/Program Files/Deriv MT5").exists()
+
+
+def test_force_reinstall_replaces_a_broken_folder(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(tmp_path)
+    stale = home / ".wine/drive_c/Program Files/Deriv MT5"
+    stale.mkdir(parents=True)
+    (stale / "terminal64.exe").write_bytes(b"MZ old and broken")
+    (stale / "servers.dat").write_text("junk")
+    out, _took = run_setup(repo, home, bin_dir, "DERIV", MT5_FORCE_REINSTALL="1")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Removing the old DERIV folder first" in out.stdout
+    assert "junk" not in (stale / "config/servers.dat").read_bytes().decode("utf-16le", "ignore")

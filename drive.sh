@@ -25,10 +25,12 @@ ROOT="$(pwd)"
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 
 # Flags: --broker FBS|EXNESS|HFM|DERIV   --mode DEMO|LIVE   --list-brokers
+#        --force-reinstall [BROKER]  delete that broker folder and install clean
 # Bare ./drive.sh starts everything for DERIV DEMO, as before.
 BROKER_ARG=""
 MODE_ARG=""
 LIST_BROKERS=0
+FORCE_REINSTALL=0
 ACTION="start"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,9 +39,16 @@ while [ $# -gt 0 ]; do
     --mode) MODE_ARG="${2:-}"; shift 2 ;;
     --mode=*) MODE_ARG="${1#--mode=}"; shift ;;
     --list-brokers) LIST_BROKERS=1; shift ;;
+    --force-reinstall)
+      FORCE_REINSTALL=1
+      case "${2:-}" in
+        ''|--*|start|stop|status) shift ;;
+        *) BROKER_ARG="$2"; shift 2 ;;
+      esac ;;
+    --force-reinstall=*) FORCE_REINSTALL=1; BROKER_ARG="${1#--force-reinstall=}"; shift ;;
     start|stop|status) ACTION="$1"; shift ;;
     "") shift ;;
-    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV] [--mode DEMO|LIVE] [--list-brokers]" >&2; exit 2 ;;
+    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]]" >&2; exit 2 ;;
   esac
 done
 case "$ACTION" in
@@ -67,6 +76,10 @@ export BRIDGE_TRUSTED_PROXIES="${BRIDGE_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10
 export DISPLAY="${DISPLAY:-:1}"
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
+# One Wine for every child. A plain "wine" that launches a prefix built by
+# wine-staging is the proven ghost window and install hang.
+wine_launch_path_fix
+export MT5_FORCE_REINSTALL="$FORCE_REINSTALL"
 
 # The one broker and mode this run works on. Never guessed beyond the default.
 BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
@@ -152,6 +165,15 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   # shellcheck source=/dev/null
   . "$ROOT/scripts/lightning/mt5_terminal.sh"
   MT5_TERMINAL="$(mt5_broker_terminal "$BROKER")"
+  # The Wine that must own the prefix. A plain wine on PATH next to staging is
+  # the proven ghost window and install hang; never fall back to it silently.
+  wine_launch_path_fix
+  if WINE_BIN="$(wine_owned_bin)"; then
+    export WINE_BIN
+    ok "wine: $WINE_BIN ($("$WINE_BIN" --version 2>/dev/null || echo unknown))"
+  else
+    warn "no wine-staging found; the prefix must be used by /opt/wine-staging/bin/wine only"
+  fi
   # Full gate, not just "wine exists": wine32 must be present, the prefix
   # must really have syswow64/kernel32.dll, and wineboot must run. The old
   # check only asked whether terminal64.exe existed, so a broken prefix
@@ -165,13 +187,17 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     if [ "${FORCE_SETUP:-0}" != "1" ] && wine_prefix_ready "$WINEPREFIX_PATH" && ! wine_prefix_is_staging "$WINEPREFIX_PATH"; then
       warn "Wine prefix is not wine-staging WoW64 (MT5 blank window). setup_wine_mt5.sh will rebuild it with staging."
     fi
-    "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"
-    if [ "$BROKER" != "DERIV" ]; then
-      "$ROOT/scripts/lightning/setup_broker_mt5.sh" "$BROKER" || warn "$BROKER MT5 install did not finish; see .data/logs/"
+    "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "Wine setup did not finish; see .data/logs/wineboot.log"
+  fi
+  # One broker, one folder. This runs after the Wine setup too, so DERIV also
+  # gets its own bounded install here and not only inside setup_wine_mt5.sh.
+  # --force-reinstall deletes that broker folder and installs it clean.
+  if [ "$FORCE_REINSTALL" = "1" ] || [ ! -f "$MT5_TERMINAL" ] || ! mt5_broker_has_servers "$BROKER"; then
+    if [ "$FORCE_REINSTALL" != "1" ]; then
+      warn "The $BROKER terminal is missing or has no $BROKER server in config/servers.dat; installing the official one"
     fi
-  elif [ ! -f "$MT5_TERMINAL" ] || ! mt5_broker_has_servers "$BROKER"; then
-    warn "The $BROKER terminal is missing or has no $BROKER server in config/servers.dat; installing the official one"
-    "$ROOT/scripts/lightning/setup_broker_mt5.sh" "$BROKER" || warn "$BROKER MT5 install did not finish; see .data/logs/"
+    MT5_FORCE_REINSTALL="$FORCE_REINSTALL" "$ROOT/scripts/lightning/setup_broker_mt5.sh" "$BROKER" \
+      || warn "$BROKER MT5 install stopped; the lines above say why and what to paste back"
   else
     ok "Wine and $BROKER MT5 already installed"
   fi
