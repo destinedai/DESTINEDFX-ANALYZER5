@@ -1,0 +1,29 @@
+name: tmp mt5e apply
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 1
+      - name: Apply the fast install check
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 120 https://paste.c-net.org/PeckishDonde -o /tmp/p.gz
+          echo "3e7869e9b94c94901b07fb9b1ab8ddd4c009880a4eeff2ba8ceda43fa20f93a3  /tmp/p.gz" | sha256sum -c -
+          gunzip -c /tmp/p.gz > /tmp/p.patch
+          echo "be96a20c7cbd37642178aa85137d359678dc1ec6bf66ec460f0035bf2d0695b3  /tmp/p.patch" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/p.patch
+          bash -n scripts/lightning/setup_broker_mt5.sh
+          grep -q 'install_complete' scripts/lightning/setup_broker_mt5.sh
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          rm -f .github/workflows/tmp-mt5e.yml
+          git add -A scripts/lightning/setup_broker_mt5.sh .github/workflows/tmp-mt5e.yml
+          git commit -m "fix(mt5): stop when the installer files are complete, not at the stall limit"
+          git push origin HEAD:lightning-drive
