@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# The four broker brands the Bridge accepts, and their official terminals.
+# Source this file only.
+#
+# Why one terminal per broker:
+#   MT5 connects only to servers listed in that terminal's config/servers.dat.
+#   The generic MetaQuotes terminal ships only "Copyright MetaQuotes", so
+#   /server: is ignored and the log never shows a login. Every broker here
+#   publishes its own branded terminal whose servers.dat carries its servers.
+#
+# Official installer sources (verified 2026-12-12: HTTP 200, application/exe,
+# more than 1 MB, PE32+ x86-64). The link for each one is the Windows button
+# on that broker's own download page:
+#   FBS    https://fbs.com/trading/metatrader-5/mt5-windows
+#   EXNESS https://exness.com/en/metatrader-5
+#   HFM    https://www.hfm.com/int/en/platforms/mt5-terminal
+#   DERIV  https://deriv.com/trading-platforms/deriv-mt5
+# Never swap these for a guessed URL.
+mt5_broker_list() { printf '%s\n' FBS EXNESS HFM DERIV; }
+
+mt5_broker_known() {
+  case "$(printf '%s' "${1:-}" | tr 'a-z' 'A-Z')" in
+    FBS|EXNESS|HFM|DERIV) return 0 ;;
+  esac
+  return 1
+}
+
+# Normalised brand name, or nothing.
+mt5_broker_norm() {
+  local b
+  b="$(printf '%s' "${1:-}" | tr 'a-z' 'A-Z')"
+  mt5_broker_known "$b" && printf '%s\n' "$b"
+}
+
+mt5_broker_dir_name() {
+  case "$1" in
+    FBS) printf 'FBS MT5\n' ;;
+    EXNESS) printf 'Exness MT5\n' ;;
+    HFM) printf 'HFM MT5\n' ;;
+    DERIV) printf 'Deriv MT5\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+mt5_broker_installer_url() {
+  case "$1" in
+    FBS) printf 'https://download.mql5.com/cdn/web/fbs.markets.inc/mt5/fbs5setup.exe\n' ;;
+    EXNESS) printf 'https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe\n' ;;
+    HFM) printf 'https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe\n' ;;
+    DERIV) printf 'https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# The prefix every server label of this broker starts with in servers.dat.
+mt5_broker_server_prefix() {
+  case "$1" in
+    FBS) printf 'FBS\n' ;;
+    EXNESS) printf 'Exness\n' ;;
+    HFM) printf 'HFMarkets\n' ;;
+    DERIV) printf 'Deriv\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Install folder for one broker.
+mt5_broker_dir() {
+  local broker="$1"
+  printf '%s/drive_c/Program Files/%s\n' "${WINEPREFIX:-$HOME/.wine}" "$(mt5_broker_dir_name "$broker")"
+}
+
+mt5_broker_terminal() {
+  local dir
+  dir="$(mt5_broker_dir "$1")" || return 1
+  printf '%s/terminal64.exe\n' "$dir"
+}
+
+mt5_broker_installed() {
+  [ -f "$(mt5_broker_terminal "$1")" ]
+}
+
+# Readable server labels of one broker, one per line.
+mt5_broker_server_labels() {
+  local dir prefix
+  dir="$(mt5_broker_dir "$1")" || return 1
+  prefix="$(mt5_broker_server_prefix "$1")" || return 1
+  [ -s "$dir/config/servers.dat" ] || return 1
+  strings -e l "$dir/config/servers.dat" 2>/dev/null \
+    | grep -iE "^${prefix}[A-Za-z0-9._-]*$" | sort -u
+}
+
+# True when this broker's servers.dat carries at least one of its servers.
+mt5_broker_has_servers() {
+  [ -n "$(mt5_broker_server_labels "$1" 2>/dev/null)" ]
+}
+
+# True when the exact server name from a login is known to this terminal.
+# Case-insensitive; MT5 server names are not case sensitive on login.
+mt5_broker_has_server() {
+  local broker="$1" server="$2" label
+  [ -n "$server" ] || return 1
+  while IFS= read -r label; do
+    [ "$(printf '%s' "$label" | tr 'a-z' 'A-Z')" = "$(printf '%s' "$server" | tr 'a-z' 'A-Z')" ] && return 0
+  done <<EOF
+$(mt5_broker_server_labels "$broker" 2>/dev/null)
+EOF
+  return 1
+}
+
+# --- login files -----------------------------------------------------------
+# One file per broker and account in .data/secrets. A file matches a broker
+# when Broker=<brand> is set or its name contains the brand. It matches a mode
+# when Mode= is set, else its name or its Server= carries Demo/Trial or Real/Live.
+mt5_secret_files() {
+  local root="${1:-${ROOT:-$PWD}}"
+  local f
+  for f in "$root"/.data/secrets/*.ini "$root"/.data/secrets/*.env; do
+    [ -f "$f" ] || continue
+    case "$(basename "$f")" in .*|mt5_login.ini) continue ;; esac
+    printf '%s\n' "$f"
+  done
+  # The legacy single file is still read, but only for DERIV.
+  [ -f "$root/.data/secrets/mt5_login.ini" ] && printf '%s\n' "$root/.data/secrets/mt5_login.ini"
+  return 0
+}
+
+# key=value reader: prints the value for a key (any case), nothing when absent.
+mt5_secret_value() {
+  local file="$1" want="$2" line key val
+  [ -f "$file" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in ''|'#'*|';'*|'['*) continue ;; esac
+    case "$line" in *=*) ;; *) continue ;; esac
+    key="$(printf '%s' "${line%%=*}" | tr -d ' \t' | tr 'a-z' 'A-Z')"
+    [ "$key" = "$want" ] || continue
+    val="${line#*=}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
+    printf '%s\n' "$val"
+    return 0
+  done < "$file"
+  return 1
+}
+
+# Brand of a secret file: Broker= first, then its name, then its server.
+mt5_secret_broker() {
+  local file="$1" hint val name
+  hint="$(mt5_secret_value "$file" BROKER || true)"
+  if [ -n "$hint" ] && mt5_broker_known "$hint"; then mt5_broker_norm "$hint"; return 0; fi
+  name="$(basename "$file" | tr 'a-z' 'A-Z')"
+  val="$(mt5_secret_value "$file" SERVER || true)"
+  for b in FBS EXNESS HFM DERIV; do
+    case "$name" in
+      *"$b"*) mt5_broker_norm "$b"; return 0 ;;
+    esac
+  done
+  case "$name" in *HFMARKETS*|*HOTFOREX*) printf 'HFM\n'; return 0 ;; esac
+  case "$(printf '%s' "$val" | tr 'a-z' 'A-Z')" in
+    FBS*) printf 'FBS\n'; return 0 ;;
+    EXNESS*) printf 'EXNESS\n'; return 0 ;;
+    HFMARKETS*|HFM*) printf 'HFM\n'; return 0 ;;
+    DERIV*) printf 'DERIV\n'; return 0 ;;
+  esac
+  # A plain mt5_login.ini with no brand is the Deriv account (legacy default).
+  case "$(basename "$file")" in mt5_login.ini) printf 'DERIV\n'; return 0 ;; esac
+  return 1
+}
+
+# DEMO or LIVE for a secret file.
+mt5_secret_mode() {
+  local file="$1" hint val name srv
+  hint="$(mt5_secret_value "$file" MODE || true)"
+  case "$(printf '%s' "$hint" | tr 'a-z' 'A-Z')" in
+    DEMO|TRIAL) printf 'DEMO\n'; return 0 ;;
+    LIVE|REAL) printf 'LIVE\n'; return 0 ;;
+  esac
+  name="$(basename "$file" | tr 'a-z' 'A-Z')"
+  case "$name" in
+    *DEMO*|*TRIAL*) printf 'DEMO\n'; return 0 ;;
+    *LIVE*|*REAL*) printf 'LIVE\n'; return 0 ;;
+  esac
+  srv="$(printf '%s' "$(mt5_secret_value "$file" SERVER || true)" | tr 'a-z' 'A-Z')"
+  case "$srv" in
+    *DEMO*|*TRIAL*) printf 'DEMO\n'; return 0 ;;
+    *REAL*|*LIVE*) printf 'LIVE\n'; return 0 ;;
+  esac
+  return 1
+}
+
+# First secret file for broker+mode. Prints the path, or nothing.
+mt5_secret_file_for() {
+  local broker="$1" mode="$2" want="${3:-${ROOT:-$PWD}}" f
+  for f in $(mt5_secret_files "$want"); do
+    [ "$(mt5_secret_broker "$f" 2>/dev/null)" = "$broker" ] || continue
+    [ "$(mt5_secret_mode "$f" 2>/dev/null)" = "$mode" ] || continue
+    printf '%s\n' "$f"
+    return 0
+  done
+  # A file for the broker with no mode marker is used for DEMO only.
+  if [ "$mode" = "DEMO" ]; then
+    for f in $(mt5_secret_files "$want"); do
+      [ "$(mt5_secret_broker "$f" 2>/dev/null)" = "$broker" ] || continue
+      [ -n "$(mt5_secret_mode "$f" 2>/dev/null)" ] && continue
+      printf '%s\n' "$f"
+      return 0
+    done
+  fi
+  return 1
+}

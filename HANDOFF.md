@@ -322,3 +322,53 @@ Full PR-04z check on the owner's host: unit tests, adopt dry run, then the adopt
 - Expect: 10 passed (1 skipped without osslsigncode), adopt PASS on all three binaries, EA compile `0 errors`, then `PASS: installer acceptance marker created`.
 - Then check the marker: `cat ~/.local/share/destinedfx-codespaces/installer-verified` must show `installer_completion=adopted-tail-pinned` and a nonzero `installer_exit_code`.
 - After that: EA attach (template/profile), WebRequest allowlist for http://127.0.0.1:8000, durable bridge DB (`/health/ready` 200), broker login in the MT5 window only, then heartbeat.
+
+## PR-MT5B: one branded terminal per broker (FBS, EXNESS, HFM, DERIV)
+
+**Root cause (same for all four):** the generic MetaQuotes terminal ships
+`config/servers.dat` with only "Copyright MetaQuotes". MT5 connects only to
+servers listed there, so `/login: /password: /server:` are ignored and the log
+never shows an authorization line. Each broker needs its own branded terminal,
+which carries that broker's server list.
+
+**Official installers (verified 2026-12-12: HTTP 200, application/exe, >1 MB,
+PE32+ x86-64, link taken from the broker's own Windows download button):**
+
+| Broker | Installer | Size | Windows folder |
+|--------|-----------|------|----------------|
+| FBS | https://download.mql5.com/cdn/web/fbs.markets.inc/mt5/fbs5setup.exe | 5,740,392 | C:\Program Files\FBS MT5 |
+| EXNESS | https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe | 5,897,168 | C:\Program Files\Exness MT5 |
+| HFM | https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe | 7,062,264 | C:\Program Files\HFM MT5 |
+| DERIV | https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe | 5,273,504 | C:\Program Files\Deriv MT5 |
+
+The old `C:\Program Files\MetaTrader 5` folder is never touched.
+
+**Code:**
+- `scripts/lightning/mt5_brokers.sh` — the only four accepted brands, their
+  folders, installer URLs, server-label prefixes, and discovery of one login
+  file per broker/account in `.data/secrets` (by `Broker=`/`Mode=`, or by
+  brand and demo/live in the file name, or by the server name).
+- `scripts/lightning/setup_broker_mt5.sh BROKER` — silent `/auto /path:` install
+  into that broker's own folder, then proves `servers.dat` has the broker's
+  servers. `setup_deriv_mt5.sh` is now a thin wrapper.
+- `scripts/lightning/mt5_login.sh --broker X --mode DEMO|LIVE` — writes a
+  mode-600 config in that broker's folder, starts that terminal with
+  `/portable /config:`, refuses when the exact server is absent from
+  `servers.dat`, and proves the login from that broker's own log:
+  `MT5 LOGGED IN: <login> @ <server> [BROKER]`.
+- `drivesh`/`drive.sh` — `--broker`, `--mode`, `--list-brokers`; installs the
+  chosen broker terminal when missing, then prints the proof line.
+
+**Verified here:** 10 tests (`scripts/test_mt5_brokers.py`) run the real login
+script against a fake Wine prefix and a fake MT5 log for all four brokers:
+per-broker folder and config, servers.dat guard (refuses an unknown server and
+writes no config), refusal when the terminal is missing, unknown broker
+rejected, only the four brands present, official URLs, installer guards, and
+`--list-brokers`.
+
+**NOT verified here:** real Deriv/FBS/Exness/HFM logins (no Wine, no MT5, no
+broker network in this environment). Each login must be proven by one run on
+the Studio; the script prints the exact broker answer when it fails.
+
+**Do not:** add a fifth brand, add a generic-broker path, or edit servers.dat
+by hand.

@@ -1,35 +1,20 @@
 #!/usr/bin/env bash
-# Log the Wine MT5 terminal in by itself, with no VNC click.
-#   ./scripts/lightning/mt5_login.sh
+# Log one broker's MT5 terminal in by itself, with no VNC click.
+#   ./scripts/lightning/mt5_login.sh --broker FBS --mode DEMO
+#   ./scripts/lightning/mt5_login.sh --broker DERIV          (default)
 #
 # Credentials come from, in this order:
-#   1. env / .env            (MT5_LOGIN, MT5_SERVER, MT5_PASSWORD or MT5_DEMO_*/MT5_LIVE_*)
-#   2. .data/secrets/mt5_login.ini   (Login=, Server=, Password=; [Common] or plain)
+#   1. env: MT5_<BROKER>_<MODE>_LOGIN / _SERVER / _PASSWORD
+#   2. .data/secrets/<file>.ini for that broker and mode (Broker= and Mode=,
+#      or the brand and demo/live in the file name, or the server name)
 # The password is never printed and never written to a log.
 #
-# Why the old version failed (proven):
-#   It only read env, so a login file on disk was ignored. And the generic
-#   MetaQuotes terminal has no Deriv server in config/servers.dat, so the
-#   /config: Login/Server/Password were ignored and the log stayed empty.
-# This version reads the secrets file, refuses to start on a terminal with
-# no Deriv server, and proves the login from the MT5 log.
+# Why this refuses sometimes (proven failure):
+#   MT5 connects only to servers in that terminal's config/servers.dat.
+#   A generic terminal has none, so the login is ignored and the log stays
+#   empty. This script refuses to start on a terminal that does not carry
+#   the exact server of the login.
 set -uo pipefail
-
-# Optional account switch: --account-id <id> (or MT5_ACCOUNT_ID).
-ACCOUNT_ID="${MT5_ACCOUNT_ID:-}"
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --account-id) ACCOUNT_ID="${2:-}"; shift 2 ;;
-    --account-id=*) ACCOUNT_ID="${1#--account-id=}"; shift ;;
-    *) echo "ERROR: unknown option $1" >&2; exit 2 ;;
-  esac
-done
-if [ -n "$ACCOUNT_ID" ]; then
-  _root="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
-  if [ -f "$_root/scripts/lightning/mt5_account_from_db.py" ]; then
-    eval "$(_root="$_root" python3 "$_root/scripts/lightning/mt5_account_from_db.py" "$ACCOUNT_ID" 2>/dev/null || true)"
-  fi
-fi
 
 cd "$(dirname "$(readlink -f "$0")")/../.."
 ROOT="$(pwd)"
@@ -38,6 +23,25 @@ SECRETS="$DATA/secrets"
 LOGS="$DATA/logs"
 mkdir -p "$SECRETS" "$LOGS"
 chmod 700 "$SECRETS" 2>/dev/null || true
+
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/mt5_brokers.sh"
+
+BROKER_ARG=""
+MODE_ARG=""
+ACCOUNT_ID="${MT5_ACCOUNT_ID:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --broker) BROKER_ARG="${2:-}"; shift 2 ;;
+    --broker=*) BROKER_ARG="${1#--broker=}"; shift ;;
+    --mode) MODE_ARG="${2:-}"; shift 2 ;;
+    --mode=*) MODE_ARG="${1#--mode=}"; shift ;;
+    --account-id) ACCOUNT_ID="${2:-}"; shift 2 ;;
+    --account-id=*) ACCOUNT_ID="${1#--account-id=}"; shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "ERROR: unknown option $1" >&2; exit 2 ;;
+  esac
+done
 
 # .env values the user set. The real environment wins.
 if [ -f "$ROOT/.env" ]; then
@@ -54,57 +58,50 @@ if [ -f "$ROOT/.env" ]; then
   unset _l _k _v
 fi
 
-MT5_MODE="${MT5_MODE:-demo}"
-LOGIN="${MT5_LOGIN:-}"
-SERVER="${MT5_SERVER:-}"
-PASSWORD="${MT5_PASSWORD:-}"
-CERT_PASSWORD="${MT5_CERT_PASSWORD:-}"
-if [ -z "$LOGIN$SERVER$PASSWORD" ]; then
-  if [ "$MT5_MODE" = "live" ]; then
-    LOGIN="${MT5_LIVE_LOGIN:-}"; SERVER="${MT5_LIVE_SERVER:-Deriv-Live}"; PASSWORD="${MT5_LIVE_PASSWORD:-}"
-  else
-    LOGIN="${MT5_DEMO_LOGIN:-}"; SERVER="${MT5_DEMO_SERVER:-Deriv-Demo}"; PASSWORD="${MT5_DEMO_PASSWORD:-}"
-  fi
+BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
+if [ -z "$BROKER" ]; then
+  echo "ERROR: unknown broker '${BROKER_ARG:-${MT5_BROKER:-}}'. Use one of: $(mt5_broker_list | tr '\n' ' ')" >&2
+  exit 2
+fi
+MODE="$(printf '%s' "${MODE_ARG:-${MT5_MODE:-DEMO}}" | tr 'a-z' 'A-Z')"
+case "$MODE" in
+  DEMO|TRIAL) MODE="DEMO" ;;
+  LIVE|REAL) MODE="LIVE" ;;
+  *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
+esac
+
+if [ -n "$ACCOUNT_ID" ] && [ -f "$ROOT/scripts/lightning/mt5_account_from_db.py" ]; then
+  eval "$(python3 "$ROOT/scripts/lightning/mt5_account_from_db.py" "$ACCOUNT_ID" 2>/dev/null || true)"
 fi
 
-# The login file on disk: the user's source of truth. Env still wins, so a
-# saved account switch keeps working. Values are never echoed.
-LOGIN_INI=""
-for _cand in "$SECRETS/mt5_login.ini" "$ROOT/.data/secrets/mt5_login.ini"; do
-  [ -f "$_cand" ] && { LOGIN_INI="$_cand"; break; }
-done
-if [ -n "$LOGIN_INI" ]; then
-  while IFS= read -r _line || [ -n "$_line" ]; do
-    _line="${_line%$'\r'}"
-    case "$_line" in ''|'#'*|';'*|'['*) continue ;; esac
-    case "$_line" in *=*) ;; *) continue ;; esac
-    _key="$(printf '%s' "${_line%%=*}" | tr -d ' \t')"
-    _val="${_line#*=}"
-    _val="${_val#"${_val%%[![:space:]]*}"}"
-    _val="${_val%"${_val##*[![:space:]]}"}"
-    _val="${_val%\"}"; _val="${_val#\"}"; _val="${_val%\'}"; _val="${_val#\'}"
-    case "$(printf '%s' "$_key" | tr 'A-Z' 'a-z')" in
-      login)        [ -n "$LOGIN" ] || LOGIN="$_val" ;;
-      server)       [ -n "$SERVER" ] || SERVER="$_val" ;;
-      password)     [ -n "$PASSWORD" ] || PASSWORD="$_val" ;;
-      certpassword) [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$_val" ;;
-    esac
-  done < "$LOGIN_INI"
-  unset _line _key _val
+# 1) Env for this broker and mode, 2) the broker's secret file.
+VAR="MT5_${BROKER}_${MODE}"
+LOGIN="$(eval "printf '%s' \"\${${VAR}_LOGIN:-}\"")"
+SERVER="$(eval "printf '%s' \"\${${VAR}_SERVER:-}\"")"
+PASSWORD="$(eval "printf '%s' \"\${${VAR}_PASSWORD:-}\"")"
+CERT_PASSWORD="$(eval "printf '%s' \"\${${VAR}_CERT_PASSWORD:-}\"")"
+SECRET_FILE="$(mt5_secret_file_for "$BROKER" "$MODE" "$ROOT" || true)"
+if [ -f "$SECRET_FILE" ]; then
+  [ -n "$LOGIN" ] || LOGIN="$(mt5_secret_value "$SECRET_FILE" LOGIN || true)"
+  [ -n "$SERVER" ] || SERVER="$(mt5_secret_value "$SECRET_FILE" SERVER || true)"
+  [ -n "$PASSWORD" ] || PASSWORD="$(mt5_secret_value "$SECRET_FILE" PASSWORD || true)"
+  [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value "$SECRET_FILE" CERTPASSWORD || true)"
 fi
-[ -n "$SERVER" ] || SERVER="Deriv-Demo"
 
-missing=""
-[ -n "$LOGIN" ] || missing="$missing Login"
-[ -n "$PASSWORD" ] || missing="$missing Password"
-if [ -n "$missing" ]; then
-  echo "MT5 login not set. Missing:$missing"
-  echo "Put Login / Server / Password in .data/secrets/mt5_login.ini (chmod 600), then run ./drive.sh again."
+if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ]; then
+  echo "MT5 LOGIN: NOT SET [$BROKER $MODE]"
+  echo "Put Login / Server / Password in .data/secrets/ as one file per account,"
+  echo "with Broker=$BROKER and Mode=$MODE (or put $BROKER and $MODE in the file name)."
   exit 0
 fi
 case "$LOGIN" in
-  *[!0-9]*) echo "ERROR: the MT5 login must be digits only." >&2; exit 1 ;;
+  *[!0-9]*) echo "ERROR: the $BROKER login must be digits only." >&2; exit 1 ;;
 esac
+if [ -z "$SERVER" ]; then
+  echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
+  echo "No server is set for this account. Set Server= in the login file; it is never guessed." >&2
+  exit 1
+fi
 
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export DISPLAY="${DISPLAY:-:1}"
@@ -121,25 +118,25 @@ if ! wine_prefix_ok "$WINEPREFIX"; then
   exit 1
 fi
 
-TERMINAL_DIR="$(mt5_terminal_dir 2>/dev/null || true)"
-if [ -z "$TERMINAL_DIR" ]; then
-  echo "ERROR: no MT5 terminal is installed in this Wine prefix." >&2
-  echo "Run ./drive.sh; it installs the official Deriv MT5 terminal by itself." >&2
+TERMINAL_DIR="$(mt5_broker_dir "$BROKER")"
+if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
+  echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
+  echo "No $BROKER terminal is installed. Run:"
+  echo "  ./drivesh --broker $BROKER"
+  echo "It installs the official $BROKER terminal first."
   exit 1
 fi
 
-# Never start a terminal that cannot know the broker server: that is the
-# exact state where /config: is ignored and the log stays empty for hours.
-case "$SERVER" in
-  Deriv*|deriv*)
-    if ! mt5_servers_has_deriv "$TERMINAL_DIR"; then
-      echo "ERROR: $TERMINAL_DIR has no Deriv server in config/servers.dat." >&2
-      echo "MT5 would ignore '$SERVER' and never log in." >&2
-      echo "Fix: ./drive.sh installs the official Deriv terminal (servers.dat with Deriv-Demo) into C:\\Program Files\\Deriv MT5." >&2
-      exit 1
-    fi
-    ;;
-esac
+# Never start a terminal that cannot know this server: that is exactly the
+# state where the login is ignored and the log stays empty for hours.
+if ! mt5_broker_has_server "$BROKER" "$SERVER"; then
+  echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
+  echo "REFUSED: $BROKER servers.dat has no server '$SERVER'." >&2
+  _labels="$(mt5_broker_server_labels "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
+  echo "Servers this terminal knows: ${_labels:-none}" >&2
+  echo "Check Server= in the login file against that list, and re-run." >&2
+  exit 1
+fi
 
 CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
 WIN_DIR="${TERMINAL_DIR#"$WINEPREFIX"/drive_c}"
@@ -163,66 +160,78 @@ umask 077
 chmod 600 "$CONFIG_LINUX" 2>/dev/null || true
 umask 022
 
-if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
-  if [ -n "$ACCOUNT_ID" ] || [ "${MT5_RESTART:-}" = "1" ]; then
-    echo "Restarting MT5 for login $LOGIN on $SERVER."
-    pkill -f 'terminal64.exe' 2>/dev/null || true
-    for _ in $(seq 1 15); do pgrep -f 'terminal64.exe' >/dev/null 2>&1 || break; sleep 1; done
-    pkill -9 -f 'terminal64.exe' 2>/dev/null || true
-  else
-    echo "MT5 already runs. Restart it to use the new login:"
-    echo "  pkill -f terminal64.exe; ./scripts/lightning/start_mt5.sh"
-    exit 0
-  fi
+# Stop only THIS broker's terminal: all brokers share one Wine prefix, so a
+# plain pkill terminal64.exe would kill the other brokers too.
+broker_pids() {
+  local pid
+  for pid in $(pgrep -f 'terminal64.exe' 2>/dev/null); do
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$TERMINAL_DIR" && printf '%s\n' "$pid"
+  done
+}
+PIDS="$(broker_pids)"
+if [ -n "$PIDS" ] && [ "${MT5_RESTART:-0}" != "1" ] && [ -z "$ACCOUNT_ID" ]; then
+  echo "MT5 already runs for $BROKER. Restart it to use the new login:"
+  echo "  ./scripts/lightning/mt5_login.sh --broker $BROKER --mode $MODE"
+  echo "  (add MT5_RESTART=1 to force it)"
+  exit 0
+fi
+if [ -n "$PIDS" ]; then
+  echo "Restarting the $BROKER terminal for login $LOGIN on $SERVER."
+  kill $PIDS 2>/dev/null || true
+  for _ in $(seq 1 15); do [ -n "$(broker_pids)" ] || break; sleep 1; done
+  kill -9 $(broker_pids) 2>/dev/null || true
 fi
 
-# Clear the launcher log, but keep the terminal's own logs: the login proof
-# is read from them.
-: > "$LOGS/mt5.log"
-echo "Starting MT5 for login $LOGIN on $SERVER (password hidden)"
+LOG_DIR="$TERMINAL_DIR/logs"
+mkdir -p "$LOG_DIR"
+LAUNCH_LOG="$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5.log"
+: > "$LAUNCH_LOG"
+echo "Starting $BROKER MT5 for login $LOGIN on $SERVER (password hidden)"
 nohup "$(wine_launch_bin)" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" \
-  >> "$LOGS/mt5.log" 2>&1 &
+  >> "$LAUNCH_LOG" 2>&1 &
 sleep 3
 
-# Wait for the real window (ghost-process guard), up to 30 s.
 if command -v xdotool >/dev/null 2>&1; then
   _wid=""
   for _ in $(seq 1 30); do
     _wid="$(DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
     [ -n "$_wid" ] && break
-    pgrep -f 'terminal64.exe' >/dev/null 2>&1 || break
+    [ -n "$(broker_pids)" ] || break
     sleep 1
   done
-  if [ -z "$_wid" ]; then
-    if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
-      echo "NOTE: MT5 runs, but no window was found in 30 s. Check the VNC desktop on $DISPLAY."
-    else
-      echo "ERROR: MT5 did not start. Last log lines:" >&2
-      tail -n 20 "$LOGS/mt5.log" >&2 || true
-      exit 1
-    fi
-  elif command -v xprop >/dev/null 2>&1; then
+  if [ -n "$_wid" ] && command -v xprop >/dev/null 2>&1; then
     echo "MT5 window: $(DISPLAY="$DISPLAY" xprop -id "$_wid" WM_NAME 2>/dev/null || echo unknown)"
+  elif [ -z "$(broker_pids)" ]; then
+    echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
+    echo "The $BROKER terminal did not start. Last launcher lines:" >&2
+    tail -n 20 "$LAUNCH_LOG" >&2 || true
+    exit 1
   fi
 fi
 
-# Prove the login from the terminal's own log. A process is not a login.
-echo "Waiting for the broker authorization (up to 45 s)"
+# Prove the login from this broker's own log. A process is not a login.
+log_text() { cat "$LOG_DIR"/*.log 2>/dev/null || true; }
+echo "Waiting for the $BROKER authorization (up to 45 s)"
 PROVEN=""
 for _ in $(seq 1 45); do
-  if PROVEN="$(mt5_login_authorized)"; then break; fi
+  PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | tail -n 1)"
+  [ -n "$PROVEN" ] && break
   PROVEN=""
   sleep 1
 done
 
 if [ -n "$PROVEN" ]; then
-  echo "MT5 LOGGED IN: $LOGIN @ $SERVER"
+  echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
   echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   exit 0
 fi
 
-echo "ERROR: MT5 did not log in to $SERVER in 45 s. It was NOT accepted." >&2
-echo "Last MT5 network line: $(mt5_login_evidence_line 2>/dev/null || echo none)" >&2
-_f="$(mt5_latest_log 2>/dev/null || true)"
-[ -n "$_f" ] && { echo "MT5 log: $_f"; tail -n 15 "$_f" 2>/dev/null || true; }
+ANSWER="$(log_text | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection' | tail -n 1)"
+echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
+if [ -n "$ANSWER" ]; then
+  echo "Broker answer: $(printf '%s' "$ANSWER" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+else
+  echo "Broker answer: no login line in $LOG_DIR after 45 s."
+fi
+echo "Log: $LOG_DIR"
 exit 1

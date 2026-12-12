@@ -8,18 +8,22 @@ ROOT="$(pwd)"
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export DISPLAY="${DISPLAY:-:1}"
 
-# The branded Deriv terminal first, then an old generic install.
+# The branded terminal of this broker (MT5_BROKER, default DERIV).
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_terminal.sh"
-TERMINAL_DIR="$(mt5_terminal_dir 2>/dev/null || true)"
-if [ -z "$TERMINAL_DIR" ]; then
-  echo "MT5 is not installed yet. Run ./scripts/lightning/setup_deriv_mt5.sh first."
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/mt5_brokers.sh"
+BROKER="$(mt5_broker_norm "${MT5_BROKER:-DERIV}" || true)"
+[ -n "$BROKER" ] || BROKER="DERIV"
+TERMINAL_DIR="$(mt5_broker_dir "$BROKER")"
+if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
+  echo "$BROKER MT5 is not installed yet. Run: ./drivesh --broker $BROKER"
   exit 1
 fi
 TERMINAL="$TERMINAL_DIR/terminal64.exe"
-if ! mt5_servers_has_deriv "$TERMINAL_DIR"; then
-  echo "ERROR: $TERMINAL_DIR/config/servers.dat has no Deriv server, so login is impossible." >&2
-  echo "Fix: ./scripts/lightning/setup_deriv_mt5.sh installs the official Deriv terminal." >&2
+if ! mt5_broker_has_servers "$BROKER"; then
+  echo "ERROR: $TERMINAL_DIR/config/servers.dat has no $BROKER server, so login is impossible." >&2
+  echo "Fix: ./drivesh --broker $BROKER installs the official $BROKER terminal." >&2
   exit 1
 fi
 if ! command -v wine >/dev/null 2>&1; then
