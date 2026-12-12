@@ -117,6 +117,15 @@ kill "$INSTALLER_PID" >/dev/null 2>&1 || true
 wait "$INSTALLER_PID" 2>/dev/null || true
 
 if [ ! -f "$TERMINAL" ]; then
+  # The installer may ignore /path on some builds. Accept any terminal that
+  # really carries the Deriv server list, and say where it landed.
+  if OTHER="$(mt5_terminal_dir 2>/dev/null)" && mt5_servers_has_deriv "$OTHER"; then
+    echo "NOTE: the installer ignored /path; the Deriv terminal is at $OTHER"
+    echo "OK: servers.dat contains Deriv servers"
+    strings -e l "$OTHER/config/servers.dat" 2>/dev/null | grep -iE '^Deriv' | sort -u | sed 's/^/    /'
+    echo "PASS: Deriv MT5 installed with the Deriv server list."
+    exit 0
+  fi
   echo "ERROR: Deriv MT5 did not install. The installer output is in $INSTALL_LOG" >&2
   tail -n 20 "$INSTALL_LOG" >&2 || true
   exit 1
