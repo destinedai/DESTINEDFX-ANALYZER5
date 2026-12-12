@@ -83,13 +83,18 @@ fi
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   step "3/8 Wine and MT5"
   WINEPREFIX_PATH="${WINEPREFIX:-$HOME/.wine}"
-  MT5_TERMINAL="$WINEPREFIX_PATH/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+  # The branded Deriv terminal comes first: only it carries the Deriv server
+  # list in config/servers.dat. A generic MetaQuotes terminal cannot log in
+  # to Deriv, because MT5 connects only to servers it already knows.
+  # shellcheck source=/dev/null
+  . "$ROOT/scripts/lightning/mt5_terminal.sh"
+  MT5_TERMINAL="$(mt5_terminal_dir 2>/dev/null || echo "$WINEPREFIX_PATH/drive_c/Program Files/Deriv MT5")/terminal64.exe"
   # Full gate, not just "wine exists": wine32 must be present, the prefix
   # must really have syswow64/kernel32.dll, and wineboot must run. The old
   # check only asked whether terminal64.exe existed, so a broken prefix
   # (no syswow64, c0000135) passed silently and MT5 started as a ghost
   # process with no window while /health claimed all was well.
-  if [ "${FORCE_SETUP:-0}" = "1" ] || ! wine_prefix_ok "$WINEPREFIX_PATH" || ! wine_prefix_is_staging "$WINEPREFIX_PATH" || [ ! -f "$MT5_TERMINAL" ]; then
+  if [ "${FORCE_SETUP:-0}" = "1" ] || ! wine_prefix_ok "$WINEPREFIX_PATH" || ! wine_prefix_is_staging "$WINEPREFIX_PATH" || [ ! -f "$MT5_TERMINAL" ] || ! mt5_servers_has_deriv; then
     if [ "${FORCE_SETUP:-0}" != "1" ] && [ -e "$WINEPREFIX_PATH" ] && ! wine_prefix_ready "$WINEPREFIX_PATH"; then
       warn "Wine prefix is broken: $(wine_prefix_problem "$WINEPREFIX_PATH")"
       warn "setup_wine_mt5.sh will back it up to ~/.wine.broken.<date> and rebuild it by itself"
@@ -97,10 +102,17 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     if [ "${FORCE_SETUP:-0}" != "1" ] && wine_prefix_ready "$WINEPREFIX_PATH" && ! wine_prefix_is_staging "$WINEPREFIX_PATH"; then
       warn "Wine prefix is not wine-staging WoW64 (MT5 blank window). setup_wine_mt5.sh will rebuild it with staging."
     fi
-    "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"
+    if [ "${FORCE_SETUP:-0}" != "1" ] && wine_prefix_ok "$WINEPREFIX_PATH" && wine_prefix_is_staging "$WINEPREFIX_PATH" && [ -f "$MT5_TERMINAL" ] && ! mt5_servers_has_deriv; then
+      warn "The installed terminal has no Deriv server in config/servers.dat; installing the official Deriv terminal"
+      "$ROOT/scripts/lightning/setup_deriv_mt5.sh" || warn "Deriv MT5 install did not finish; see .data/logs/deriv-mt5-install.log"
+    else
+      "$ROOT/scripts/lightning/setup_wine_mt5.sh" || warn "MT5 setup did not finish; see .data/logs/mt5-install.log"
+    fi
+    MT5_TERMINAL="$(mt5_terminal_dir 2>/dev/null || echo "$WINEPREFIX_PATH/drive_c/Program Files/Deriv MT5")/terminal64.exe"
   else
     ok "Wine and MT5 already installed"
   fi
+  if mt5_servers_has_deriv; then ok "servers.dat has the Deriv server list (Deriv-Demo)"; else warn "servers.dat has NO Deriv server; login to Deriv cannot work"; fi
   # Final proof for this step: wineboot works and the terminal is there.
   if wine_prefix_ok "$WINEPREFIX_PATH" && wine_prefix_is_staging "$WINEPREFIX_PATH" && [ -f "$MT5_TERMINAL" ]; then
     ok "Wine check passed: wine-staging WoW64, syswow64/kernel32.dll present, wineboot runs, MT5 terminal present"
@@ -157,14 +169,14 @@ fi
 # with the /config: file so no VNC click is needed.
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   step "5b/8 MT5 auto-login ($MT5_MODE, env only)"
-  if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
+  if { [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; } || [ -s "$SECRETS/mt5_login.ini" ]; then
     if MT5_RESTART=1 DISPLAY="${DISPLAY:-:1}" "$ROOT/scripts/lightning/mt5_login.sh"; then
-      ok "MT5 auto-login issued for login $MT5_LOGIN on $MT5_SERVER (password hidden)"
+      ok "MT5 LOGGED IN: $MT5_LOGIN @ $MT5_SERVER (proof read from the MT5 log; password hidden)"
     else
-      warn "MT5 auto-login did not finish; see .data/logs/mt5.log"
+      warn "MT5 did NOT log in to $MT5_SERVER; the error and the MT5 log above say why"
     fi
   else
-    warn "MT5 login not set in env/.env for mode $MT5_MODE (MT5_LOGIN/MT5_SERVER/MT5_PASSWORD or MT5_DEMO_*/MT5_LIVE_*). Terminal stays logged out until env is set; no password is invented."
+    warn "MT5 login not set for mode $MT5_MODE. Put Login / Server / Password in .data/secrets/mt5_login.ini, or set MT5_DEMO_*/MT5_LIVE_* in .env. No password is invented."
   fi
 fi
 
@@ -318,9 +330,10 @@ else
 fi
 # Broker login state, in plain words. The password itself is never printed.
 if [ "${SKIP_MT5:-0}" != "1" ]; then
-  if [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; then
-    printf 'MT5 broker login: set for login %s on %s. MT5 logs in by itself; no VNC click needed.\n' "$MT5_LOGIN" "$MT5_SERVER"
+  if mt5_login_authorized >/dev/null 2>&1; then
+    printf 'MT5 LOGGED IN: %s @ %s\n' "${MT5_LOGIN:-?}" "${MT5_SERVER:-?}"
   else
-    printf 'MT5 broker login: not set yet for mode %s. Set MT5_DEMO_LOGIN/MT5_DEMO_PASSWORD/MT5_DEMO_SERVER (or MT5_LIVE_*) in env or .env, then run ./drive.sh again. No password is invented.\n' "$MT5_MODE"
+    printf 'MT5 LOGIN: NOT PROVEN yet. Log: %s\n' "$(mt5_latest_log 2>/dev/null || echo none)"
+    printf 'Run ./scripts/lightning/mt5_login.sh; it prints the exact broker answer and never the password.\n'
   fi
 fi

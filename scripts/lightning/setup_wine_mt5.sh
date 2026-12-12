@@ -166,137 +166,15 @@ else
   echo "OK: Wine prefix built with wine-staging (syswow64/kernel32.dll present)."
 fi
 
-INSTALLER_URL="${MT5_INSTALLER_URL:-https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe}"
-INSTALLER="$ROOT/.data/downloads/mt5setup.exe"
-if [ ! -s "$INSTALLER" ]; then
-  echo "Downloading the MT5 installer"
-  curl -fL --retry 3 --max-time 600 -o "$INSTALLER" "$INSTALLER_URL" || {
-    echo "ERROR: the installer download failed. Set MT5_INSTALLER_URL and run again." >&2
-    exit 1
-  }
-fi
-
-TERMINAL="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"
-
-# No Gecko/Mono popup, no debug noise: the installer must not wait for a click.
-export WINEDLLOVERRIDES="mscoree,mshtml="
-
-# Windows 10 mode (proven setting for MT5 on staging).
-if [ -n "$STAGING_WINECFG" ] && [ -x "$STAGING_WINECFG" ]; then
-  WINEPREFIX="$WINEPREFIX" timeout 60 "$STAGING_WINECFG" /appdefaults terminal64.exe /win10 >/dev/null 2>&1 || true
-  WINEPREFIX="$WINEPREFIX" timeout 60 "$STAGING_WINECFG" /win10 >/dev/null 2>&1 || true
-fi
-
-# Components MT5 needs to draw its screen: fonts, DirectX compiler and
-# the 2019 Visual C++ runtime. A failure warns; setup says so at the end.
-if command -v winetricks >/dev/null 2>&1; then
-  echo "Installing MT5 components with winetricks: corefonts d3dcompiler_47 vcrun2019"
-  if ! WINEPREFIX="$WINEPREFIX" WINEARCH="$WINEARCH" winetricks -q corefonts d3dcompiler_47 vcrun2019 > "$ROOT/.data/logs/winetricks.log" 2>&1; then
-    echo "WARNING: winetricks components did not fully install. See $ROOT/.data/logs/winetricks.log" >&2
-  else
-    echo "OK: winetricks components installed (corefonts d3dcompiler_47 vcrun2019)."
-  fi
-else
-  echo "WARNING: winetricks is missing, so corefonts/d3dcompiler_47/vcrun2019 were not installed." >&2
-fi
-
-install_mt5_unattended() {
-  local display="${1:-:9}"
-  local log="$ROOT/.data/logs/mt5-install.log"
-  local xvfb_pid=""
-  if ! command -v xdpyinfo >/dev/null 2>&1 || ! xdpyinfo -display "$display" >/dev/null 2>&1; then
-    display=":9"
-    Xvfb "$display" -screen 0 1600x900x24 > "$ROOT/.data/logs/xvfb.log" 2>&1 &
-    xvfb_pid=$!
-    sleep 2
-  fi
-  echo "Installing MT5 on $display. This can take a few minutes."
-  DISPLAY="$display" "${STAGING_WINE:-wine}" "$INSTALLER" /auto > "$log" 2>&1 &
-  local installer_pid=$!
-  # Press the default button (Next / Install / Finish) until the terminal exists.
-  # This replaces the click the wizard used to need.
-  for _ in $(seq 1 120); do
-    [ -f "$TERMINAL" ] && break
-    DISPLAY="$display" xdotool search --onlyvisible --name 'MetaTrader' \
-      windowactivate --sync key --clearmodifiers Return >/dev/null 2>&1 || true
-    DISPLAY="$display" xdotool key --clearmodifiers Return >/dev/null 2>&1 || true
-    kill -0 "$installer_pid" 2>/dev/null || { [ -f "$TERMINAL" ] || true; }
-    sleep 2
-  done
-  # Give the installer a moment to write the last file, then stop it.
-  for _ in $(seq 1 15); do
-    [ -f "$TERMINAL" ] && break
-    sleep 2
-  done
-  kill "$installer_pid" >/dev/null 2>&1 || true
-  [ -n "$xvfb_pid" ] && kill "$xvfb_pid" >/dev/null 2>&1 || true
-}
-
-if [ -f "$TERMINAL" ]; then
-  echo "MT5 terminal already installed: $TERMINAL"
-else
-  # Two real attempts. Each one writes the installer output to mt5-install.log.
-  for attempt in 1 2; do
-    echo "MT5 install attempt $attempt/2"
-    if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display :1 >/dev/null 2>&1; then
-      install_mt5_unattended ":1"
-    else
-      install_mt5_unattended ":9"
-    fi
-    [ -f "$TERMINAL" ] && break
-    echo "Attempt $attempt did not finish. See $ROOT/.data/logs/mt5-install.log" >&2
-    sleep 5
-  done
-fi
-
-verify_mt5_window() {
-  local disp="${1:-:1}" wid="" title="" files="" logf="$ROOT/.data/logs/mt5.log"
-  if command -v xdpyinfo >/dev/null 2>&1 && ! xdpyinfo -display "$disp" >/dev/null 2>&1; then disp=":9"; fi
-  if command -v xdotool >/dev/null 2>&1; then
-    wid="$(DISPLAY="$disp" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
-  fi
-  if [ -z "$wid" ] && command -v xwininfo >/dev/null 2>&1; then
-    wid="$(DISPLAY="$disp" xwininfo -root -tree 2>/dev/null | grep -i 'terminal64' | head -1 | awk '{print $1}' || true)"
-  fi
-  if [ -n "$wid" ] && command -v xprop >/dev/null 2>&1; then
-    title="$(DISPLAY="$disp" xprop -id "$wid" WM_NAME 2>/dev/null || true)"
-  fi
-  echo "verify: window=$wid title=[$title] display=$disp"
-  if [ -n "$wid" ] && command -v xwd >/dev/null 2>&1; then
-    DISPLAY="$disp" xwd -silent -id "$wid" -out "$ROOT/.data/logs/mt5-window.xwd" 2>/dev/null || true
-    files="$ROOT/.data/logs/mt5-window.xwd"
-  elif [ -n "$wid" ] && command -v import >/dev/null 2>&1; then
-    DISPLAY="$disp" import -window "$wid" "$ROOT/.data/logs/mt5-window.png" 2>/dev/null || true
-    files="$ROOT/.data/logs/mt5-window.png"
-  fi
-  if [ -n "$files" ] && [ -s "$files" ]; then
-    echo "verify: window capture saved: $files ($(stat -c%s "$files" 2>/dev/null || echo 0) bytes)"
-  fi
-  if [ -s "$logf" ]; then
-    echo "verify: mt5.log non-empty ($(stat -c%s "$logf" 2>/dev/null || echo 0) bytes)"
-  else
-    echo "verify: WARNING mt5.log is empty ($logf)" >&2
-  fi
-}
-
-
-if [ -f "$TERMINAL" ]; then
-  echo "MT5 installed."
-  verify_mt5_window ":1"
-  echo "Start it with: ./scripts/lightning/start_mt5.sh"
-  exit 0
-else
-  cat <<EOF
-MT5 did not finish installing without a click.
-Do this once in the VNC desktop:
-  1. ./scripts/lightning/start_vnc.sh
-  2. Open the noVNC page and log in.
-  3. In a terminal on the same desktop run:
-     DISPLAY=:1 WINEPREFIX=$WINEPREFIX wine "$INSTALLER"
-  4. Click Next, choose the default folder, then Finish.
-Re-run this script after that; it will find $TERMINAL.
-Installer kept at: $INSTALLER
-EOF
-  # A real failure must stay visible: /health must not report Wine MT5 as done.
+# MT5 itself: the official Deriv-branded terminal from deriv.com.
+# The generic MetaQuotes terminal ships config/servers.dat with only
+# "Copyright MetaQuotes", so MT5 ignores /server:Deriv-Demo and never logs
+# in. The branded build ships the Deriv server list.
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/mt5_terminal.sh"
+if ! "$ROOT/scripts/lightning/setup_deriv_mt5.sh"; then
+  echo "ERROR: the Deriv MT5 terminal did not install. See .data/logs/deriv-mt5-install.log" >&2
   exit 1
 fi
+echo "MT5 ready: $(mt5_terminal_dir || echo 'not found')"
+exit 0

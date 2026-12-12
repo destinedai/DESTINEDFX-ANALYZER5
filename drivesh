@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# DESTINEDFX one command on the Studio: ./drivesh
+# Thin wrapper so both ./drivesh and ./drive.sh work. Same start, stop, status.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+exec "$ROOT/drive.sh" "$@"

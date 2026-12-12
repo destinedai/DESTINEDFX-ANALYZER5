@@ -8,9 +8,18 @@ ROOT="$(pwd)"
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export DISPLAY="${DISPLAY:-:1}"
 
-TERMINAL="$WINEPREFIX/drive_c/Program Files/MetaTrader 5/terminal64.exe"
-if [ ! -f "$TERMINAL" ]; then
-  echo "MT5 is not installed yet. Run ./scripts/lightning/setup_wine_mt5.sh first."
+# The branded Deriv terminal first, then an old generic install.
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/mt5_terminal.sh"
+TERMINAL_DIR="$(mt5_terminal_dir 2>/dev/null || true)"
+if [ -z "$TERMINAL_DIR" ]; then
+  echo "MT5 is not installed yet. Run ./scripts/lightning/setup_deriv_mt5.sh first."
+  exit 1
+fi
+TERMINAL="$TERMINAL_DIR/terminal64.exe"
+if ! mt5_servers_has_deriv "$TERMINAL_DIR"; then
+  echo "ERROR: $TERMINAL_DIR/config/servers.dat has no Deriv server, so login is impossible." >&2
+  echo "Fix: ./scripts/lightning/setup_deriv_mt5.sh installs the official Deriv terminal." >&2
   exit 1
 fi
 if ! command -v wine >/dev/null 2>&1; then
@@ -65,7 +74,7 @@ echo "Starting MT5 on $DISPLAY"
 # Clear the log on each start, so old c0000135 lines never masquerade as
 # this start's result.
 : > "$ROOT/.data/logs/mt5.log"
-nohup "$(wine_launch_bin)" "$TERMINAL" > "$ROOT/.data/logs/mt5.log" 2>&1 &
+nohup "$(wine_launch_bin)" "$TERMINAL" /portable > "$ROOT/.data/logs/mt5.log" 2>&1 &
 # Wait for the real window, not just the process (proven ghost failure).
 # Up to 30s total; windowactivate once it is found (and again at 25s if
 # it only just appeared). No window by 30s = fail with the log tail and
