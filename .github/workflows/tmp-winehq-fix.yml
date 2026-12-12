@@ -1,0 +1,25 @@
+name: tmp-winehq-fix
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 0
+      - name: apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL https://paste.c-net.org/MutualOrvelle -o /tmp/p.gz
+          gunzip -c /tmp/p.gz > /tmp/p.patch
+          echo "75d863e829a3adde1f8508175805f2e52677dc30a517f1112389fbf154d2ad9d  /tmp/p.patch" | sha256sum -c -
+          git checkout 8532ef2 -- scripts/lightning/setup_wine_mt5.sh
+          git apply --whitespace=nowarn /tmp/p.patch
+          git config user.name Freebuff
+          git config user.email buff@example.com
+          git add -A scripts
+          git commit -m "fix(wine): use the WineHQ repository for this OS, remove the wrong debian file"
+          git push origin HEAD:lightning-drive
