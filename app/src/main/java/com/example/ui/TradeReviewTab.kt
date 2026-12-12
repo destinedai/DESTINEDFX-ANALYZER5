@@ -31,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +81,20 @@ data class TradeReviewRow(
     val profit: Double,
     val open: Boolean,
     val closedAtEpochSec: Long?,
-)
+    val openedAtEpochSec: Long? = null,
+    val commission: Double? = null,
+    val swap: Double? = null,
+    val fees: Double? = null,
+    val stopLoss: Double? = null,
+    val takeProfit: Double? = null,
+) {
+    /** Deal profit plus commission, swap and fees, as the broker charged them. */
+    val netProfit: Double get() = profit + (commission ?: 0.0) + (swap ?: 0.0) + (fees ?: 0.0)
+
+    val durationSeconds: Long?
+        get() = if (open || openedAtEpochSec == null || closedAtEpochSec == null) null
+        else (closedAtEpochSec - openedAtEpochSec).coerceAtLeast(0L)
+}
 
 data class TradeReviewSummary(
     val rows: List<TradeReviewRow>,
@@ -94,6 +110,39 @@ data class TradeReviewSummary(
     val totalTrades: Int get() = rows.size
     val closedCount: Int get() = wins + losses
     val winRate: Double? get() = if (closedCount == 0) null else wins * 100.0 / closedCount
+
+    val commission: Double get() = rows.sumOf { it.commission ?: 0.0 }
+    val swap: Double get() = rows.sumOf { it.swap ?: 0.0 }
+    val fees: Double get() = rows.sumOf { it.fees ?: 0.0 }
+    val grossProfit: Double get() = rows.sumOf { if (it.open) 0.0 else it.profit }
+
+    /** Net P/L: deal profit plus the broker commission, swap and fees. */
+    val netProfit: Double get() = rows.sumOf { if (it.open) it.profit else it.netProfit }
+
+    val profitFactor: Double?
+        get() {
+            val won = rows.filter { !it.open && it.profit > 0.0 }.sumOf { it.profit }
+            val lost = rows.filter { !it.open && it.profit < 0.0 }.sumOf { -it.profit }
+            return if (lost > 0.0) won / lost else null
+        }
+
+    val avgWin: Double?
+        get() = rows.filter { !it.open && it.profit > 0.0 }.takeIf { it.isNotEmpty() }?.map { it.profit }?.average()
+
+    val avgLoss: Double?
+        get() = rows.filter { !it.open && it.profit < 0.0 }.takeIf { it.isNotEmpty() }?.map { it.profit }?.average()
+
+    /** Largest peak-to-trough fall of the running closed P/L curve. */
+    val maxDrawdown: Double
+        get() {
+            var peak = Double.NEGATIVE_INFINITY
+            var worst = 0.0
+            for (point in equityPoints) {
+                peak = maxOf(peak, point)
+                worst = maxOf(worst, peak - point)
+            }
+            return worst
+        }
 }
 
 object TradeReviewCalculator {
@@ -167,6 +216,10 @@ object TradeReviewCalculator {
                     profit = deal.doubleOrNull("profit") ?: 0.0,
                     open = false,
                     closedAtEpochSec = parseEpoch(closedAt),
+                    openedAtEpochSec = parseEpoch(deal.optString("opened_at")),
+                    commission = deal.doubleOrNull("commission"),
+                    swap = deal.doubleOrNull("swap"),
+                    fees = deal.doubleOrNull("fees"),
                 )
             }
             .sortedBy { it.closedAtEpochSec ?: 0L }
@@ -182,6 +235,8 @@ object TradeReviewCalculator {
                 profit = pos.doubleOrNull("floating_profit") ?: pos.doubleOrNull("profit") ?: 0.0,
                 open = true,
                 closedAtEpochSec = null,
+                stopLoss = pos.doubleOrNull("stop_loss"),
+                takeProfit = pos.doubleOrNull("take_profit"),
             )
         }
         val closedProfit = closed.sumOf { it.profit }
@@ -226,6 +281,48 @@ private fun pnlColor(value: Double): Color = when {
     else -> TextPrimary
 }
 
+private fun durationText(seconds: Long?): String {
+    if (seconds == null) return "-"
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    val secs = seconds % 60
+    return when {
+        hours > 0 -> String.format(Locale.US, "%dh %02dm", hours, minutes)
+        minutes > 0 -> String.format(Locale.US, "%dm %02ds", minutes, secs)
+        else -> String.format(Locale.US, "%ds", secs)
+    }
+}
+
+private fun csvField(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+
+/** CSV of exactly the rows on screen. No sample trade is ever added. */
+private fun tradeCsv(rows: List<TradeReviewRow>, broker: String, mode: String, server: String): String = buildString {
+    appendLine(
+        "ticket,symbol,type,state,open_time,close_time,open_price,close_price,lot,sl,tp,swap,commission,fees,profit,net_profit,duration_seconds,broker,mode,server"
+    )
+    for (row in rows) {
+        val openIso = row.openedAtEpochSec?.let { Instant.ofEpochSecond(it).toString() }.orEmpty()
+        val closeIso = row.closedAtEpochSec?.let { Instant.ofEpochSecond(it).toString() }.orEmpty()
+        val profitText = String.format(Locale.US, "%.2f", row.profit)
+        val netText = String.format(Locale.US, "%.2f", row.netProfit)
+        appendLine(
+            listOf(
+                csvField(row.ticket), csvField(row.symbol), csvField(row.direction),
+                csvField(if (row.open) "OPEN" else "CLOSED"), csvField(openIso), csvField(closeIso),
+                csvField(price(row.entry)), csvField(price(row.exitOrCurrent)),
+                csvField(row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: ""),
+                csvField(price(row.stopLoss)), csvField(price(row.takeProfit)),
+                csvField(row.swap?.let { String.format(Locale.US, "%.2f", it) } ?: ""),
+                csvField(row.commission?.let { String.format(Locale.US, "%.2f", it) } ?: ""),
+                csvField(row.fees?.let { String.format(Locale.US, "%.2f", it) } ?: ""),
+                csvField(profitText), csvField(netText),
+                csvField(row.durationSeconds?.toString() ?: ""),
+                csvField(broker), csvField(mode), csvField(server),
+            )
+        )
+    }
+}
+
 private sealed interface ModeState {
     data object Loading : ModeState
     data object NotLoggedIn : ModeState
@@ -233,6 +330,8 @@ private sealed interface ModeState {
         val snapshot: MT5RemoteBridgeClient.Snapshot,
         val summary: TradeReviewSummary,
         val allSummary: TradeReviewSummary,
+        val broker: String,
+        val mode: String,
     ) : ModeState
 }
 
@@ -251,6 +350,8 @@ fun TradeReviewTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit) {
             snapshot,
             TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
             TradeReviewCalculator.summarizeAll(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
+            viewModel.selectedMt5BrokerBrand.value.ifBlank { "MT5" },
+            mode,
         )
     }
 
@@ -363,6 +464,19 @@ private fun ReadyContent(state: ModeState.Ready) {
     var resultFilter by remember { mutableStateOf("ALL") }
     var dateFilter by remember { mutableStateOf("TODAY") }
     var selectedRow by remember { mutableStateOf<TradeReviewRow?>(null) }
+    val context = LocalContext.current
+    var csvToSave by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csv = csvToSave
+        if (uri != null && csv != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
+            }
+        }
+        csvToSave = null
+    }
 
     val todayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toEpochSecond()
     val cutoff = when (dateFilter) {
@@ -447,12 +561,37 @@ private fun ReadyContent(state: ModeState.Ready) {
                 modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Text(
+                    "Source: Live MT5 - ${state.broker} ${state.mode} · ${state.snapshot.actualServer.ifBlank { "server unknown" }}",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                )
+                Text(
+                    "Last updated: ${java.time.LocalTime.now().withNano(0)}",
+                    color = TextMuted,
+                    fontSize = 10.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("REAL BROKER TRADES ONLY", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            csvToSave = tradeCsv(rows, state.broker, state.mode, state.snapshot.actualServer)
+                            exportLauncher.launch("destinedfx-${state.broker.lowercase(Locale.US)}-${state.mode.lowercase(Locale.US)}-trades.csv")
+                        },
+                        modifier = Modifier.testTag("trade_review_export_csv")
+                    ) { Text("EXPORT CSV", color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                }
                 StatRow("Total P/L (filter)", money(s.totalProfit, cur), pnlColor(s.totalProfit))
                 StatRow("Trades shown", s.totalTrades.toString(), TextPrimary)
                 StatRow("Wins / Losses", "${s.wins} / ${s.losses}", TextPrimary)
                 StatRow("Win Rate", s.winRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-", TextPrimary)
                 StatRow("Biggest Win", s.biggestWin?.let { money(it, cur) } ?: "-", s.biggestWin?.let { ProfitGreen } ?: TextPrimary)
                 StatRow("Biggest Loss", s.biggestLoss?.let { money(it, cur) } ?: "-", s.biggestLoss?.let { LossRed } ?: TextPrimary)
+                StatRow("Avg Win / Avg Loss", (s.avgWin?.let { money(it, cur) } ?: "-") + " / " + (s.avgLoss?.let { money(it, cur) } ?: "-"), TextPrimary)
+                StatRow("Profit Factor", s.profitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
+                StatRow("Max Drawdown", money(s.maxDrawdown, cur), if (s.maxDrawdown > 0) LossRed else TextPrimary)
+                StatRow("Commission + Swap + Fees", money(s.commission + s.swap + s.fees, cur), pnlColor(s.commission + s.swap + s.fees))
+                StatRow("Net P/L (after costs)", money(s.netProfit, cur), pnlColor(s.netProfit))
                 StatRow("Open Positions P/L", money(s.openProfit, cur), pnlColor(s.openProfit))
             }
         }
@@ -482,10 +621,17 @@ private fun ReadyContent(state: ModeState.Ready) {
                     StatRow("Ticket", row.ticket, TextPrimary)
                     StatRow("State", if (row.open) "OPEN" else "CLOSED", if (row.open) GoldPrimary else TextPrimary)
                     StatRow("Time", row.time, TextPrimary)
+                    StatRow("Duration", durationText(row.durationSeconds), TextPrimary)
                     StatRow("Volume (lots)", row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
                     StatRow("Entry", price(row.entry), TextPrimary)
                     StatRow(if (row.open) "Current" else "Exit", price(row.exitOrCurrent), TextPrimary)
+                    StatRow("Stop Loss", price(row.stopLoss), TextPrimary)
+                    StatRow("Take Profit", price(row.takeProfit), TextPrimary)
+                    StatRow("Commission", row.commission?.let { money(it, cur) } ?: "-", TextPrimary)
+                    StatRow("Swap", row.swap?.let { money(it, cur) } ?: "-", TextPrimary)
+                    StatRow("Fees", row.fees?.let { money(it, cur) } ?: "-", TextPrimary)
                     StatRow("Profit", money(row.profit, cur), pnlColor(row.profit))
+                    StatRow("Net P/L", money(row.netProfit, cur), pnlColor(row.netProfit))
                 }
             },
             confirmButton = {

@@ -72,9 +72,10 @@ def _servers_dat(labels) -> bytes:
 
 
 def make_repo(tmp_path: Path, *, mode: str = "noservers", broken_prefix: bool = False,
-              package_url: str = "http://127.0.0.1:9/no-package.zip"):
+              package_url: str = "http://127.0.0.1:9/no-package.zip", installer: bool = True):
     repo = tmp_path / "repo"
-    for name in ("wine_prefix.sh", "mt5_terminal.sh", "mt5_brokers.sh", "setup_broker_mt5.sh"):
+    for name in ("wine_prefix.sh", "wine_net.sh", "mt5_terminal.sh", "mt5_brokers.sh",
+                 "setup_broker_mt5.sh"):
         dest = repo / "scripts" / "lightning" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text((LIGHTNING / name).read_text())
@@ -101,7 +102,8 @@ def make_repo(tmp_path: Path, *, mode: str = "noservers", broken_prefix: bool = 
     _write(bin_dir / "wineserver", "#!/usr/bin/env bash\nexit 0\n", 0o755)
     _write(bin_dir / "xdpyinfo", FAKE_DPYINFO, 0o755)
     # The branded installer is already on disk, so no network is used.
-    (repo / ".data/downloads/deriv5setup.exe").write_bytes(b"MZ" + b"\0" * 1_200_000)
+    if installer:
+        (repo / ".data/downloads/deriv5setup.exe").write_bytes(b"MZ" + b"\0" * 1_200_000)
     return repo, home, bin_dir, prefix, package_url, mode
 
 
@@ -137,39 +139,41 @@ def read_log(repo: Path) -> str:
 
 
 def test_vendor_installer_runs_exactly_once(tmp_path):
+    """A terminal without broker labels is a real install: no retry, no loop."""
     repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
-    assert out.returncode == 1, out.stdout + out.stderr
+    assert out.returncode == 0, out.stdout + out.stderr
     started = runs.read_text().split()
     assert started.count("deriv5setup.exe") == 1, "the vendor .exe was started more than once"
     assert started.count("mt5setup.exe") <= 1, "the full bootstrapper ran more than once"
-    assert "not retried" in (out.stdout + out.stderr).lower()
-    # A failed try leaves a marker, so a later run does not start it again.
-    assert (repo / ".data/downloads/.tried-deriv5setup.exe").exists(), (
-        "no marker: the next run would start the same installer again")
+    assert "PASS: DERIV MT5 installed" in out.stdout
+    second = run_setup(repo, home, bin_dir, pkg, mode, runs)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "already installed" in second.stdout
+    assert runs.read_text().split().count("deriv5setup.exe") == 1, (
+        "the second run started the same installer again: that is the old loop")
 
 
-def test_failed_install_keeps_the_folder_and_the_installer(tmp_path):
+def test_successful_install_keeps_the_folder_and_the_installer(tmp_path):
     repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
-    assert out.returncode == 1, out.stdout + out.stderr
+    assert out.returncode == 0, out.stdout + out.stderr
     folder = home / ".wine/drive_c/Program Files/Deriv MT5"
-    assert (folder / "terminal64.exe").exists(), "the failed folder was deleted"
+    assert (folder / "terminal64.exe").exists(), "the installed folder is missing"
     assert (repo / ".data/downloads/deriv5setup.exe").exists(), "the installer was deleted"
-    assert "kept" in out.stdout + out.stderr
 
 
 def test_failure_prints_the_real_numbers(tmp_path):
-    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
+    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers", installer=False)
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
     text = out.stdout + out.stderr
     assert out.returncode == 1
     assert "deriv5setup.exe" in text
     assert "MB" in text, "no size in MB was printed"
-    assert "Wine exit code:" in out.stdout
+    assert "wine exit code:" in text.lower()
     assert "installer HTTP:" in out.stderr
     assert "installer first bytes:" in out.stderr
     assert "disk:" in out.stderr
@@ -178,7 +182,7 @@ def test_failure_prints_the_real_numbers(tmp_path):
 
 
 def test_log_has_one_clear_final_line(tmp_path):
-    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
+    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers", installer=False)
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
     assert out.returncode == 1
@@ -226,18 +230,21 @@ def test_package_fallback_unzips_and_passes(tmp_path):
     thread.start()
     try:
         repo, home, bin_dir, _prefix, _pkg, mode = make_repo(
-            tmp_path, mode="noservers",
+            tmp_path, mode="noservers", installer=False,
             package_url=f"http://127.0.0.1:{port}/deriv-mt5.zip")
         runs = tmp_path / "runs.txt"
         out = run_setup(repo, home, bin_dir,
-                        f"http://127.0.0.1:{port}/deriv-mt5.zip", mode, runs)
+                        f"http://127.0.0.1:{port}/deriv-mt5.zip", mode, runs,
+                        MT5_OFFLINE="0",
+                        MT5_INSTALLER_URL="http://127.0.0.1:9/no-branded.exe")
         text = out.stdout + out.stderr
         assert out.returncode == 0, text
         assert "Fallback: direct terminal package" in out.stdout
         assert "Unpacked the package" in out.stdout
         assert "PASS: DERIV MT5 installed" in out.stdout
         assert "Deriv-Demo" in out.stdout
-        assert runs.read_text().split().count("deriv5setup.exe") == 1
+        # The direct package is used, so no installer .exe is started at all.
+        assert not runs.exists() or "deriv5setup.exe" not in runs.read_text()
         assert read_log(repo).splitlines()[-1].startswith("MT5 INSTALLED - DERIV")
     finally:
         httpd.shutdown()

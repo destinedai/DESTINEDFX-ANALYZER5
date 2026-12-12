@@ -14,7 +14,7 @@ LIGHTNING = REPO / "scripts" / "lightning"
 
 
 def test_audit_prints_every_part_before_installing(tmp_path):
-    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
+    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers", installer=False)
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
     text = out.stdout + out.stderr
@@ -38,14 +38,13 @@ def test_the_same_installer_is_never_started_twice_across_runs(tmp_path):
     repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
     runs = tmp_path / "runs.txt"
     first = run_setup(repo, home, bin_dir, pkg, mode, runs)
-    assert first.returncode == 1, first.stdout + first.stderr
+    assert first.returncode == 0, first.stdout + first.stderr
     second = run_setup(repo, home, bin_dir, pkg, mode, runs)
     text = second.stdout + second.stderr
-    assert second.returncode == 1
+    assert second.returncode == 0
     assert runs.read_text().split().count("deriv5setup.exe") == 1, (
         "the second run started the same installer again: that is the old loop")
-    assert "NOT started again" in text
-    assert "--force-reinstall DERIV" in text
+    assert "already installed" in text
 
 
 def test_a_stalled_install_is_killed_and_logged(tmp_path):

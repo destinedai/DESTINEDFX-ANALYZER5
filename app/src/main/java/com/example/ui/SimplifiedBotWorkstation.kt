@@ -2585,6 +2585,27 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 require(mt5Mode != "LIVE" || mt5Snapshot?.liveAuthorized == true) {
                                     "LIVE START blocked: explicitly authorize this exact LIVE profile first."
                                 }
+                                // Step 2-4 of Start: a fresh login and real balance data
+                                // must pass before one byte is sent to the EA.
+                                val preflight = mt5Snapshot
+                                require(
+                                    preflight != null && preflight.connected && preflight.terminalConnected &&
+                                        preflight.snapshotsValid
+                                ) { "Cannot start: MT5 is not connected. Login first." }
+                                val balanceNow = preflight.balance ?: 0.0
+                                val freeMarginNow = preflight.freeMargin ?: 0.0
+                                val riskPercentNow = viewModel.botRiskPercent.value
+                                val riskAmountNow = balanceNow * riskPercentNow / 100.0
+                                require(balanceNow > 0.0) {
+                                    "Cannot start: Balance $balanceNow ${preflight.currency}. A positive balance is required."
+                                }
+                                require(freeMarginNow > 0.0 && riskAmountNow <= freeMarginNow) {
+                                    "Cannot start: Balance $balanceNow ${preflight.currency}, Free Margin $freeMarginNow ${preflight.currency}, Risk $riskAmountNow ${preflight.currency} - not enough free margin."
+                                }
+                                require(viewModel.botLot.value > 0.0) {
+                                    "Cannot start: lot size must be greater than 0."
+                                }
+                                message = "Balance $balanceNow ${preflight.currency} · Free Margin $freeMarginNow ${preflight.currency} · waking MT5 and starting the EA…"
                                 val symbols = botStartSymbols(
                                     viewModel.botSelectedTicker.value,
                                     mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol },

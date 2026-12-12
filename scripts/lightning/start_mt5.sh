@@ -23,10 +23,11 @@ if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   exit 1
 fi
 TERMINAL="$TERMINAL_DIR/terminal64.exe"
+# A missing broker label in servers.dat is a warning only. The terminal is
+# installed, and MT5 fetches the broker .srv at the first login.
 if [ -z "$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null)" ]; then
-  echo "ERROR: $TERMINAL_DIR/config/servers.dat has no $BROKER server, so login is impossible." >&2
-  echo "Fix: ./drivesh --broker $BROKER installs the official $BROKER terminal." >&2
-  exit 1
+  echo "WARNING: $TERMINAL_DIR/config/servers.dat has no $BROKER label yet."
+  echo "  MT5 will fetch the broker server list at the first login."
 fi
 WINE_BIN="$(wine_owned_bin || true)"
 if [ -z "$WINE_BIN" ]; then

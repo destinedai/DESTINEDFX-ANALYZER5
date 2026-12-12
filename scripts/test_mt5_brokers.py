@@ -162,14 +162,16 @@ def test_each_broker_uses_its_own_terminal_folder(tmp_path):
             assert own_dir != other_dir
 
 
-def test_refuses_server_missing_from_that_brokers_servers_dat(tmp_path):
+def test_typed_server_missing_from_servers_dat_is_tried_with_a_warning(tmp_path):
+    """Owner rule: a typed server is tried even when servers.dat does not list it."""
     repo, home = make_repo(tmp_path, server_override={"FBS": "FBS-Real9"})
     out = run_login(repo, home, make_bin(tmp_path), "FBS")
-    assert out.returncode == 1
-    assert "REFUSED" in out.stdout + out.stderr
-    assert "FBS-Real9" in out.stdout + out.stderr
-    assert "MT5 LOGGED IN" not in out.stdout
-    assert not (home / ".wine/drive_c/Program Files/FBS MT5/config/destinedfx-login.ini").exists()
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "WARNING" in out.stdout
+    assert "FBS-Real9" in out.stdout
+    assert "MT5 LOGGED IN: 700001 @ FBS-Real9 [FBS]" in out.stdout
+    cfg = home / ".wine/drive_c/Program Files/FBS MT5/config/destinedfx-login.ini"
+    assert "Server=FBS-Real9" in cfg.read_text()
 
 
 def test_refuses_when_broker_terminal_is_not_installed(tmp_path):
@@ -499,17 +501,59 @@ def test_install_that_ignores_path_is_moved_to_the_broker_folder(tmp_path):
         assert took < 90, f"{broker} install took {took:.1f}s"
 
 
-def test_generic_install_without_broker_servers_is_refused(tmp_path):
+def test_generic_install_without_broker_servers_is_adopted_and_accepted(tmp_path):
+    """A generic terminal is a working install; servers.dat may stay generic."""
     repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(
         tmp_path, mode="genericservers")
     out, took = run_setup(repo, home, bin_dir, "DERIV")
-    assert out.returncode == 1, out.stdout + out.stderr
-    assert "ignored /path:" in out.stderr
-    assert "generic MetaTrader 5" in out.stderr
-    assert "PASS:" not in out.stdout
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "PASS: DERIV MT5 installed" in out.stdout
+    assert "no DERIV label yet" in out.stdout
     pf = home / ".wine/drive_c/Program Files"
-    assert not (pf / "Deriv MT5").exists(), "a generic folder was called Deriv"
+    assert (pf / "Deriv MT5/terminal64.exe").exists()
+    assert not (pf / "MetaTrader 5").exists(), "the generic folder was not adopted"
     assert took < 90, f"a generic install held the script for {took:.1f}s"
+
+
+def test_terminal_folder_named_metatrader_5_terminal_is_adopted(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(tmp_path, mode="sleep")
+    # The installer wrote the other generic name, with no broker labels.
+    src = home / ".wine/drive_c/Program Files/MetaTrader 5 Terminal"
+    (src / "config").mkdir(parents=True)
+    (src / "terminal64.exe").write_bytes(b"MZ" + b"\0" * 1_200_000)
+    (src / "config/servers.dat").write_bytes(_servers_dat(["MetaQuotes-Demo"]))
+    out, _took = run_setup(repo, home, bin_dir, "HFM")
+    assert out.returncode == 0, out.stdout + out.stderr
+    # The folder is adopted first, then the run is a no-op install.
+    assert ("PASS: HFM MT5 installed" in out.stdout
+            or "OK: HFM MT5 is already installed" in out.stdout)
+    assert (home / ".wine/drive_c/Program Files/HFM MT5/terminal64.exe").exists()
+    assert not (home / ".wine/drive_c/Program Files/MetaTrader 5 Terminal").exists()
+
+
+def test_second_setup_says_already_installed_and_does_not_reinstall(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(tmp_path)
+    first, _ = run_setup(repo, home, bin_dir, "DERIV")
+    assert first.returncode == 0, first.stdout + first.stderr
+    second, took = run_setup(repo, home, bin_dir, "DERIV")
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "OK: DERIV MT5 is already installed" in second.stdout
+    assert "nothing to do" in second.stdout
+    assert "Installing DERIV MT5 with" not in second.stdout
+    assert took < 30, f"the second run took {took:.1f}s"
+
+
+def test_login_uses_a_generic_terminal_with_a_typed_server(tmp_path):
+    repo, home = make_repo(tmp_path, installed=[])
+    generic = home / ".wine/drive_c/Program Files/MetaTrader 5 Terminal"
+    (generic / "config").mkdir(parents=True)
+    (generic / "terminal64.exe").write_bytes(b"MZ" + b"\0" * 1_200_000)
+    (generic / "config/servers.dat").write_bytes(_servers_dat(["MetaQuotes-Demo"]))
+    out = run_login(repo, home, make_bin(tmp_path), "EXNESS")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "WARNING" in out.stdout
+    assert "MT5 LOGGED IN: 700002 @ Exness-MT5Trial5 [EXNESS]" in out.stdout
+    assert (generic / "config/destinedfx-login.ini").exists()
 
 
 def test_login_uses_the_folder_the_installer_really_wrote(tmp_path):

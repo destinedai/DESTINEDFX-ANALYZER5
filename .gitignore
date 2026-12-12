@@ -32,3 +32,7 @@ deploy/codespaces/public-code-ready
 # Signing material must never enter source control.
 *.jks
 *.keystore
+
+# Broker server files and Wine prefixes must never be committed.
+*.srv
+.wine/

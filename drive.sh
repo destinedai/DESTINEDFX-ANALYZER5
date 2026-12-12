@@ -240,9 +240,11 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   # One broker, one folder. This runs after the Wine setup too, so DERIV also
   # gets its own bounded install here and not only inside setup_wine_mt5.sh.
   # --force-reinstall deletes that broker folder and installs it clean.
-  if [ "$FORCE_REINSTALL" = "1" ] || [ ! -f "$MT5_TERMINAL" ] || ! mt5_broker_has_servers "$BROKER"; then
+  # terminal64.exe is the proof of an install. A broker label in servers.dat
+  # is not required: MT5 fetches the broker .srv at the first login.
+  if [ "$FORCE_REINSTALL" = "1" ] || [ -z "$MT5_TERMINAL" ] || [ ! -f "$MT5_TERMINAL" ]; then
     if [ "$FORCE_REINSTALL" != "1" ]; then
-      warn "The $BROKER terminal is missing or has no $BROKER server in config/servers.dat; installing the official one"
+      warn "The $BROKER terminal is missing; installing the official one"
     fi
     MT5_FORCE_REINSTALL="$FORCE_REINSTALL" "$ROOT/scripts/lightning/setup_broker_mt5.sh" "$BROKER" \
       || warn "$BROKER MT5 install stopped; the lines above say why and what to paste back"
@@ -251,10 +253,11 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
   MT5_TERMINAL="$(broker_terminal_dir)"
   [ -n "$MT5_TERMINAL" ] && MT5_TERMINAL="$MT5_TERMINAL/terminal64.exe"
+  if [ -n "$MT5_TERMINAL" ]; then ok "terminal folder: $(dirname "$MT5_TERMINAL")"; fi
   if [ -n "$(broker_terminal_dir)" ] && [ -n "$(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" 2>/dev/null)" ]; then
     ok "servers.dat has $BROKER servers: $(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" | head -2 | tr '\n' ' ')"
   else
-    warn "servers.dat has NO $BROKER server; login to $BROKER cannot work"
+    ok "note: servers.dat has no $BROKER label yet; the terminal fetches it at the first login"
   fi
   # Final proof for this step: wineboot works and the terminal is there.
   if wine_prefix_ok "$WINEPREFIX_PATH" && wine_prefix_is_staging "$WINEPREFIX_PATH" && [ -f "$MT5_TERMINAL" ]; then
@@ -481,8 +484,6 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE_UP" "${_login:-?}" "${_server:-?}"
   elif [ -z "$(broker_terminal_dir)" ]; then
     printf 'FAILED BECAUSE no %s terminal is installed - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"
-  elif ! mt5_broker_has_servers "$BROKER"; then
-    printf 'FAILED BECAUSE servers.dat has no %s server, so login is impossible - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"
   elif ! mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
     printf 'FAILED BECAUSE no %s %s login file: set MT5_%s_%s_LOGIN, MT5_%s_%s_SERVER and MT5_%s_%s_PASSWORD, or make .data/secrets/%s-%s.ini - log: %s\n' \
       "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "${LOWER_SUB}" "$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z')" "$LOGS/$LOWER_SUB-mt5-install.log"

@@ -61,7 +61,8 @@ PROBE_TIMEOUT="${MT5_PROBE_TIMEOUT:-20}"
 PROXY_PORT="${MT5_HOST_PROXY_PORT:-8877}"
 SKIP_FULL="${MT5_SKIP_FULL_INSTALLER:-0}"
 SKIP_BRANDED="${MT5_SKIP_DERIV_WEB_INSTALLER:-0}"
-mkdir -p "$DOWNLOADS" "$LOGS" "$ROOT/.data/run"
+CACHE="$ROOT/.data/cache"
+mkdir -p "$DOWNLOADS" "$LOGS" "$ROOT/.data/run" "$CACHE"
 : > "$LOG_FILE"
 
 T0="$(date +%s)"
@@ -112,11 +113,27 @@ export WINE_BIN
 say "Wine: $WINE_BIN ($("$WINE_BIN" --version 2>/dev/null || echo 'version unknown'))"
 
 # ---- 1. one install at a time ---------------------------------------------
-if [ "$FORCE_REINSTALL" != "1" ] && [ -f "$TERMINAL" ] && mt5_broker_has_servers "$BROKER"; then
-  say "OK: $BROKER MT5 is already installed and clean: $TERMINAL"
-  say "OK: servers.dat has $BROKER servers: $(mt5_broker_server_labels "$BROKER" | head -3 | tr '\n' ' ')"
+# terminal64.exe is the proof of an install. A broker label in servers.dat is
+# not required: the terminal fetches the broker .srv at the first login. The
+# old server-label gate reinstalled a working terminal again and again.
+INSTALLED_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ]; then
+  # The installer may have written "MetaTrader 5" or "MetaTrader 5 Terminal".
+  # Move that generic folder into the broker's own folder once.
+  if [ "$INSTALLED_DIR" != "$DEST_DIR" ]; then
+    if mt5_broker_adopt_install "$BROKER" >/dev/null 2>&1; then
+      say "Moved the installer's generic folder into the $BROKER folder: $DEST_DIR"
+      INSTALLED_DIR="$DEST_DIR"
+    fi
+  fi
+  say "OK: $BROKER MT5 is already installed: $INSTALLED_DIR/terminal64.exe"
+  if mt5_broker_has_servers "$BROKER"; then
+    say "OK: servers.dat has $BROKER servers: $(mt5_broker_server_labels "$BROKER" | head -3 | tr '\n' ' ')"
+  else
+    say "note: servers.dat has no $BROKER label yet; the terminal fetches it at the first login."
+  fi
   say "Install $BROKER took 0s (nothing to do)"
-  printf 'MT5 INSTALLED - %s - %s\n' "$BROKER" "$DEST_DIR" >> "$LOG_FILE"
+  printf 'MT5 INSTALLED - %s - %s\n' "$BROKER" "$INSTALLED_DIR" >> "$LOG_FILE"
   exit 0
 fi
 
@@ -369,9 +386,37 @@ download_with_progress() {
   return "$rc"
 }
 
+# Reuse an installer that is already on disk. A good cached file is never
+# downloaded again; the network probe is only a fallback. The old code always
+# asked the link for HTTP 200 first, so a valid .data/cache/mt5setup.exe was
+# ignored and both methods stopped with "not run" when the link was blocked.
+reuse_cached_file() {
+  local dest="$1" want_exe="${2:-0}" src size
+  for src in "$dest" "$CACHE/$(basename "$dest")"; do
+    [ -s "$src" ] || continue
+    size="$(stat -c%s "$src" 2>/dev/null || echo 0)"
+    case "$size" in ''|*[!0-9]*) continue ;; esac
+    [ "$size" -ge 1000000 ] || continue
+    if [ "$want_exe" = "1" ] && ! head -c 2 "$src" 2>/dev/null | od -An -c | grep -q 'M   Z'; then
+      continue
+    fi
+    if [ "$src" != "$dest" ]; then cp -f "$src" "$dest" 2>/dev/null || continue; fi
+    say "OK: reusing the installer already on disk: $src ($(bytes_mb "$size") MB). No download."
+    return 0
+  done
+  return 1
+}
+
 # Download one file with the numbers, then prove it is a real executable.
 fetch_file() {
   local url="$1" dest="$2" want_exe="$3" code clen ctype part size kind
+  reuse_cached_file "$dest" "$want_exe" && return 0
+  # MT5_OFFLINE=1 is used by tests and by a host with no network. It must
+  # stop every download, not only the probe line in the audit.
+  if [ "${MT5_OFFLINE:-0}" = "1" ]; then
+    err "ERROR: MT5_OFFLINE=1, so no download is allowed for $url."
+    return 1
+  fi
   read -r code clen ctype <<EOF
 $(http_probe "$url")
 EOF
@@ -457,11 +502,24 @@ proc_running() {
   return 0
 }
 
+# A real terminal file in the broker folder, or in an adopted generic folder.
+# The 1 MB floor is for the in-loop early break only: a real terminal64.exe is
+# about 90 MB, so a tiny half-written file must not stop the installer early.
 install_complete() {
-  if [ -f "$TERMINAL" ] && mt5_broker_has_servers "$BROKER"; then
-    return 0
-  fi
-  [ -n "$(mt5_broker_installed_dir "$BROKER" 2>/dev/null)" ]
+  local dir size
+  dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+  [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ] || return 1
+  size="$(stat -c%s "$dir/terminal64.exe" 2>/dev/null || echo 0)"
+  case "$size" in ''|*[!0-9]*) size=0 ;; esac
+  [ "$size" -ge 1000000 ]
+}
+
+# The installer wrote a terminal at all, whatever its size. This is the
+# post-run success test, so a small test stand-in still counts.
+terminal_written() {
+  local dir
+  dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+  [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ]
 }
 
 # Any terminal64.exe anywhere in Program Files, broker servers or not.
@@ -545,8 +603,8 @@ run_once_guarded() {
   fi
   rm -f "$marker" 2>/dev/null || true
   run_installer_once "$exe" "$label"
-  # Success means a terminal with THIS broker's servers, not just a terminal.
-  if install_complete; then
+  # Success means the installer wrote a terminal, not just a broker server list.
+  if terminal_written; then
     rm -f "$marker" 2>/dev/null || true
     return 0
   fi
@@ -588,21 +646,26 @@ EOF
 }
 
 verify_install() {
-  local size labels
-  if [ ! -s "$TERMINAL" ]; then
-    err "check: terminal64.exe is missing or empty: $TERMINAL"
-    [ -d "$DEST_DIR" ] && ls -la "$DEST_DIR" 2>/dev/null | head -n 10 | sed 's/^/    /' | while IFS= read -r l; do err "    $l"; done
+  local dir terminal size labels
+  dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+  [ -n "$dir" ] || dir="$DEST_DIR"
+  terminal="$dir/terminal64.exe"
+  if [ ! -s "$terminal" ]; then
+    err "check: terminal64.exe is missing or empty: $terminal"
+    [ -d "$dir" ] && ls -la "$dir" 2>/dev/null | head -n 10 | sed 's/^/    /' | while IFS= read -r l; do err "    $l"; done
     return 1
   fi
-  size="$(stat -c%s "$TERMINAL" 2>/dev/null || echo 0)"
-  say "check: terminal64.exe present, $size bytes ($(bytes_mb "$size") MB), type: $(file -b "$TERMINAL" 2>/dev/null || echo unknown)"
+  size="$(stat -c%s "$terminal" 2>/dev/null || echo 0)"
+  say "check: terminal64.exe present, $size bytes ($(bytes_mb "$size") MB), type: $(file -b "$terminal" 2>/dev/null || echo unknown)"
   if [ "$size" -lt 10000000 ]; then
     say "note: terminal64.exe is smaller than 10 MB; a real one is about 90 MB. The files may be incomplete."
   fi
+  # A missing broker label is a warning only. The install is usable, and MT5
+  # fetches the broker .srv at the first login.
   if ! mt5_broker_has_servers "$BROKER"; then
-    labels="$( { strings -e l "$DEST_DIR/config/servers.dat" 2>/dev/null; strings -a "$DEST_DIR/config/servers.dat" 2>/dev/null; } | head -n 20 | tr '\n' ' ')"
-    err "check: config/servers.dat has NO $BROKER server. Labels found: ${labels:-none}"
-    return 1
+    labels="$( { strings -e l "$dir/config/servers.dat" 2>/dev/null; strings -a "$dir/config/servers.dat" 2>/dev/null; } | head -n 20 | tr '\n' ' ')"
+    say "note: config/servers.dat has no $BROKER label yet (labels: ${labels:-none})."
+    say "      The terminal fetches the broker server list at the first login."
   fi
   return 0
 }
@@ -610,13 +673,20 @@ verify_install() {
 adopt() { mt5_broker_adopt_install "$BROKER" 2>/dev/null || true; }
 
 finish_ok() {
-  say "Folder: $DEST_DIR"
+  local dir
+  dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+  [ -n "$dir" ] || dir="$DEST_DIR"
+  say "Folder: $dir"
   say "Log: $LOG_FILE"
-  say "PASS: $BROKER MT5 installed with its own server list."
-  say "OK: servers.dat has $BROKER servers:"
-  mt5_broker_server_labels "$BROKER" | head -n 10 | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
+  say "PASS: $BROKER MT5 installed: $dir/terminal64.exe"
+  if mt5_broker_has_servers "$BROKER"; then
+    say "OK: servers.dat has $BROKER servers:"
+    mt5_broker_server_labels "$BROKER" | head -n 10 | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
+  else
+    say "note: servers.dat has no $BROKER label yet; it is fetched at the first login."
+  fi
   say "Install $BROKER took $(elapsed)s"
-  printf 'MT5 INSTALLED - %s - %s\n' "$BROKER" "$DEST_DIR" >> "$LOG_FILE"
+  printf 'MT5 INSTALLED - %s - %s\n' "$BROKER" "$dir" >> "$LOG_FILE"
   exit 0
 }
 
@@ -806,6 +876,9 @@ disk_check || exit 1
 prepare_wine_for_installer
 
 # Wine's download path: host proxy first, then the installer runs.
+# A dead proxy left by an earlier run breaks Wine's network worse than no
+# proxy, so clear it first, then set one only if it really starts.
+wine_proxy_clear >/dev/null 2>&1 || true
 WINE_PROXY_ON=0
 if [ "${MT5_HOST_PROXY:-auto}" != "0" ]; then
   say "Wine network fix: starting a host proxy for the installer (the host does DNS and the connection)."
@@ -868,12 +941,14 @@ fi
 if install_from_package; then finish_ok; fi
 
 say "Nothing was deleted: folder $DEST_DIR, installer $BRANDED_EXE and log $LOG_FILE are kept."
-while IFS= read -r _generic; do
-  [ -n "$_generic" ] || continue
-  err "ERROR: an installer ignored /path: and installed generic MetaTrader 5, not $BROKER."
-  err "Generic folder: $_generic"
-done <<EOF
-$(generic_mt5_dirs)
-EOF
+# An installer can ignore /path: and write "MetaTrader 5 Terminal". Adopt that
+# generic terminal into the broker folder and accept it: a terminal is an
+# install, and MT5 fetches the broker server list at the first login.
+adopt
+if [ -n "$(mt5_broker_installed_dir "$BROKER" 2>/dev/null)" ]; then
+  say "The installer wrote a generic terminal; it was adopted as $BROKER MT5."
+  verify_install || true
+  finish_ok
+fi
 report_failure
 finish_fail "the $BROKER terminal was not installed (wine exit codes: full $FULL_RC, branded $BRANDED_RC; see the facts above)"

@@ -103,6 +103,17 @@ mt5_broker_installed() {
   [ -f "$(mt5_broker_terminal "$1")" ]
 }
 
+# True when a folder name is one of the four broker install folders.
+# Such a folder must never be adopted by another broker, even when its
+# servers.dat is still generic.
+mt5_dir_name_is_broker_folder() {
+  local name="${1:-}" b
+  for b in $(mt5_broker_list); do
+    [ "$name" = "$(mt5_broker_dir_name "$b")" ] && return 0
+  done
+  return 1
+}
+
 # The Windows "Program Files" folder of this prefix.
 mt5_program_files() {
   printf '%s/drive_c/Program Files\n' "${WINEPREFIX:-$HOME/.wine}"
@@ -157,54 +168,78 @@ mt5_dir_has_any_broker_servers() {
   return 1
 }
 
-# The folder that really holds this broker's terminal. The broker's own
-# folder wins; otherwise any Program Files folder whose servers.dat carries
-# this broker's servers. Prints nothing when no such folder exists.
+# The folder that really holds this broker's terminal. Prints nothing when
+# no usable folder exists.
 #
-# Why: MT5 branded installers ignore /path: and write C:\Program Files\
-# MetaTrader 5. Looking only in the broker folder made a good install look
-# missing, and made the printed log path point at a folder that is not there.
+# Rule (owner decision): a terminal64.exe is proof of an install. A broker
+# label in config/servers.dat is NOT required. The generic MetaQuotes
+# installer writes "MetaTrader 5" or "MetaTrader 5 Terminal" with a generic
+# servers.dat, and MT5 downloads the broker .srv at the first login. The old
+# server-label test rejected that working terminal.
+#
+# Order: the broker's own folder, then a folder that carries this broker's
+# servers, then a generic folder that carries no broker servers at all.
+# A folder that belongs to another broker is never returned.
 mt5_broker_installed_dir() {
-  local broker="$1" want pf name
+  local broker="$1" want pf name dir generic=""
   want="$(mt5_broker_dir "$broker")" || return 1
-  if [ -f "$want/terminal64.exe" ] && [ -n "$(mt5_server_labels_in "$want" "$broker" 2>/dev/null)" ]; then
+  if [ -f "$want/terminal64.exe" ]; then
     printf '%s\n' "$want"
     return 0
   fi
   pf="$(mt5_program_files)"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    [ "$pf/$name" = "$want" ] && continue
-    [ -n "$(mt5_server_labels_in "$pf/$name" "$broker" 2>/dev/null)" ] || continue
-    printf '%s\n' "$pf/$name"
-    return 0
+    dir="$pf/$name"
+    [ -f "$dir/terminal64.exe" ] || continue
+    if [ -n "$(mt5_server_labels_in "$dir" "$broker" 2>/dev/null)" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+    # A different broker's folder must never be reused for this one, even
+    # when that folder has no server list yet.
+    mt5_dir_has_any_broker_servers "$dir" && continue
+    mt5_dir_name_is_broker_folder "$name" && continue
+    case "$name" in
+      MetaTrader*) [ -n "$generic" ] || generic="$dir" ;;
+    esac
+    [ -n "$generic" ] || generic="$dir"
   done <<EOF
 $(mt5_installed_dir_names)
 EOF
-  return 1
+  [ -n "$generic" ] || return 1
+  printf '%s\n' "$generic"
 }
 
 # Move the folder the installer really wrote into the broker's own folder.
-# Returns 0 only when the broker folder then holds a terminal with broker
-# servers. Prints one line for every move. Never deletes a folder that holds
-# a broker server list.
+# Returns 0 when the broker folder then holds terminal64.exe. A broker
+# servers.dat is preferred but is not required; a folder that carries another
+# broker's servers is never taken. Prints one line for every move.
 mt5_broker_adopt_install() {
-  local broker="$1" want pf name cand stamp
+  local broker="$1" want pf name cand="" fallback="" stamp
   want="$(mt5_broker_dir "$broker")" || return 1
-  if [ -f "$want/terminal64.exe" ] && [ -n "$(mt5_server_labels_in "$want" "$broker" 2>/dev/null)" ]; then
+  if [ -f "$want/terminal64.exe" ]; then
     return 0
   fi
   pf="$(mt5_program_files)"
-  cand=""
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     [ "$pf/$name" = "$want" ] && continue
-    [ -n "$(mt5_server_labels_in "$pf/$name" "$broker" 2>/dev/null)" ] || continue
-    cand="$pf/$name"
-    break
+    [ -f "$pf/$name/terminal64.exe" ] || continue
+    if [ -n "$(mt5_server_labels_in "$pf/$name" "$broker" 2>/dev/null)" ]; then
+      cand="$pf/$name"
+      break
+    fi
+    mt5_dir_has_any_broker_servers "$pf/$name" && continue
+    mt5_dir_name_is_broker_folder "$name" && continue
+    case "$name" in
+      MetaTrader*) [ -n "$fallback" ] || fallback="$pf/$name" ;;
+    esac
+    [ -n "$fallback" ] || fallback="$pf/$name"
   done <<EOF
 $(mt5_installed_dir_names)
 EOF
+  [ -n "$cand" ] || cand="$fallback"
   [ -n "$cand" ] || return 1
   stamp="$(date +%Y%m%d%H%M%S)"
   if [ -e "$want" ]; then
@@ -216,7 +251,7 @@ EOF
     return 1
   fi
   printf 'Moved the terminal into the broker folder: %s -> %s\n' "$cand" "$want"
-  [ -f "$want/terminal64.exe" ] && [ -n "$(mt5_server_labels_in "$want" "$broker" 2>/dev/null)" ]
+  [ -f "$want/terminal64.exe" ]
 }
 
 # True when this install folder knows the exact server of a login.

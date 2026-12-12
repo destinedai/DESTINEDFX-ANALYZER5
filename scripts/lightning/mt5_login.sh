@@ -101,6 +101,13 @@ if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ] || [ -z "$SERVER" ]; then
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
   exit 1
 fi
+case "$LOGIN$SERVER$PASSWORD" in
+  *CHANGEME*)
+    echo "MT5 LOGIN: NOT SET [$BROKER $MODE]"
+    echo "  The login file still holds the placeholder CHANGEME."
+    echo "  Put the real Login=, Server= and Password= in .data/secrets, or set ${VAR}_LOGIN / _SERVER / _PASSWORD."
+    exit 1 ;;
+esac
 case "$LOGIN" in
   *[!0-9]*) echo "ERROR: the $BROKER login must be digits only." >&2; exit 1 ;;
 esac
@@ -150,15 +157,15 @@ if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   exit 1
 fi
 
-# Never start a terminal that cannot know this server: that is exactly the
-# state where the login is ignored and the log stays empty for hours.
+# A server that is not in servers.dat yet is a warning, not a refusal. MT5
+# downloads the broker .srv at the first login, so a typed server such as
+# Deriv-Demo, FBS-Real or HFM-Real must still be tried. The old hard refusal
+# blocked a working terminal whose servers.dat was still generic.
 if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
-  echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
-  echo "REFUSED: $BROKER servers.dat has no server '$SERVER'." >&2
   _labels="$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
-  echo "Servers this terminal knows: ${_labels:-none}" >&2
-  echo "Check Server= in the login file against that list, and re-run." >&2
-  exit 1
+  echo "WARNING: $BROKER servers.dat does not list '$SERVER' yet."
+  echo "  Servers on disk: ${_labels:-none}"
+  echo "  MT5 will fetch the server (.srv) from the broker at first login. Trying the typed server."
 fi
 
 CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
