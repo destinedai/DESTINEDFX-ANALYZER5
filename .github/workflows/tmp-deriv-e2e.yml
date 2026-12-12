@@ -15,7 +15,7 @@ jobs:
         run: |
           set -euo pipefail
           cat .tmp2/c0 .tmp2/c1 .tmp2/c2 .tmp2/c3 .tmp2/c4 .tmp2/c5 > /tmp/p.b64
-          base64 -d /tmp/p.b64 > /tmp/p.patch
+          base64 -d /tmp/p.b64 | gunzip > /tmp/p.patch
           wc -c /tmp/p.patch
       - name: Apply
         run: |
