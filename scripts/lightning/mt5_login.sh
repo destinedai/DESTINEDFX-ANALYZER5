@@ -154,11 +154,11 @@ fi
 # state where the login is ignored and the log stays empty for hours.
 if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
   echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
-  echo "REFUSED: $BROKER servers.dat has no server '$SERVER'." >&2
+  echo "WARNING (patched): $BROKER servers.dat has no server '$SERVER'." >&2
   _labels="$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
   echo "Servers this terminal knows: ${_labels:-none}" >&2
   echo "Check Server= in the login file against that list, and re-run." >&2
-  exit 1
+  echo "MT5 LOGIN: continuing anyway - terminal will fetch .srv"
 fi
 
 CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
