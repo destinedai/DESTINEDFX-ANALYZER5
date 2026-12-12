@@ -313,6 +313,28 @@ install_stage() {
   fi
 }
 
+# True while the process lives. A zombie is finished (bash reaps it later),
+# and kill -0 is true for a zombie, which wasted 10 s per install.
+proc_running() {
+  local pid="${1:-}" st
+  [ -n "$pid" ] || return 1
+  [ -r "/proc/$pid/stat" ] || return 1
+  st="$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || true)"
+  [ "$st" = "Z" ] && return 1
+  return 0
+}
+
+# True once a terminal with this broker's servers exists in Program Files.
+# The branded installer writes "MetaTrader 5" and ignores /path:, so waiting
+# only for the broker folder made a finished install look stuck until the
+# stall timeout. This check never waits.
+install_complete() {
+  if [ -f "$TERMINAL" ] && mt5_broker_has_servers "$BROKER"; then
+    return 0
+  fi
+  [ -n "$(mt5_broker_installed_dir "$BROKER" 2>/dev/null)" ]
+}
+
 run_installer_once() {
   local win_dir t_start progress now last stall stage ipid i
   win_dir="$(mt5_broker_dir_name "$BROKER")"
@@ -324,7 +346,7 @@ run_installer_once() {
     >> "$INSTALL_LOG" 2>&1 &
   ipid=$!
   t_start="$(date +%s)"; last=-1; stall=0
-  while kill -0 "$ipid" 2>/dev/null; do
+  while proc_running "$ipid"; do
     sleep 5
     progress=$(( $(date +%s) - t_start ))
     now="$(folder_bytes)"
@@ -335,8 +357,8 @@ run_installer_once() {
     if command -v xdotool >/dev/null 2>&1; then
       DISPLAY="$DISPLAY_USE" xdotool key --clearmodifiers Return >/dev/null 2>&1 || true
     fi
-    if [ -f "$TERMINAL" ] && mt5_broker_has_servers "$BROKER"; then
-      say "OK: terminal64.exe and $BROKER servers.dat are in place"
+    if install_complete; then
+      say "OK: terminal64.exe and $BROKER servers.dat are written"
       break
     fi
     if [ "$stall" -ge "$INSTALL_STALL" ]; then
@@ -350,15 +372,15 @@ run_installer_once() {
   done
   # A good install may still be writing its last files: give it 10 s to exit
   # by itself before the stop. A stuck one is stopped at once.
-  if [ -f "$TERMINAL" ] && mt5_broker_has_servers "$BROKER"; then
+  if install_complete; then
     for i in $(seq 1 20); do
-      kill -0 "$ipid" 2>/dev/null || break
+      proc_running "$ipid" || break
       sleep 0.5
     done
   fi
   kill "$ipid" 2>/dev/null || true
   for i in $(seq 1 10); do
-    kill -0 "$ipid" 2>/dev/null || break
+    proc_running "$ipid" || break
     sleep 0.5
   done
   kill -9 "$ipid" 2>/dev/null || true
