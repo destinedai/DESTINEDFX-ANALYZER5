@@ -15,7 +15,6 @@ jobs:
           git checkout e0d42de -- .tmp2/c1
           git checkout 9f0d1a9 -- .tmp2/c2
           git checkout c8167f4 -- .tmp2/c3 .tmp2/apply.py
-          ls -l .tmp2
       - name: Apply the patch
         run: |
           python3 .tmp2/apply.py
@@ -36,8 +35,8 @@ jobs:
       - name: Commit and remove temp files
         run: |
           git add -A
-          git rm -r -q .tmp2
-          git rm -q .github/workflows/tmp-deriv-e2e.yml
+          git rm -r -q -f .tmp2
+          git rm -q -f .github/workflows/tmp-deriv-e2e.yml
           git -c user.name="DestinedFX Bot" -c user.email="bot@users.noreply.github.com" commit -q -m "fix(mt5): install the official Deriv terminal with the Deriv server list; read login from .data/secrets/mt5_login.ini; prove login from the MT5 log"
           git show --stat --oneline HEAD
           git push
