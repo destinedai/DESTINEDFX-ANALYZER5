@@ -383,6 +383,35 @@ report_failure() {
   ls -la "$DEST_DIR" 2>/dev/null | head -n 30 >&2 || true
 }
 
+# The generic folder an installer writes when it ignores /path:. It has no
+# broker server list, so no broker can ever log in with it. Parking it takes
+# it out of Program Files without deleting anything.
+generic_mt5_dirs() {
+  local pf name
+  pf="$(mt5_program_files)"
+  for name in "MetaTrader 5" "MetaTrader 5 (1)" "MetaTrader 5 (2)"; do
+    [ -d "$pf/$name" ] || continue
+    [ -f "$pf/$name/terminal64.exe" ] || continue
+    mt5_dir_has_any_broker_servers "$pf/$name" && continue
+    printf '%s\n' "$pf/$name"
+  done
+  return 0
+}
+
+park_generic_mt5() {
+  local dir stamp
+  stamp="$(date +%Y%m%d%H%M%S)"
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    [ "$dir" = "$DEST_DIR" ] && continue
+    mv "$dir" "$WINEPREFIX/drive_c/mt5-generic-$stamp" || return 1
+    say "Moved the old generic install out of the way: $dir -> $WINEPREFIX/drive_c/mt5-generic-$stamp"
+  done <<EOF
+$(generic_mt5_dirs)
+EOF
+  return 0
+}
+
 verify_install() {
   if [ ! -s "$TERMINAL" ]; then
     err "ERROR: $BROKER MT5 did not create $TERMINAL."
@@ -417,7 +446,12 @@ while [ "$ATTEMPT" -le 2 ]; do
     rm -rf "$DEST_DIR"
     FORCE_REINSTALL=0
   fi
+  # A generic install in the way makes the next install land on top of it.
+  park_generic_mt5 || true
   run_installer_once
+  # The branded installer often ignores /path: and writes "MetaTrader 5".
+  # Adopt that folder only when its servers.dat carries this broker's servers.
+  mt5_broker_adopt_install "$BROKER" || true
   if verify_install; then
     say "Install $BROKER took $(elapsed)s"
     say "OK: servers.dat has $BROKER servers:"
@@ -434,6 +468,16 @@ while [ "$ATTEMPT" -le 2 ]; do
   break
 done
 
+while IFS= read -r _generic; do
+  [ -n "$_generic" ] || continue
+  err "ERROR: the installer ignored /path: and installed generic MetaTrader 5, not $BROKER."
+  err "The generic terminal has only the MetaQuotes server list, so $BROKER cannot log in."
+  err "Generic folder: $_generic"
+  err "Its server labels (first 5):"
+  strings -e l "$_generic/config/servers.dat" 2>/dev/null | head -n 5 | sed 's/^/    /' >&2 || true
+done <<EOF
+$(generic_mt5_dirs)
+EOF
 report_failure
 err "ERROR: $BROKER MT5 is NOT installed after 2 tries. Install took $(elapsed)s."
 err "Nothing was left half-installed: the broken folder was deleted."

@@ -211,6 +211,7 @@ def test_installer_script_guards_downloads_for_every_broker():
     assert "mt5_broker_has_servers" in text
     # Every broker gets its own folder; the generic install is not used.
     assert "mt5_broker_dir_name" in text
+    assert "mt5_broker_adopt_install" in text
     assert "metaquotes.software.corp/mt5/mt5setup.exe" not in text
 
 
@@ -274,6 +275,25 @@ case "$(basename "${exe:-}")" in
       sleep)
         echo "installer started and waits for a click that never comes"
         sleep 600
+        exit 0 ;;
+      genericpath|genericservers)
+        # Real branded MT5 installers ignore /path: and write MetaTrader 5.
+        dir="$WINEPREFIX/drive_c/Program Files/MetaTrader 5"
+        mkdir -p "$dir/config" "$dir/logs"
+        printf 'MZ fake terminal' > "$dir/terminal64.exe"
+        if [ "__MODE__" = "genericservers" ]; then
+          printf 'Copyright MetaQuotes' | iconv -f utf-8 -t utf-16le > "$dir/config/servers.dat"
+        else
+          # winpath is a Windows path: cut it at the last backslash.
+          case "${winpath##*\\}" in
+            "FBS MT5") label="FBS-Demo" ;;
+            "Exness MT5") label="Exness-MT5Trial5" ;;
+            "HFM MT5") label="HFMarketsGlobal-Demo" ;;
+            *) label="Deriv-Demo" ;;
+          esac
+          printf '%s' "$label" | iconv -f utf-8 -t utf-16le > "$dir/config/servers.dat"
+        fi
+        printf '\0\0' >> "$dir/config/servers.dat"
         exit 0 ;;
     esac
     rel="${winpath#C:\\}"
@@ -444,3 +464,66 @@ def test_force_reinstall_replaces_a_broken_folder(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert "Removing the old DERIV folder first" in out.stdout
     assert "junk" not in (stale / "config/servers.dat").read_bytes().decode("utf-16le", "ignore")
+
+
+# ---------------------------------------------------------------------------
+# The Studio proof: the branded installer ignores /path: and writes
+# C:\Program Files\MetaTrader 5. That install must be adopted into the
+# broker's own folder when its servers.dat is the broker's, and refused as
+# "generic" when it is not. It must never be called Deriv without proof.
+# ---------------------------------------------------------------------------
+
+
+def test_install_that_ignores_path_is_moved_to_the_broker_folder(tmp_path):
+    for broker, (folder, label, _other, _login, _server) in BROKERS.items():
+        work = tmp_path / broker
+        work.mkdir()
+        repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(
+            work, mode="genericpath")
+        out, took = run_setup(repo, home, bin_dir, broker)
+        assert out.returncode == 0, f"{broker}: {out.stdout}{out.stderr}"
+        assert "Moved the terminal into the broker folder" in out.stdout, broker
+        assert f"PASS: {broker} MT5 installed" in out.stdout
+        assert f"Install {broker} took" in out.stdout
+        pf = home / ".wine/drive_c/Program Files"
+        terminal = pf / folder / "terminal64.exe"
+        assert terminal.exists(), f"{broker}: no terminal in its own folder"
+        assert not (pf / "MetaTrader 5").exists(), f"{broker}: generic folder left behind"
+        servers = terminal.parent / "config/servers.dat"
+        assert label in servers.read_bytes().decode("utf-16le", "ignore")
+        assert took < 90, f"{broker} install took {took:.1f}s"
+
+
+def test_generic_install_without_broker_servers_is_refused(tmp_path):
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(
+        tmp_path, mode="genericservers")
+    out, took = run_setup(repo, home, bin_dir, "DERIV")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "ignored /path:" in out.stderr
+    assert "generic MetaTrader 5" in out.stderr
+    assert "PASS:" not in out.stdout
+    pf = home / ".wine/drive_c/Program Files"
+    assert not (pf / "Deriv MT5").exists(), "a generic folder was called Deriv"
+    assert took < 90, f"a generic install held the script for {took:.1f}s"
+
+
+def test_login_uses_the_folder_the_installer_really_wrote(tmp_path):
+    repo, home = make_repo(tmp_path, installed=["DERIV"])
+    pf = home / ".wine/drive_c/Program Files"
+    (pf / "Deriv MT5").rename(pf / "MetaTrader 5")
+    out = run_login(repo, home, make_bin(tmp_path), "DERIV")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "MT5 LOGGED IN: 700004 @ Deriv-Demo [DERIV]" in out.stdout
+    assert (pf / "MetaTrader 5/config/destinedfx-login.ini").exists()
+
+
+def test_log_path_follows_the_real_terminal_folder():
+    text = (REPO / "drive.sh").read_text()
+    assert "mt5_broker_installed_dir" in text
+    assert "terminal folder:" in text
+    assert "log: %s" in text
+    # No hardcoded broker folder in the log line any more.
+    assert "log: %s/logs" not in text
+    login = (LIGHTNING / "mt5_login.sh").read_text()
+    assert "mt5_broker_installed_dir" in login
+    assert "Log folder: $LOG_DIR" in login

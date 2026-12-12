@@ -131,8 +131,11 @@ fi
 # nothing. Start Xvfb on :1 when the desktop display is dead.
 ensure_display "$DISPLAY" "$LOGS/xvfb.log" || exit 1
 
-TERMINAL_DIR="$(mt5_broker_dir "$BROKER")"
-if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
+# The folder that really holds this broker's terminal. The branded installer
+# often ignores /path: and writes "MetaTrader 5"; the folder name must not
+# decide whether a good install is usable.
+TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"
+if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
   echo "No $BROKER terminal is installed. Run:"
   echo "  ./drivesh --broker $BROKER"
@@ -142,10 +145,10 @@ fi
 
 # Never start a terminal that cannot know this server: that is exactly the
 # state where the login is ignored and the log stays empty for hours.
-if ! mt5_broker_has_server "$BROKER" "$SERVER"; then
+if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
   echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
   echo "REFUSED: $BROKER servers.dat has no server '$SERVER'." >&2
-  _labels="$(mt5_broker_server_labels "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
+  _labels="$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
   echo "Servers this terminal knows: ${_labels:-none}" >&2
   echo "Check Server= in the login file against that list, and re-run." >&2
   exit 1
@@ -246,5 +249,11 @@ if [ -n "$ANSWER" ]; then
 else
   echo "Broker answer: no login line in $LOG_DIR after 45 s."
 fi
-echo "Log: $LOG_DIR"
+echo "Log folder: $LOG_DIR"
+_log_file="$(ls -1t "$LOG_DIR"/*.log 2>/dev/null | head -n 1 || true)"
+if [ -n "$_log_file" ]; then
+  echo "Log: $_log_file"
+else
+  echo "No log file was written in $LOG_DIR."
+fi
 exit 1

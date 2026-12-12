@@ -95,11 +95,23 @@ case "$MODE_UP" in
 esac
 export MT5_BROKER="$BROKER"
 
+# The folder that really holds this broker's terminal. The installer may have
+# ignored /path: and written "MetaTrader 5"; the log path must follow the
+# terminal that was really installed, never a folder that is not there.
+broker_terminal_dir() {
+  mt5_broker_installed_dir "$BROKER" 2>/dev/null || true
+}
+
 # Proof of a login, read from this broker's own terminal log.
 broker_login_proof() {
   local dir
-  dir="$(mt5_broker_dir "$BROKER")/logs"
-  grep -haiE 'authorized on|authorization succeeded|logged in as' "$dir"/*.log 2>/dev/null | tail -n 1
+  dir="$(broker_terminal_dir)"
+  [ -n "$dir" ] || return 0
+  {
+    grep -haiE 'authorized on|authorization succeeded|logged in as' "$dir"/logs/*.log 2>/dev/null || true
+    grep -haiE 'authorized on|authorization succeeded|logged in as' \
+      "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log 2>/dev/null || true
+  } | tail -n 1
 }
 broker_secret_field() {
   local file field
@@ -164,7 +176,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   # already knows, so a generic terminal can never log in to any broker.
   # shellcheck source=/dev/null
   . "$ROOT/scripts/lightning/mt5_terminal.sh"
-  MT5_TERMINAL="$(mt5_broker_terminal "$BROKER")"
+  MT5_TERMINAL="$(broker_terminal_dir)"
+  [ -n "$MT5_TERMINAL" ] && MT5_TERMINAL="$MT5_TERMINAL/terminal64.exe"
   # The Wine that must own the prefix. A plain wine on PATH next to staging is
   # the proven ghost window and install hang; never fall back to it silently.
   wine_launch_path_fix
@@ -201,9 +214,10 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   else
     ok "Wine and $BROKER MT5 already installed"
   fi
-  MT5_TERMINAL="$(mt5_broker_terminal "$BROKER")"
-  if mt5_broker_has_servers "$BROKER"; then
-    ok "servers.dat has $BROKER servers: $(mt5_broker_server_labels "$BROKER" | head -2 | tr '\n' ' ')"
+  MT5_TERMINAL="$(broker_terminal_dir)"
+  [ -n "$MT5_TERMINAL" ] && MT5_TERMINAL="$MT5_TERMINAL/terminal64.exe"
+  if [ -n "$(broker_terminal_dir)" ] && [ -n "$(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" 2>/dev/null)" ]; then
+    ok "servers.dat has $BROKER servers: $(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" | head -2 | tr '\n' ' ')"
   else
     warn "servers.dat has NO $BROKER server; login to $BROKER cannot work"
   fi
@@ -427,7 +441,18 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   if [ -n "$(broker_login_proof)" ]; then
     printf 'MT5 LOGGED IN: %s @ %s [%s]\n' "$(broker_secret_field LOGIN || echo '?')" "$(broker_secret_field SERVER || echo '?')" "$BROKER"
   else
-    printf 'MT5 LOGIN: NOT PROVEN [%s] - log: %s/logs\n' "$BROKER" "$(mt5_broker_dir "$BROKER")"
+    _dir="$(broker_terminal_dir)"
+    if [ -z "$_dir" ]; then
+      printf 'MT5 LOGIN: NOT PROVEN [%s] - no %s terminal is installed.\n' "$BROKER" "$BROKER"
+    else
+      _log="$(ls -1t "$_dir"/logs/*.log 2>/dev/null | head -n 1 || true)"
+      printf 'MT5 LOGIN: NOT PROVEN [%s] - terminal folder: %s\n' "$BROKER" "$_dir"
+      if [ -n "$_log" ]; then
+        printf '  log: %s\n' "$_log"
+      else
+        printf '  no log file yet in %s/logs\n' "$_dir"
+      fi
+    fi
     printf 'Run ./drivesh --broker %s --mode %s; it prints the exact broker answer and never the password.\n' "$BROKER" "$MODE_UP"
   fi
 fi

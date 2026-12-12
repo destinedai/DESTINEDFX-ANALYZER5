@@ -15,13 +15,15 @@ export DISPLAY="${DISPLAY:-:1}"
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 BROKER="$(mt5_broker_norm "${MT5_BROKER:-DERIV}" || true)"
 [ -n "$BROKER" ] || BROKER="DERIV"
-TERMINAL_DIR="$(mt5_broker_dir "$BROKER")"
-if [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
+# The folder the terminal really lives in: the broker installer may have
+# ignored /path: and written "MetaTrader 5" instead.
+TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"
+if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   echo "$BROKER MT5 is not installed yet. Run: ./drivesh --broker $BROKER"
   exit 1
 fi
 TERMINAL="$TERMINAL_DIR/terminal64.exe"
-if ! mt5_broker_has_servers "$BROKER"; then
+if [ -z "$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null)" ]; then
   echo "ERROR: $TERMINAL_DIR/config/servers.dat has no $BROKER server, so login is impossible." >&2
   echo "Fix: ./drivesh --broker $BROKER installs the official $BROKER terminal." >&2
   exit 1

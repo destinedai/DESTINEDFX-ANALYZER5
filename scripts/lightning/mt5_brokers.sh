@@ -79,14 +79,37 @@ mt5_broker_installed() {
   [ -f "$(mt5_broker_terminal "$1")" ]
 }
 
-# Readable server labels of one broker, one per line.
-mt5_broker_server_labels() {
-  local dir prefix
-  dir="$(mt5_broker_dir "$1")" || return 1
-  prefix="$(mt5_broker_server_prefix "$1")" || return 1
+# The Windows "Program Files" folder of this prefix.
+mt5_program_files() {
+  printf '%s/drive_c/Program Files\n' "${WINEPREFIX:-$HOME/.wine}"
+}
+
+# Every folder in Program Files that holds a terminal64.exe, one name per line.
+mt5_installed_dir_names() {
+  local pf dir
+  pf="$(mt5_program_files)"
+  [ -d "$pf" ] || return 0
+  for dir in "$pf"/*; do
+    [ -f "$dir/terminal64.exe" ] || continue
+    printf '%s\n' "$(basename "$dir")"
+  done
+  return 0
+}
+
+# Readable server labels of one broker in one install folder, one per line.
+mt5_server_labels_in() {
+  local dir="$1" broker="$2" prefix
+  prefix="$(mt5_broker_server_prefix "$broker")" || return 1
   [ -s "$dir/config/servers.dat" ] || return 1
   strings -e l "$dir/config/servers.dat" 2>/dev/null \
     | grep -iE "^${prefix}[A-Za-z0-9._-]*$" | sort -u
+}
+
+# Readable server labels of one broker, from the broker's own folder.
+mt5_broker_server_labels() {
+  local dir
+  dir="$(mt5_broker_dir "$1")" || return 1
+  mt5_server_labels_in "$dir" "$1"
 }
 
 # True when this broker's servers.dat carries at least one of its servers.
@@ -94,17 +117,97 @@ mt5_broker_has_servers() {
   [ -n "$(mt5_broker_server_labels "$1" 2>/dev/null)" ]
 }
 
-# True when the exact server name from a login is known to this terminal.
+# True when this folder carries a server list of any of the four brokers.
+# A generic MetaTrader 5 has none of them (only "Copyright MetaQuotes").
+mt5_dir_has_any_broker_servers() {
+  local dir="$1" b
+  for b in $(mt5_broker_list); do
+    [ -n "$(mt5_server_labels_in "$dir" "$b" 2>/dev/null)" ] && return 0
+  done
+  return 1
+}
+
+# The folder that really holds this broker's terminal. The broker's own
+# folder wins; otherwise any Program Files folder whose servers.dat carries
+# this broker's servers. Prints nothing when no such folder exists.
+#
+# Why: MT5 branded installers ignore /path: and write C:\Program Files\
+# MetaTrader 5. Looking only in the broker folder made a good install look
+# missing, and made the printed log path point at a folder that is not there.
+mt5_broker_installed_dir() {
+  local broker="$1" want pf name
+  want="$(mt5_broker_dir "$broker")" || return 1
+  if [ -f "$want/terminal64.exe" ] && [ -n "$(mt5_server_labels_in "$want" "$broker" 2>/dev/null)" ]; then
+    printf '%s\n' "$want"
+    return 0
+  fi
+  pf="$(mt5_program_files)"
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    [ "$pf/$name" = "$want" ] && continue
+    [ -n "$(mt5_server_labels_in "$pf/$name" "$broker" 2>/dev/null)" ] || continue
+    printf '%s\n' "$pf/$name"
+    return 0
+  done <<EOF
+$(mt5_installed_dir_names)
+EOF
+  return 1
+}
+
+# Move the folder the installer really wrote into the broker's own folder.
+# Returns 0 only when the broker folder then holds a terminal with broker
+# servers. Prints one line for every move. Never deletes a folder that holds
+# a broker server list.
+mt5_broker_adopt_install() {
+  local broker="$1" want pf name cand stamp
+  want="$(mt5_broker_dir "$broker")" || return 1
+  if [ -f "$want/terminal64.exe" ] && [ -n "$(mt5_server_labels_in "$want" "$broker" 2>/dev/null)" ]; then
+    return 0
+  fi
+  pf="$(mt5_program_files)"
+  cand=""
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    [ "$pf/$name" = "$want" ] && continue
+    [ -n "$(mt5_server_labels_in "$pf/$name" "$broker" 2>/dev/null)" ] || continue
+    cand="$pf/$name"
+    break
+  done <<EOF
+$(mt5_installed_dir_names)
+EOF
+  [ -n "$cand" ] || return 1
+  stamp="$(date +%Y%m%d%H%M%S)"
+  if [ -e "$want" ]; then
+    mv "$want" "$want.stale.$stamp" || return 1
+    printf 'Moved the old folder aside: %s -> %s\n' "$want" "$want.stale.$stamp"
+  fi
+  if ! mv "$cand" "$want"; then
+    printf 'ERROR: could not move %s to %s.\n' "$cand" "$want" >&2
+    return 1
+  fi
+  printf 'Moved the terminal into the broker folder: %s -> %s\n' "$cand" "$want"
+  [ -f "$want/terminal64.exe" ] && [ -n "$(mt5_server_labels_in "$want" "$broker" 2>/dev/null)" ]
+}
+
+# True when this install folder knows the exact server of a login.
 # Case-insensitive; MT5 server names are not case sensitive on login.
-mt5_broker_has_server() {
-  local broker="$1" server="$2" label
+mt5_dir_has_server() {
+  local dir="$1" broker="$2" server="$3" label
   [ -n "$server" ] || return 1
   while IFS= read -r label; do
     [ "$(printf '%s' "$label" | tr 'a-z' 'A-Z')" = "$(printf '%s' "$server" | tr 'a-z' 'A-Z')" ] && return 0
   done <<EOF
-$(mt5_broker_server_labels "$broker" 2>/dev/null)
+$(mt5_server_labels_in "$dir" "$broker" 2>/dev/null)
 EOF
   return 1
+}
+
+# True when the exact server name from a login is known to this broker's own
+# terminal folder.
+mt5_broker_has_server() {
+  local dir
+  dir="$(mt5_broker_dir "$1")" || return 1
+  mt5_dir_has_server "$dir" "$1" "$2"
 }
 
 # --- login files -----------------------------------------------------------
