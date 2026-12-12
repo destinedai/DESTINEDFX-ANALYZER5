@@ -117,6 +117,12 @@ PACKAGES=(
   xvfb x11-utils xdotool imagemagick
   libgl1 libglx-mesa0 libegl1
   software-properties-common gnupg cabextract winbind
+  # libgnutls30 is the TLS library Wine's HTTPS needs (installed with the
+  # 32-bit part by install_mt5_deps.sh, because its package name differs
+  # between Ubuntu 22.04 and 24.04). Without it the MT5 installer's own
+  # download stays at 0.0 MB for the whole timeout while curl outside Wine
+  # gets HTTP 200 at once.
+  ca-certificates unzip p7zip-full
 )
 # WineHQ Staging WoW64 (proven fix for the blank MT5 window). Ubuntu wine
 # drew a 312x102 blank terminal64.exe window with no title and empty logs;

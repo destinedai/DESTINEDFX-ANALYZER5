@@ -3,16 +3,22 @@
 # bounded time with the exact reason. This script cannot hang and cannot loop.
 #   ./scripts/lightning/setup_broker_mt5.sh FBS|EXNESS|HFM|DERIV [--force]
 #
-# Rules (learned from a 4+ time repeat on the Studio):
-#   1 The installer runs ONCE. A failed .exe is never started a second time.
-#   2 Nothing is deleted on failure: the folder, the installer and the log
+# Rules (learned from 4+ repeats on the Studio):
+#   1 One audit first: Wine, disk, network, files, permissions, packages,
+#      display, timeouts and login values are printed with real numbers.
+#   2 The installer runs ONCE. A failed .exe is never started a second time,
+#      not even on the next run (a marker file records the failed try).
+#   3 Nothing is deleted on failure: the folder, the installer and the log
 #      stay on disk for diagnosis.
-#   3 A broken or wrongly owned Wine prefix is backed up and rebuilt here,
-#      in the same run, instead of asking the owner to run ./drive.sh again.
-#   4 Every number is printed: URL, HTTP code, expected and real size in MB,
-#      wine exit code, file type, disk space.
-#   5 If the .exe fails, a direct terminal package is tried instead (a .zip is
-#      unpacked, a full .exe is run once). The stub .exe is not retried.
+#   4 A broken or wrongly owned Wine prefix is backed up and rebuilt here,
+#      in the same run, instead of asking the owner to run ./drivesh again.
+#   5 Wine's own network buff (0.0 MB for 300 s) is removed three ways:
+#      32-bit GnuTLS is checked, the installer's TEMP moves to a local
+#      folder, and all traffic goes through a proxy that the host serves.
+#   6 Install methods run in order, each at most once: full MetaQuotes
+#      bootstrapper, then the broker's own branded installer, then a direct
+#      package. The broker's own file is kept in the chain because it is the
+#      only file that carries the broker's server list.
 set -uo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")/../.."
@@ -27,6 +33,8 @@ export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/wine_prefix.sh"
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_net.sh"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_terminal.sh"
 # shellcheck source=/dev/null
@@ -49,7 +57,11 @@ DISPLAY_USE="${DISPLAY:-:1}"
 INSTALL_TIMEOUT="${MT5_INSTALL_TIMEOUT:-300}"
 INSTALL_STALL="${MT5_INSTALL_STALL:-120}"
 DOWNLOAD_TIMEOUT="${MT5_DOWNLOAD_TIMEOUT:-180}"
-mkdir -p "$DOWNLOADS" "$LOGS"
+PROBE_TIMEOUT="${MT5_PROBE_TIMEOUT:-20}"
+PROXY_PORT="${MT5_HOST_PROXY_PORT:-8877}"
+SKIP_FULL="${MT5_SKIP_FULL_INSTALLER:-0}"
+SKIP_BRANDED="${MT5_SKIP_DERIV_WEB_INSTALLER:-0}"
+mkdir -p "$DOWNLOADS" "$LOGS" "$ROOT/.data/run"
 : > "$LOG_FILE"
 
 T0="$(date +%s)"
@@ -66,7 +78,8 @@ bytes_mb() {
   printf '%d.%d' "$(( b / 1048576 ))" "$(( (b % 1048576) * 10 / 1048576 ))"
 }
 
-INSTALLER_URL="${MT5_INSTALLER_URL:-$(mt5_broker_installer_url "$BROKER")}"
+BRANDED_URL="${MT5_INSTALLER_URL:-$(mt5_broker_installer_url "$BROKER")}"
+FULL_URL="${MT5_FULL_INSTALLER_URL:-$(mt5_broker_full_installer_url "$BROKER")}"
 PACKAGE_VAR="MT5_${BROKER}_PACKAGE_URL"
 PACKAGE_URL="${MT5_PACKAGE_URL:-}"
 if [ -z "$PACKAGE_URL" ]; then
@@ -75,13 +88,16 @@ fi
 if [ -z "$PACKAGE_URL" ]; then
   PACKAGE_URL="$(mt5_broker_package_url "$BROKER" 2>/dev/null || true)"
 fi
-installer_file() {
+file_for_url() {
   local name
-  name="$(basename "${INSTALLER_URL%%\?*}")"
-  case "$name" in *.exe) printf '%s\n' "$DOWNLOADS/$name" ;; *) printf '%s\n' "$DOWNLOADS/broker5setup.exe" ;; esac
+  name="$(basename "${1%%\?*}")"
+  case "$name" in *.exe|*.zip|*.7z) printf '%s\n' "$DOWNLOADS/$name" ;; *) printf '%s\n' "$DOWNLOADS/broker5setup.exe" ;; esac
 }
-INSTALLER="$(installer_file)"
+BRANDED_EXE="$(file_for_url "$BRANDED_URL")"
+FULL_EXE="$(file_for_url "$FULL_URL")"
 WINE_RC="not run"
+FULL_RC="not run"
+BRANDED_RC="not run"
 
 # ---- 0. the Wine that owns the prefix -------------------------------------
 wine_launch_path_fix
@@ -164,10 +180,13 @@ stop_old_mt5() {
 }
 
 disk_check() {
-  local free_kb free_mb
-  free_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
-  say "Disk free on $(df -P "$HOME" 2>/dev/null | awk 'NR==2 {print $6}') and /tmp:"
-  df -h "$HOME" /tmp 2>/dev/null | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
+  local free_kb free_mb where
+  where="$(df -P "$WINEPREFIX" 2>/dev/null | awk 'NR==2 {print $6}')"
+  [ -n "$where" ] || where="$HOME"
+  free_kb="$(df -Pk "$WINEPREFIX" 2>/dev/null | awk 'NR==2 {print $4}')"
+  [ -n "$free_kb" ] || free_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+  say "Disk free on the prefix disk ($where) and /tmp:"
+  df -h "$where" /tmp 2>/dev/null | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
   case "$free_kb" in
     ''|*[!0-9]*)
       say "note: could not read free disk space; continuing."
@@ -210,6 +229,7 @@ heal_prefix() {
     if [ -e "$prefix" ]; then
       mv "$prefix" "$prefix.broken-$stamp" || {
         err "ERROR: could not move $prefix to $prefix.broken-$stamp."
+        err "Nothing was deleted. Free the disk, or move it yourself, then run ./drivesh again."
         return 1; }
       say "Backed up the broken prefix: $prefix -> $prefix.broken-$stamp"
     fi
@@ -227,27 +247,104 @@ heal_prefix() {
 
 heal_prefix || exit 1
 
+# ---- A. audit the whole chain, with real numbers --------------------------
+http_probe() {
+  local url="$1"
+  curl -sIL --max-time "$PROBE_TIMEOUT" "$url" 2>/dev/null | awk 'BEGIN {IGNORECASE=1}
+    /^HTTP\// {code=$2}
+    /^content-length:/ {cl=$2}
+    /^content-type:/ {ct=$2}
+    END {printf "%s %s %s\n", code+0, cl+0, ct}' | head -1
+}
+
+probe_line() {
+  local url="$1" out
+  if [ "${MT5_OFFLINE:-0}" = "1" ]; then
+    printf 'skipped (MT5_OFFLINE=1)'
+    return 0
+  fi
+  out="$(curl -sI -o /dev/null -w '%{http_code} in %{time_total}s' --max-time "$PROBE_TIMEOUT" "$url" 2>/dev/null || true)"
+  printf '%s' "${out:-unreachable}"
+}
+
+preflight_audit() {
+  local i pkg state deps_missing=0 f owner
+  say "==== AUDIT: every part that can stop the install ===="
+  say "1/12 Wine: $WINE_BIN ($("$WINE_BIN" --version 2>/dev/null || echo unknown))"
+  say "     wine-staging: $(wine_is_staging && echo yes || echo 'NO')"
+  say "     32-bit Wine part: $(wine32_ready && echo yes || echo 'NO (MT5 cannot install)')"
+  say "2/12 Wine HTTPS: $(wine_gnutls_i386_state)"
+  say "3/12 Prefix: $WINEPREFIX"
+  owner="$(stat -c %u "$WINEPREFIX" 2>/dev/null || echo '?')"
+  say "     whoami=$(whoami) uid=$(id -u) prefix-owner-uid=$owner $( [ "$owner" = "$(id -u)" ] && echo '(same user, good)' || echo '(DIFFERENT USER: the prefix is healed above)' )"
+  say "     prefix size $(du -sh "$WINEPREFIX" 2>/dev/null | cut -f1); syswow64 $( [ -s "$WINEPREFIX/drive_c/windows/syswow64/kernel32.dll" ] && echo present || echo MISSING)"
+  say "     WINEARCH=${WINEARCH}; Windows version: $(WINEPREFIX="$WINEPREFIX" timeout 30 "$WINE_BIN" reg query 'HKCU\Software\Wine' /v Version 2>/dev/null | grep -o 'win[0-9]*' | head -1 || echo 'not set (set to win10 below)')"
+  say "4/12 Disk: $(df -h "$WINEPREFIX" 2>/dev/null | awk 'NR==2 {print $4" free on "$6}') | /tmp: $(df -h /tmp 2>/dev/null | awk 'NR==2 {print $4" free"}')"
+  if : > "/tmp/.dx-write-test.$$" 2>/dev/null; then
+    rm -f "/tmp/.dx-write-test.$$" 2>/dev/null || true
+    say "     /tmp writable: yes"
+  else
+    say "     /tmp writable: NO (the installer TEMP is moved to the prefix then)"
+  fi
+  say "5/12 Network OUTSIDE Wine:"
+  say "     Deriv CDN: $(probe_line "https://download.mql5.com/")"
+  say "     MetaQuotes CDN: $(probe_line "$FULL_URL")"
+  say "     broker installer: $(probe_line "$BRANDED_URL")"
+  say "6/12 Network INSIDE Wine: Wine uses its own DNS and sockets. A missing 32-bit GnuTLS or a blocked socket shows 0.0 MB for the full timeout."
+  say "     fix used: host proxy on 127.0.0.1:$PROXY_PORT (the host does DNS and the connection) + fast TEMP + win10"
+  say "7/12 Packages:"
+  for pkg in libgnutls30t64:i386 ca-certificates unzip p7zip-full cabextract winbind xvfb x11-utils xdotool curl; do
+    if dpkg -s "$pkg" >/dev/null 2>&1 || dpkg -s "${pkg%t64}" >/dev/null 2>&1 || { [ "${pkg%:i386}" != "$pkg" ] && wine_gnutls_i386_ok; }; then
+      say "     ok: $pkg"
+    else
+      say "     MISSING: $pkg"
+      deps_missing=$((deps_missing + 1))
+    fi
+  done
+  [ "$deps_missing" -eq 0 ] || say "     $deps_missing package(s) are missing; run ./drivesh, which installs them first."
+  say "8/12 Display: $DISPLAY_USE $(x_display_alive "$DISPLAY_USE" && echo 'alive' || echo 'dead (Xvfb is started below; no click is ever needed)')"
+  say "9/12 Installer files:"
+  for f in "$FULL_EXE" "$BRANDED_EXE"; do
+    if [ -s "$f" ]; then
+      say "     $f: $(bytes_mb "$(stat -c%s "$f" 2>/dev/null || echo 0)") MB, $(file -b "$f" 2>/dev/null || echo 'file(1) missing'), first bytes $(head -c 8 "$f" 2>/dev/null | od -An -tx1 | tr -s ' ')"
+    else
+      say "     $f: not on disk yet"
+    fi
+  done
+  say "10/12 Timeouts: install ${INSTALL_TIMEOUT}s total, ${INSTALL_STALL}s stall limit, download ${DOWNLOAD_TIMEOUT}s. A stall is killed and the next method runs."
+  say "11/12 Login values for $BROKER (values are never printed):"
+  for i in LOGIN SERVER PASSWORD; do
+    eval "state=\"\${MT5_${BROKER}_DEMO_${i}:-}\${MT5_${BROKER}_LIVE_${i}:-}\""
+    if [ -n "$state" ]; then say "     $i: set in env"; else say "     $i: not in env"; fi
+  done
+  for f in "$ROOT"/.data/secrets/*; do
+    [ -f "$f" ] || continue
+    say "     secret file: $(basename "$f")"
+  done
+  say "12/12 servers.dat: $( [ -s "$DEST_DIR/config/servers.dat" ] && echo "present, $(mt5_broker_server_labels "$BROKER" 2>/dev/null | head -3 | tr '\n' ' ')" || echo 'not there yet (checked and fixed after the install)' )"
+  say "==== AUDIT done ===="
+}
+
+preflight_audit
+
 if [ ! -s "$WINEPREFIX/drive_c/windows/system32/rundll32.exe" ]; then
   err "ERROR: the 64-bit Wine part is missing: rundll32.exe is not in $WINEPREFIX."
   err "terminal64.exe is a 64-bit program, so the install would fail silently."
   exit 1
 fi
 
-# MT5 refuses to run on an old Windows version. A fresh prefix says Windows 7,
-# which is one proven cause of a silent installer.
 prepare_wine_for_installer() {
-  say "Setting the Wine Windows version to win10 (MT5 needs Windows 10 or 11)."
-  WINEPREFIX="$WINEPREFIX" timeout 60 "$WINE_BIN" reg add 'HKCU\Software\Wine' /v Version /t REG_SZ /d win10 /f \
-    >> "$LOG_FILE" 2>&1 || say "note: could not set the Wine Windows version; continuing."
-}
-
-http_probe() {
-  local url="$1"
-  curl -sIL --max-time 30 "$url" 2>/dev/null | awk 'BEGIN {IGNORECASE=1}
-    /^HTTP\// {code=$2}
-    /^content-length:/ {cl=$2}
-    /^content-type:/ {ct=$2}
-    END {printf "%s %s %s\n", code+0, cl+0, ct}' | head -1
+  local done
+  say "Setting the Wine Windows version to win10 and its TEMP to C:\\windows\\temp."
+  done="$(wine_prepare_for_installer 2>/dev/null || echo 0)"
+  case "$done" in
+    *[!0-9]*|'') done=0 ;;
+  esac
+  if [ "$done" -ge 1 ]; then
+    say "OK: $done Wine registry value(s) written (win10, TEMP, TMP)."
+  else
+    say "note: could not write the Wine registry values; continuing."
+  fi
 }
 
 download_with_progress() {
@@ -274,7 +371,7 @@ download_with_progress() {
 
 # Download one file with the numbers, then prove it is a real executable.
 fetch_file() {
-  local url="$1" dest="$2" want_exe="$3" code clen ctype part size
+  local url="$1" dest="$2" want_exe="$3" code clen ctype part size kind
   read -r code clen ctype <<EOF
 $(http_probe "$url")
 EOF
@@ -301,14 +398,19 @@ EOF
     err "ERROR: the file is only $size bytes (<1 MB); this is an HTML page, not the package."
     return 1
   fi
+  kind="$(file -b "$part" 2>/dev/null || true)"
   if [ "$want_exe" = "1" ]; then
     if ! head -c 2 "$part" 2>/dev/null | od -An -c | grep -q 'M   Z'; then
       err "ERROR: the downloaded file is not a Windows executable (no MZ header)."
       say "  first bytes: $(head -c 16 "$part" 2>/dev/null | od -An -tx1 | tr -s ' ')"
-      say "  file(1): $(file -b "$part" 2>/dev/null || echo 'file(1) not installed')"
+      say "  file(1): ${kind:-file(1) not installed}"
       return 1
     fi
-    say "OK: real Windows executable: $(file -b "$part" 2>/dev/null || echo 'file(1) not installed')"
+    say "OK: real Windows executable: ${kind:-file(1) not installed}"
+    case "$kind" in
+      *PE32+*) say "OK: PE32+ (x86-64), as MT5 needs." ;;
+      *PE32*)  say "note: PE32 (32-bit) file; it still installs terminal64.exe on this WoW64 prefix." ;;
+    esac
   fi
   mv -f "$part" "$dest"
   ls -lh "$dest" 2>/dev/null | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
@@ -324,7 +426,7 @@ folder_bytes() {
   local b=0 t sz
   b="$(du -sb "$DEST_DIR" 2>/dev/null | cut -f1 || echo 0)"
   case "$b" in ''|*[!0-9]*) b=0 ;; esac
-  for t in "$WINEPREFIX"/drive_c/users/*/Temp; do
+  for t in "$WINEPREFIX"/drive_c/users/*/Temp "$WINEPREFIX"/drive_c/windows/temp; do
     [ -d "$t" ] || continue
     sz="$(du -sb "$t" 2>/dev/null | cut -f1 || echo 0)"
     case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
@@ -341,12 +443,11 @@ install_stage() {
   elif [ -d "$DEST_DIR" ]; then
     printf 'unpacking files'
   else
-    printf 'downloading the terminal package inside Wine'
+    printf 'downloading the terminal package inside Wine (host proxy carries it)'
   fi
 }
 
-# True while the process lives. A zombie is finished (bash reaps it later),
-# and kill -0 is true for a zombie, which wasted 10 s per install.
+# True while the process lives. A zombie is finished.
 proc_running() {
   local pid="${1:-}" st
   [ -n "$pid" ] || return 1
@@ -356,7 +457,6 @@ proc_running() {
   return 0
 }
 
-# True once a terminal with this broker's servers exists in Program Files.
 install_complete() {
   if [ -f "$TERMINAL" ] && mt5_broker_has_servers "$BROKER"; then
     return 0
@@ -364,15 +464,21 @@ install_complete() {
   [ -n "$(mt5_broker_installed_dir "$BROKER" 2>/dev/null)" ]
 }
 
+# Any terminal64.exe anywhere in Program Files, broker servers or not.
+any_terminal() {
+  [ -n "$(mt5_installed_dir_names 2>/dev/null)" ]
+}
+
 # One install run, bounded. Prints the real stage, MB and the wine exit code.
+#   $1 = installer file   $2 = short label for the log
 run_installer_once() {
-  local win_dir t_start progress now last stall stage ipid i rc=0 killed=0
+  local exe="${1:-$BRANDED_EXE}" label="${2:-installer}" win_dir t_start progress now last stall stage ipid i rc=0 killed=0
   win_dir="$(mt5_broker_dir_name "$BROKER")"
-  say "Installing $BROKER MT5 into C:\\Program Files\\$win_dir"
-  say "  $WINE_BIN $(basename "$INSTALLER") /auto /path:... /norestart  (limit ${INSTALL_TIMEOUT}s, stall ${INSTALL_STALL}s)"
+  say "Installing $BROKER MT5 with $label into C:\\Program Files\\$win_dir"
+  say "  $WINE_BIN $(basename "$exe") /auto /path:... /norestart  (limit ${INSTALL_TIMEOUT}s, stall ${INSTALL_STALL}s)"
   : > "$INSTALL_LOG"
-  DISPLAY="$DISPLAY_USE" WINEDLLOVERRIDES='mscoree,mshtml=' \
-    "$WINE_BIN" "$INSTALLER" /auto "/path:C:\\Program Files\\$win_dir" /norestart \
+  DISPLAY="$DISPLAY_USE" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' TMPDIR=/tmp \
+    "$WINE_BIN" "$exe" /auto "/path:C:\\Program Files\\$win_dir" /norestart \
     >> "$INSTALL_LOG" 2>&1 &
   ipid=$!
   t_start="$(date +%s)"; last=-1; stall=0
@@ -416,23 +522,68 @@ run_installer_once() {
   wait "$ipid" 2>/dev/null; rc=$?
   [ "$killed" = "1" ] && rc=124
   [ "$WINE_RC" = "not run" ] && WINE_RC="$rc"
+  case "$label" in
+    *"full bootstrapper"*) FULL_RC="$rc" ;;
+    *branded*) BRANDED_RC="$rc" ;;
+  esac
   say "Wine exit code: $rc (124 means the ${INSTALL_TIMEOUT}s limit stopped it)"
   say "Installer stopped after $(( $(date +%s) - t_start ))s; last 10 log lines:"
   tail -n 10 "$INSTALL_LOG" 2>/dev/null | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
   return 0
 }
 
+# One try per installer, ever. A failed try leaves a marker, so the same
+# file is never started again on a later run. Nothing is deleted.
+run_once_guarded() {
+  local exe="$1" label="$2" marker name
+  name="$(basename "$exe")"
+  marker="$DOWNLOADS/.tried-$name"
+  if [ -s "$marker" ] && [ "${MT5_ALLOW_RERUN:-0}" != "1" ] && [ "$FORCE_REINSTALL" != "1" ]; then
+    say "The $label ($name) already failed once on $(cat "$marker" 2>/dev/null). It is NOT started again."
+    say "To allow one new try: ./drivesh --force-reinstall $BROKER"
+    return 1
+  fi
+  rm -f "$marker" 2>/dev/null || true
+  run_installer_once "$exe" "$label"
+  # Success means a terminal with THIS broker's servers, not just a terminal.
+  if install_complete; then
+    rm -f "$marker" 2>/dev/null || true
+    return 0
+  fi
+  date -u '+%Y-%m-%dT%H:%M:%SZ' > "$marker" 2>/dev/null || true
+  say "This installer failed to give a usable $BROKER terminal; the marker $marker stops a second try."
+  return 0
+}
+
 # ---- E. real checks with the labels that were found ----------------------
 seed_servers_dat() {
   local src
-  for src in "$ROOT/.data/deriv/servers.dat" "$ROOT/scripts/lightning/deriv-servers.dat"; do
+  mkdir -p "$DEST_DIR/config" 2>/dev/null || true
+  for src in \
+    "$ROOT/.data/deriv/servers.dat" \
+    "$ROOT/scripts/lightning/deriv-servers.dat" \
+    "$ROOT/.data/secrets/deriv-servers.dat"; do
     [ -s "$src" ] || continue
-    mkdir -p "$DEST_DIR/config"
     if cp -f "$src" "$DEST_DIR/config/servers.dat"; then
       say "Copied a known-good $BROKER servers.dat from $src"
       return 0
     fi
   done
+  # Any earlier install in this prefix that still carries a broker server
+  # list. A --force-reinstall move or a parked generic folder keeps one.
+  while IFS= read -r src; do
+    [ -n "$src" ] || continue
+    [ "$src" = "$DEST_DIR/config/servers.dat" ] && continue
+    if grep -qi "$(mt5_broker_server_prefix "$BROKER")" "$src" 2>/dev/null \
+      || strings -e l "$src" 2>/dev/null | grep -qi "$(mt5_broker_server_prefix "$BROKER")"; then
+      if cp -f "$src" "$DEST_DIR/config/servers.dat"; then
+        say "Copied the $BROKER server list from an earlier install: $src"
+        return 0
+      fi
+    fi
+  done <<EOF
+$(find "$WINEPREFIX/drive_c/Program Files" -name servers.dat -type f 2>/dev/null || true)
+EOF
   return 1
 }
 
@@ -445,8 +596,11 @@ verify_install() {
   fi
   size="$(stat -c%s "$TERMINAL" 2>/dev/null || echo 0)"
   say "check: terminal64.exe present, $size bytes ($(bytes_mb "$size") MB), type: $(file -b "$TERMINAL" 2>/dev/null || echo unknown)"
+  if [ "$size" -lt 10000000 ]; then
+    say "note: terminal64.exe is smaller than 10 MB; a real one is about 90 MB. The files may be incomplete."
+  fi
   if ! mt5_broker_has_servers "$BROKER"; then
-    labels="$(strings -e l "$DEST_DIR/config/servers.dat" 2>/dev/null | head -n 20 | tr '\n' ' ')"
+    labels="$( { strings -e l "$DEST_DIR/config/servers.dat" 2>/dev/null; strings -a "$DEST_DIR/config/servers.dat" 2>/dev/null; } | head -n 20 | tr '\n' ' ')"
     err "check: config/servers.dat has NO $BROKER server. Labels found: ${labels:-none}"
     return 1
   fi
@@ -479,23 +633,26 @@ finish_fail() {
 report_failure() {
   local code clen ctype
   read -r code clen ctype <<EOF
-$(http_probe "$INSTALLER_URL")
+$(http_probe "$BRANDED_URL")
 EOF
   err "---- paste this back (no passwords are in these files) ----"
   err "broker: $BROKER"
-  err "installer URL: $INSTALLER_URL"
+  err "installer URL: $BRANDED_URL"
   err "installer HTTP: ${code:-?}, expected $(bytes_mb "${clen:-0}") MB (${clen:-0} bytes), type ${ctype:-?}"
-  err "installer file: $([ -f "$INSTALLER" ] && echo present || echo missing)"
-  ls -lh "$INSTALLER" 2>/dev/null | sed 's/^/    /' >&2 || true
-  err "installer type: $(file -b "$INSTALLER" 2>/dev/null || echo 'file(1) not installed')"
-  err "installer first bytes: $(head -c 16 "$INSTALLER" 2>/dev/null | od -An -tx1 | tr -s ' ')"
+  err "installer file: $([ -f "$BRANDED_EXE" ] && echo present || echo missing)"
+  ls -lh "$BRANDED_EXE" 2>/dev/null | sed 's/^/    /' >&2 || true
+  err "installer type: $(file -b "$BRANDED_EXE" 2>/dev/null || echo 'file(1) not installed')"
+  err "installer first bytes: $(head -c 16 "$BRANDED_EXE" 2>/dev/null | od -An -tx1 | tr -s ' ')"
+  err "full bootstrapper URL: $FULL_URL"
+  err "full bootstrapper file: $([ -f "$FULL_EXE" ] && echo present || echo missing), $(bytes_mb "$(stat -c%s "$FULL_EXE" 2>/dev/null || echo 0)") MB"
   err "wine: $WINE_BIN ($("$WINE_BIN" --version 2>/dev/null || echo unknown))"
-  err "wine exit code: $WINE_RC"
+  err "wine HTTPS: $(wine_gnutls_i386_state)"
+  err "wine exit code: $WINE_RC (full bootstrapper: $FULL_RC, branded: $BRANDED_RC)"
   err "prefix: $WINEPREFIX (size $(du -sh "$WINEPREFIX" 2>/dev/null | cut -f1)), whoami=$(whoami) uid=$(id -u)"
   ls -ld "$WINEPREFIX" 2>/dev/null | sed 's/^/    /' >&2 || true
   err "display: $DISPLAY_USE alive=$(x_display_alive "$DISPLAY_USE" && echo yes || echo no)"
   err "disk: $(df -h /tmp 2>/dev/null | awk 'NR==2 {print $4" free on "$6}')"
-  err "Deriv CDN reachable: $(curl -sI -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 https://download.mql5.com/ 2>/dev/null || echo unreachable)"
+  err "Deriv CDN reachable: $(curl -sI -o /dev/null -w '%{http_code} in %{time_total}s' --max-time "$PROBE_TIMEOUT" https://download.mql5.com/ 2>/dev/null || echo unreachable)"
   err "folder: $DEST_DIR exists=$([ -d "$DEST_DIR" ] && echo yes || echo no) terminal64=$([ -f "$TERMINAL" ] && echo yes || echo no)"
   err "--- last 50 lines of $INSTALL_LOG"
   tail -n 50 "$INSTALL_LOG" 2>/dev/null | sed 's/^/    /' >&2 || true
@@ -532,64 +689,140 @@ EOF
   return 0
 }
 
-# ---- D. direct package fallback, after the .exe failed once --------------
+# ---- D. direct package fallback, after both installers failed once -------
 install_from_package() {
   local ext pkg work src
   if [ -z "$PACKAGE_URL" ]; then
     say "No direct package link is published for $BROKER, so the fallback cannot run."
     return 1
   fi
-  say "== Fallback: direct terminal package (the .exe is NOT retried) =="
+  say "== Fallback: direct terminal package (no installer is retried) =="
   case "${PACKAGE_URL%%\?*}" in
     *.zip) ext="zip" ;;
+    *.7z) ext="7z" ;;
     *.exe) ext="exe" ;;
     *) ext="bin" ;;
   esac
   pkg="$DOWNLOADS/${BROKER}_package.$ext"
   fetch_file "$PACKAGE_URL" "$pkg" "$([ "$ext" = "exe" ] && echo 1 || echo 0)" || return 1
-  if [ "$ext" = "zip" ]; then
-    if ! command -v unzip >/dev/null 2>&1; then
-      err "ERROR: the package is a .zip but unzip is not installed."
-      err "Fix: sudo apt-get install -y unzip"
-      return 1
-    fi
-    work="$DOWNLOADS/${BROKER}_package.d"
-    rm -rf "$work"
-    mkdir -p "$work"
-    if ! unzip -o -q "$pkg" -d "$work" 2>>"$LOG_FILE"; then
-      err "ERROR: unzip failed on $pkg. Last error:"
-      tail -n 5 "$LOG_FILE" | sed 's/^/    /' >&2 || true
-      return 1
-    fi
-    src="$(find "$work" -name terminal64.exe -print 2>/dev/null | head -n 1)"
-    if [ -z "$src" ]; then
-      err "ERROR: the package has no terminal64.exe after unzip."
-      ls -la "$work" 2>/dev/null | head -n 15 | sed 's/^/    /' >&2 || true
-      return 1
-    fi
-    src="$(dirname "$src")"
-    mkdir -p "$DEST_DIR"
-    if ! cp -a "$src"/. "$DEST_DIR"/ 2>>"$LOG_FILE"; then
-      err "ERROR: could not copy the package into $DEST_DIR."
-      return 1
-    fi
-    say "Unpacked the package into $DEST_DIR"
-  else
-    INSTALLER="$pkg"
-    run_installer_once
-  fi
+  case "$ext" in
+    zip|7z|bin)
+      work="$DOWNLOADS/${BROKER}_package.d"
+      rm -rf "$work"
+      mkdir -p "$work"
+      if [ "$ext" = "zip" ]; then
+        if ! command -v unzip >/dev/null 2>&1; then
+          err "ERROR: the package is a .zip but unzip is not installed."
+          err "Fix: sudo apt-get install -y unzip"
+          return 1
+        fi
+        if ! unzip -o -q "$pkg" -d "$work" 2>>"$LOG_FILE"; then
+          err "ERROR: unzip failed on $pkg. Last error:"
+          tail -n 5 "$LOG_FILE" | sed 's/^/    /' >&2 || true
+          return 1
+        fi
+      else
+        if ! command -v 7z >/dev/null 2>&1; then
+          err "ERROR: the package is compressed but 7z is not installed."
+          err "Fix: sudo apt-get install -y p7zip-full"
+          return 1
+        fi
+        if ! 7z x -y -o"$work" "$pkg" >> "$LOG_FILE" 2>&1; then
+          err "ERROR: 7z failed on $pkg. Last error:"
+          tail -n 5 "$LOG_FILE" | sed 's/^/    /' >&2 || true
+          return 1
+        fi
+      fi
+      src="$(find "$work" -name terminal64.exe -print 2>/dev/null | head -n 1)"
+      if [ -z "$src" ]; then
+        err "ERROR: the package has no terminal64.exe after unpacking."
+        ls -la "$work" 2>/dev/null | head -n 15 | sed 's/^/    /' >&2 || true
+        return 1
+      fi
+      src="$(dirname "$src")"
+      mkdir -p "$DEST_DIR"
+      if ! cp -a "$src"/. "$DEST_DIR"/ 2>>"$LOG_FILE"; then
+        err "ERROR: could not copy the package into $DEST_DIR."
+        return 1
+      fi
+      say "Unpacked the package into $DEST_DIR"
+      ;;
+    exe)
+      run_once_guarded "$pkg" "package installer" || true
+      ;;
+  esac
   adopt
   verify_install
 }
 
+# ---- B. the three install methods, each at most once ---------------------
+method_full_bootstrapper() {
+  say ""
+  say "== METHOD 1: full MetaQuotes bootstrapper (23.8 MB, downloaded OUTSIDE Wine) =="
+  say "   The 5.3 MB broker web installer is not used here: it downloads its"
+  say "   whole package INSIDE Wine, which is the stage that showed 0.0 MB."
+  if ! fetch_file "$FULL_URL" "$FULL_EXE" 1; then
+    say "METHOD 1 stopped: the full bootstrapper could not be downloaded."
+    return 1
+  fi
+  run_once_guarded "$FULL_EXE" "full bootstrapper" || {
+    say "METHOD 1 stopped: no terminal64.exe after one run."
+    return 1
+  }
+  adopt
+  if [ -f "$TERMINAL" ] || any_terminal; then
+    say "METHOD 1 wrote a terminal. It is not run again."
+    return 0
+  fi
+  return 1
+}
+
+method_branded_installer() {
+  say ""
+  say "== METHOD 2: the broker's own installer (the only file with $BROKER servers) =="
+  if [ "$SKIP_BRANDED" = "1" ]; then
+    say "METHOD 2 skipped: MT5_SKIP_DERIV_WEB_INSTALLER=1 and a known-good servers.dat is expected."
+    return 1
+  fi
+  if ! fetch_file "$BRANDED_URL" "$BRANDED_EXE" 1; then
+    say "METHOD 2 stopped: the $BROKER installer could not be downloaded."
+    return 1
+  fi
+  run_once_guarded "$BRANDED_EXE" "$BROKER branded installer" || {
+    say "METHOD 2 stopped: no terminal64.exe after one run."
+    return 1
+  }
+  adopt
+  [ -f "$TERMINAL" ] || any_terminal
+}
+
 # ---- main -----------------------------------------------------------------
-say "== $BROKER MT5 install (one try, bounded, no delete) =="
+say "== $BROKER MT5 install (one audit, three methods, one try each, no delete) =="
 say "Prefix: $WINEPREFIX"
 say "Log: $LOG_FILE"
 
 stop_old_mt5 || exit 1
 disk_check || exit 1
 prepare_wine_for_installer
+
+# Wine's download path: host proxy first, then the installer runs.
+WINE_PROXY_ON=0
+if [ "${MT5_HOST_PROXY:-auto}" != "0" ]; then
+  say "Wine network fix: starting a host proxy for the installer (the host does DNS and the connection)."
+  if wine_net_proxy_start "$PROXY_PORT" "$LOGS/wine-net-proxy.log"; then
+    if wine_proxy_set "127.0.0.1:$PROXY_PORT"; then
+      WINE_PROXY_ON=1
+      say "OK: Wine now points at 127.0.0.1:$PROXY_PORT for its downloads."
+    else
+      say "note: Wine did not accept the proxy setting; the installer runs without it."
+    fi
+  fi
+fi
+cleanup_proxy() {
+  [ "$WINE_PROXY_ON" = "1" ] && wine_proxy_clear >/dev/null 2>&1 || true
+  wine_net_proxy_stop >/dev/null 2>&1 || true
+}
+trap cleanup_proxy EXIT
 
 # Nothing is deleted here: --force-reinstall only moves the old folder aside.
 if [ "$FORCE_REINSTALL" = "1" ] && [ -e "$DEST_DIR" ]; then
@@ -602,23 +835,28 @@ fi
 # A generic install in the way makes the next install land on top of it.
 park_generic_mt5 || true
 
-say "Downloading the official $BROKER installer (limit ${DOWNLOAD_TIMEOUT}s)"
-if [ -s "$INSTALLER" ] && head -c 2 "$INSTALLER" 2>/dev/null | od -An -c | grep -q 'M   Z'; then
-  say "OK: installer already downloaded: $INSTALLER ($(stat -c%s "$INSTALLER" 2>/dev/null || echo 0) bytes)"
+if [ "$SKIP_FULL" != "1" ]; then
+  if method_full_bootstrapper; then
+    if verify_install; then finish_ok; fi
+    say "METHOD 1 gave a terminal but no $BROKER server list."
+    say "  The MetaQuotes file carries only MetaQuotes servers, so $BROKER login is impossible from it."
+    say "  METHOD 2 runs next, and it is not a retry of METHOD 1."
+  fi
 else
-  fetch_file "$INSTALLER_URL" "$INSTALLER" 1 || {
-    report_failure
-    finish_fail "the $BROKER installer download failed for $INSTALLER_URL"; }
+  say "METHOD 1 skipped: MT5_SKIP_FULL_INSTALLER=1"
 fi
 
-# Exactly one run of the vendor .exe. No second try, no loop.
-run_installer_once
-adopt
-if verify_install; then finish_ok; fi
-
-# A branded installer sometimes ignores /path: and writes MetaTrader 5.
-adopt
-if verify_install; then finish_ok; fi
+if method_branded_installer; then
+  adopt
+  if verify_install; then finish_ok; fi
+  if [ -s "$TERMINAL" ] && ! mt5_broker_has_servers "$BROKER"; then
+    if seed_servers_dat; then
+      adopt
+      if verify_install; then finish_ok; fi
+    fi
+  fi
+  say "The $BROKER installer did not give a usable $BROKER terminal. It is not retried."
+fi
 
 if [ -s "$TERMINAL" ] && ! mt5_broker_has_servers "$BROKER"; then
   if seed_servers_dat; then
@@ -627,16 +865,15 @@ if [ -s "$TERMINAL" ] && ! mt5_broker_has_servers "$BROKER"; then
   fi
 fi
 
-say "The .exe installer did not give a usable $BROKER terminal. It is not retried."
 if install_from_package; then finish_ok; fi
 
-say "Nothing was deleted: folder $DEST_DIR, installer $INSTALLER and log $LOG_FILE are kept."
+say "Nothing was deleted: folder $DEST_DIR, installer $BRANDED_EXE and log $LOG_FILE are kept."
 while IFS= read -r _generic; do
   [ -n "$_generic" ] || continue
-  err "ERROR: the installer ignored /path: and installed generic MetaTrader 5, not $BROKER."
+  err "ERROR: an installer ignored /path: and installed generic MetaTrader 5, not $BROKER."
   err "Generic folder: $_generic"
 done <<EOF
 $(generic_mt5_dirs)
 EOF
 report_failure
-finish_fail "the $BROKER terminal was not installed (wine exit code $WINE_RC, see the facts above)"
+finish_fail "the $BROKER terminal was not installed (wine exit codes: full $FULL_RC, branded $BRANDED_RC; see the facts above)"

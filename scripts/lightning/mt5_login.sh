@@ -88,11 +88,18 @@ if [ -f "$SECRET_FILE" ]; then
   [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value "$SECRET_FILE" CERTPASSWORD || true)"
 fi
 
-if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ]; then
+# No blind login: print exactly which value is missing, and where to put it.
+if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ] || [ -z "$SERVER" ]; then
   echo "MT5 LOGIN: NOT SET [$BROKER $MODE]"
-  echo "Put Login / Server / Password in .data/secrets/ as one file per account,"
-  echo "with Broker=$BROKER and Mode=$MODE (or put $BROKER and $MODE in the file name)."
-  exit 0
+  [ -n "$LOGIN" ] || echo "  missing: ${VAR}_LOGIN (the account number, digits only)"
+  [ -n "$SERVER" ] || echo "  missing: ${VAR}_SERVER (for example Deriv-Demo)"
+  [ -n "$PASSWORD" ] || echo "  missing: ${VAR}_PASSWORD"
+  echo "  put them in .env, or in .data/secrets/${BROKER,,}-${MODE,,}.ini with Login= / Server= / Password=."
+  printf 'FAILED BECAUSE no %s %s password is set (missing %s_LOGIN or %s_SERVER or %s_PASSWORD) - log: %s\n' \
+    "$BROKER" "$MODE" "$VAR" "$VAR" "$VAR" \
+    "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" \
+    >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
+  exit 1
 fi
 case "$LOGIN" in
   *[!0-9]*) echo "ERROR: the $BROKER login must be digits only." >&2; exit 1 ;;

@@ -94,6 +94,8 @@ case "$MODE_UP" in
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
 export MT5_BROKER="$BROKER"
+# Lower-case broker name for the one install-log path below.
+LOWER_SUB="$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')"
 
 # The folder that really holds this broker's terminal. The installer may have
 # ignored /path: and written "MetaTrader 5"; the log path must follow the
@@ -186,6 +188,12 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     ok "wine: $WINE_BIN ($("$WINE_BIN" --version 2>/dev/null || echo unknown))"
   else
     warn "no wine-staging found; the prefix must be used by /opt/wine-staging/bin/wine only"
+  fi
+  # The system packages MT5 needs. The 32-bit GnuTLS is the proven reason the
+  # installer's own download stayed at 0.0 MB inside Wine, so it is checked
+  # and installed here, before the install starts, with no click from anyone.
+  if [ -f "$ROOT/scripts/lightning/install_mt5_deps.sh" ]; then
+    bash "$ROOT/scripts/lightning/install_mt5_deps.sh" 2>&1 | sed 's/^/   /' || warn "the package check did not finish; the install continues"
   fi
   # Self-heal: a broken or wrongly owned prefix is backed up and rebuilt here,
   # in this same run, so the owner never has to start ./drive.sh again.
@@ -464,22 +472,21 @@ else
   printf 'Local checks passed above (Bridge + desktop). Set BRIDGE_PUBLIC_URL to the real URL, then run ./drive.sh again.\n'
 fi
 # Broker login state, in plain words. The password itself is never printed.
+# The last line is always ONE sentence: either the proof of the login or the
+# exact reason it did not happen, with the log path.
 if [ "${SKIP_MT5:-0}" != "1" ]; then
+  _login="$(broker_secret_field LOGIN || echo '')"
+  _server="$(broker_secret_field SERVER || echo '')"
   if [ -n "$(broker_login_proof)" ]; then
-    printf 'MT5 LOGGED IN: %s @ %s [%s]\n' "$(broker_secret_field LOGIN || echo '?')" "$(broker_secret_field SERVER || echo '?')" "$BROKER"
+    printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE_UP" "${_login:-?}" "${_server:-?}"
+  elif [ -z "$(broker_terminal_dir)" ]; then
+    printf 'FAILED BECAUSE no %s terminal is installed - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"
+  elif ! mt5_broker_has_servers "$BROKER"; then
+    printf 'FAILED BECAUSE servers.dat has no %s server, so login is impossible - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"
+  elif ! mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
+    printf 'FAILED BECAUSE no %s %s login file: set MT5_%s_%s_LOGIN, MT5_%s_%s_SERVER and MT5_%s_%s_PASSWORD, or make .data/secrets/%s-%s.ini - log: %s\n' \
+      "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "${LOWER_SUB}" "$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z')" "$LOGS/$LOWER_SUB-mt5-install.log"
   else
-    _dir="$(broker_terminal_dir)"
-    if [ -z "$_dir" ]; then
-      printf 'MT5 LOGIN: NOT PROVEN [%s] - no %s terminal is installed.\n' "$BROKER" "$BROKER"
-    else
-      _log="$(ls -1t "$_dir"/logs/*.log 2>/dev/null | head -n 1 || true)"
-      printf 'MT5 LOGIN: NOT PROVEN [%s] - terminal folder: %s\n' "$BROKER" "$_dir"
-      if [ -n "$_log" ]; then
-        printf '  log: %s\n' "$_log"
-      else
-        printf '  no log file yet in %s/logs\n' "$_dir"
-      fi
-    fi
-    printf 'Run ./drivesh --broker %s --mode %s; it prints the exact broker answer and never the password.\n' "$BROKER" "$MODE_UP"
+    printf 'FAILED BECAUSE the %s terminal did not confirm the %s login - log: %s\n' "$BROKER" "$MODE_UP" "$LOGS/$LOWER_SUB-mt5-install.log"
   fi
 fi

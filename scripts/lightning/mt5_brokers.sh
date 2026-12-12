@@ -52,11 +52,23 @@ mt5_broker_installer_url() {
   esac
 }
 
-# Direct terminal package, used only when the vendor .exe fails once. A .zip
+# The full bootstrapper from MetaQuotes (23.8 MB, verified HTTP 200,
+# application/exe, PE32+). It holds most of the terminal program itself, so
+# it downloads far less inside Wine than the 5.3 MB broker web installer,
+# which showed 0.0 MB for 300 s on the Studio. Method 1 of the install uses
+# this file. It carries only MetaQuotes servers, NEVER a broker's, so it
+# alone can never log in to Deriv: the broker's own file is still needed for
+# config/servers.dat.
+mt5_broker_full_installer_url() {
+  printf 'https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe\n'
+}
+
+# Direct terminal package, used only when both installers fail once. A .zip
 # is unpacked; a full .exe is run once. Deriv publishes no .zip (proven 404),
-# so its fallback is MetaQuotes' full 23 MB bootstrapper. That generic package
-# carries only MetaQuotes servers; setup_broker_mt5.sh then copies a known-good
-# Deriv servers.dat from .data/deriv/servers.dat when that file exists.
+# so its fallback is the same MetaQuotes bootstrapper. setup_broker_mt5.sh then
+# copies a known-good Deriv servers.dat from .data/deriv/servers.dat, from
+# scripts/lightning/deriv-servers.dat, or from any earlier install in the
+# prefix, before it gives up.
 mt5_broker_package_url() {
   case "$1" in
     DERIV) printf 'https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe\n' ;;
@@ -113,8 +125,14 @@ mt5_server_labels_in() {
   local dir="$1" broker="$2" prefix
   prefix="$(mt5_broker_server_prefix "$broker")" || return 1
   [ -s "$dir/config/servers.dat" ] || return 1
-  strings -e l "$dir/config/servers.dat" 2>/dev/null \
-    | grep -iE "^${prefix}[A-Za-z0-9._-]*$" | sort -u
+  # servers.dat is normally UTF-16LE (strings -e l). Some builds and some
+  # known-good copies hold plain ASCII, so both are read. Reading only one
+  # encoding is the proven reason a good install was reported as
+  # "NO DERIV server" and the login was refused.
+  {
+    strings -e l "$dir/config/servers.dat" 2>/dev/null
+    strings -a "$dir/config/servers.dat" 2>/dev/null
+  } | grep -iE "^${prefix}[A-Za-z0-9._-]*$" | sort -u
 }
 
 # Readable server labels of one broker, from the broker's own folder.

@@ -29,9 +29,10 @@ for a in "$@"; do
 done
 case "$(basename "${exe:-}")" in
   *setup.exe)
-    # Count every run of the vendor installer: the fix must run it once.
-    [ -n "${FAKE_WINE_RUNS:-}" ] && printf 'run\n' >> "$FAKE_WINE_RUNS"
-    if [ "${FAKE_WINE_MODE:-noservers}" = "sleep" ]; then sleep 600; exit 0; fi
+    # Record the name of every installer that really ran: each one may run
+    # at most ONCE, ever. A second run of the same file is the old loop.
+    [ -n "${FAKE_WINE_RUNS:-}" ] && printf '%s\n' "$(basename "${exe:-}")" >> "$FAKE_WINE_RUNS"
+    if [ "${FAKE_WINE_MODE:-noservers}" = "sleep" ]; then sleep 30; exit 0; fi
     rel="${winpath#C:\\}"; rel="${rel//\\//}"
     dir="$WINEPREFIX/drive_c/$rel"
     mkdir -p "$dir/config" "$dir/logs"
@@ -115,6 +116,11 @@ def run_setup(repo: Path, home: Path, bin_dir: Path, package_url: str, mode: str
         "MT5_INSTALL_STALL": "4",
         "MT5_DOWNLOAD_TIMEOUT": "20",
         "MT5_DERIV_PACKAGE_URL": package_url,
+        # Method 1 must never touch the real CDN in a test.
+        "MT5_FULL_INSTALLER_URL": "http://127.0.0.1:9/no-full.exe",
+        "MT5_PROBE_TIMEOUT": "2",
+        "MT5_OFFLINE": "1",
+        "MT5_HOST_PROXY": "0",
         "FAKE_WINE_RUNS": str(runs_file),
         "FAKE_WINE_MODE": mode,
     }
@@ -135,8 +141,13 @@ def test_vendor_installer_runs_exactly_once(tmp_path):
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
     assert out.returncode == 1, out.stdout + out.stderr
-    assert runs.read_text().count("run") == 1, "the vendor .exe was started more than once"
+    started = runs.read_text().split()
+    assert started.count("deriv5setup.exe") == 1, "the vendor .exe was started more than once"
+    assert started.count("mt5setup.exe") <= 1, "the full bootstrapper ran more than once"
     assert "not retried" in (out.stdout + out.stderr).lower()
+    # A failed try leaves a marker, so a later run does not start it again.
+    assert (repo / ".data/downloads/.tried-deriv5setup.exe").exists(), (
+        "no marker: the next run would start the same installer again")
 
 
 def test_failed_install_keeps_the_folder_and_the_installer(tmp_path):
@@ -226,7 +237,7 @@ def test_package_fallback_unzips_and_passes(tmp_path):
         assert "Unpacked the package" in out.stdout
         assert "PASS: DERIV MT5 installed" in out.stdout
         assert "Deriv-Demo" in out.stdout
-        assert runs.read_text().count("run") == 1
+        assert runs.read_text().split().count("deriv5setup.exe") == 1
         assert read_log(repo).splitlines()[-1].startswith("MT5 INSTALLED - DERIV")
     finally:
         httpd.shutdown()
