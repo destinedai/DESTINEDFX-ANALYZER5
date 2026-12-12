@@ -52,6 +52,18 @@ mt5_broker_installer_url() {
   esac
 }
 
+# Direct terminal package, used only when the vendor .exe fails once. A .zip
+# is unpacked; a full .exe is run once. Deriv publishes no .zip (proven 404),
+# so its fallback is MetaQuotes' full 23 MB bootstrapper. That generic package
+# carries only MetaQuotes servers; setup_broker_mt5.sh then copies a known-good
+# Deriv servers.dat from .data/deriv/servers.dat when that file exists.
+mt5_broker_package_url() {
+  case "$1" in
+    DERIV) printf 'https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe\n' ;;
+    *) return 1 ;;
+  esac
+}
+
 # The prefix every server label of this broker starts with in servers.dat.
 mt5_broker_server_prefix() {
   case "$1" in

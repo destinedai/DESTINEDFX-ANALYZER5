@@ -239,6 +239,8 @@ done
 if [ -n "$PROVEN" ]; then
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
   echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
+    >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
   exit 0
 fi
 
@@ -256,4 +258,7 @@ if [ -n "$_log_file" ]; then
 else
   echo "No log file was written in $LOG_DIR."
 fi
+printf 'FAILED BECAUSE no %s authorization for %s on %s - log: %s\n' \
+  "$BROKER" "$LOGIN" "$SERVER" "${_log_file:-$LOG_DIR}" \
+  >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
 exit 1

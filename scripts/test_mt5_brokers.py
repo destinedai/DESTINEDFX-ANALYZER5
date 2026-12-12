@@ -388,6 +388,8 @@ def run_setup(repo: Path, home: Path, bin_dir: Path, broker: str, **extra):
         "MT5_INSTALL_TIMEOUT": "8",
         "MT5_INSTALL_STALL": "4",
         "MT5_DOWNLOAD_TIMEOUT": "30",
+        # A dead local port: the package fallback fails fast, with no network.
+        "MT5_DERIV_PACKAGE_URL": "http://127.0.0.1:9/no-package.exe",
     }
     env.update({k: str(v) for k, v in extra.items()})
     started = time.monotonic()
@@ -419,11 +421,12 @@ def test_installer_that_sleeps_forever_is_killed_by_the_timeout(tmp_path):
     out, took = run_setup(repo, home, bin_dir, "DERIV")
     assert out.returncode == 1, out.stdout + out.stderr
     assert "INSTALL STALLED" in out.stdout or "INSTALL TIMED OUT" in out.stdout
-    assert "NOT installed after 2 tries" in out.stderr
+    assert "Wine exit code:" in out.stdout
+    assert "FAILED BECAUSE" in out.stderr
+    # The exact reason, the real numbers and the log are printed.
     assert "last 50 lines" in out.stderr
+    assert "kept" in out.stdout + out.stderr
     assert took < 60, f"a hanging installer held the script for {took:.1f}s"
-    # The broken folder is deleted, so the next run starts clean.
-    assert not (home / ".wine/drive_c/Program Files/Deriv MT5").exists()
 
 
 def test_stuck_wineserver_is_killed_and_locks_are_cleared(tmp_path):
@@ -462,8 +465,10 @@ def test_force_reinstall_replaces_a_broken_folder(tmp_path):
     (stale / "servers.dat").write_text("junk")
     out, _took = run_setup(repo, home, bin_dir, "DERIV", MT5_FORCE_REINSTALL="1")
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "Removing the old DERIV folder first" in out.stdout
+    # Nothing is deleted: the old folder is only moved aside.
+    assert "Moving the old DERIV folder aside" in out.stdout
     assert "junk" not in (stale / "config/servers.dat").read_bytes().decode("utf-16le", "ignore")
+    assert any(stale.parent.glob("Deriv MT5.old-*")), "the old folder was not kept"
 
 
 # ---------------------------------------------------------------------------

@@ -187,6 +187,33 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   else
     warn "no wine-staging found; the prefix must be used by /opt/wine-staging/bin/wine only"
   fi
+  # Self-heal: a broken or wrongly owned prefix is backed up and rebuilt here,
+  # in this same run, so the owner never has to start ./drive.sh again.
+  if [ -e "$WINEPREFIX_PATH" ] && [ -n "$(ls -A "$WINEPREFIX_PATH" 2>/dev/null)" ]; then
+    _owner="$(stat -c %u "$WINEPREFIX_PATH" 2>/dev/null || echo '')"
+    _why=""
+    if [ -n "$_owner" ] && [ "$_owner" != "$(id -u)" ]; then
+      _why="the prefix is owned by uid $_owner but this run is uid $(id -u)"
+    elif ! wine_prefix_ok "$WINEPREFIX_PATH"; then
+      _why="$(wine_prefix_problem "$WINEPREFIX_PATH")"
+    fi
+    if [ -n "$_why" ]; then
+      warn "Wine prefix is not usable: $_why"
+      warn "whoami=$(whoami) uid=$(id -u)"
+      ls -ld "$WINEPREFIX_PATH" 2>/dev/null | sed 's/^/   /' | while IFS= read -r _l; do warn "$_l"; done
+      _backup="$WINEPREFIX_PATH.broken-$(date -u +%Y%m%d-%H%M%S)"
+      if mv "$WINEPREFIX_PATH" "$_backup"; then
+        ok "Backed up the broken prefix: $WINEPREFIX_PATH -> $_backup"
+        if repair_wine_prefix "$WINEPREFIX_PATH" "$LOGS/wineboot.log"; then
+          ok "Wine prefix rebuilt by itself; the install continues in this run"
+        else
+          warn "The prefix could not be rebuilt; see $LOGS/wineboot.log"
+        fi
+      else
+        warn "Could not move $WINEPREFIX_PATH aside; the Wine setup below will try"
+      fi
+    fi
+  fi
   # Full gate, not just "wine exists": wine32 must be present, the prefix
   # must really have syswow64/kernel32.dll, and wineboot must run. The old
   # check only asked whether terminal64.exe existed, so a broken prefix
