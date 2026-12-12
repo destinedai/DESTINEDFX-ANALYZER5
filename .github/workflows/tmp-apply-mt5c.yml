@@ -1,0 +1,32 @@
+name: tmp-apply-mt5c
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout lightning-drive
+        uses: actions/checkout@v4
+        with:
+          ref: lightning-drive
+          fetch-depth: 0
+      - name: Apply the bounded-install patch
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 --max-time 120 \
+            -o /tmp/mt5c.patch.gz "https://paste.c-net.org/OuterMeddle"
+          gunzip -c /tmp/mt5c.patch.gz > /tmp/mt5c.patch
+          echo "c0a2259e1afe4d547cc905c6bae5cd09f8b6ad46762bd9cb9bb041d9852e8d06  /tmp/mt5c.patch" | sha256sum -c -
+          git apply --check /tmp/mt5c.patch
+          git apply /tmp/mt5c.patch
+          for f in drive.sh drivesh scripts/lightning/*.sh .devcontainer/postCreate.sh; do bash -n "$f"; done
+          git config user.name "destinedfx-bot"
+          git config user.email "destinedfx-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(mt5): stop the install hang with bounded steps for all 4 brokers" -m "Stop old MT5/MetaEditor/wineserver and clear stale Wine locks. Start Xvfb when DISPLAY=:1 is dead. Use only the Wine that owns the prefix. Need 2 GB free. Download with a 120 s limit, a percent every 5 s and one resumed retry. Install /auto /path: /norestart under a 180 s limit with a 60 s stall check. Delete a broken broker folder and retry once, then print the exact step and log lines. Add --force-reinstall and hang tests (fake sleeping installer, stuck wineserver, dead display, 404 link)."
+          git push origin HEAD:lightning-drive
