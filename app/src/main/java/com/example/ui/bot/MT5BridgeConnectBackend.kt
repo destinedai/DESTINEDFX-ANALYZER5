@@ -23,13 +23,14 @@ class HostWakeFailure(
 }
 
 /**
- * A sleeping host needs time, not 20 fast retries. Wake, then probe every 5 s for up to 60 s
- * (12 checks), re-sending the wake signal every 4th check. Fails only after the budget.
+ * A sleeping Render host needs time, not fast retries. Wake, then probe every 5 s for up to
+ * 3 minutes (36 checks), re-sending the wake signal every 4th check. A cold Render start plus a
+ * Codespace boot can take longer than one minute, so the budget must cover it.
  */
 object HostWakePolicy {
-    const val BUDGET_MS = 60_000L
+    const val BUDGET_MS = 180_000L
     const val INTERVAL_MS = 5_000L
-    const val MAX_ATTEMPTS = 12
+    const val MAX_ATTEMPTS = 36
 
     suspend fun <T> awaitHost(
         hostUrl: () -> String,

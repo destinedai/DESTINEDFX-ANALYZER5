@@ -272,7 +272,8 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         takeProfit1 = tp1.takeIf { signal != "WAIT" },
         takeProfit2 = tp2.takeIf { signal != "WAIT" },
         rewardRisk = if (signal == "WAIT") "—" else rr,
-        confidence = if (signal == "WAIT") 0 else insight.confidence,
+        // The score is real for a rejected setup too, so a WAIT never shows a blind 0%.
+        confidence = insight.confidence,
         lines = lines,
         reason = insight.reason,
     )
@@ -466,6 +467,17 @@ fun SimplifiedAnalyzerTab(
         }
     }
 
+    // Live data must produce a decision without a second tap. Run once per
+    // symbol/timeframe when a fresh quote and completed bars exist.
+    var autoRanKey by remember { mutableStateOf("") }
+    LaunchedEffect(symbol, timeframe, live, bars.size, displayedPrice, marketClosed) {
+        val key = "$symbol|$timeframe"
+        if (live && !marketClosed && bars.size >= 21 && plan == null && !analyzing && autoRanKey != key) {
+            autoRanKey = key
+            analyzeNow()
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
             .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -599,10 +611,14 @@ fun SimplifiedAnalyzerTab(
             ) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(result.signal, color = signalColor, fontSize = 26.sp, fontWeight = FontWeight.Black,
+                        Text(if (result.signal == "WAIT") "NO TRADE" else result.signal,
+                            color = signalColor, fontSize = 26.sp, fontWeight = FontWeight.Black,
                             modifier = Modifier.testTag("analyzer_signal"))
                         Spacer(Modifier.width(10.dp))
-                        Text("$symbol · $timeframe", color = TextSecondary, fontSize = 12.sp)
+                        Text(
+                            (if (result.signal == "WAIT") "WAIT · " else "") + "$symbol · $timeframe",
+                            color = TextSecondary, fontSize = 12.sp
+                        )
                         Spacer(Modifier.weight(1f))
                         Column(horizontalAlignment = Alignment.End) {
                             Text("CONFIDENCE", color = TextMuted, fontSize = 9.sp)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -557,6 +559,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var githubCodespaces by remember { mutableStateOf<List<GitHubCodespacesClient.Codespace>>(emptyList()) }
     var selectedGithubCodespace by remember { mutableStateOf<GitHubCodespacesClient.Codespace?>(null) }
     var githubHostMessage by remember { mutableStateOf("Connect the GitHub App to manage this Codespace.") }
+    var showTradeHelp by remember { mutableStateOf(false) }
     var hostLifecycleBusy by remember { mutableStateOf(false) }
     var showHostStopConfirmation by remember { mutableStateOf(false) }
     var hostApiStatus by remember { mutableStateOf<JSONObject?>(null) }
@@ -1602,7 +1605,83 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
         // REAL MT5 authorization is handled only by the Bot START -> CONFIRM REAL TRADE flow.
         message?.let { Text(it, color = if (it.contains("failed", true) || it.contains("blocked", true)) LossRed else WarningAmber, fontSize = 11.sp, lineHeight = 16.sp) }
+        OutlinedButton(
+            onClick = { showTradeHelp = true },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).height(34.dp)
+                .testTag("trade_help_button"),
+            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Text("HELP · HOW TO TRADE + RECONNECT", fontSize = 9.sp, fontWeight = FontWeight.Black)
+        }
+
+    if (showTradeHelp) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showTradeHelp = false },
+            title = { Text("How trade works", fontWeight = FontWeight.Black) },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "1. LOGIN — type your MT5 account number, MT5 trading (master) password and the exact server name in the boxes below. Tap Login. Your password never leaves this phone except to your broker terminal.",
+                        "2. CONNECT BRIDGE — the app wakes the MT5 host for you. If it says GitHub sign-in expired, tap AUTHORIZE GITHUB below and approve the one-time code.",
+                        "3. CHOOSE SYMBOL + LOT — pick the pair, lot size and risk on the account page. Balance, Equity and Margin appear only after the broker verifies the account.",
+                        "4. BUY or SELL — the trade buttons send one market order for the chosen lot.",
+                        "5. TP / SL — set Take Profit and Stop Loss on the ticket before you send it.",
+                        "6. CLOSE — tap the position's close button. The app checks the broker reply and shows the result.",
+                        "Never send your password in chat or email. Login happens only inside this app."
+                    ).forEach { step ->
+                        Text(step, fontSize = 11.sp, color = TextPrimary, lineHeight = 16.sp)
+                    }
+                    HorizontalDivider(color = CardBorder)
+                    val hostClient = bridge
+                    if (hostClient != null) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    message = "Waking the MT5 bridge. This can take up to 3 minutes after the host sleeps..."
+                                    try {
+                                        wakeCodespacesHostForMt5(hostClient) { }
+                                        message = "BRIDGE READY · Now tap Login with your MT5 login, master password and server."
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        message = "BRIDGE NOT READY · " + (failure.message ?: "unknown error")
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().testTag("reconnect_bridge_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground)
+                        ) { Text("WAKE BRIDGE / RECONNECT", fontWeight = FontWeight.Black) }
+                        Text(
+                            "GitHub sign-in expired? Tap AUTHORIZE GITHUB below. The app refreshes the GitHub token by itself; this button restarts the sign-in when the refresh token has ended.",
+                            fontSize = 10.sp, color = TextSecondary
+                        )
+                        com.example.ui.workstations.CodespacesHostControls(
+                            secrets = secrets,
+                            bridgeClient = hostClient
+                        )
+                    } else {
+                        Text(
+                            "Bridge is not configured for this broker. Pick FBS, Exness, HFM or Deriv MT5, then reopen this help.",
+                            fontSize = 10.sp, color = WarningAmber
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { if (!busy) showTradeHelp = false }) { Text("CLOSE") }
+            }
+        )
     }
+}
 
 @Composable
 private fun LoginField(label: String, value: String, onChange: (String) -> Unit, keyboardType: KeyboardType, password: Boolean = false) {

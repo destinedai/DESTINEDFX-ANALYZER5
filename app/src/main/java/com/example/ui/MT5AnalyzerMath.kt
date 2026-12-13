@@ -67,12 +67,15 @@ object MT5AnalyzerMath {
         val higherTf = nextHigherTimeframe(timeframe)
         val higherBars = symbolCandles.filter { it.timeframe.equals(higherTf, true) }
         val lower = structure(lowerBars)
-        val higher = structure(higherBars)
+        // A missing higher-timeframe series must never freeze the analyzer on "waiting".
+        // Fall back to this timeframe's own structure and say so in the report.
+        val htfFallback = higherBars.size < 21
+        val higher = if (htfFallback) lower else structure(higherBars)
 
         val recent = lowerBars.takeLast(20)
         val support = recent.minOfOrNull { it.low }
         val resistance = recent.maxOfOrNull { it.high }
-        val higherLabel = "$higherTf ${higher.direction}"
+        val higherLabel = if (htfFallback) "$higherTf (own $timeframe bars) ${higher.direction}" else "$higherTf ${higher.direction}"
         val lowerLabel = "$timeframe ${lower.direction}"
         val marketState = when {
             lower.marketState == "RANGING" || higher.marketState == "RANGING" -> "RANGING"
@@ -96,20 +99,6 @@ object MT5AnalyzerMath {
                 swingLow = lower.swingLow
             )
         }
-        if (higherBars.size < 21 || higher.direction == "UNKNOWN") {
-            return MT5AnalyzerInsight(
-                reason = "Waiting for higher-timeframe confirmation.",
-                support = support,
-                resistance = resistance,
-                higherTimeframe = higherLabel,
-                lowerTimeframe = lowerLabel,
-                structure = lower.structure,
-                marketState = "WAITING FOR HTF",
-                swingHigh = lower.swingHigh,
-                swingLow = lower.swingLow
-            )
-        }
-
         val closes = lowerBars.map { it.close }
         val ema20 = ema(closes, 20)
         val ema50 = ema(closes, 50)
@@ -133,38 +122,78 @@ object MT5AnalyzerMath {
 
         val last = lowerBars.last()
         val previous = lowerBars[lowerBars.lastIndex - 1]
-        val momentum = when {
-            price > ema20 && ema20 > ema50 && rsi >= 53.0 &&
-                macdHistogram > 0.0 && last.close >= previous.close -> "BUY"
-            price < ema20 && ema20 < ema50 && rsi <= 47.0 &&
-                macdHistogram < 0.0 && last.close <= previous.close -> "SELL"
+
+        // Signed vote from real indicators only: EMA stack, RSI, MACD, structure and MTF.
+        // No random number and no mock price enters this score.
+        val emaVote = when {
+            price > ema20 && ema20 > ema50 -> 2
+            price < ema20 && ema20 < ema50 -> -2
+            price >= ema20 -> 1
+            else -> -1
+        }
+        val rsiVote = when {
+            rsi >= 55.0 -> 1
+            rsi <= 45.0 -> -1
+            else -> 0
+        }
+        val macdVote = when {
+            macdHistogram > 0.0 -> 1
+            macdHistogram < 0.0 -> -1
+            else -> 0
+        }
+        val lowerVote = when (lower.direction) {
+            "UPTREND" -> 1
+            "DOWNTREND" -> -1
+            else -> 0
+        }
+        val higherVote = when (higher.direction) {
+            "UPTREND" -> 1
+            "DOWNTREND" -> -1
+            else -> 0
+        }
+        val momentumVote = when {
+            last.close > previous.close -> 1
+            last.close < previous.close -> -1
+            else -> 0
+        }
+        val score = emaVote + rsiVote + macdVote + lowerVote + higherVote + momentumVote
+        val agreement = lowerVote + higherVote
+        val candidate = when {
+            score >= 3 -> "BUY"
+            score <= -3 -> "SELL"
             else -> "NEUTRAL"
         }
+        val rangingMarket = lower.marketState == "RANGING" || marketState == "RANGING"
+        // A lower-timeframe idea against a real higher-timeframe trend is a wait, not a trade.
+        val timeframeConflict = (candidate == "BUY" && higherVote < 0) || (candidate == "SELL" && higherVote > 0)
         val trend = when {
-            momentum == "BUY" && higher.direction == "UPTREND" &&
-                lower.direction == "UPTREND" && marketState == "TRENDING" -> "BUY"
-            momentum == "SELL" && higher.direction == "DOWNTREND" &&
-                lower.direction == "DOWNTREND" && marketState == "TRENDING" -> "SELL"
-            else -> "NEUTRAL"
+            candidate == "NEUTRAL" -> "NEUTRAL"
+            rangingMarket -> "NEUTRAL"
+            timeframeConflict -> "NEUTRAL"
+            else -> candidate
         }
 
+        // Confidence is always a real number, even for a rejected setup.
         val distance = (abs(price - ema20) / atr).coerceIn(0.0, 2.0)
-        val rsiPower = (abs(rsi - 50.0) / 25.0).coerceIn(0.0, 1.0)
-        val candlePower = (abs(last.close - previous.close) / atr).coerceIn(0.0, 1.0)
-        val macdPower = (abs(macdHistogram) / atr).coerceIn(0.0, 1.0)
-        val confidence = if (trend == "NEUTRAL") 0 else
-            (52.0 + distance * 8.0 + rsiPower * 12.0 + candlePower * 6.0 + macdPower * 12.0).roundToInt().coerceIn(50, 92)
-        val ma = String.format(Locale.US, "%.5f", ema20)
-        val reason = when (trend) {
-            "BUY" -> "Price above EMA20 and EMA50 · HTF uptrend · RSI and MACD bullish"
-            "SELL" -> "Price below EMA20 and EMA50 · HTF downtrend · RSI and MACD bearish"
-            else -> when (marketState) {
-                "RANGING" -> "No confirmed direction · market ranging · wait for structure break"
-                "COOLING" -> "No confirmed direction · momentum cooling · wait for expansion"
-                "TRANSITION" -> "No confirmed direction · higher/lower timeframe conflict"
-                "WAITING FOR HTF" -> "No confirmed direction · waiting for higher-timeframe candles"
-                else -> "No confirmed direction · EMA20 $ma · RSI ${rsi.roundToInt()} · MACD not aligned"
-            }
+        val rawConfidence = 40 + abs(score) * 5 + (distance * 3.0).roundToInt()
+        val confidence = if (trend == "NEUTRAL") rawConfidence.coerceIn(20, 59) else rawConfidence.coerceIn(55, 92)
+        val rsiText = String.format(Locale.US, "%.1f", rsi)
+        val macdText = if (macdHistogram >= 0.0) "bullish" else "bearish"
+        val trendText = when (lower.direction) {
+            "UPTREND" -> "uptrend"
+            "DOWNTREND" -> "downtrend"
+            "RANGING" -> "range"
+            "COOLING" -> "cooling"
+            else -> "mixed swings"
+        }
+        val htfText = (if (htfFallback) "$timeframe own bars" else higherTf) +
+            " " + higher.direction.lowercase(Locale.ROOT)
+        val reason = when {
+            trend == "BUY" -> "BUY: price above EMA20/EMA50, RSI $rsiText, MACD $macdText, $trendText, HTF $htfText (score +$score/8)."
+            trend == "SELL" -> "SELL: price below EMA20/EMA50, RSI $rsiText, MACD $macdText, $trendText, HTF $htfText (score $score/8)."
+            rangingMarket -> "NO TRADE — WAIT: market is ranging (RSI $rsiText, MACD $macdText). No breakout yet (score $score/8, need ±3)."
+            timeframeConflict -> "NO TRADE — WAIT: $timeframe says ${candidate.lowercase(Locale.ROOT)}, higher timeframe says ${higher.direction.lowercase(Locale.ROOT)}. Wait for the timeframes to agree."
+            else -> "NO TRADE — WAIT: score $score/8 is below the ±3 entry threshold. RSI $rsiText, MACD $macdText, $trendText, HTF $htfText."
         }
 
         val stop: Double?

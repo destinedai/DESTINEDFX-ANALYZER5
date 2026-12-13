@@ -309,7 +309,7 @@ class MT5BridgeConnectBackendTest {
     }
 
     @Test
-    fun hostDownForSixtySecondsReportsUrlErrorAndFixTriedWithoutPassword() = runBlocking {
+    fun hostDownForFullWakeBudgetReportsUrlErrorAndFixTriedWithoutPassword() = runBlocking {
         val gateway = FakeGateway()
         val clock = VirtualClock()
         var wakeCalls = 0
@@ -331,9 +331,12 @@ class MT5BridgeConnectBackendTest {
         assertTrue(result, result.contains("Host URL = https://destinedfx-managed-bridge.onrender.com"))
         assertTrue(result, result.contains("Error = timeout"))
         assertTrue(result, result.contains("Fix tried = wake / retry / re-wake"))
-        assertTrue(result, result.contains("Waited = 55s over 12 checks"))
+        val budgetSeconds = com.example.ui.bot.HostWakePolicy.BUDGET_MS / 1000L
+        val attemptCount = com.example.ui.bot.HostWakePolicy.MAX_ATTEMPTS
+        val intervalSeconds = com.example.ui.bot.HostWakePolicy.INTERVAL_MS / 1000L
+        assertTrue(result, result.contains("Waited = ${budgetSeconds - intervalSeconds}s over $attemptCount checks"))
         assertTrue(result, !result.contains("wake-test-broker-password"))
-        assertEquals(3, wakeCalls)
+        assertEquals(9, wakeCalls)
         assertNull(gateway.submitted)
         assertTrue(clock.now <= com.example.ui.bot.HostWakePolicy.BUDGET_MS)
     }
