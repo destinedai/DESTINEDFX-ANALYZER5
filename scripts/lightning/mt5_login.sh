@@ -58,21 +58,30 @@ if [ -f "$ROOT/.env" ]; then
   unset _l _k _v
 fi
 
-BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
+# The phone/Bridge path passes --account-id only. Read that saved account
+# first, so its broker and mode decide the terminal and the variable names.
+# The old order kept DERIV/DEMO and then looked for MT5_DERIV_DEMO_* while
+# the helper printed MT5_LOGIN/MT5_SERVER/MT5_PASSWORD, so every phone
+# switch to FBS, Exness or HFM ended as "NOT SET".
+DB_BROKER=""
+DB_MODE=""
+if [ -n "$ACCOUNT_ID" ] && [ -f "$ROOT/scripts/lightning/mt5_account_from_db.py" ]; then
+  eval "$("${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_account_from_db.py" "$ACCOUNT_ID" 2>/dev/null || true)"
+  DB_BROKER="${MT5_BROKER:-}"
+  DB_MODE="${MT5_MODE:-}"
+fi
+
+BROKER="$(mt5_broker_norm "${BROKER_ARG:-${DB_BROKER:-${MT5_BROKER:-DERIV}}}" || true)"
 if [ -z "$BROKER" ]; then
-  echo "ERROR: unknown broker '${BROKER_ARG:-${MT5_BROKER:-}}'. Use one of: $(mt5_broker_list | tr '\n' ' ')" >&2
+  echo "ERROR: unknown broker '${BROKER_ARG:-${DB_BROKER:-${MT5_BROKER:-}}}'. Use one of: $(mt5_broker_list | tr '\n' ' ')" >&2
   exit 2
 fi
-MODE="$(printf '%s' "${MODE_ARG:-${MT5_MODE:-DEMO}}" | tr 'a-z' 'A-Z')"
+MODE="$(printf '%s' "${MODE_ARG:-${DB_MODE:-${MT5_MODE:-DEMO}}}" | tr 'a-z' 'A-Z')"
 case "$MODE" in
   DEMO|TRIAL) MODE="DEMO" ;;
   LIVE|REAL) MODE="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
-
-if [ -n "$ACCOUNT_ID" ] && [ -f "$ROOT/scripts/lightning/mt5_account_from_db.py" ]; then
-  eval "$(python3 "$ROOT/scripts/lightning/mt5_account_from_db.py" "$ACCOUNT_ID" 2>/dev/null || true)"
-fi
 
 # 1) Env for this broker and mode, 2) the broker's secret file.
 VAR="MT5_${BROKER}_${MODE}"
@@ -86,6 +95,15 @@ if [ -f "$SECRET_FILE" ]; then
   [ -n "$SERVER" ] || SERVER="$(mt5_secret_value "$SECRET_FILE" SERVER || true)"
   [ -n "$PASSWORD" ] || PASSWORD="$(mt5_secret_value "$SECRET_FILE" PASSWORD || true)"
   [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value "$SECRET_FILE" CERTPASSWORD || true)"
+fi
+# The Bridge helper prints MT5_LOGIN / MT5_SERVER / MT5_PASSWORD for the
+# saved account. Accept them only for an account switch, never for a plain
+# broker run, so a stale generic value cannot replace the broker file.
+if [ -n "$ACCOUNT_ID" ]; then
+  [ -n "$LOGIN" ] || LOGIN="${MT5_LOGIN:-}"
+  [ -n "$SERVER" ] || SERVER="${MT5_SERVER:-}"
+  [ -n "$PASSWORD" ] || PASSWORD="${MT5_PASSWORD:-}"
+  [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="${MT5_CERT_PASSWORD:-}"
 fi
 
 # No blind login: print exactly which value is missing, and where to put it.
@@ -168,52 +186,76 @@ if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
   echo "  MT5 will fetch the server (.srv) from the broker at first login. Trying the typed server."
 fi
 
-CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
-WIN_DIR="${TERMINAL_DIR#"$WINEPREFIX"/drive_c}"
-CONFIG_WIN="C:${WIN_DIR//\//\\}\\config\\destinedfx-login.ini"
-mkdir -p "$TERMINAL_DIR/config"
+# One config per broker in the Wine drive_c root: C:\destinedfx-<broker>.ini.
+# The old file lived in "C:\Program Files\Deriv MT5\config\...", which has a
+# space. MT5 then silently ignored /config: and never logged in. The path is
+# built here by hand because drive_c is always C: in the prefix; no winepath
+# run is needed and no quote can become part of the file name.
+LOWER="$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')"
+CONFIG_NAME="destinedfx-$LOWER.ini"
+CONFIG_LINUX="$WINEPREFIX/drive_c/$CONFIG_NAME"
+CONFIG_WIN="C:\\$CONFIG_NAME"
+mkdir -p "$WINEPREFIX/drive_c"
 umask 077
+# MT5 reads this file as Windows text: every line ends in CRLF (\r\n).
+# LF-only was the second reason a correct login was ignored.
 {
-  printf '[Common]\n'
-  printf 'Login=%s\n' "$LOGIN"
-  printf 'Password=%s\n' "$PASSWORD"
-  printf 'Server=%s\n' "$SERVER"
-  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\n' "$CERT_PASSWORD"
-  printf 'ProxyEnable=0\n'
-  printf 'NewsEnable=0\n'
-  printf '[Experts]\n'
-  printf 'AllowLiveTrading=1\n'
-  printf 'AllowDllImport=1\n'
-  printf 'Enabled=1\n'
-  printf 'Account=%s\n' "$LOGIN"
+  printf '[Common]\r\n'
+  printf 'Login=%s\r\n' "$LOGIN"
+  printf 'Password=%s\r\n' "$PASSWORD"
+  printf 'Server=%s\r\n' "$SERVER"
+  [ -n "$CERT_PASSWORD" ] && printf 'CertPassword=%s\r\n' "$CERT_PASSWORD"
+  printf 'KeepPrivate=1\r\n'
+  printf 'ProxyEnable=0\r\n'
+  printf 'NewsEnable=0\r\n'
+  printf '\r\n[StartUp]\r\n'
+  printf 'NewsEnable=0\r\n'
+  printf '\r\n[Experts]\r\n'
+  printf 'AllowLiveTrading=1\r\n'
+  printf 'AllowDllImport=1\r\n'
+  printf 'Enabled=1\r\n'
 } > "$CONFIG_LINUX"
 chmod 600 "$CONFIG_LINUX" 2>/dev/null || true
 umask 022
+if [ ! -s "$CONFIG_LINUX" ] || ! grep -q $'\r' "$CONFIG_LINUX"; then
+  echo "ERROR: the MT5 login config was not written with CRLF: $CONFIG_LINUX" >&2
+  exit 1
+fi
+echo "Login config (CRLF, no spaces): $CONFIG_WIN"
 
-# Stop only THIS broker's terminal: all brokers share one Wine prefix, so a
-# plain pkill terminal64.exe would kill the other brokers too.
-broker_pids() {
-  local pid
-  for pid in $(pgrep -f 'terminal64.exe' 2>/dev/null); do
-    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$TERMINAL_DIR" && printf '%s\n' "$pid"
+# A login must always start a fresh terminal with the new config. Reusing an
+# old window (or exiting early because one runs) is the proven reason the new
+# login was never applied. Stop EVERY terminal64.exe in this prefix first;
+# /portable keeps each broker's data in its own folder, so the new start is
+# the only one that can read the new config.
+kill_all_terminals() {
+  local pids i
+  pids="$(pgrep -f 'terminal64\.exe' 2>/dev/null || true)"
+  [ -n "$pids" ] || return 0
+  echo "Stopping the old MT5 terminal process(es): $(printf '%s ' $pids)"
+  kill $pids 2>/dev/null || true
+  for i in $(seq 1 20); do
+    pgrep -f 'terminal64\.exe' >/dev/null 2>&1 || break
+    sleep 0.5
   done
+  pids="$(pgrep -f 'terminal64\.exe' 2>/dev/null || true)"
+  if [ -n "$pids" ]; then
+    echo "The old terminal did not stop; killing it hard."
+    kill -9 $pids 2>/dev/null || true
+    sleep 1
+  fi
 }
-PIDS="$(broker_pids)"
-if [ -n "$PIDS" ] && [ "${MT5_RESTART:-0}" != "1" ] && [ -z "$ACCOUNT_ID" ]; then
-  echo "MT5 already runs for $BROKER. Restart it to use the new login:"
-  echo "  ./scripts/lightning/mt5_login.sh --broker $BROKER --mode $MODE"
-  echo "  (add MT5_RESTART=1 to force it)"
-  exit 0
-fi
-if [ -n "$PIDS" ]; then
-  echo "Restarting the $BROKER terminal for login $LOGIN on $SERVER."
-  kill $PIDS 2>/dev/null || true
-  for _ in $(seq 1 15); do [ -n "$(broker_pids)" ] || break; sleep 1; done
-  kill -9 $(broker_pids) 2>/dev/null || true
-fi
+kill_all_terminals
 
 LOG_DIR="$TERMINAL_DIR/logs"
 mkdir -p "$LOG_DIR"
+# Move every old log out of the way. A login is proven only by a line written
+# by THIS start, never by an earlier session in the same folder.
+if compgen -G "$LOG_DIR/*.log" >/dev/null 2>&1; then
+  ARCHIVE="$LOGS/archive-$LOWER-$(date +%Y%m%d%H%M%S)"
+  mkdir -p "$ARCHIVE"
+  mv "$LOG_DIR"/*.log "$ARCHIVE"/ 2>/dev/null || true
+fi
 LAUNCH_LOG="$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5.log"
 : > "$LAUNCH_LOG"
 echo "Starting $BROKER MT5 for login $LOGIN on $SERVER (password hidden)"
@@ -241,10 +283,10 @@ fi
 
 # Prove the login from this broker's own log. A process is not a login.
 log_text() { cat "$LOG_DIR"/*.log 2>/dev/null || true; }
-echo "Waiting for the $BROKER authorization (up to 45 s)"
+echo "Waiting for the $BROKER authorization (up to 60 s)"
 PROVEN=""
-for _ in $(seq 1 45); do
-  PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | tail -n 1)"
+for _ in $(seq 1 60); do
+  PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | grep -F "$LOGIN" | tail -n 1)"
   [ -n "$PROVEN" ] && break
   PROVEN=""
   sleep 1
@@ -263,7 +305,7 @@ echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
 if [ -n "$ANSWER" ]; then
   echo "Broker answer: $(printf '%s' "$ANSWER" | sed 's/^[[:space:]]*//' | cut -c1-200)"
 else
-  echo "Broker answer: no login line in $LOG_DIR after 45 s."
+  echo "Broker answer: no login line in $LOG_DIR after 60 s."
 fi
 echo "Log folder: $LOG_DIR"
 _log_file="$(ls -1t "$LOG_DIR"/*.log 2>/dev/null | head -n 1 || true)"

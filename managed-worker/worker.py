@@ -50,6 +50,10 @@ def broker_brand_valid(brand):
     normalized = "".join(ch for ch in value if ch.isalnum())
     if len(normalized) < 2 or len(normalized) > 32:
         return False
+    # This worker installs only the four supported terminals; an unknown or
+    # unsupported brand must never reach the login path.
+    if value not in SUPPORTED_BROKER_BRANDS:
+        return False
     return bool(BROKER_BRAND_PATTERN.fullmatch(value))
 
 def classify_terminal_journal(text: str, since_epoch: float | None = None) -> str:
@@ -254,11 +258,12 @@ def restart_ini_contents(record: dict[str, Any]) -> str:
         raise ProvisionError("RESTART_CONFIGURATION_UNVERIFIED")
     expected_mode = mode if mode in {"DEMO", "LIVE"} else ""
     allow_trade = "1" if access == "MASTER" else "0"
-    return ("[Common]\n"
-            f"Login={login}\nServer={server}\nKeepPrivate=1\nNewsEnable=0\nProxyEnable=0\n"
-            f"\n[Experts]\nAllowLiveTrading={allow_trade}\nAllowDllImport=0\nEnabled=1\nAccount=1\nProfile=1\n"
-            "\n[StartUp]\nExpert=DestinedFXTraderEA\nSymbol=EURUSD\nPeriod=M5\n"
-            "ExpertParameters=DestinedFXTraderEA.set\n")
+    # MT5 reads this file as Windows text: every line ends in CRLF.
+    return ("[Common]\r\n"
+            f"Login={login}\r\nServer={server}\r\nKeepPrivate=1\r\nNewsEnable=0\r\nProxyEnable=0\r\n"
+            f"\r\n[Experts]\r\nAllowLiveTrading={allow_trade}\r\nAllowDllImport=0\r\nEnabled=1\r\nAccount=1\r\nProfile=1\r\n"
+            "\r\n[StartUp]\r\nExpert=DestinedFXTraderEA\r\nSymbol=EURUSD\r\nPeriod=M5\r\n"
+            "ExpertParameters=DestinedFXTraderEA.set\r\n")
 
 
 def supervise_terminals(settings: dict, base: str | None = None, token: str | None = None,
@@ -795,13 +800,14 @@ def make_set_file(bridge_url: str, pairing_code: str, account: dict) -> str:
 def ini_text(job: dict, access_type: str, symbol: str) -> str:
     account = job["account"]
     allow_trade = "1" if access_type == "MASTER" else "0"
-    return ("[Common]\n"
-            f"Login={account['login']}\nServer={account['server']}\nPassword={login_password(account)}\n"
-            "KeepPrivate=1\nNewsEnable=0\nProxyEnable=0\n"
-            "\n[Experts]\n"
-            f"AllowLiveTrading={allow_trade}\nAllowDllImport=0\nEnabled=1\nAccount=1\nProfile=1\n"
-            "\n[StartUp]\nExpert=DestinedFXTraderEA\n"
-            f"Symbol={symbol}\nPeriod=M5\nExpertParameters=DestinedFXTraderEA.set\n")
+    # MT5 reads this file as Windows text: every line ends in CRLF.
+    return ("[Common]\r\n"
+            f"Login={account['login']}\r\nServer={account['server']}\r\nPassword={login_password(account)}\r\n"
+            "KeepPrivate=1\r\nNewsEnable=0\r\nProxyEnable=0\r\n"
+            "\r\n[Experts]\r\n"
+            f"AllowLiveTrading={allow_trade}\r\nAllowDllImport=0\r\nEnabled=1\r\nAccount=1\r\nProfile=1\r\n"
+            "\r\n[StartUp]\r\nExpert=DestinedFXTraderEA\r\n"
+            f"Symbol={symbol}\r\nPeriod=M5\r\nExpertParameters=DestinedFXTraderEA.set\r\n")
 
 
 def compile_ea(metaeditor: Path, source: Path, output: Path, cwd: Path) -> None:

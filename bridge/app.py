@@ -940,11 +940,113 @@ def _host_apply_mt5_login(account_id):
             return False
         env=dict(os.environ)
         env['MT5_ACCOUNT_ID']=str(account_id or '')
+        logs=root/'.data'/'logs'
+        logs.mkdir(parents=True, exist_ok=True)
+        sink=open(logs/'mt5-switch.log','ab')
         subprocess.Popen(['bash',str(script),'--account-id',str(account_id or '')],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+                         stdout=sink, stderr=subprocess.STDOUT, env=env,
+                         start_new_session=True)
+        sink.close()
         return True
     except Exception:
         return False
+
+BROKER_MT5_FOLDER={'FBS':'FBS MT5','EXNESS':'Exness MT5','HFM':'HFM MT5','DERIV':'Deriv MT5'}
+
+
+def _mt5_terminal_running():
+    try:
+        for entry in Path('/proc').iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmd=(entry/'cmdline').read_bytes()
+            except OSError:
+                continue
+            if b'terminal64.exe' in cmd:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _mt5_login_proof_for(account_id,pairing_id):
+    ''':returns the real MT5 log proof for one saved account, never a password.'''
+    try:
+        fernet,_=managed_config()
+    except Exception:
+        return {'proven':False,'state':'CONFIGURATION_REQUIRED','answer':'Managed storage is not configured.'}
+    try:
+        with tx() as c:
+            row=c.execute('SELECT login_enc,server_enc,broker_brand,account_mode FROM saved_accounts WHERE id=? AND pairing_id=? AND revoked=0',(account_id,pairing_id)).fetchone()
+    except Exception:
+        return {'proven':False,'state':'ACCOUNT_NOT_FOUND','answer':'This saved account was not found.'}
+    if row is None:
+        return {'proven':False,'state':'ACCOUNT_NOT_FOUND','answer':'This saved account was not found.'}
+    def dec(value):
+        try:
+            return fernet.decrypt((value or '').encode()).decode()
+        except Exception:
+            return ''
+    login=dec(row['login_enc'])
+    server=dec(row['server_enc'])
+    if not login or not server:
+        return {'proven':False,'state':'LOGIN_NOT_SET','answer':'The saved login or server is missing.'}
+    prefix=os.getenv('WINEPREFIX','').strip() or os.path.join(os.path.expanduser('~'),'.wine')
+    pf=Path(prefix)/'drive_c'/'Program Files'
+    dirs=[]
+    folder=BROKER_MT5_FOLDER.get(str(row['broker_brand'] or '').upper(),'')
+    if folder:
+        dirs.append(pf/folder)
+    try:
+        for entry in sorted(pf.iterdir()):
+            if entry not in dirs and (entry/'terminal64.exe').is_file():
+                dirs.append(entry)
+    except OSError:
+        pass
+    logs=[]
+    for entry in dirs:
+        try:
+            logs.extend(sorted((entry/'logs').glob('*.log'), key=lambda p:p.stat().st_mtime, reverse=True))
+        except OSError:
+            continue
+    try:
+        logs.extend(sorted(Path(prefix).glob('drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log'), key=lambda p:p.stat().st_mtime, reverse=True))
+    except OSError:
+        pass
+    proven_line=''
+    answer=''
+    for log in logs:
+        try:
+            text=log.read_text(encoding='utf-8', errors='ignore')
+        except OSError:
+            continue
+        for line in text.splitlines():
+            low=line.lower()
+            ok=('authorized on' in low or 'authorization succeeded' in low or 'logged in as' in low)
+            if ok and login in line and server.lower() in low:
+                proven_line=line.strip()[-300:]
+            elif login in line and any(marker in low for marker in ('invalid account','invalid password','account disabled','authorization failed','login failed','no connection')):
+                answer=line.strip()[-300:]
+    running=_mt5_terminal_running()
+    view={'proven':False,'state':'NOT_PROVEN','login':login,'server':server,
+          'broker_brand':str(row['broker_brand'] or ''),'account_mode':str(row['account_mode'] or ''),
+          'terminal_running':running,'log':str(logs[0]) if logs else ''}
+    if proven_line:
+        view.update({'proven':True,'state':'LOGGED_IN','proof':proven_line,'answer':''})
+        return view
+    view['proof']=''
+    view['answer']=answer or ('The MT5 terminal is not running.' if not running else 'No authorization line for this login and server in the MT5 log yet.')
+    return view
+
+
+@app.get('/v1/app/mt5/login-proof')
+def mt5_login_proof(account_id:str='',authorization:str|None=Header(default=None)):
+    '''Real MT5 log proof for one saved account. The phone polls this after a switch.'''
+    p=auth(authorization,'app')
+    if not account_id or len(account_id)>64:
+        raise HTTPException(422,detail={'code':'ACCOUNT_ID_INVALID','message':'A saved account id is required'})
+    return _mt5_login_proof_for(account_id,p['id'])
 
 SIGNAL_NOTIFY_COOLDOWN_SECONDS=int(os.getenv('SIGNAL_NOTIFY_COOLDOWN_SECONDS','300'))
 _last_signal_notify={}
@@ -4960,7 +5062,10 @@ def switch_saved_account(account_id:str,authorization:str|None=Header(default=No
     restarted=_host_apply_mt5_login(account_id)
     view=_saved_account_row(row)
     view['mt5_restart_requested']=restarted
-    view['switch_status']='APPLIED' if restarted else 'SELECTED_RESTART_PENDING'
+    # The restart is only STARTED here. The phone must poll
+    # /v1/app/mt5/login-proof for the real MT5 log line before it says
+    # 'logged in'; this endpoint can never wait 60 s (the app times out at 5 s).
+    view['switch_status']='LOGIN_STARTED' if restarted else 'SELECTED_RESTART_PENDING'
     return view
 
 

@@ -1034,6 +1034,13 @@ class MT5RemoteBridgeClient(
     suspend fun switchSavedAccount(accountId: String): JSONObject =
         request("POST", "/v1/app/accounts/$accountId/switch")
 
+    /** Real MT5 log proof for one saved account, after a switch. No password. */
+    suspend fun mt5LoginProof(accountId: String): JSONObject =
+        request(
+            "GET",
+            "/v1/app/mt5/login-proof?account_id=" + java.net.URLEncoder.encode(accountId, "UTF-8")
+        )
+
     /** Stored broker servers for this broker and mode. */
     suspend fun servers(brokerBrand: String, accountMode: String, query: String = ""): JSONObject {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")

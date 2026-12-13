@@ -63,18 +63,23 @@ def make_bin(tmp: Path) -> Path:
         bin_dir / "wine",
         """#!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then echo "wine-11.21 (Staging)"; exit 0; fi
-exe=""
+exe=""; cfg=""
 for a in "$@"; do
   case "$a" in
     *.exe) exe="$a" ;;
+    /config:*) cfg="${a#/config:}" ;;
   esac
 done
-# The config sits in the same folder as the terminal of this broker.
+# The config is a Windows path with no spaces: C:\\destinedfx-<broker>.ini.
 dir="$(dirname "${exe:-.}")"
-cfg="$dir/config/destinedfx-login.ini"
+if [ -n "$cfg" ]; then
+  rel="${cfg#C:}"
+  rel="$(printf '%s' "$rel" | tr '\\' '/')"
+  cfg="$WINEPREFIX/drive_c$rel"
+fi
 mkdir -p "$dir/logs"
-login="$(sed -n 's/^Login=//p' "$cfg" 2>/dev/null | head -1)"
-server="$(sed -n 's/^Server=//p' "$cfg" 2>/dev/null | head -1)"
+login="$(sed -n 's/^Login=//p' "$cfg" 2>/dev/null | tr -d '\r' | head -1)"
+server="$(sed -n 's/^Server=//p' "$cfg" 2>/dev/null | tr -d '\r' | head -1)"
 {
   echo "Terminal started"
   if [ -n "$login" ]; then
@@ -139,11 +144,17 @@ def test_login_works_for_every_broker(tmp_path):
         assert out.returncode == 0, f"{broker}: {out.stdout}{out.stderr}"
         assert f"MT5 LOGGED IN: {login} @ {server} [{broker}]" in out.stdout, broker
         assert PASSWORD not in out.stdout and PASSWORD not in out.stderr
-        cfg = home / ".wine/drive_c/Program Files" / folder / "config/destinedfx-login.ini"
-        text = cfg.read_text()
+        cfg = home / ".wine/drive_c" / f"destinedfx-{broker.lower()}.ini"
+        raw = cfg.read_bytes()
+        text = raw.decode()
         assert f"Login={login}" in text and f"Server={server}" in text
         assert PASSWORD in text
         assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+        # MT5 reads Windows text: every line must end in CRLF, never LF alone.
+        assert b"\r\n" in raw, f"{broker}: the config has no CRLF"
+        assert b"\n" not in raw.replace(b"\r\n", b""), f"{broker}: an LF-only line is in the config"
+        assert " " not in str(cfg), f"{broker}: the config path has a space"
+        assert "[Common]" in text and "[StartUp]" in text and "[Experts]" in text
 
 
 def test_each_broker_uses_its_own_terminal_folder(tmp_path):
@@ -170,7 +181,7 @@ def test_typed_server_missing_from_servers_dat_is_tried_with_a_warning(tmp_path)
     assert "WARNING" in out.stdout
     assert "FBS-Real9" in out.stdout
     assert "MT5 LOGGED IN: 700001 @ FBS-Real9 [FBS]" in out.stdout
-    cfg = home / ".wine/drive_c/Program Files/FBS MT5/config/destinedfx-login.ini"
+    cfg = home / ".wine/drive_c/destinedfx-fbs.ini"
     assert "Server=FBS-Real9" in cfg.read_text()
 
 
@@ -317,10 +328,20 @@ case "$(basename "${exe:-}")" in
 esac
 # Terminal start (login tests): write the MT5 log from the login config.
 dir="$(dirname "${exe:-.}")"
-cfg="$dir/config/destinedfx-login.ini"
+cfg=""
+for a in "$@"; do
+  case "$a" in
+    /config:*) cfg="${a#/config:}" ;;
+  esac
+done
+if [ -n "$cfg" ]; then
+  rel="${cfg#C:}"
+  rel="$(printf '%s' "$rel" | tr '\\' '/')"
+  cfg="$WINEPREFIX/drive_c$rel"
+fi
 mkdir -p "$dir/logs"
-login="$(sed -n 's/^Login=//p' "$cfg" 2>/dev/null | head -1)"
-server="$(sed -n 's/^Server=//p' "$cfg" 2>/dev/null | head -1)"
+login="$(sed -n 's/^Login=//p' "$cfg" 2>/dev/null | tr -d '\r' | head -1)"
+server="$(sed -n 's/^Server=//p' "$cfg" 2>/dev/null | tr -d '\r' | head -1)"
 {
   echo "Terminal started"
   if [ -n "$login" ]; then
@@ -553,7 +574,7 @@ def test_login_uses_a_generic_terminal_with_a_typed_server(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert "WARNING" in out.stdout
     assert "MT5 LOGGED IN: 700002 @ Exness-MT5Trial5 [EXNESS]" in out.stdout
-    assert (generic / "config/destinedfx-login.ini").exists()
+    assert (home / ".wine/drive_c/destinedfx-exness.ini").exists()
 
 
 def test_login_uses_the_folder_the_installer_really_wrote(tmp_path):
@@ -563,7 +584,7 @@ def test_login_uses_the_folder_the_installer_really_wrote(tmp_path):
     out = run_login(repo, home, make_bin(tmp_path), "DERIV")
     assert out.returncode == 0, out.stdout + out.stderr
     assert "MT5 LOGGED IN: 700004 @ Deriv-Demo [DERIV]" in out.stdout
-    assert (pf / "MetaTrader 5/config/destinedfx-login.ini").exists()
+    assert (home / ".wine/drive_c/destinedfx-deriv.ini").exists()
 
 
 def test_log_path_follows_the_real_terminal_folder():

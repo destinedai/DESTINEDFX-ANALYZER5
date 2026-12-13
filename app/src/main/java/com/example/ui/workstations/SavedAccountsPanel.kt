@@ -34,6 +34,7 @@ import com.example.ui.theme.LossRed
 import com.example.ui.theme.ProfitGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -82,6 +83,27 @@ fun SavedAccountsPanel(
 
     LaunchedEffect(profileKey) { refresh() }
 
+    // One path for every broker: restart MT5 with this saved account, then wait
+    // for the real authorization line in the MT5 log. No fake success.
+    suspend fun switchAndProve(accountId: String): String {
+        val result = client.switchSavedAccount(accountId)
+        val status = result.optString("switch_status")
+        if (!result.optBoolean("mt5_restart_requested", false)) {
+            return "Account selected ($status). The host did not start MT5."
+        }
+        var last: JSONObject? = null
+        for (attempt in 0 until 30) {
+            delay(2000)
+            val proof = runCatching { client.mt5LoginProof(accountId) }.getOrNull() ?: continue
+            last = proof
+            if (proof.optBoolean("proven", false)) {
+                return "LOGGED IN: ${proof.optString("login")} @ ${proof.optString("server")} \u2014 proof from the MT5 log."
+            }
+        }
+        return "MT5 LOGIN NOT PROVEN: " + (last?.optString("answer")?.takeIf { it.isNotBlank() }
+            ?: "no authorization line in the MT5 log. Check the host log .data/logs/mt5-switch.log.")
+    }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         shape = RoundedCornerShape(10.dp),
@@ -121,15 +143,8 @@ fun SavedAccountsPanel(
                         OutlinedButton(onClick = {
                             scope.launch {
                                 busy = true
-                                note = runCatching {
-                                    val result = client.switchSavedAccount(id)
-                                    val status = result.optString("switch_status")
-                                    if (result.optBoolean("mt5_restart_requested", false)) {
-                                        "Switched. MT5 is restarting with this account \u2014 no password needed."
-                                    } else {
-                                        "Account selected ($status). MT5 restart will pick it up."
-                                    }
-                                }.getOrElse { accountFailureMessage(it) }
+                                note = runCatching { switchAndProve(id) }
+                                    .getOrElse { accountFailureMessage(it) }
                                 busy = false
                                 refresh()
                                 onSwitched()
@@ -197,13 +212,20 @@ fun SavedAccountsPanel(
                     scope.launch {
                         busy = true
                         note = runCatching {
-                            client.addSavedAccount(
+                            val created = client.addSavedAccount(
                                 login = login.trim(), server = server.trim(), password = password,
                                 brokerBrand = broker.trim().uppercase(), accountMode = mode,
                                 nickname = nickname.trim(),
                             )
                             password = ""
-                            "Account saved."
+                            val newId = created.optString("id")
+                            if (newId.isBlank()) {
+                                "Account saved."
+                            } else {
+                                // Straight login: save, then log in through the same
+                                // MT5 config path and report the real result.
+                                switchAndProve(newId)
+                            }
                         }.getOrElse { accountFailureMessage(it) }
                         busy = false
                         refresh()
