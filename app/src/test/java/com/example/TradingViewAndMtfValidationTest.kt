@@ -72,11 +72,11 @@ allowWeekendGap = false,
     @Test
     fun testMobileNavigationHasThreePrimaryTabsAndSecondaryRoutes() {
         assertEquals(
-            listOf("Analyzer", "Bot", "Trade Review"),
+            listOf("Quotes", "Charts", "Bot", "Trade Review", "More"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
         assertTrue(DestinedFXScreen.moreScreens.map { it.title }.containsAll(
-            listOf("Image Analyzer", "Strategies", "Calendar", "Risk", "Chat", "About & Disclosure", "Contact")
+            listOf("Analyzer", "Image Analyzer", "Strategies", "Calendar", "Risk", "Chat", "About & Disclosure", "Contact")
         ))
         assertEquals(
             DestinedFXScreen.allScreens.toSet(),
@@ -84,9 +84,10 @@ allowWeekendGap = false,
         )
         assertEquals(DestinedFXScreen.allScreens.size, DestinedFXScreen.allScreens.distinct().size)
         assertEquals(
-            listOf(DestinedFXScreen.Analyzer, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview),
+            listOf(DestinedFXScreen.Quotes, DestinedFXScreen.Charts, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview, DestinedFXScreen.More),
             DestinedFXScreen.primaryScreens
         )
+        assertTrue(DestinedFXScreen.allScreens.contains(DestinedFXScreen.Analyzer))
         assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })
         assertEquals("nav_tab_more", DestinedFXScreen.More.tag)
     }

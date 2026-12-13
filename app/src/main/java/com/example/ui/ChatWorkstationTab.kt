@@ -101,7 +101,7 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
                 if (freshPrice != null) {
                     val bias = ticker?.bias ?: "NEUTRAL"
                     val change = ticker?.takeIf { it.hasVerifiedChange }?.changePercent?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "not supplied"
-                    "Latest available price for $symbol is $priceStr (daily change: $change). Status: ${if (ticker?.isLive == true) "Live" else "Reconnecting"}. Market bias: $bias. Check the displayed quote timestamp before relying on it."
+                    "Latest available price for $symbol is $priceStr (daily change: $change). Status: ${if (ticker?.isLive == true) "Live" else "Waiting"}. Market bias: $bias. Check the displayed quote timestamp before relying on it."
                 } else {
                     "A current verified quote for $symbol is unavailable. Open Analyzer and check the live price status before relying on a market update."
                 }

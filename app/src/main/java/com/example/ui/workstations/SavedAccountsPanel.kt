@@ -83,6 +83,14 @@ fun SavedAccountsPanel(
 
     LaunchedEffect(profileKey) { refresh() }
 
+    // Instant server hints while typing. The Bridge search button stays for the full list.
+    LaunchedEffect(broker, mode) {
+        val b = broker.trim()
+        serverResults = com.example.ui.bot.OfflineMt5ServerCatalog.forBroker(b)
+            .filter { mode == "DEMO" || !it.contains("demo", true) }
+            .take(20)
+    }
+
     // One path for every broker: restart MT5 with this saved account, then wait
     // for the real authorization line in the MT5 log. No fake success.
     suspend fun switchAndProve(accountId: String): String {

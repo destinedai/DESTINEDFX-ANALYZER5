@@ -199,13 +199,7 @@ class MarketDataRepositoryImpl(
         }
     }
 
-    private suspend fun fetchBiquoteTicker(sym: String): MarketTicker? {
-        val normalized = runCatching { com.example.data.market.BiquoteService.normalizeSymbol(sym) }.getOrNull()
-            ?: return null
-        val quote = biquoteService.getLatest(normalized) ?: return null
-        if (quote.bid <= 0.0 || quote.ask <= 0.0 || quote.mid <= 0.0) return null
-        return toBiquoteTicker(sym, quote)
-    }
+    private suspend fun fetchBiquoteTicker(sym: String): MarketTicker? = null // v1.0.17: MT5-terminal quotes only
 
     private fun toQuoteView(t: MarketTicker) = com.destinedfx.core.marketdata.QuoteView(
         symbol = t.symbol,
@@ -268,6 +262,9 @@ class MarketDataRepositoryImpl(
     private val lastSourceUpdate = ConcurrentHashMap<String, Long>()
 
     private fun startLiveStreams() {
+        // Disabled in v1.0.17 for the same reason as startLivePolling above.
+        return
+        @Suppress("UNREACHABLE_CODE")
         // Read-only stream for market prices; no MT5 terminal session is queried.
         scope.launch {
             biquoteService.connectTickHub(com.example.data.market.BiquoteService.DEFAULT_SYMBOLS) { quote ->
@@ -306,6 +303,10 @@ class MarketDataRepositoryImpl(
     }
 
     private fun startLivePolling() {
+        // Disabled in v1.0.17: prices come only from the logged-in MT5 terminal heartbeat
+        // (see DestinedFXViewModel). The public feed no longer fills quotes or polls symbols.
+        return
+        @Suppress("UNREACHABLE_CODE")
         scope.launch {
             resilientPollingLoop(
                 intervalMs = 1_000L,
@@ -350,35 +351,15 @@ class MarketDataRepositoryImpl(
     }
 
     override suspend fun getCandles(symbol: String, timeframe: String, count: Int): List<Candle> = withContext(Dispatchers.IO) {
+        // v1.0.17: the public candle feed is off. Only candles already placed in the
+        // symbol cache (filled from the MT5 terminal heartbeat) are returned.
         val key = candleSourceKey(symbol, timeframe)
-        val candles = try {
-            biquoteService.getCandles(symbol, timeframe, count)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            emptyList()
-        }.map { row ->
-            Candle(
-                row.openTimeMs, row.open, row.high, row.low, row.close,
-                row.volume, complete = row.complete
-            )
-        }.takeLast(count.coerceAtLeast(0))
-
-        if (candles.isNotEmpty()) {
-            val retrievedAt = clock()
-            candleCache[key] = CachedCandles(candles, retrievedAt)
-            dataSourceMap[key] = "BIQUOTE"
-            _candleSources[key] = "BIQUOTE"
-            _candleRetrievedAtMs[key] = retrievedAt
-            _candleFetchErrors.update { it - key }
-            return@withContext candles
-        }
-
         val cached = candleCache[key]
         if (cached != null && cached.candles.isNotEmpty()) {
+            if (shouldReuseCandleCache(cached.candles.size, count)) return@withContext cached.candles.takeLast(count.coerceAtLeast(0))
             return@withContext cached.candles.takeLast(count.coerceAtLeast(0))
         }
-        _candleFetchErrors.update { it + (key to "No candle history is available right now.") }
+        _candleFetchErrors.update { it + (key to "Login to MT5 to see live prices.") }
         emptyList()
     }
 

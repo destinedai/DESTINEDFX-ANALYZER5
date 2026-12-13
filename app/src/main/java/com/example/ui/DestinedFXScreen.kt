@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * Remaining workspaces are reachable from More.
  */
 sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: ImageVector, val tag: String) {
+    object Quotes : DestinedFXScreen("Quotes", "Live broker quotes", Icons.Default.List, "nav_tab_quotes")
+    object Charts : DestinedFXScreen("Charts", "Chart for the selected pair", Icons.Default.ShowChart, "nav_tab_charts")
     object Analyzer : DestinedFXScreen("Analyzer", "Build and validate an independent market plan", Icons.Default.ShowChart, "nav_tab_chart")
     object ImageAnalyzer : DestinedFXScreen("Image Analyzer", "Inspect chart screenshots with on-device evidence", Icons.Default.Image, "nav_tab_image_analyzer")
     object Strategies : DestinedFXScreen("Strategies", "Review deterministic strategy rules and coverage", Icons.Default.Architecture, "nav_tab_strategies")
@@ -23,12 +25,12 @@ sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: 
 
     companion object {
         val primaryScreens: List<DestinedFXScreen>
-            get() = listOf(Analyzer, Bot, TradeReview)
+            get() = listOf(Quotes, Charts, Bot, TradeReview, More)
 
         val moreScreens: List<DestinedFXScreen>
-            get() = listOf(ImageAnalyzer, Strategies, Calendar, Risk, Chat, About, Contact)
+            get() = listOf(Analyzer, ImageAnalyzer, Strategies, Calendar, Risk, Chat, About, Contact)
 
         val allScreens: List<DestinedFXScreen>
-            get() = listOf(Analyzer, Bot, TradeReview, Strategies, Calendar, More, Chat, ImageAnalyzer, Risk, About, Contact)
+            get() = listOf(Quotes, Charts, Bot, TradeReview, More, Analyzer, Strategies, Calendar, Chat, ImageAnalyzer, Risk, About, Contact)
     }
 }

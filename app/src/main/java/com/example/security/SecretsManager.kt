@@ -47,6 +47,7 @@ class SecretsManager internal constructor(
         private const val MT5_SESSION_STATUS = "mt5_session_status"
         private const val MT5_CURRENCY = "mt5_currency"
         private const val MT5_LAST_LOGIN_MS = "mt5_last_login_ms"
+        private const val QUOTES_WATCHLIST = "quotes_watchlist_v1"
         private const val OANDA_KEY = "oanda_api_key"
         private const val OANDA_ACC = "oanda_account_id"
         private const val SELECTED_STRATEGY = "selected_strategy_id"
@@ -1501,6 +1502,11 @@ class SecretsManager internal constructor(
     fun getMT5InvestorPassword(): String = prefs.getString(MT5_INVESTOR_PW, "") ?: ""
     fun getMT5AccountNumber(): String  = prefs.getString(MT5_AC,  "") ?: ""
     fun getMT5BrokerServer(): String   = prefs.getString(MT5_SV,  "") ?: ""
+    fun saveQuotesWatchlist(symbols: List<String>) {
+        if (isSecureStorageAvailable) prefs.edit().putString(QUOTES_WATCHLIST, symbols.distinct().joinToString(",")).apply()
+    }
+    fun getQuotesWatchlist(): List<String> =
+        (prefs.getString(QUOTES_WATCHLIST, "") ?: "").split(",").map { it.trim() }.filter { it.isNotBlank() }
     @Deprecated("Manual stored balances are not broker evidence; use a fresh verified account snapshot.")
     fun getMT5AccountBalance(): Double = 0.0
     fun getMT5AccountType(): String    = prefs.getString(MT5_ACCOUNT_TYPE, "Demo") ?: "Demo"

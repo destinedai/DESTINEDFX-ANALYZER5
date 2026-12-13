@@ -561,15 +561,31 @@ fun MetaTraderBrokerFlow(
                         }
                         serverSearchBusy = true
                         serverSearchError = ""
-                        // Stored servers come from the Bridge database; the MT5 catalogue is the
-                        // second real source. No hardcoded provider list is used here.
+                        // Instant local filter first (no network, no freeze while typing).
+                        // The real catalogue / saved servers only refine the list in the
+                        // background. The typed text is kept exactly as the user wrote it.
+                        val brand = spec.id.removeSuffix("_MT5")
+                        val local = OfflineMt5ServerCatalog.forBroker(brand)
+                            .filter { it.contains(searchText, ignoreCase = true) }
+                            .sortedWith(compareBy<String> { value ->
+                                val demo = value.contains("demo", true) || value.contains("trial", true)
+                                val live = value.contains("real", true) || value.contains("live", true)
+                                when (form.mode) {
+                                    LoginMode.DEMO -> if (demo) 0 else if (live) 2 else 1
+                                    LoginMode.LIVE -> if (live) 0 else if (demo) 2 else 1
+                                }
+                            }.thenBy { it })
+                        serverResults = local.take(8)
+                        serverSelectionVerified = form.server.trim().length >= 4
+                        serverSearchBusy = false
+                        // Background refresh from the Bridge catalogue. Never blocks typing.
                         val stored = runCatching { onStoredServers(spec, form.mode, searchText) }
                             .getOrDefault(emptyList())
                         val catalogue = runCatching { onSearchServers(spec, form.mode, searchText) }
                             .getOrDefault(emptyList())
-                        serverResults = (stored + catalogue).distinct().take(8)
-                        serverSelectionVerified = form.server.trim().length >= 4
-                        serverSearchBusy = false
+                        if (serverSearch.trim() == searchText) {
+                            serverResults = (local + stored + catalogue).distinct().take(8)
+                        }
                     }
                     val mt5Brand = spec.id.removeSuffix("_MT5")
                     if (form.mode == LoginMode.LIVE) {

@@ -97,7 +97,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     val routeTo: (NotificationTarget) -> Unit = { target ->
         showNotifications = false
         when (target) {
-            NotificationTarget.ANALYZER -> viewModel.selectScreen(DestinedFXScreen.Analyzer)
+            NotificationTarget.ANALYZER -> viewModel.selectScreen(DestinedFXScreen.Charts)
             NotificationTarget.BOT -> viewModel.selectScreen(DestinedFXScreen.Bot)
             NotificationTarget.TRADE_REVIEW -> viewModel.selectScreen(DestinedFXScreen.TradeReview)
             NotificationTarget.SETTINGS -> showSettingsSheet = true
@@ -126,7 +126,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     }
     val feedStatusLabel = when {
         hasFreshQuote -> "Live"
-        else -> "Reconnecting..."
+        else -> "Login to see live prices"
     }
 
     Scaffold(
@@ -134,180 +134,39 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         topBar = {
             Surface(
                 color = DarkSurface,
-                border = BorderStroke(1.dp, CardBorder.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(DarkSurfaceVariant, DarkSurface, DarkBackground)
-                            )
-                        )
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Row 1: Logo & App Name (left) | PulsingDot + Status + Actions (right)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, ElectricCyan.copy(alpha = 0.8f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.destinedfx_icon_1791382332866),
-                                    contentDescription = "DestinedFX Emblem",
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "DESTINEDFX",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = TextPrimary,
-                                    letterSpacing = 1.sp
-                                )
-                                Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = ElectricCyan,
-                                    letterSpacing = 0.5.sp
-                                )
-                            }
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            TerminalStatusPill(
-                                label = feedStatusLabel,
-                                tint = feedStatusColor,
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            Modifier.size(8.dp).clip(CircleShape)
+                                .background(if (hasFreshQuote) ProfitGreen else TextMuted)
+                                .testTag("feed_status_dot")
+                        )
+                        Text(
+                            text = selectedScreen.title,
+                            fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary,
+                            modifier = Modifier.testTag("workspace_header_title")
+                        )
+                        if (!hasFreshQuote) {
+                            Text(
+                                text = "Login to see live prices",
+                                fontSize = 11.sp, color = TextSecondary,
                                 modifier = Modifier.testTag("market_feed_status")
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                NotificationBell(onClick = { showNotifications = true })
-                                if (selectedScreen == DestinedFXScreen.Analyzer) {
-                                    IconButton(
-                                        onClick = { showSettingsSheet = true },
-                                        modifier = Modifier.size(30.dp).testTag("settings_gear_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Settings,
-                                            contentDescription = "Settings",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { viewModel.selectScreen(DestinedFXScreen.More) },
-                                    modifier = Modifier.size(30.dp).testTag("more_workspaces_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.MoreHoriz,
-                                        contentDescription = "More workspaces",
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showExportDialog = true },
-                                    modifier = Modifier.size(30.dp).testTag("export_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Share,
-                                        contentDescription = "Export Analysis",
-                                        tint = ElectricCyan,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
                         }
                     }
-
-                    // Workspace context keeps the primary tabs understandable without opening More.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        NotificationBell(onClick = { showNotifications = true })
+                        IconButton(
+                            onClick = { showSettingsSheet = true },
+                            modifier = Modifier.size(36.dp).testTag("settings_gear_button")
                         ) {
-                            Text(
-                                text = selectedScreen.title,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                modifier = Modifier.testTag("workspace_header_title")
-                            )
-                            Text(
-                                text = selectedScreen.purpose,
-                                fontSize = 10.sp,
-                                color = TextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                        if (headerPrice != null) {
-                            PriceText(
-                                value = headerPrice,
-                                change = priceChange,
-                                symbol = activeSymbol
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = activeSymbol,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = ElectricCyan
-                            )
-                            Text(
-                                text = "• $selectedTimeframe",
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = TextSecondary
-                            )
-                        }
-                        if (headerPrice == null) {
-                            Text(
-                                text = "PRICE —",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = TextSecondary
-                            )
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextSecondary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -334,9 +193,9 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                         Column(
                             modifier = Modifier.weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) GoldPrimary.copy(alpha = 0.10f) else Color.Transparent)
+                                .background(if (isSelected) ElectricCyan.copy(alpha = 0.12f) else Color.Transparent)
                                 .border(
-                                    BorderStroke(1.dp, if (isSelected) GoldPrimary.copy(alpha = 0.72f) else Color.Transparent),
+                                    BorderStroke(1.dp, if (isSelected) ElectricCyan.copy(alpha = 0.7f) else Color.Transparent),
                                     RoundedCornerShape(10.dp)
                                 )
                                 .selectable(
@@ -353,7 +212,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                             Icon(
                                 screen.icon,
                                 contentDescription = screen.title,
-                                tint = if (isSelected) GoldPrimary else TextSecondary,
+                                tint = if (isSelected) ElectricCyan else TextSecondary,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
@@ -361,7 +220,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                                 maxLines = 1,
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium,
-                                color = if (isSelected) GoldPrimary else TextSecondary
+                                color = if (isSelected) ElectricCyan else TextSecondary
                             )
                         }
                     }
@@ -384,6 +243,8 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     }
                 }
                 when (selectedScreen) {
+                    DestinedFXScreen.Quotes -> QuotesTab(viewModel, onOpenLogin = { showSettingsSheet = true })
+                    DestinedFXScreen.Charts -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { showSettingsSheet = true })
                     DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { showSettingsSheet = true })
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
@@ -1128,7 +989,7 @@ fun SplashScreen(onFinished: () -> Unit, username: String) {
             ) {
                 Icon(Icons.Default.TrendingUp, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(36.dp))
             }
-            Text("DESTINEDFX", fontWeight = FontWeight.Black, fontSize = 24.sp, fontFamily = FontFamily.Monospace, color = TextPrimary)
+            Text("Welcome", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = TextPrimary)
             Text("Welcome back, $username", fontSize = 13.sp, color = CyanPrimary)
         }
     }

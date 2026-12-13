@@ -188,11 +188,25 @@ fun SimplifiedAnalyzerTab(
     }
     val biquote = remember(bridgeOrigin) { com.example.data.market.BiquoteService(bridgeOrigin) }
     val tickUiScope = androidx.compose.runtime.rememberCoroutineScope()
-    val symbols = remember { com.example.data.market.BiquoteService.DEFAULT_SYMBOLS }
+    val symbols = remember { listOf("EURUSD", "XAUUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTCUSD", "ETHUSD", "US30", "US100") }
     var selectedSymbol by remember { mutableStateOf("XAUUSD") }
     var selectedTimeframe by remember { mutableStateOf("M15") }
-    var quotes by remember(biquote, symbols) {
-        mutableStateOf(biquote.cachedLatest(symbols).associateBy { it.symbol })
+    val vmTickers by viewModel.tickers.collectAsStateWithLifecycle()
+    // MT5-terminal ticks only. The map is rebuilt from the ViewModel flow on every heartbeat.
+    val quotes: Map<String, BiquoteTick> = remember(vmTickers) {
+        vmTickers.values.filter { it.bid != null && it.ask != null && it.bid!! > 0.0 && it.ask!! >= it.bid!! }
+            .associateBy { com.example.data.market.BiquoteService.normalizeSymbol(it.symbol) }
+            .mapValues { (_, t) ->
+                BiquoteTick(
+                    symbol = com.example.data.market.BiquoteService.normalizeSymbol(t.symbol),
+                    bid = t.bid!!, ask = t.ask!!, mid = t.price,
+                    spread = t.ask!! - t.bid!!,
+                    timestampMs = t.lastUpdateMillis, receivedAtMs = t.lastUpdateMillis,
+                    marketState = t.marketState, stale = !t.isLive,
+                    quoteAgeSeconds = 0L, dayDiffPercent = null,
+                    high = null, low = null, direction = ""
+                )
+            }
     }
     var candles by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
     var clockNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -202,58 +216,38 @@ fun SimplifiedAnalyzerTab(
     val streamStats by com.example.data.market.BiquoteService.streamStats.collectAsStateWithLifecycle()
     val candleMemory = remember { mutableMapOf<String, List<AnalyzerBar>>() }
 
-    LaunchedEffect(biquote, symbols) {
-        val stream = biquote.connectTickHub(symbols) { tick ->
-            tickUiScope.launch {
-                quotes = quotes + (tick.symbol to tick)
-                if (tick.symbol == selectedSymbol) analysisRevision += 1L
-            }
-        }
-        try {
-            stream.join()
-        } finally {
-            stream.cancel()
-        }
-    }
+    // v1.0.17: live ticks arrive through viewModel.tickers (MT5 terminal heartbeat).
+    // Tick colour flash below still works off the broker bid movement.
 
     // One full history load per symbol/timeframe, then small incremental merges. Switching back to
     // a timeframe already seen is instant from memory, so the chart never blanks while it refreshes.
-    LaunchedEffect(biquote, selectedSymbol, selectedTimeframe) {
-        val key = "$selectedSymbol|$selectedTimeframe"
-        val higher = analyzerHigherTimeframe(selectedTimeframe)
-        candles = candleMemory[key].orEmpty()
-        suspend fun fetch(timeframe: String, limit: Int): List<AnalyzerBar> =
-            biquote.getCandles(selectedSymbol, analyzerInterval(timeframe), limit)
-                .filter { it.complete }
-                .map { AnalyzerBar(timeframe, it.openTimeMs, it.open, it.high, it.low, it.close, true) }
-        var fullyLoaded = candles.isNotEmpty()
-        var cycle = 0
+    LaunchedEffect(selectedSymbol, selectedTimeframe) {
+        // Charts in v1.0.17 use candles from the logged-in MT5 terminal heartbeat only.
+        // The ViewModel places those candles in candlestickHistoryByTimeframe.
+        // Until login, the chart stays empty and no price is invented.
+        var fullyLoaded = false
         while (true) {
-            analyzing = !fullyLoaded
-            try {
-                val lowerLimit = if (fullyLoaded) 5 else 300
-                val refreshHigher = !fullyLoaded || cycle % 4 == 0
-                val lowerRows = fetch(selectedTimeframe, lowerLimit)
-                val higherRows = when {
-                    higher == selectedTimeframe -> emptyList()
-                    refreshHigher -> fetch(higher, if (fullyLoaded) 3 else 300)
-                    else -> emptyList()
-                }
-                val merged = mergeAnalyzerBars(candles, lowerRows + higherRows)
+            val tfKey = if (selectedTimeframe == "60") "H1" else selectedTimeframe
+            val fresh = viewModel.candlestickHistoryByTimeframe[selectedSymbol + "-" + tfKey].orEmpty()
+                .filter { it.complete }
+                .map { AnalyzerBar(tfKey, it.timestamp, it.open, it.high, it.low, it.close, true) }
+            if (fresh.isNotEmpty()) {
+                val higher = analyzerHigherTimeframe(selectedTimeframe)
+                val higherRows = if (higher != selectedTimeframe) {
+                    viewModel.candlestickHistoryByTimeframe[selectedSymbol + "-" + higher].orEmpty()
+                        .filter { it.complete }
+                        .map { AnalyzerBar(higher, it.timestamp, it.open, it.high, it.low, it.close, true) }
+                } else emptyList()
+                val merged = mergeAnalyzerBars(candles, fresh + higherRows)
                 if (merged.isNotEmpty() && merged != candles) {
                     candles = merged.takeLast(800)
-                    candleMemory[key] = candles
+                    candleMemory["$selectedSymbol|$selectedTimeframe"] = candles
                 }
-                if (lowerRows.isNotEmpty()) fullyLoaded = true
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Keep the last complete candle series; the quote stream continues independently.
-            } finally {
-                analyzing = false
+                fullyLoaded = true
             }
-            cycle += 1
+            analyzing = !fullyLoaded
             delay(if (fullyLoaded) 15_000L else 2_000L)
+            analyzing = false
         }
     }
 
@@ -289,7 +283,7 @@ fun SimplifiedAnalyzerTab(
     val statusText = when {
         marketClosed -> "Market Closed"
         quoteLive -> "LIVE • Updated ${updatedAgoSeconds ?: 0}s ago"
-        priceAvailable -> "Reconnecting... (no tick ${updatedAgoSeconds ?: 0}s)"
+        priceAvailable -> "Waiting for tick ${updatedAgoSeconds ?: 0}s"
         else -> "Connecting..."
     }
     val statusColor = when {
@@ -314,7 +308,6 @@ fun SimplifiedAnalyzerTab(
             onSelect = { selectedSymbol = it }
         )
 
-        Mt5ConnectionQuality(streamStats, clockNowMs)
 
         Mt5PairBadges(selectedSymbol, quote, clockNowMs)
 
@@ -326,7 +319,7 @@ fun SimplifiedAnalyzerTab(
             confidence = if (quoteLive && !marketClosed) insight.confidence else 0,
             reason = when {
                 marketClosed -> "Market Closed · last price shown"
-                !quoteLive -> "Reconnecting... last price shown"
+                !quoteLive -> "Waiting for a fresh tick"
                 else -> insight.reason
             },
             entry = signalPrice.takeIf { levelsValid },

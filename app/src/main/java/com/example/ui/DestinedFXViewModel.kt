@@ -30,6 +30,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -279,6 +280,28 @@ open class DestinedFXViewModel(
 
     // Selected ticker and timeframe for the chart
     val selectedTicker = MutableStateFlow("EUR/USD")
+    // Quotes watchlist is user-owned. It is saved on this phone and read back on open.
+    // A fresh install gets the standard pairs as names only; prices stay empty until MT5 login.
+    val quotesWatchlist = MutableStateFlow<List<String>>(
+        if (isPreview) emptyList()
+        else app.secretsManager.getQuotesWatchlist().ifEmpty {
+            listOf("EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD")
+        }
+    )
+    fun addQuoteSymbol(symbol: String) {
+        val clean = symbol.trim().uppercase().replace(" ", "")
+        if (clean.isBlank() || clean in quotesWatchlist.value) return
+        quotesWatchlist.value = quotesWatchlist.value + clean
+        if (!isPreview) app.secretsManager.saveQuotesWatchlist(quotesWatchlist.value)
+    }
+    fun removeQuoteSymbol(symbol: String) {
+        quotesWatchlist.value = quotesWatchlist.value.filter { it != symbol }
+        if (!isPreview) app.secretsManager.saveQuotesWatchlist(quotesWatchlist.value)
+    }
+    fun selectQuoteSymbol(symbol: String) {
+        selectTicker(symbol)
+        selectScreen(DestinedFXScreen.Charts)
+    }
     val selectedTimeframe = MutableStateFlow("M15")
     val selectedMtfTimeframes = MutableStateFlow(setOf("M5", "M15", "M30", "H1", "H4", "D1", "W1"))
     // Bot configuration is persisted independently and never mirrors Analyzer selections.
@@ -289,7 +312,7 @@ open class DestinedFXViewModel(
     val botLot = MutableStateFlow(if (isPreview) 0.01 else app.secretsManager.getBotLot())
     val scanProgressStage = MutableStateFlow("")
     val riskPercent = MutableStateFlow(0.25)
-    val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)
+    val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Quotes)
     val selectedMt5Mode = MutableStateFlow(if (isPreview) "DEMO" else app.secretsManager.getSelectedMT5Mode())
     val selectedMt5BrokerBrand = MutableStateFlow(if (isPreview) "FBS" else app.secretsManager.getSelectedMT5BrokerBrand())
     // Analyzer follows the most recently identity-verified MT5 login without changing the Bot's
@@ -461,7 +484,7 @@ open class DestinedFXViewModel(
                     null
                 }
                 TelegramSteadyMessages.observeSnapshot(app.secretsManager, profileKey, mode, snapshot)
-                delay(5_000L)
+                delay(2_000L)
             }
         }
     }
@@ -671,6 +694,58 @@ open class DestinedFXViewModel(
                     "Account verified · ${snapshot.actualLogin} @ ${snapshot.actualServer}"
                 } else {
                     snapshot.connectionWarning
+                }
+                // Quotes for the app come only from this account-bound MT5 heartbeat.
+                // No login means brokerQuotes is null and every row stays empty.
+                val rows = snapshot.brokerQuotes
+                if (snapshot.connected && !rows.isNullOrEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val bySymbol = rows.associateBy { it.symbol.uppercase() }
+                    tickers.update { current ->
+                        val next = current.toMutableMap()
+                        quotesWatchlist.value.forEach { watched ->
+                            val q = bySymbol[watched.uppercase().replace("/", "")]
+                                ?: bySymbol[watched.uppercase()]
+                                ?: return@forEach
+                            if (q.bid > 0.0 && q.ask >= q.bid && now - q.timestampMs in -3_000L..15_000L) {
+                                val spread = (q.ask - q.bid)
+                                next[watched] = MarketTicker(
+                                    symbol = watched, price = (q.bid + q.ask) / 2.0,
+                                    changePercent = 0.0, high = q.ask, low = q.bid, spread = spread,
+                                    bias = "", confidence = 0, lastUpdateMillis = q.timestampMs,
+                                    isLive = true, source = "MT5_TERMINAL",
+                                    bid = q.bid, ask = q.ask, hasRealSpread = true,
+                                    kind = "STREAM", hasVerifiedChange = false, marketState = "open"
+                                )
+                            }
+                        }
+                        next
+                    }
+                    _feedItems.value = tickers.value.values.toList()
+                } else if (!snapshot.connected) {
+                    tickers.value = emptyMap()
+                    _feedItems.value = emptyList()
+                }
+                val candleRows = snapshot.brokerCandles
+                if (snapshot.connected && !candleRows.isNullOrEmpty()) {
+                    val byKey = candleRows.groupBy { it.symbol.uppercase() + "-" + it.timeframe.uppercase() }
+                    byKey.forEach { (key, rows) ->
+                        val mapped = rows.sortedBy { it.timestampMs }.map {
+                            com.example.domain.model.Candle(
+                                timestamp = it.timestampMs, open = it.open, high = it.high,
+                                low = it.low, close = it.close, volume = it.volume, complete = it.complete
+                            )
+                        }
+                        // Chart symbol keys are canonical app symbols (EUR/USD). Map the
+                        // terminal symbol back to the watched canonical name when possible.
+                        val canonical = quotesWatchlist.value.firstOrNull {
+                            it.uppercase().replace("/", "") == rows.first().symbol.uppercase().replace("/", "")
+                        } ?: rows.first().symbol
+                        val tf = rows.first().timeframe.uppercase()
+                        candlestickHistory[canonical] = mapped
+                        candlestickHistoryByTimeframe["$canonical-$tf"] = mapped
+                        candlestickHistoryByTimeframe["${rows.first().symbol}-$tf"] = mapped
+                    }
                 }
             }
         } catch (error: Exception) {
@@ -1854,6 +1929,7 @@ open class DestinedFXViewModel(
                 Log.w("DestinedFXViewModel", "Previous crash details could not be read.")
             }
             startMultiPairScanning()
+            startSelectedMt5AnalyzerBridgeMonitor()
 
         // Sync broker connection, quote, and account capital for selectedTicker
         viewModelScope.launch {

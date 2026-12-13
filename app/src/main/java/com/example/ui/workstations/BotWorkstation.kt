@@ -184,7 +184,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
         !bridgeMode -> "REMOTE CONTROL DISABLED"
         bridgeCommandPending && bridgePendingAction in setOf("START", "RESUME") -> "STARTING / AWAITING ACK"
         bridgeCommandPending && bridgePendingAction in setOf("STOP", "EMERGENCY_STOP") -> "STOPPING / AWAITING ACK"
-        displaySnapshot != null && !displaySnapshot.connected -> "MT5 is reconnecting. Waiting for a fresh authenticated broker snapshot."
+        displaySnapshot != null && !displaySnapshot.connected -> "Waiting for MT5 login."
         verifiedRemoteSnapshotForBot != null -> when (displaySnapshot?.state?.uppercase()) {
             "ERROR", "FAILED", "EXCEPTION" -> "NEEDS ATTENTION"
             else -> displaySnapshot?.state?.replace('_', ' ') ?: "STATUS UNAVAILABLE"
@@ -370,7 +370,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     if (fresh == null) {
                         bridgeSnapshot = null
                         liveAccountSnapshot = null
-                        liveAccountStatus = "Reconnecting automatically..."
+                        liveAccountStatus = "Waiting for MT5 login..."
                         delay(5_000)
                         continue
                     }
@@ -407,7 +407,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         liveAccountStatus = "$selectedAccountMode MT5 account verified · heartbeat ${liveAccount?.optInt("heartbeat_age_seconds", -1)}s"
                     } else {
                         liveAccountSnapshot = null
-                        liveAccountStatus = "Reconnecting automatically... waiting for a fresh matching MT5 account heartbeat."
+                        liveAccountStatus = "Waiting for a fresh MT5 login..."
                     }
                     val sessionSnapshotKey = fresh.raw.optString("last_heartbeat_at", "") + ":" +
                         (fresh.raw.optJSONObject("last_command")?.toString() ?: "")
@@ -585,7 +585,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                 catch (_: Exception) {
                     bridgeSnapshot = null
                     liveAccountSnapshot = null
-                    liveAccountStatus = "Reconnecting automatically..."
+                    liveAccountStatus = "Waiting for MT5 login..."
                     bridgeMessage = if (bridgeCommandPending) "UNKNOWN request $bridgePendingId: bridge unreachable or authorization required. Do not resend; reconcile or revoke pairing." else "Bridge unreachable or authorization required"
                 }
                 delay(5_000)
@@ -879,7 +879,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         singleLine = true
                     )
                     if (marketRows.isEmpty()) {
-                        Text("Market prices reconnecting...", color = WarningAmber, fontSize = 9.sp,
+                        Text("Waiting for live prices...", color = WarningAmber, fontSize = 9.sp,
                             modifier = Modifier.testTag("market_quotes_status"))
                     } else {
                         marketRows.forEach { ticker ->
@@ -906,7 +906,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     )
                                     Text(
                                         if (ticker.marketState.equals("closed", true)) "Market Closed"
-                                        else if (live) "Live" else "Reconnecting...",
+                                        else if (live) "Live" else "—",
                                         color = if (ticker.marketState.equals("closed", true)) Color.Gray
                                             else if (live) ProfitGreen else WarningAmber,
                                         fontSize = 9.sp
@@ -3161,7 +3161,7 @@ private fun BridgeTelemetry(
     val current = snapshot.takeIf { verified }
     val unavailable = when {
         snapshot == null -> "Unavailable"
-        !snapshot.connected -> "MT5 is reconnecting. Account details remain unverified until the next authenticated heartbeat."
+        !snapshot.connected -> "Account details appear after MT5 login."
         else -> "STALE / UNVERIFIED"
     }
     val currency = current?.currency?.ifBlank { unavailable } ?: unavailable
@@ -3313,7 +3313,7 @@ private fun ManagedMt5AccountMetrics(snapshot: MT5RemoteBridgeClient.Snapshot?, 
             it.balance != null && it.balance > 0.0 && it.equity != null && it.equity > 0.0 && it.margin != null && it.freeMargin != null
     }
     if (metrics == null) {
-        val warning = "MT5 is reconnecting. Balance and account figures remain unavailable until a fresh authenticated snapshot arrives."
+        val warning = "Balance and account figures appear after MT5 login."
         Text(warning, color = LossRed, fontSize = 11.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.fillMaxWidth().testTag("mt5_${surface}_metrics_disconnected"))
         return

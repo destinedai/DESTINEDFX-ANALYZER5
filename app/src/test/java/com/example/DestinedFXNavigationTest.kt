@@ -15,7 +15,7 @@ class DestinedFXNavigationTest {
     @Test
     fun primaryNavigationExposesTheThreeOwnerPriorityWorkspacesInOrder() {
         assertEquals(
-            listOf("Analyzer", "Bot", "Trade Review"),
+            listOf("Quotes", "Charts", "Bot", "Trade Review", "More"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
     }

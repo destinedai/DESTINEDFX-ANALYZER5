@@ -53,7 +53,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.di.AppContainer
 import com.example.ui.DestinedFXApp
 import com.example.ui.DestinedFXViewModel
-import com.example.ui.BrandWelcome
 import com.example.ui.theme.*
 import com.example.security.AppSecurityGuard
 
@@ -137,18 +136,11 @@ class MainActivity : FragmentActivity() {
             }
             val app = (LocalContext.current.applicationContext as MyApplication)
             val initStatus by app.initStatus.collectAsStateWithLifecycle()
-            val hostWarmupStatus by app.mt5HostWarmupStatus.collectAsStateWithLifecycle()
-            var showBrandWelcome by rememberSaveable { mutableStateOf(true) }
             // Never create dependency-backed ViewModels until initialization explicitly succeeds.
+            // v1.0.17: the app opens straight to the home screen. No brand screen, no banner.
             val isReady = initStatus is MyApplication.InitState.Ready
 
-            if (showBrandWelcome && initStatus !is MyApplication.InitState.Failed) {
-                DestinedFXTheme {
-                    Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
-                        BrandWelcome(onFinished = { showBrandWelcome = false })
-                    }
-                }
-            } else if (isReady) {
+            if (isReady) {
                 val mainVm: DestinedFXViewModel = viewModel(factory = AppContainer.Factory)
                 mainViewModel = mainVm
                 val themeMode by mainVm.themeMode.collectAsStateWithLifecycle()
@@ -157,14 +149,6 @@ class MainActivity : FragmentActivity() {
                     Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                         Box(Modifier.fillMaxSize()) {
                             DestinedFXApp(viewModel = mainVm)
-                            if (hostWarmupStatus == "CONNECTING") {
-                                Text(
-                                    "RECONNECTING...",
-                                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
-                                    color = ElectricCyan,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
                         }
                     }
                 }

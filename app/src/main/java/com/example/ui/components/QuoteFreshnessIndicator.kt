@@ -48,7 +48,7 @@ fun QuoteFreshnessIndicator(
         marketClosed -> "Market Closed"
         freshness == QuoteFreshness.LIVE -> "Live"
         freshness == QuoteFreshness.CONNECTING -> "Connecting..."
-        else -> "Reconnecting..."
+        else -> "Waiting for tick"
     }
     val baseText = if (marketClosed) status else listOfNotNull(status, age).joinToString(" • ")
     val text = if (freshness == QuoteFreshness.LIVE || marketClosed) baseText
