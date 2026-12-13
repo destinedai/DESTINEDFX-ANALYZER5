@@ -126,7 +126,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     }
     val feedStatusLabel = when {
         hasFreshQuote -> "Live"
-        else -> "Login to see live prices"
+        else -> "Waiting for live feed"
     }
 
     Scaffold(
@@ -154,7 +154,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                         )
                         if (!hasFreshQuote) {
                             Text(
-                                text = "Login to see live prices",
+                                text = "Waiting for live feed",
                                 fontSize = 11.sp, color = TextSecondary,
                                 modifier = Modifier.testTag("market_feed_status")
                             )

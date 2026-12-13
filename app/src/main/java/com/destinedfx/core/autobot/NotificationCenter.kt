@@ -160,7 +160,7 @@ class BotEventNotifier(
         is BotEvent.DailyLossLimitHit -> center.post(event.timeMillis, NotificationCategory.PROFIT_LOSS, NotificationTone.LOSS,
             "Daily Loss Limit reached", "Bot stopped. Today's P/L -$${AutoTraderEngine.money(kotlin.math.abs(event.todayProfit))}", NotificationTarget.TRADE_REVIEW)
         is BotEvent.Disconnected -> center.post(event.timeMillis, NotificationCategory.LOGIN, NotificationTone.LOSS,
-            "MT5 Disconnected", "Reconnecting... Bot paused, no trades will be sent", NotificationTarget.BOT)
+            "MT5 Disconnected", "Waiting for connection. Bot paused, no trades will be sent", NotificationTarget.BOT)
         is BotEvent.Reconnected -> center.post(event.timeMillis, NotificationCategory.LOGIN, NotificationTone.PROFIT,
             "MT5 Reconnected", "Bot scanning resumed", NotificationTarget.BOT)
         is BotEvent.SignalFound -> event.signal.let { s ->

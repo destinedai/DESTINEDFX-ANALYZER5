@@ -199,7 +199,7 @@ class MT5AccountSessionService : Service() {
                     } catch (_: CancellationException) {
                         throw CancellationException()
                     } catch (_: Exception) {
-                        updateForeground("Reconnecting · monitoring remains active")
+                        updateForeground("Waiting for connection · monitoring remains active")
                     }
                     delay(5_000L)
                 }

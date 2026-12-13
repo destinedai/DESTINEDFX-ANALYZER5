@@ -234,15 +234,15 @@ object ConnectFailures {
         "ACCOUNT_DISABLED" to "The broker reports this account as disabled.",
         "OWNER_BOOTSTRAP_REQUIRED" to "Enter the one-time owner bootstrap code for this first public bridge pairing. It expires after 10 minutes.",
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
-        "MANAGEMENT_SERVICE_UNAVAILABLE" to "DestinedFX is reconnecting. Check your internet connection; your broker password has not been sent.",
-        "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL Codespaces host can disconnect during LIVE use. Reconnect the host and verify the MT5 account again.",
+        "MANAGEMENT_SERVICE_UNAVAILABLE" to "DestinedFX is not ready yet. Check your internet connection; your broker password has not been sent.",
+        "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL Codespaces host can disconnect during LIVE use. Start the host again and verify the MT5 account again.",
         "HOST_WAKE_FAILED" to "MT5 host did not answer after 60 seconds of automatic wake checks. No broker password was sent.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
         "PROVIDER_AUTH_FAILED" to "Provider authorization failed. Check the grant and try again.",
         "ACCOUNT_IDENTITY_MISMATCH" to "Provider account identity did not match the selected authorized account.",
         "PROVIDER_DATA_STALE" to "Provider session or account data is not fresh.",
         "SECURE_STORAGE_UNAVAILABLE" to "Secure device storage is unavailable; provider login is blocked.",
-        "CONNECT_TIMEOUT" to "The MT5 host has not answered yet. Your login form is ready to retry after it reconnects.",
+        "CONNECT_TIMEOUT" to "The MT5 host has not answered yet. Your login form is ready to retry when the host is ready.",
         "HOST_CAPACITY_TIMEOUT" to "The trading host is busy. Login was not confirmed; please retry when the host is ready.",
         "PAIRING_TERMINAL_ALREADY_ACTIVE" to "This broker profile already has another account provisioning or connected. Revoke it and wait for verified cleanup before switching accounts.",
         "FORM_INCOMPLETE" to "Fill in every field first.",
@@ -266,7 +266,7 @@ object ConnectFailures {
             listOf("SERVER_NOT_FOUND", "INVALID_SERVER", "UNKNOWN_SERVER", "SERVER_REJECTED")
                 .any { detail.contains(it) } -> sentence("SERVER_NOT_FOUND")
             listOf("HTTP 404", "HTTP 500", "HTTP 401", "HTTP 403", "NULLPOINTER", "STACK TRACE", "EXCEPTION")
-                .any { detail.contains(it) } -> "Codespace is reconnecting automatically. Please retry Login when it is ready."
+                .any { detail.contains(it) } -> "Codespace is not ready yet. Please retry Login when it is ready."
             error is java.net.UnknownHostException ||
                 error is java.net.ConnectException ||
                 error is java.net.SocketTimeoutException ||

@@ -40,10 +40,10 @@ internal data class TradingViewLoadState(
         message = evidence
     )
 
-    fun reconnecting(reason: String = "Connection interrupted — reconnecting to market data..."): TradingViewLoadState =
+    fun reconnecting(reason: String = "Connection interrupted. Waiting for market data..."): TradingViewLoadState =
         copy(status = TradingViewLoadStatus.RECONNECTING, message = reason)
 
-    fun connectionLost(reason: String = "Connection interrupted — reconnecting to market data..."): TradingViewLoadState =
+    fun connectionLost(reason: String = "Connection interrupted. Waiting for market data..."): TradingViewLoadState =
         copy(status = TradingViewLoadStatus.CONNECTION_LOST, message = reason)
 
     fun dataStale(reason: String): TradingViewLoadState =

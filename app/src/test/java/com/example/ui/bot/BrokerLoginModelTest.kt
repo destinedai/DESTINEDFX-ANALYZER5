@@ -215,7 +215,7 @@ class BrokerLoginModelTest {
 
     @Test fun unexpectedTransportErrorsNeverExposeRawCodesOrRuntimeText() {
         val message = ConnectFailures.exceptionSentence(IllegalStateException("HTTP 500 NullPointerException"))
-        assertTrue(message.contains("Codespace is reconnecting automatically"))
+        assertTrue(message.contains("Codespace is not ready yet"))
         listOf("500", "404", "TIMEOUT", "NULL", "EXCEPTION").forEach {
             assertFalse("Raw diagnostic $it must not reach the login UI.", message.contains(it, ignoreCase = true))
         }

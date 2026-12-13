@@ -73,7 +73,7 @@ class BinanceBookTickerStream(
     }
     private fun retry(url: String, why: String) {
         if (stopped) return
-        onEvent(StreamEvent.State(MarketDataHealth.DISCONNECTED, "reconnecting after $why"))
+        onEvent(StreamEvent.State(MarketDataHealth.DISCONNECTED, "waiting for connection after $why"))
         scheduler(backoff.nextDelayMs()) { if (!stopped) connect(url) }
     }
 }

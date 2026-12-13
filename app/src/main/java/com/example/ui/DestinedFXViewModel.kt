@@ -204,6 +204,11 @@ open class DestinedFXViewModel(
 
     // Active Market Tickers
     val tickers = MutableStateFlow<Map<String, MarketTicker>>(emptyMap())
+    /**
+     * Public live feed only. This is the single price source for Quotes and Analyzer.
+     * A broker Bid/Ask never enters this map, so a login can never replace a public price.
+     */
+    val publicTickers = MutableStateFlow<Map<String, MarketTicker>>(emptyMap())
     val quoteDiagnostics: StateFlow<Map<String, String>>
         get() = if (isPreview) MutableStateFlow(emptyMap()) else app.marketDataRepository.quoteDiagnostics
 
@@ -577,7 +582,7 @@ open class DestinedFXViewModel(
             val before = client.state()
             _managedMt5BridgeSnapshot.value = before
             require(before.connected && before.terminalOnline && before.heartbeatFresh) {
-                "MT5 reconnecting... order not sent"
+                "MT5 not connected. Order not sent."
             }
             val eaSymbol = before.raw.optJSONObject("configuration")?.optJSONArray("symbols")
                 ?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
@@ -808,6 +813,23 @@ open class DestinedFXViewModel(
         if (fetched.isNotEmpty()) {
             candlestickHistory[symbol] = fetched
             candlestickHistoryByTimeframe[symbol + "-" + tfKey] = fetched
+        }
+        return fetched
+    }
+
+    /**
+     * Chart bars for the Analyzer. Public live feed only, so no login is needed and a broker
+     * account can never change an Analyzer bar. An empty list means "waiting"; no bar is faked.
+     */
+    suspend fun ensurePublicChartCandles(symbol: String, timeframe: String): List<Candle> {
+        if (isPreview) return emptyList()
+        val tfKey = if (timeframe == "60") "H1" else timeframe
+        val memoryKey = symbol + "-" + tfKey
+        val fetched = withTimeoutOrNull(8_000L) {
+            app.marketDataRepository.getCandles(symbol, tfKey, 200)
+        }.orEmpty()
+        if (fetched.isNotEmpty()) {
+            candlestickHistoryByTimeframe[memoryKey] = fetched
         }
         return fetched
     }
@@ -1270,7 +1292,7 @@ open class DestinedFXViewModel(
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             quickHostHealth.value = "NOT READY"
-            quickHostError.value = "Management service is reconnecting. DestinedFX will check again automatically."
+            quickHostError.value = "Management service is not ready yet. DestinedFX will check again automatically."
             managementServiceState.value = "NOT READY · ${quickHostError.value}"
             throw e
         }
@@ -1324,7 +1346,7 @@ open class DestinedFXViewModel(
                     withContext(Dispatchers.IO) { bridge.hostLifecycle() }
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    bridgeFailure = "Codespaces Main is reconnecting."
+                    bridgeFailure = "Codespaces Main is not ready yet."
                     null
                 }
                 if (existingHost != null) {
@@ -1353,7 +1375,7 @@ open class DestinedFXViewModel(
                 onResult("GREEN READY · Codespace ${started.codespaceName}; Bridge /health passed at $bridgeUrl; Management API /health passed at $managementUrl. EPHEMERAL is DEMO-only; LIVE remains locked.")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val safe = "Codespaces is reconnecting. DestinedFX will retry host discovery automatically."
+                val safe = "Codespaces is not ready yet. DestinedFX will retry host discovery automatically."
                 quickHostHealth.value = "NOT READY"
                 quickHostHealth.value = "NOT READY"
                 quickHostError.value = safe
@@ -1990,6 +2012,8 @@ open class DestinedFXViewModel(
             while (true) {
                 try {
                     app.marketDataRepository.tickerFlow.collect { publicMap ->
+                        // Quotes and Analyzer read this map only. A broker row never enters it.
+                        publicTickers.value = publicMap.filterValues { it.source != "MT5_TERMINAL" }
                         // Broker rows win over public rows for the same symbol.
                         val now = System.currentTimeMillis()
                         val brokerRows = tickers.value.filterValues {
@@ -2200,7 +2224,7 @@ open class DestinedFXViewModel(
                 _botActive.value = active
                 onResult?.invoke(true, null)
             } catch (e: Exception) {
-                onResult?.invoke(false, "Automation could not start. Check the selected account and try again after reconnection.")
+                onResult?.invoke(false, "Automation could not start. Check the selected account and try again when it is ready.")
             }
         }
     }
@@ -2263,7 +2287,7 @@ open class DestinedFXViewModel(
                     backgroundScanStatus.value = "App-session scan cycle complete; monitoring continues while this process is active."
                 } catch (e: Exception) {
                     Log.e("DestinedFXViewModel", "Background scanner will retry on its next cycle.")
-                    backgroundScanStatus.value = "Surveillance reconnecting: retrying..."
+                    backgroundScanStatus.value = "Surveillance paused: retrying quietly..."
                 }
                 delay(300_000L)
             }
@@ -2430,7 +2454,7 @@ open class DestinedFXViewModel(
     }
 
     fun reconnectMT5Session(onResult: (Boolean, String?) -> Unit) {
-        onResult(false, "Legacy MT5 reconnect is disabled. Reconnect through Bot → Managed MT5 and verify a fresh terminal heartbeat.")
+        onResult(false, "The old MT5 login is closed. Use the Bot login and verify a fresh terminal heartbeat.")
     }
     fun selectBroker(type: com.example.data.broker.BrokerType) {
         if (isPreview) return

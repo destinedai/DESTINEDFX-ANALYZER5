@@ -808,16 +808,16 @@ fun MetaTraderBrokerFlow(
                         Text("Fresh account details were not returned by the verified session.", color = WarningAmber)
                     } else {
                         if (modeMismatch && verifiedMode != null) {
-                            Text("Terminal reports $verifiedMode; reconnect as $verifiedMode", color = WarningAmber, modifier = Modifier.testTag("terminal_mode_mismatch"))
+                            Text("Terminal reports $verifiedMode. Switch to $verifiedMode.", color = WarningAmber, modifier = Modifier.testTag("terminal_mode_mismatch"))
                             Button(
                                 onClick = {
                                     val retryForm = LoginRules.withMode(form, LoginMode.valueOf(requireNotNull(verifiedMode)))
                                     form = retryForm
                                     connect(spec, retryForm.copy(type = AccessType.TRADE))
                                 },
-                                modifier = Modifier.fillMaxWidth().testTag("reconnect_reported_mode"),
+                                modifier = Modifier.fillMaxWidth().testTag("switch_reported_mode"),
                                 colors = ButtonDefaults.buttonColors(containerColor = LoginBlue),
-                            ) { Text("RECONNECT AS $verifiedMode") }
+                            ) { Text("SWITCH TO $verifiedMode") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                             AccountTab.values().forEach { tab ->

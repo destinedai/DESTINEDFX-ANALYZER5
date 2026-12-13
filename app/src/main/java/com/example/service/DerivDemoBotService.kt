@@ -328,7 +328,7 @@ class DerivDemoBotService : Service() {
                 return
             }
             if (connectWithBoundedRetry(gateway)) break
-            update("RECONNECTING — Deriv connection retries continue; no new purchases are permitted")
+            update("RETRYING — Deriv connection retries continue; no new purchases are permitted")
             delay(15_000L)
         }
         if (!currentCoroutineContext().isActive || stopRequested) return
@@ -425,7 +425,7 @@ class DerivDemoBotService : Service() {
                         now - portfolio.retrievedAtMs in 0..8_000L
                     if (gateway.connectionState.value != com.example.data.deriv.DerivConnectionState.READY ||
                         !accountMatches || !balanceFresh || !portfolioFresh
-                    ) update("RECONNECTING — authenticated accepted DEMO session or fresh matched risk data is unavailable; purchases paused")
+                    ) update("RETRYING — authenticated accepted DEMO session or fresh matched risk data is unavailable; purchases paused")
                 }
                 delay(1_000L)
             }
@@ -541,7 +541,7 @@ class DerivDemoBotService : Service() {
                 val balanceAge = System.currentTimeMillis() - gateway.accountMetricsUpdatedAtMs.value
                 if (metrics == null || !metrics.balance.isFinite() || metrics.balance < 0.0 ||
                     !metrics.currency.equals(account.currency, ignoreCase = true) || balanceAge !in 0..8_000L) {
-                    update("RECONNECTING — fresh verified ${account.mode.uppercase()} balance is unavailable; purchases paused")
+                    update("RETRYING — fresh verified ${account.mode.uppercase()} balance is unavailable; purchases paused")
                     if (!connectWithBoundedRetry(gateway)) {
                         stopSafely("ERROR — could not refresh the authenticated ${account.mode.uppercase()} balance; trading remains stopped")
                         return
@@ -557,7 +557,7 @@ class DerivDemoBotService : Service() {
                     !portfolio.currency.equals(account.currency, ignoreCase = true) ||
                     portfolioAge !in 0..8_000L || portfolio.contracts.any { !it.profit.isFinite() }
                 ) {
-                    update("RECONNECTING — daily risk cannot be verified from a fresh account-matched Deriv portfolio; purchases paused")
+                    update("RETRYING — daily risk cannot be verified from a fresh account-matched Deriv portfolio; purchases paused")
                     if (!connectWithBoundedRetry(gateway)) {
                         stopSafely("ERROR — Deriv daily risk data could not be refreshed; trading remains stopped")
                         return
@@ -711,7 +711,7 @@ class DerivDemoBotService : Service() {
                     ))
                 }
                 if (management.blockedReason != null) {
-                    update("RECONNECTING — contract management is waiting for broker confirmation: ${management.blockedReason.take(150)}")
+                    update("RETRYING — contract management is waiting for broker confirmation: ${management.blockedReason.take(150)}")
                     delay(lifecycleHarness?.activeWaitDelayMs ?: 1_000L)
                     continue
                 }
@@ -804,7 +804,7 @@ class DerivDemoBotService : Service() {
                                 delay(lifecycleHarness?.pauseDelayMs ?: 5_000L)
                             }
                             reason.startsWith("PORTFOLIO_RETRYABLE") || reason.startsWith("PORTFOLIO_REQUIRED") || reason.startsWith("BALANCE_REQUIRED") -> {
-                                update("RECONNECTING — $reason; purchases paused")
+                                update("RETRYING — $reason; purchases paused")
                                 if (!connectWithBoundedRetry(gateway)) {
                                     stopSafely("ERROR — reconnect exhausted after portfolio validation failure; trading remains stopped")
                                     return
@@ -837,7 +837,7 @@ class DerivDemoBotService : Service() {
             } catch (_: CancellationException) {
                 throw CancellationException()
             } catch (error: Exception) {
-                update("RECONNECTING — purchases paused: ${error.message?.take(140)}")
+                update("RETRYING — purchases paused: ${error.message?.take(140)}")
                 if (!connectWithBoundedRetry(gateway)) {
                     stopSafely("ERROR — bounded reconnect policy exhausted; reconciliation required")
                     return
@@ -862,19 +862,19 @@ class DerivDemoBotService : Service() {
             when (result.status) {
                 DerivReconciliationStatus.READY -> {
                     if (executor.syncKnownContracts()) return true
-                    update("RECONNECTING — fresh portfolio refresh failed; purchases remain paused")
+                    update("RETRYING — fresh portfolio refresh failed; purchases remain paused")
                 }
                 DerivReconciliationStatus.MANUAL_RECONCILIATION_REQUIRED -> {
                     stopSafely("Safety blocked — ${result.reason}. Manual broker reconciliation is required; no new purchase will be sent.")
                     return false
                 }
                 DerivReconciliationStatus.RETRYABLE_FAILURE -> {
-                    update("RECONNECTING — ${result.reason.take(140)}; purchases remain paused")
+                    update("RETRYING — ${result.reason.take(140)}; purchases remain paused")
                 }
             }
             if (gateway.connectionState.value != com.example.data.deriv.DerivConnectionState.READY) {
                 if (!connectWithBoundedRetry(gateway)) {
-                    update("RECONNECTING — bounded attempt batch exhausted; the foreground service will retry")
+                    update("RETRYING — bounded attempt batch exhausted; the foreground service will retry")
                     delay(15_000L)
                 }
             } else {
@@ -893,7 +893,7 @@ class DerivDemoBotService : Service() {
                     (application as? MyApplication)?.secretsManager?.getDerivAccountMode()?.equals("demo", true) == true
             },
             onAttempt = { attempt ->
-                update(if (attempt == 0) "CONNECTING — verifying selected Deriv account" else "RECONNECTING — attempt ${attempt + 1}/$MAX_RECONNECT_ATTEMPTS")
+                update(if (attempt == 0) "CONNECTING — verifying selected Deriv account" else "RETRYING — attempt ${attempt + 1}/$MAX_RECONNECT_ATTEMPTS")
             },
             pause = { delay(it) },
             reconnect = {

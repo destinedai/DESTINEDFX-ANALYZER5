@@ -149,14 +149,14 @@ class AutoTraderEngine(
         if (!bridge.isConnected()) {
             if (!wasDisconnected) {
                 wasDisconnected = true
-                log(now, LogKind.INFO, LogTone.LOSS, "MT5 disconnected - bot PAUSED, no trades until reconnected")
+                log(now, LogKind.INFO, LogTone.LOSS, "MT5 disconnected - bot PAUSED, no trades until it is back")
                 emit(BotEvent.Disconnected(now))
             }
             return
         }
         if (wasDisconnected) {
             wasDisconnected = false
-            log(now, LogKind.INFO, LogTone.SCANNING, "MT5 reconnected - scanning resumed")
+            log(now, LogKind.INFO, LogTone.SCANNING, "MT5 connected - scanning resumed")
             emit(BotEvent.Reconnected(now))
         }
 

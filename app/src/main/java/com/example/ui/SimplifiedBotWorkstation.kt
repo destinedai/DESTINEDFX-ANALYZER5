@@ -622,7 +622,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     expectedServer = demoServer
                 ) && fresh.snapshotsValid) { "Fresh terminal identity, heartbeat or account snapshots do not match the selected DEMO account." }
                 val generation = secrets.getManagedMT5CredentialGeneration("${broker}_DEMO")
-                require(generation.isNotBlank()) { "Current MT5 credential generation is unavailable; reconnect the DEMO account." }
+                require(generation.isNotBlank()) { "Current MT5 credential generation is unavailable; log in to the DEMO account again." }
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
                 val modeIdentity = com.example.data.broker.ModeAccountIdentity(
                     path = com.example.data.broker.ModePath.valueOf("${broker}_MT5"),
@@ -1849,7 +1849,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         githubHostMessage = "GitHub App authorized. Found ${matches.size} matching Codespace(s)."
                                     }
                                 } catch (error: Exception) {
-                                    githubHostMessage = "GitHub authorization could not be verified. Check the device approval and reconnect."
+                                    githubHostMessage = "GitHub authorization could not be verified. Check the device approval and connect again."
                                 } finally { hostLifecycleBusy = false }
                             }
                         },
@@ -2159,10 +2159,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     runCatching {
                                         val expectedLogin = secrets.getManagedMT5AccountLogin("${selectedMt5Broker}_DEMO")
                                         val expectedServer = secrets.getManagedMT5AccountServer("${selectedMt5Broker}_DEMO")
-                                        val fresh = mt5Snapshot ?: error("Current DEMO terminal snapshot is unavailable; reconnect and verify again.")
+                                        val fresh = mt5Snapshot ?: error("Current DEMO terminal snapshot is unavailable; log in again and verify.")
                                         require(isVerifiedMt5Connection(fresh.connected, fresh.workerStatus == "READY", fresh.terminalOnline, fresh.heartbeatFresh, fresh.accountVerified, fresh.brokerIdentityVerified, fresh.actualAccountMode, "DEMO", fresh.actualLogin, expectedLogin, fresh.actualServer, expectedServer) && fresh.snapshotsValid) { "Current read-only DEMO identity/heartbeat/snapshot check no longer passes; verify again." }
                                         val generation = secrets.getManagedMT5CredentialGeneration("${selectedMt5Broker}_DEMO")
-                                        require(generation.isNotBlank()) { "Current credential generation unavailable; reconnect DEMO." }
+                                        require(generation.isNotBlank()) { "Current credential generation unavailable; log in to DEMO again." }
                                         val identity = com.example.data.broker.ModeAccountIdentity(com.example.data.broker.ModePath.valueOf("${selectedMt5Broker}_MT5"), selectedMt5Broker, expectedLogin, expectedServer, com.example.data.broker.AccountMode.DEMO, generation)
                                         require(identity == pendingMt5DemoPassIdentity) { "Account identity or credential generation changed after PASS validation; import and verify again." }
                                         val passDigest = requireNotNull(pendingMt5DemoPassDigest)
@@ -2205,10 +2205,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     mt5Snapshot?.actualServer?.isNotBlank() == true && mt5Snapshot?.actualServer != secrets.getManagedMT5AccountServer(slot) -> "Mismatch"
                                     mt5Snapshot?.managedState in setOf("PROVISIONING", "QUEUED", "STARTING") -> "Provisioning"
                                     mt5Snapshot?.managedState == "AUTHENTICATING" -> "Authenticating"
-                                    mt5Snapshot?.terminalOnline != true -> "Reconnect"
+                                    mt5Snapshot?.terminalOnline != true -> "Login again"
                                     mt5Snapshot?.heartbeatFresh != true -> "Stale"
                                     mt5Snapshot?.heartbeatFresh == true && mt5Snapshot?.brokerIdentityVerified != true -> "Identity mismatch"
-                                    mt5Snapshot?.state == "OFFLINE" -> "Reconnect"
+                                    mt5Snapshot?.state == "OFFLINE" -> "Login again"
                                     connected -> "Connected"
                                     else -> "Authenticating"
                                 } else if (secrets.getMT5BridgeAccountAppToken(slot).isNotBlank()) "Paired" else if (saved) "Registered" else "Not configured"
@@ -2882,6 +2882,9 @@ private fun ConnectedBotDashboard(
         mt5Snapshot?.profitToday?.let { "$it ${mt5Snapshot?.currency.orEmpty()}" } ?: "—"
     } else "—"
     val canStart = if (broker.usesManagedMt5Terminal) mt5Ready else derivAccount != null
+    val scope = rememberCoroutineScope()
+    var closingTicket by remember { mutableStateOf<String?>(null) }
+    var closeMessage by remember { mutableStateOf<String?>(null) }
     val strategyName = com.destinedfx.core.strategy.StrategyRegistry.allStrategies
         .firstOrNull { it.id == botStrategyId }?.name ?: botStrategyId
     Column(
@@ -2902,9 +2905,21 @@ private fun ConnectedBotDashboard(
                         Text(displayEquity, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("PROFIT TODAY", color = TextSecondary, fontSize = 9.sp)
-                        Text(displayProfit, color = if (mt5Snapshot?.profitToday?.let { it >= 0.0 } == true) ProfitGreen else TextPrimary,
-                            fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("MARGIN", color = TextSecondary, fontSize = 9.sp)
+                        Text(
+                            if (broker.usesManagedMt5Terminal) {
+                                if (mt5Ready) "${mt5Snapshot?.margin} ${mt5Snapshot?.currency}" else "—"
+                            } else "—",
+                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("OPEN TRADES", color = TextSecondary, fontSize = 9.sp)
+                        Text(
+                            if (mt5Ready) botPositions.size.toString() else "—",
+                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                            modifier = Modifier.testTag("bot_open_trades")
+                        )
                     }
                 }
                 if (broker.usesManagedMt5Terminal) {
@@ -2931,6 +2946,7 @@ private fun ConnectedBotDashboard(
                 val statusText = if (broker.usesManagedMt5Terminal && !mt5Ready) "MT5 NOT CONNECTED" else if (running) "RUNNING" else "STOPPED"
                 Text("Status: $statusText", color = if (statusText == "RUNNING") ProfitGreen else TextSecondary,
                     fontSize = 15.sp, fontWeight = FontWeight.Black)
+                Text(displayProfit.let { "Profit today: " + it }, color = TextSecondary, fontSize = 11.sp)
             }
         }
         if (broker.usesManagedMt5Terminal) {
@@ -3028,19 +3044,19 @@ private fun ConnectedBotDashboard(
                     modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_stop_button"),
                     colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White)) {
                     Icon(Icons.Default.Stop, contentDescription = null)
-                    Text("STOP AUTO BOT", fontWeight = FontWeight.Black)
+                    Text("STOP BOT", fontWeight = FontWeight.Black)
                 }
             } else {
                 Button(onClick = onStart, enabled = canStart && !commandPending,
                     modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_start_button"),
                     colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground)) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Text("START AUTO BOT", fontWeight = FontWeight.Black)
+                    Text("START BOT", fontWeight = FontWeight.Black)
                 }
             }
             OutlinedButton(onClick = onVerify, enabled = !commandPending,
-                modifier = Modifier.weight(1f).height(54.dp)) {
-                Text("VERIFY", fontWeight = FontWeight.Black, fontSize = 11.sp)
+                modifier = Modifier.weight(1f).height(54.dp).testTag("bot_refresh_button")) {
+                Text("REFRESH", fontWeight = FontWeight.Black, fontSize = 11.sp)
             }
         }
         statusMessage?.takeIf { it.isNotBlank() }?.let { Text(it, color = if (it.contains("NOT CONNECTED") || it.contains("not confirmed")) LossRed else TextSecondary, fontSize = 11.sp, lineHeight = 15.sp) }
@@ -3051,11 +3067,32 @@ private fun ConnectedBotDashboard(
             Text("No open Bot trades.", color = TextSecondary, fontSize = 11.sp)
         } else {
             botPositions.forEach { position ->
-                Text(
-                    "${position.optString("symbol")} · ${position.optString("direction")} · Lot ${position.optDouble("volume", 0.0)} · Profit ${position.optDouble("floating_profit", 0.0)}",
-                    color = TextPrimary, fontSize = 11.sp
-                )
+                val ticket = position.optString("ticket")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${position.optString("symbol")} · ${position.optString("direction")} · Lot ${position.optDouble("volume", 0.0)} · Profit ${position.optDouble("floating_profit", 0.0)}",
+                        color = TextPrimary, fontSize = 11.sp, modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (ticket.isBlank() || closingTicket != null) return@OutlinedButton
+                            scope.launch {
+                                closingTicket = ticket
+                                closeMessage = runCatching { viewModel.closeAnalyzerPosition(ticket) }
+                                    .getOrElse { "Close failed: ${it.message ?: "unknown error"}" }
+                                closingTicket = null
+                            }
+                        },
+                        enabled = closingTicket == null && ticket.isNotBlank(),
+                        modifier = Modifier.testTag("bot_close_$ticket")
+                    ) {
+                        Text(if (closingTicket == ticket) "CLOSING" else "CLOSE", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
+                }
             }
+        }
+        closeMessage?.let {
+            Text(it, color = if (it.startsWith("Close failed")) LossRed else ProfitGreen, fontSize = 11.sp)
         }
         Text("CLOSED TRADES", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
         if (closedDeals.isEmpty()) {
@@ -3068,7 +3105,6 @@ private fun ConnectedBotDashboard(
                 )
             }
         }
-        MeasurementJournalCard()
     }
 }
 

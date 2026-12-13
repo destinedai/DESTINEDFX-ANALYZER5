@@ -48,7 +48,7 @@ data class BiquoteTick(
     /**
      * Liveness uses the phone's own receive clock, never the server's second-truncated quote
      * timestamp. Comparing server time with the phone clock made any 1-3 s clock skew flip the
-     * UI to "Reconnecting..." while ticks were streaming normally.
+     * UI to a waiting state while ticks were streaming normally.
      */
     fun isLive(nowMs: Long = System.currentTimeMillis()): Boolean =
         !stale && marketState.equals("open", true) &&

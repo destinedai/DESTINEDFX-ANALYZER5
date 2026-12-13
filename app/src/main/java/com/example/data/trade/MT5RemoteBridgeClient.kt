@@ -413,7 +413,7 @@ class MT5RemoteBridgeClient(
         } catch (error: Exception) {
             mainDiscoveryOnline = false
             BridgeDiscovery("OFFLINE", autoWakeStatus = "AUTO_WAKE_IN_PROGRESS",
-                message = "Main Bridge is reconnecting. DestinedFX will check again automatically.",
+                message = "Main Bridge is not ready yet. DestinedFX will check again automatically.",
                 supportOnline = false)
         }
     }
@@ -2002,7 +2002,7 @@ class MT5RemoteBridgeClient(
                 is UnknownHostException ->
                     "Codespaces Main could not be reached. DestinedFX will rediscover its address and retry."
                 is ConnectException ->
-                    "Codespaces Main is reconnecting. Connection and terminal state remain unverified."
+                    "Codespaces Main is not ready yet. Connection and terminal state remain unverified."
                 else ->
                     "Bridge connection check failed. Pairing and terminal state remain unverified."
             }

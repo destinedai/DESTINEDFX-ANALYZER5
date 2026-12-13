@@ -246,8 +246,8 @@ class AutonomousBotEngine(
                 // 1. Check broker connection
                 if (!broker.isConnected()) {
                     _status.value = _status.value.copy(
-                        lastError = "BROKER_DISCONNECTED: Reconnecting to ${broker.displayName}...",
-                        lastAction = "Waiting for broker reconnection"
+                        lastError = "BROKER_DISCONNECTED: Waiting for ${broker.displayName}...",
+                        lastAction = "Waiting for the broker connection"
                     )
                     broker.connect()
                     delay(5_000)

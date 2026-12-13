@@ -179,7 +179,7 @@ class ManagementApiClient(
             } catch (e: ManagementException) {
                 throw e
             } catch (e: IOException) {
-                if (attempt == attempts - 1) throw ManagementException(ManagementFailure.OFFLINE, "DestinedFX Management API is reconnecting. Check internet access; automatic refresh will retry.")
+                if (attempt == attempts - 1) throw ManagementException(ManagementFailure.OFFLINE, "DestinedFX Management API is not ready yet. Check internet access; automatic refresh will retry.")
             }
         }
         throw ManagementException(ManagementFailure.OFFLINE)
@@ -202,7 +202,7 @@ class ManagementApiClient(
         code == 409 -> "The management request conflicts with the current account state."
         code == 422 -> "Check the information entered and try again."
         code == 429 -> "Management service is busy. DestinedFX will retry shortly."
-        code in 500..599 -> "Management service is reconnecting. DestinedFX will retry automatically."
+        code in 500..599 -> "Management service is not ready yet. DestinedFX will retry automatically."
         else -> "Management request could not be completed. Check the connection and try again."
     })
 

@@ -50,7 +50,7 @@ private data class MT5Structure(
 )
 
 object MT5AnalyzerMath {
-    private val timeframes = listOf("M1", "M5", "M15", "H1")
+    private val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")
 
     fun analyze(
         livePrice: Double?,
@@ -234,8 +234,10 @@ object MT5AnalyzerMath {
         "M1" -> "M5"
         "M5" -> "M15"
         "M15" -> "H1"
-        "M30" -> "H4"
-        "H1" -> "H1"
+        "M30" -> "H1"
+        "H1" -> "H4"
+        "H4" -> "D1"
+        "D1" -> "D1"
         else -> "H1"
     }
 

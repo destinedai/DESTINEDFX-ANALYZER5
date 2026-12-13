@@ -73,7 +73,8 @@ internal fun formatQuotePrice(value: Double, symbol: String): String =
 @Composable
 fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
     val watchlist by viewModel.quotesWatchlist.collectAsStateWithLifecycle()
-    val tickers by viewModel.tickers.collectAsStateWithLifecycle()
+    // Public live feed only. A broker Bid/Ask never replaces a public price here.
+    val tickers by viewModel.publicTickers.collectAsStateWithLifecycle()
     val snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
     val brokerConnected = snapshot?.connected == true
     var search by remember { mutableStateOf("") }
@@ -154,6 +155,9 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                 val ticker = tickers[symbol] ?: tickers[symbol.replace("/", "")]
                 val live = ticker != null && ticker.isLive && ticker.bid != null && ticker.ask != null &&
                     ticker.bid!! > 0.0 && ticker.ask!! >= ticker.bid!!
+                // A real last price stays on screen when the feed pauses. No fake value is used.
+                val hasPrice = ticker?.bid?.let { it.isFinite() && it > 0.0 } == true &&
+                    ticker?.ask?.let { it.isFinite() && it >= ticker!!.bid!! } == true
                 val dismissState = rememberSwipeToDismissBoxState(
                     confirmValueChange = { value ->
                         if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -186,20 +190,20 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                             Text(
                                 when {
                                     live -> "Bid ${formatQuotePrice(ticker!!.bid!!, symbol)}"
-                                    ticker != null && ticker.source == "MT5_TERMINAL" -> "Waiting for broker tick"
-                                    else -> "Waiting for live feed..."
+                                    hasPrice -> "Waiting... last real price"
+                                    else -> "Waiting..."
                                 },
                                 color = TextSecondary, fontSize = 11.sp
                             )
                         }
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                             Text(
-                                if (live) formatQuotePrice(ticker!!.ask!!, symbol) else "—",
+                                if (hasPrice) formatQuotePrice(ticker!!.ask!!, symbol) else "—",
                                 color = if (live) ProfitGreen else TextSecondary,
                                 fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                if (live) "Spread ${String.format(Locale.US, "%.${quoteDigitsFor(symbol)}f", ticker.ask!! - ticker.bid!!)}" else "—",
+                                if (hasPrice) String.format(Locale.US, "%.${quoteDigitsFor(symbol)}f", ticker!!.ask!! - ticker!!.bid!!) else "—",
                                 color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
                             )
                         }
@@ -216,7 +220,7 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                     ) {
                         Box(Modifier.size(8.dp).background(TextSecondary, CircleShape))
                         Text(
-                            "Public live prices. Login to MT5 for your broker Bid/Ask, balance and trading.",
+                            "Public live prices. Broker balance and trading need an MT5 login.",
                             color = TextSecondary, fontSize = 11.sp
                         )
                     }

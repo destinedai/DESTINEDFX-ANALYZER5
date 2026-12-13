@@ -132,8 +132,8 @@ class ExampleRobolectricTest {
     // 1. Terminal is NOT locked by biometrics
     assertFalse(vm.isAppLocked.value)
 
-    // 2. Open the Analyzer terminal directly on a fresh install.
-    assertEquals(com.example.ui.DestinedFXScreen.Analyzer, vm.selectedScreen.value)
+    // 2. A fresh install opens the Quotes terminal directly (public live prices).
+    assertEquals(com.example.ui.DestinedFXScreen.Quotes, vm.selectedScreen.value)
     vm.selectScreen(com.example.ui.DestinedFXScreen.Analyzer)
     assertEquals(com.example.ui.DestinedFXScreen.Analyzer, vm.selectedScreen.value)
     vm.selectScreen(com.example.ui.DestinedFXScreen.ImageAnalyzer)
@@ -153,7 +153,7 @@ class ExampleRobolectricTest {
     assertNotNull(vm.activeBrokerGateway.value)
     assertEquals(com.example.data.broker.BrokerType.MT5, vm.activeBrokerType.value)
     assertFalse(vm.brokerConnected.value)
-    assertEquals(com.example.ui.DestinedFXScreen.Analyzer, vm.selectedScreen.value)
+    assertEquals(com.example.ui.DestinedFXScreen.Quotes, vm.selectedScreen.value)
   }
 
   @Test
