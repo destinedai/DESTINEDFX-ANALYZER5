@@ -114,7 +114,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
     refresh_ok = (
         vm.count("withTimeoutOrNull(8_000L)") >= 2
         and 'override val selectedApiSource = MutableStateFlow("BIQUOTE")' in market
-        and "BiquoteService" in analyzer_ui
+        and "ensurePublicChartCandles(" in analyzer_ui
         and "withTimeout(65_000)" in signal
     )
     add_check(
@@ -131,9 +131,9 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and 'builder.addQueryParameter("symbols", it)' in biquote_android
         and "/hubs/tick" in biquote_android
         and '"ReceiveTick"' in biquote_android
-        and "getCandles(" in analyzer_ui
-        and "connectTickHub(" in analyzer_ui
-        and "AnalyzerBrokerCandlestickChart" in analyzer_ui
+        and "ensurePublicChartCandles(" in analyzer_ui
+        and "publicTickers" in analyzer_ui
+        and "AnalyzerCandlestickChart" in analyzer_ui
         and "MT5AnalyzerMarketFeedClient" not in analyzer_ui
         and "MT5RemoteBridgeClient" not in analyzer_ui
         and "publicGateway.latestQuotes" not in analyzer_ui
