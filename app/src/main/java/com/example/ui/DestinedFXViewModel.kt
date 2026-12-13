@@ -723,8 +723,9 @@ open class DestinedFXViewModel(
                     }
                     _feedItems.value = tickers.value.values.toList()
                 } else if (!snapshot.connected) {
-                    tickers.value = emptyMap()
-                    _feedItems.value = emptyList()
+                    // No broker login: drop only broker rows. Public live prices stay visible.
+                    tickers.update { current -> current.filterValues { it.source != "MT5_TERMINAL" } }
+                    _feedItems.value = tickers.value.values.toList()
                 }
                 val candleRows = snapshot.brokerCandles
                 if (snapshot.connected && !candleRows.isNullOrEmpty()) {
@@ -785,6 +786,30 @@ open class DestinedFXViewModel(
         return app.marketDataRepository.candleRetrievedAtMs[
             com.example.data.market.candleSourceKey(symbol, normalized)
         ] ?: 0L
+    }
+
+    /**
+     * Chart candles for display. A logged-in broker terminal supplies them first; without a
+     * login the public live feed supplies the same symbol/timeframe. A failure returns the last
+     * cached candles, or an empty list so the chart shows a waiting state (never a fake bar).
+     */
+    suspend fun ensureChartCandles(symbol: String, timeframe: String): List<Candle> {
+        if (isPreview) return emptyList()
+        val tfKey = if (timeframe == "60") "H1" else timeframe
+        val variants = listOf(symbol, symbol.replace("/", ""), symbol.replace("/", "/"))
+            .distinct()
+        variants.forEach { variant ->
+            val broker = candlestickHistoryByTimeframe[variant + "-" + tfKey].orEmpty()
+            if (broker.isNotEmpty()) return broker
+        }
+        val fetched = withTimeoutOrNull(8_000L) {
+            app.marketDataRepository.getCandles(symbol, tfKey, 200)
+        }.orEmpty()
+        if (fetched.isNotEmpty()) {
+            candlestickHistory[symbol] = fetched
+            candlestickHistoryByTimeframe[symbol + "-" + tfKey] = fetched
+        }
+        return fetched
     }
 
     fun refreshMarketData(symbol: String = selectedTicker.value, timeframe: String = selectedTimeframe.value) {
@@ -1964,9 +1989,15 @@ open class DestinedFXViewModel(
         viewModelScope.launch {
             while (true) {
                 try {
-                    app.marketDataRepository.tickerFlow.collect { map ->
-                        tickers.value = map
-                        _feedItems.value = map.values.toList()
+                    app.marketDataRepository.tickerFlow.collect { publicMap ->
+                        // Broker rows win over public rows for the same symbol.
+                        val now = System.currentTimeMillis()
+                        val brokerRows = tickers.value.filterValues {
+                            it.source == "MT5_TERMINAL" && now - it.lastUpdateMillis in -3_000L..15_000L
+                        }
+                        val merged = publicMap + brokerRows
+                        tickers.value = merged
+                        _feedItems.value = merged.values.toList()
                     }
                     delay(1_000L)
                 } catch (e: kotlinx.coroutines.CancellationException) {

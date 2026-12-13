@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -74,7 +75,7 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
     val watchlist by viewModel.quotesWatchlist.collectAsStateWithLifecycle()
     val tickers by viewModel.tickers.collectAsStateWithLifecycle()
     val snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
-    val connected = snapshot?.connected == true
+    val brokerConnected = snapshot?.connected == true
     var search by remember { mutableStateOf("") }
     // Instant list filter. No network call happens while typing.
     val results = remember(search, watchlist) {
@@ -84,6 +85,28 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
     }
 
     Column(Modifier.fillMaxSize().background(DarkBackground).testTag("quotes_tab")) {
+        if (brokerConnected) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("broker_connected_strip"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(8.dp).background(ProfitGreen, CircleShape))
+                    Text("Broker Connected", color = ProfitGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    "Balance ${fmtMoney(snapshot?.balance)}",
+                    color = TextPrimary, fontSize = 11.sp
+                )
+                Text(
+                    "Equity ${fmtMoney(snapshot?.equity)}",
+                    color = TextPrimary, fontSize = 11.sp
+                )
+            }
+        }
+
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -126,81 +149,82 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
             }
         }
 
-        if (!connected) {
-            Column(
-                Modifier.fillMaxWidth().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    Modifier.size(8.dp).background(TextSecondary, androidx.compose.foundation.shape.CircleShape)
+        LazyColumn(Modifier.fillMaxSize().testTag("quotes_list")) {
+            items(watchlist, key = { it }) { symbol ->
+                val ticker = tickers[symbol] ?: tickers[symbol.replace("/", "")]
+                val live = ticker != null && ticker.isLive && ticker.bid != null && ticker.ask != null &&
+                    ticker.bid!! > 0.0 && ticker.ask!! >= ticker.bid!!
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        if (value == SwipeToDismissBoxValue.EndToStart) {
+                            viewModel.removeQuoteSymbol(symbol); true
+                        } else false
+                    }
                 )
-                Text("Login to see live prices", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Quotes come from your broker after real MT5 login. No login means no prices.",
-                    color = TextSecondary, fontSize = 12.sp
-                )
-                Text(
-                    "Tap Login in Settings, or open the Bot tab.",
-                    color = TextSecondary, fontSize = 12.sp,
-                    modifier = Modifier.clickable { onOpenLogin() }.testTag("quotes_open_login")
-                )
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxSize().testTag("quotes_list")) {
-                items(watchlist, key = { it }) { symbol ->
-                    val ticker = tickers[symbol]
-                    val live = ticker?.isLive == true && ticker.bid != null && ticker.ask != null &&
-                        ticker.bid!! > 0.0 && ticker.ask!! >= ticker.bid!!
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            if (value == SwipeToDismissBoxValue.EndToStart) {
-                                viewModel.removeQuoteSymbol(symbol); true
-                            } else false
-                        }
-                    )
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        enableDismissFromStartToEnd = false,
-                        backgroundContent = {
-                            Box(
-                                Modifier.fillMaxSize().background(LossRed, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                Text("Delete", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().background(DarkSurface)
-                                .clickable { viewModel.selectQuoteSymbol(symbol) }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("quote_row_$symbol"),
-                            verticalAlignment = Alignment.CenterVertically
+                SwipeToDismissBox(
+                    state = dismissState,
+                    enableDismissFromStartToEnd = false,
+                    backgroundContent = {
+                        Box(
+                            Modifier.fillMaxSize().background(LossRed, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterEnd
                         ) {
-                            Column(Modifier.weight(1.2f)) {
-                                Text(symbol, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    if (live) "Bid ${formatQuotePrice(ticker!!.bid!!, symbol)}" else "Waiting for tick",
-                                    color = TextSecondary, fontSize = 11.sp
-                                )
-                            }
-                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                Text(
-                                    if (live) formatQuotePrice(ticker.ask!!, symbol) else "—",
-                                    color = if (live) ProfitGreen else TextSecondary,
-                                    fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    if (live) "Spread ${String.format(Locale.US, "%.${quoteDigitsFor(symbol)}f", ticker.ask!! - ticker.bid!!)}" else "—",
-                                    color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
-                                )
-                            }
+                            Text("Delete", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
+                    }
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().background(DarkSurface)
+                            .clickable { viewModel.selectQuoteSymbol(symbol) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("quote_row_$symbol"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1.2f)) {
+                            Text(symbol, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                when {
+                                    live -> "Bid ${formatQuotePrice(ticker!!.bid!!, symbol)}"
+                                    ticker != null && ticker.source == "MT5_TERMINAL" -> "Waiting for broker tick"
+                                    else -> "Waiting for live feed..."
+                                },
+                                color = TextSecondary, fontSize = 11.sp
+                            )
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text(
+                                if (live) formatQuotePrice(ticker!!.ask!!, symbol) else "—",
+                                color = if (live) ProfitGreen else TextSecondary,
+                                fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                if (live) "Spread ${String.format(Locale.US, "%.${quoteDigitsFor(symbol)}f", ticker.ask!! - ticker.bid!!)}" else "—",
+                                color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+            if (!brokerConnected) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp)
+                            .clickable { onOpenLogin() }.testTag("quotes_open_login"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(Modifier.size(8.dp).background(TextSecondary, CircleShape))
+                        Text(
+                            "Public live prices. Login to MT5 for your broker Bid/Ask, balance and trading.",
+                            color = TextSecondary, fontSize = 11.sp
+                        )
                     }
                 }
             }
         }
     }
 }
+
+private fun fmtMoney(value: Double?): String =
+    if (value == null || !value.isFinite()) "—" else String.format(Locale.US, "%.2f", value)

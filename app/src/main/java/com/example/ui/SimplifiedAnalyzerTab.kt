@@ -222,19 +222,21 @@ fun SimplifiedAnalyzerTab(
     // One full history load per symbol/timeframe, then small incremental merges. Switching back to
     // a timeframe already seen is instant from memory, so the chart never blanks while it refreshes.
     LaunchedEffect(selectedSymbol, selectedTimeframe) {
-        // Charts in v1.0.17 use candles from the logged-in MT5 terminal heartbeat only.
-        // The ViewModel places those candles in candlestickHistoryByTimeframe.
-        // Until login, the chart stays empty and no price is invented.
+        // Charts in v1.0.18 show real bars from the broker terminal after login, or from the
+        // public live feed when there is no login. No bar is ever invented.
         var fullyLoaded = false
         while (true) {
             val tfKey = if (selectedTimeframe == "60") "H1" else selectedTimeframe
-            val fresh = viewModel.candlestickHistoryByTimeframe[selectedSymbol + "-" + tfKey].orEmpty()
+            // Broker terminal candles win. Without a login the public live feed supplies the
+            // same bars (see DestinedFXViewModel.ensureChartCandles).
+            val bars = viewModel.ensureChartCandles(selectedSymbol, tfKey)
+            val fresh = bars
                 .filter { it.complete }
                 .map { AnalyzerBar(tfKey, it.timestamp, it.open, it.high, it.low, it.close, true) }
             if (fresh.isNotEmpty()) {
                 val higher = analyzerHigherTimeframe(selectedTimeframe)
                 val higherRows = if (higher != selectedTimeframe) {
-                    viewModel.candlestickHistoryByTimeframe[selectedSymbol + "-" + higher].orEmpty()
+                    viewModel.ensureChartCandles(selectedSymbol, higher)
                         .filter { it.complete }
                         .map { AnalyzerBar(higher, it.timestamp, it.open, it.high, it.low, it.close, true) }
                 } else emptyList()
