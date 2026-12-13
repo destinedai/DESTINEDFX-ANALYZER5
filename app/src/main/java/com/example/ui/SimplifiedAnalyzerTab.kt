@@ -155,7 +155,7 @@ internal fun formatAnalyzerTerminalPrice(value: Double, digits: Int): String =
     String.format(Locale.US, "%.${digits.coerceIn(0, 12)}f", value)
 
 private fun analyzerFormat(value: Double?, symbol: String): String =
-    value?.takeIf { it.isFinite() }?.let { formatAnalyzerTerminalPrice(it, analyzerDigits(symbol)) } ?: "—"
+    value?.takeIf { it.isFinite() && it > 0.0 }?.let { formatAnalyzerTerminalPrice(it, analyzerDigits(symbol)) } ?: "—"
 
 private fun analyzerIsLive(ticker: MarketTicker?, nowMs: Long): Boolean =
     ticker != null && ticker.isLive && ticker.price.isFinite() && ticker.price > 0.0 &&
@@ -300,7 +300,7 @@ internal data class SavedAnalysis(
     val createdAtMs: Long,
 )
 
-private fun loadSavedAnalyses(context: Context): List<SavedAnalysis> {
+internal fun loadSavedAnalyses(context: Context): List<SavedAnalysis> {
     val raw = context.getSharedPreferences(SAVED_ANALYSES_PREFS, Context.MODE_PRIVATE)
         .getString(SAVED_ANALYSES_KEY, null) ?: return emptyList()
     return runCatching {
@@ -325,7 +325,7 @@ private fun loadSavedAnalyses(context: Context): List<SavedAnalysis> {
     }.getOrDefault(emptyList())
 }
 
-private fun persistSavedAnalyses(context: Context, items: List<SavedAnalysis>) {
+internal fun persistSavedAnalyses(context: Context, items: List<SavedAnalysis>) {
     val array = JSONArray()
     items.forEach { item ->
         array.put(

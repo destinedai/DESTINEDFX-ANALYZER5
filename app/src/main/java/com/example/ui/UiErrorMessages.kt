@@ -28,7 +28,7 @@ object UiErrorMessages {
         "SERVER_NOT_FOUND", "INVALID_SERVER" ->
             "The broker server name was not found. Check the exact DEMO or REAL server name."
         "NO_CONNECTION", "MT5_CONNECTION_FAILED" ->
-            "No internet or broker connection. Check your connection; DestinedFX will reconnect automatically."
+            "No internet or broker connection. Check your connection; DestinedFX will try again automatically."
         "HOST_WAKE_FAILED", "HOST_NOT_READY" ->
             "Codespaces is still waking. DestinedFX will check host readiness automatically."
         "CONFIGURATION_REQUIRED" ->

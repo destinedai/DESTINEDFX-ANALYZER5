@@ -655,7 +655,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             modifier = Modifier.testTag("mt5_live_account_snapshot"))
                     }
                     if (cardSnapshot != null && !cardSnapshot.connected) {
-                        Text(com.example.ui.UiErrorMessages.safeDetail(cardSnapshot.connectionWarning, "MT5 is reconnecting. Waiting for a fresh authenticated account snapshot."), color = LossRed, fontSize = 11.sp,
+                        Text(com.example.ui.UiErrorMessages.safeDetail(cardSnapshot.connectionWarning, "MT5 is not connected. Waiting for a fresh authenticated account snapshot."), color = LossRed, fontSize = 11.sp,
                             fontWeight = FontWeight.Black, modifier = Modifier.testTag("mt5_not_connected_warning"))
                     }
                     val observedHostProfile = cardSnapshot?.hostProfile?.name ?: "UNKNOWN"

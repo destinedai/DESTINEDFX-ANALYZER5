@@ -14,7 +14,7 @@ from YOUR broker. If a step shows something your broker did not report, mark it 
 Servers: Deriv `Deriv-Demo`, `Deriv-Demo-02`, `Deriv-Server`, `Deriv-Real` · Exness `Exness-MT5Trial`, `Exness-MT5Demo`, `Exness-MT5Real`, `Exness-Real` · FBS `FBS-Demo`, `FBS-Real` · HFM `HFM-Demo`, `HFM-Real`.
 
 5. **Analyzer price check.** Analyzer tab with no MT5 login -> screenshot the XAUUSD Bid/Ask next to the MT5 app showing XAUUSD at the same moment. Repeat after logging in (prices now come from LIVE MT5).
-6. **Network drop.** While logged in, turn on Airplane mode for 20s and then turn it off. *Screenshots that prove it:* (a) Balance area showing "MT5 reconnecting..." while the Analyzer chart keeps showing cached/Biquote prices, (b) the bell list showing Disconnected and then Reconnected, (c) Balance back to the broker value.
+6. **Network drop.** While logged in, turn on Airplane mode for 20s and then turn it off. *Screenshots that prove it:* (a) Balance area showing "MT5 is not connected" while the Analyzer chart keeps showing the last public Biquote price, (b) the bell list showing Disconnected and then Reconnected, (c) Balance back to the broker value.
 2. **Login DEMO.** Bot tab -> Manage Accounts -> `+` -> pick broker -> DEMO server -> account number + MT5 trading password -> LOGIN. Then scroll Bot tab to **JOURNAL · MEASUREMENTS** -> tap **Copy Login Log** -> paste into chat.
    *Screenshot that proves it:* Bot dashboard showing Balance/Equity next to the MT5 app showing the same numbers for the same account.
 3. **Login REAL.** Same as step 2 with your REAL server -> **Copy Login Log** -> paste.

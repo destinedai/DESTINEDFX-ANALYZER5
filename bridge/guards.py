@@ -25,9 +25,9 @@ def install(application) -> None:
             return await asyncio.wait_for(call_next(request), timeout=5.0)
         except asyncio.TimeoutError:
             log.error("Bridge request deadline exceeded: %s %s", request.method, request.url.path)
-            detail = {"code": "REQUEST_TIMEOUT", "message": "Reconnecting automatically... outcome may be unknown; reconcile before retrying."}
+            detail = {"code": "REQUEST_TIMEOUT", "message": "Retrying automatically... outcome may be unknown; reconcile before retrying."}
             return JSONResponse(status_code=504, content={"success": False, "error": detail, "detail": detail})
         except Exception:
             log.exception("Unhandled Bridge route failure: %s %s", request.method, request.url.path)
-            detail = {"code": "INTERNAL_ERROR", "message": "Bridge request failed safely. Reconnecting automatically..."}
+            detail = {"code": "INTERNAL_ERROR", "message": "Bridge request failed safely. Retrying automatically..."}
             return JSONResponse(status_code=500, content={"success": False, "error": detail, "detail": detail})

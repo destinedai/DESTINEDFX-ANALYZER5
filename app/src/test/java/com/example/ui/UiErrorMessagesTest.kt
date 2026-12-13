@@ -6,7 +6,7 @@ import org.junit.Test
 class UiErrorMessagesTest {
     @Test
     fun diagnosticStringsNeverBecomeVisibleErrorDetails() {
-        val fallback = "DestinedFX is reconnecting. Please try again."
+        val fallback = "DestinedFX is busy. Please try again."
         listOf(
             "HTTP 500 NullPointerException",
             "HTTP 404",
@@ -31,7 +31,7 @@ class UiErrorMessagesTest {
             UiErrorMessages.brokerLogin("SERVER_NOT_FOUND")
         )
         assertEquals(
-            "No internet or broker connection. Check your connection; DestinedFX will reconnect automatically.",
+            "No internet or broker connection. Check your connection; DestinedFX will try again automatically.",
             UiErrorMessages.brokerLogin("NO_CONNECTION")
         )
     }

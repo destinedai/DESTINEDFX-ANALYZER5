@@ -124,7 +124,7 @@ class DerivDemoBotService : Service() {
             val savedState = secure?.getDerivBotServiceState() ?: "STOPPED"
             val savedReason = secure?.getDerivBotServiceReason() ?: "BOT NOT RUNNING — secure storage unavailable"
             if (savedState in setOf("STARTING", "CONNECTING", "RECONCILING", "RUNNING")) {
-                publishStatus(context, "STOPPED", "BOT NOT RUNNING — previous service state was not re-verified after process restart. Tap Start to reconnect.")
+                publishStatus(context, "STOPPED", "BOT NOT RUNNING — previous service state was not re-verified after process restart. Tap Start to connect again.")
             } else {
                 _state.value = savedState
                 _statusReason.value = savedReason.ifBlank { "BOT NOT RUNNING — no active service status" }
@@ -512,7 +512,7 @@ class DerivDemoBotService : Service() {
         while (currentCoroutineContext().isActive && !stopRequested) {
             try {
                 if (!app.secretsManager.getDerivAccountMode().equals("demo", true)) {
-                    stopSafely("BOT NOT RUNNING — Deriv mode changed from DEMO; this service will not reconnect or trade REAL")
+                    stopSafely("BOT NOT RUNNING — Deriv mode changed from DEMO; this service will not connect again or trade REAL")
                     return
                 }
                 // Reconcile the portfolio and all prior intents before every new scan.
@@ -806,7 +806,7 @@ class DerivDemoBotService : Service() {
                             reason.startsWith("PORTFOLIO_RETRYABLE") || reason.startsWith("PORTFOLIO_REQUIRED") || reason.startsWith("BALANCE_REQUIRED") -> {
                                 update("RETRYING — $reason; purchases paused")
                                 if (!connectWithBoundedRetry(gateway)) {
-                                    stopSafely("ERROR — reconnect exhausted after portfolio validation failure; trading remains stopped")
+                                    stopSafely("ERROR — connection attempts exhausted after portfolio validation failure; trading remains stopped")
                                     return
                                 }
                             }
@@ -839,7 +839,7 @@ class DerivDemoBotService : Service() {
             } catch (error: Exception) {
                 update("RETRYING — purchases paused: ${error.message?.take(140)}")
                 if (!connectWithBoundedRetry(gateway)) {
-                    stopSafely("ERROR — bounded reconnect policy exhausted; reconciliation required")
+                    stopSafely("ERROR — bounded connection retry policy exhausted; reconciliation required")
                     return
                 }
             }

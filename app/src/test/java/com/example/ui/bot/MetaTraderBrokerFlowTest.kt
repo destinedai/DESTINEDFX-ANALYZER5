@@ -1,6 +1,7 @@
 package com.example.ui.bot
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -77,7 +78,6 @@ class MetaTraderBrokerFlowTest {
                     onEmergencyStop = { _, _ -> "Fixture emergency stop requested" },
                     onAcceptDemo = { _, _ -> "Fixture DEMO acceptance recorded" },
                     onArmLive = { _, _, _, _ -> "Fixture LIVE arming blocked" },
-                    onOpenAdvanced = {},
                     onClose = {},
                 )
             }
@@ -108,7 +108,7 @@ class MetaTraderBrokerFlowTest {
 
         composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Codespace is reconnecting automatically. Please retry Login when it is ready.")
+            composeRule.onAllNodesWithText("Codespace is not ready yet. Please retry Login when it is ready.")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
@@ -223,9 +223,9 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithText("Brokers").assertIsDisplayed()
         composeRule.onNodeWithTag("broker_back").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Accounts").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("settings_advanced").performClick()
-        composeRule.onNodeWithTag("legacy_bot_tools").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("settings").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("settings_advanced").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("legacy_bot_tools").assertCountEquals(0)
     }
 
     @Test

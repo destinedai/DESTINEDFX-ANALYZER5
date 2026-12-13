@@ -83,7 +83,7 @@ private val LoginBlue = Color(0xFF1976D2)
 private val BrokerSurface = Color(0xFF101010)
 private val BrokerSurfaceVariant = Color(0xFF181818)
 
-private enum class FlowPage { ACCOUNTS, BROKERS, LOGIN, PICK_ACCOUNT, ACCOUNT, SETTINGS, ADVANCED }
+private enum class FlowPage { ACCOUNTS, BROKERS, LOGIN, PICK_ACCOUNT, ACCOUNT }
 private enum class AccountTab { TRADE, HISTORY, BOT }
 private data class PendingBrokerAction(val action: String, val ticket: String, val label: String)
 
@@ -103,7 +103,6 @@ fun MetaTraderBrokerFlow(
     onEmergencyStop: suspend (BrokerLoginSpec, LoginForm) -> String,
     onAcceptDemo: suspend (BrokerLoginSpec, LoginForm) -> String,
     onArmLive: suspend (BrokerLoginSpec, LoginForm, String, String) -> String,
-    onOpenAdvanced: () -> Unit,
     onClose: () -> Unit,
     onTelegramEvent: (String) -> Unit = {},
 ) {
@@ -223,10 +222,9 @@ fun MetaTraderBrokerFlow(
     val goBack = {
         when (page) {
             FlowPage.ACCOUNTS -> onClose()
-            FlowPage.BROKERS, FlowPage.SETTINGS -> page = FlowPage.ACCOUNTS
+            FlowPage.BROKERS -> page = FlowPage.ACCOUNTS
             FlowPage.LOGIN, FlowPage.PICK_ACCOUNT -> page = FlowPage.BROKERS
             FlowPage.ACCOUNT -> page = FlowPage.ACCOUNTS
-            FlowPage.ADVANCED -> page = FlowPage.SETTINGS
         }
     }
     // A new broker login form must always start at its header, even when the previous
@@ -301,8 +299,6 @@ fun MetaTraderBrokerFlow(
                     FlowPage.ACCOUNTS -> "Accounts"
                     FlowPage.BROKERS -> "Brokers"
                     FlowPage.PICK_ACCOUNT -> "Select account"
-                    FlowPage.SETTINGS -> "Settings"
-                    FlowPage.ADVANCED -> "Advanced"
                     FlowPage.ACCOUNT -> selected?.displayName ?: "Account"
                     else -> selected?.displayName ?: "Account"
                 },
@@ -313,11 +309,6 @@ fun MetaTraderBrokerFlow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 12.dp).testTag("broker_flow_header_title"),
             )
-            if (page == FlowPage.ACCOUNTS) {
-                TextButton(onClick = { page = FlowPage.SETTINGS }, modifier = Modifier.height(48.dp).testTag("settings")) {
-                    Text("SETTINGS", color = ElectricCyan)
-                }
-            }
             TextButton(
                 onClick = { showInfoSheet = true },
                 modifier = Modifier.size(48.dp).semantics { contentDescription = "Information" }.testTag("flow_info"),
@@ -389,20 +380,6 @@ fun MetaTraderBrokerFlow(
                     Spacer(Modifier.weight(1f))
                 }
                 Button(onClick = { page = FlowPage.BROKERS }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_account"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) { Text("ADD ACCOUNT") }
-            }
-            FlowPage.SETTINGS -> {
-                Button(
-                    onClick = { page = FlowPage.ADVANCED },
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_advanced"),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
-                ) { Text("ADVANCED", color = TextPrimary) }
-            }
-            FlowPage.ADVANCED -> {
-                Button(
-                    onClick = onOpenAdvanced,
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("legacy_bot_tools"),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
-                ) { Text("LEGACY BOT TOOLS", color = TextPrimary) }
             }
             FlowPage.BROKERS -> {
                 OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().height(56.dp).testTag("find_broker"), label = { Text("Find broker") }, singleLine = true, textStyle = TextStyle(fontSize = 16.sp))

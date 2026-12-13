@@ -4453,7 +4453,7 @@ def live_account(authorization:str|None=Header(default=None)):
         require_main_live_execution()
     if job and job['status']=='FAILED':
         error_code=str(job['error_code'] or 'MT5_LOGIN_FAILED')[:64]
-        error_message=str(job['error_message'] or 'MT5 login failed; reconnecting is blocked until the cause is corrected')[:160]
+        error_message=str(job['error_message'] or 'MT5 login failed; only a new login is allowed after the cause is corrected')[:160]
         raise HTTPException(409,detail={
             'code':error_code,
             'message':error_message,
@@ -4462,7 +4462,7 @@ def live_account(authorization:str|None=Header(default=None)):
         })
     beat=fresh_heartbeat(p)
     if not beat:
-        raise HTTPException(503,detail={'code':'MT5_HEARTBEAT_STALE','message':'Waiting for a fresh authenticated MT5 account heartbeat; reconnecting automatically'})
+        raise HTTPException(503,detail={'code':'MT5_HEARTBEAT_STALE','message':'Waiting for a fresh authenticated MT5 account heartbeat'})
     if not execution_state_eligible(beat) or not terminal_identity_matches(p,managed['account_mode'],beat):
         raise HTTPException(409,detail={'code':'MT5_ACCOUNT_IDENTITY_UNVERIFIED','message':'The live MT5 heartbeat does not match the selected account identity'})
     fernet,_=managed_config()

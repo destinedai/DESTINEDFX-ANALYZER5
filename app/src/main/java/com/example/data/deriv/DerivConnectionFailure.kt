@@ -36,7 +36,7 @@ internal object DerivConnectionFailureMapper {
             text.contains("429") || text.contains("rate limit") || text.contains("too many") -> DerivConnectionFailure(
                 DerivConnectionFailure.Code.RATE_LIMITED,
                 "Deriv temporarily rate-limited the connection.",
-                "Wait briefly and retry; do not repeatedly reconnect or open extra sockets."
+                "Wait briefly and retry; do not open extra sockets."
             )
             text.contains("timeout") || text.contains("network") || text.contains("socket") || text.contains("unable to resolve") || text.contains("failed to connect") -> DerivConnectionFailure(
                 DerivConnectionFailure.Code.NETWORK,

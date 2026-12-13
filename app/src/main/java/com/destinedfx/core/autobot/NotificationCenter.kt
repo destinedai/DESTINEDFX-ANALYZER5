@@ -162,7 +162,7 @@ class BotEventNotifier(
         is BotEvent.Disconnected -> center.post(event.timeMillis, NotificationCategory.LOGIN, NotificationTone.LOSS,
             "MT5 Disconnected", "Waiting for connection. Bot paused, no trades will be sent", NotificationTarget.BOT)
         is BotEvent.Reconnected -> center.post(event.timeMillis, NotificationCategory.LOGIN, NotificationTone.PROFIT,
-            "MT5 Reconnected", "Bot scanning resumed", NotificationTarget.BOT)
+            "MT5 Connected", "Bot scanning resumed", NotificationTarget.BOT)
         is BotEvent.SignalFound -> event.signal.let { s ->
             center.post(event.timeMillis, NotificationCategory.SIGNALS, NotificationTone.INFO,
                 "New Signal: ${s.action} ${s.symbol} ${s.confidence}%",
