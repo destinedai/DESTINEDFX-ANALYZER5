@@ -13,17 +13,19 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class DestinedFXNavigationTest {
     @Test
-    fun primaryNavigationExposesTheThreeOwnerPriorityWorkspacesInOrder() {
+    fun primaryNavigationExposesTheFourMt5TabsInOrder() {
         assertEquals(
-            listOf("Quotes", "Charts", "Bot", "Trade Review", "More"),
+            listOf("Quotes", "Charts", "Trade", "History"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
+        assertEquals(4, DestinedFXScreen.primaryScreens.size)
     }
 
     @Test
-    fun secondaryWorkspacesRemainReachableWithoutDuplicatingPrimaryTabs() {
-        assertTrue(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.Strategies))
-        assertTrue(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.Calendar))
+    fun secondaryWorkspacesAreNoLongerPrimaryTabs() {
+        assertFalse(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.Strategies))
+        assertFalse(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.Calendar))
+        assertFalse(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.More))
         assertTrue(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.Bot))
         assertTrue(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.TradeReview))
         assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })

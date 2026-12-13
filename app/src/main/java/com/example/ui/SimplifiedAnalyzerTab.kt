@@ -366,8 +366,18 @@ fun SimplifiedAnalyzerTab(
     // Public live feed only. This price list is independent from every broker login.
     val publicTickers by viewModel.publicTickers.collectAsStateWithLifecycle()
 
-    var symbol by remember { mutableStateOf("XAUUSD") }
-    var timeframe by remember { mutableStateOf("M15") }
+    val selectedPair by viewModel.selectedTicker.collectAsStateWithLifecycle()
+    val topTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
+    // A tap on a Quotes row selects the pair here, and the chart loads that pair.
+    var symbol by remember { mutableStateOf(selectedPair.replace("/", "").uppercase(Locale.ROOT)) }
+    var timeframe by remember { mutableStateOf(topTimeframe) }
+    LaunchedEffect(selectedPair) {
+        val pair = selectedPair.replace("/", "").uppercase(Locale.ROOT)
+        if (pair.isNotBlank() && pair != symbol) symbol = pair
+    }
+    LaunchedEffect(topTimeframe) {
+        if (topTimeframe != timeframe) timeframe = topTimeframe
+    }
     var bars by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
     var plan by remember { mutableStateOf<AnalyzerPlan?>(null) }
     var analyzing by remember { mutableStateOf(false) }
@@ -527,7 +537,7 @@ fun SimplifiedAnalyzerTab(
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier
                             .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
-                            .clickable { if (tf != timeframe) timeframe = tf }
+                            .clickable { if (tf != timeframe) { timeframe = tf; viewModel.selectTimeframe(tf) } }
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                             .testTag("analyzer_tf_$tf")
                     )

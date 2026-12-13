@@ -91,21 +91,6 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     }
 
     var showExportDialog by remember { mutableStateOf(false) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
-    var showNotifications by remember { mutableStateOf(false) }
-    val pendingTarget by AutoBotRuntime.pendingTarget.collectAsStateWithLifecycle()
-    val routeTo: (NotificationTarget) -> Unit = { target ->
-        showNotifications = false
-        when (target) {
-            NotificationTarget.ANALYZER -> viewModel.selectScreen(DestinedFXScreen.Charts)
-            NotificationTarget.BOT -> viewModel.selectScreen(DestinedFXScreen.Bot)
-            NotificationTarget.TRADE_REVIEW -> viewModel.selectScreen(DestinedFXScreen.TradeReview)
-            NotificationTarget.SETTINGS -> showSettingsSheet = true
-        }
-    }
-    LaunchedEffect(pendingTarget) {
-        pendingTarget?.let { routeTo(it); AutoBotRuntime.pendingTarget.value = null }
-    }
     val dynamicAnalysis by viewModel.currentDynamicAnalysis.collectAsStateWithLifecycle()
     val tickers by viewModel.tickers.collectAsStateWithLifecycle()
     val marketDataStatus by viewModel.marketDataStatus.collectAsStateWithLifecycle()
@@ -141,32 +126,29 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier.size(8.dp).clip(CircleShape)
-                                .background(if (hasFreshQuote) ProfitGreen else TextMuted)
+                                .background(if (hasFreshQuote) ProfitGreen else WarningAmber)
                                 .testTag("feed_status_dot")
                         )
+                        // MT5-style header: pair name and timeframe only.
                         Text(
-                            text = selectedScreen.title,
-                            fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextPrimary,
+                            text = activeSymbol,
+                            fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary,
                             modifier = Modifier.testTag("workspace_header_title")
+                        )
+                        Text(
+                            text = selectedTimeframe,
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ElectricCyan,
+                            fontFamily = FontFamily.Monospace
                         )
                         if (!hasFreshQuote) {
                             Text(
-                                text = "Waiting for live feed",
-                                fontSize = 11.sp, color = TextSecondary,
+                                text = "Connecting...",
+                                fontSize = 11.sp, color = WarningAmber,
                                 modifier = Modifier.testTag("market_feed_status")
                             )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        NotificationBell(onClick = { showNotifications = true })
-                        IconButton(
-                            onClick = { showSettingsSheet = true },
-                            modifier = Modifier.size(36.dp).testTag("settings_gear_button")
-                        ) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextSecondary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -243,35 +225,19 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     }
                 }
                 when (selectedScreen) {
-                    DestinedFXScreen.Quotes -> QuotesTab(viewModel, onOpenLogin = { showSettingsSheet = true })
-                    DestinedFXScreen.Charts -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { showSettingsSheet = true })
-                    DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { showSettingsSheet = true })
+                    DestinedFXScreen.Quotes -> QuotesTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
+                    DestinedFXScreen.Charts -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
+                    DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)
                     DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
-                    DestinedFXScreen.TradeReview -> TradeReviewTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
+                    DestinedFXScreen.TradeReview -> HistoryTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.More -> MoreTab(viewModel)
                     DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
                     DestinedFXScreen.Risk -> RiskManagementTab(viewModel)
                     DestinedFXScreen.About -> AboutDisclosureTab(viewModel)
                     DestinedFXScreen.Contact -> ContactWorkstationTab()
-                }
-            }
-        }
-
-        if (showNotifications) {
-            NotificationSheet(onDismiss = { showNotifications = false }, onNavigate = routeTo)
-        }
-        if (showSettingsSheet) {
-            ModalBottomSheet(
-                onDismissRequest = { showSettingsSheet = false },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = DarkBackground,
-                modifier = Modifier.testTag("settings_sheet")
-            ) {
-                Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
-                    SettingsTab(viewModel)
                 }
             }
         }

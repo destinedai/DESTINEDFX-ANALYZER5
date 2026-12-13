@@ -286,12 +286,11 @@ open class DestinedFXViewModel(
     // Selected ticker and timeframe for the chart
     val selectedTicker = MutableStateFlow("EUR/USD")
     // Quotes watchlist is user-owned. It is saved on this phone and read back on open.
-    // A fresh install gets the standard pairs as names only; prices stay empty until MT5 login.
+    // A fresh install gets the six MT5 default pairs as names only. Prices arrive from the
+    // public live feed; nothing is invented while it is offline.
     val quotesWatchlist = MutableStateFlow<List<String>>(
         if (isPreview) emptyList()
-        else app.secretsManager.getQuotesWatchlist().ifEmpty {
-            listOf("EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD")
-        }
+        else app.secretsManager.getQuotesWatchlist().ifEmpty { mt5DefaultQuotes }
     )
     fun addQuoteSymbol(symbol: String) {
         val clean = symbol.trim().uppercase().replace(" ", "")

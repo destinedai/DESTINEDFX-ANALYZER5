@@ -8,43 +8,51 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.CardBorder
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.LossRed
 import com.example.ui.theme.ProfitGreen
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarningAmber
 import java.util.Locale
+
+/** The six MT5 default pairs a fresh install shows. */
+internal val mt5DefaultQuotes = listOf("EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD", "ETH/USD")
 
 private val quoteCatalog = listOf(
     "EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "USD/CAD", "NZD/USD",
@@ -73,154 +81,164 @@ internal fun formatQuotePrice(value: Double, symbol: String): String =
 @Composable
 fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
     val watchlist by viewModel.quotesWatchlist.collectAsStateWithLifecycle()
-    // Public live feed only. A broker Bid/Ask never replaces a public price here.
+    // Public live feed only. No mock, no placeholder bid or ask.
     val tickers by viewModel.publicTickers.collectAsStateWithLifecycle()
     val snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
     val brokerConnected = snapshot?.connected == true
     var search by remember { mutableStateOf("") }
-    // Instant list filter. No network call happens while typing.
-    val results = remember(search, watchlist) {
-        val q = search.trim().uppercase(Locale.ROOT).replace("/", "").replace(" ", "")
-        if (q.isEmpty()) emptyList()
-        else quoteCatalog.filter { it.uppercase(Locale.ROOT).replace("/", "").contains(q) && it !in watchlist }
+
+    // Last seen ask per symbol, used only to colour a price that moved up or down.
+    val lastAsk = remember { mutableStateMapOf<String, Double>() }
+    val direction = remember { mutableStateMapOf<String, Int>() }
+    LaunchedEffect(tickers) {
+        tickers.forEach { (symbol, ticker) ->
+            val ask = ticker.ask?.takeIf { it.isFinite() && it > 0.0 } ?: return@forEach
+            val previous = lastAsk[symbol]
+            if (previous != null && ask != previous) direction[symbol] = if (ask > previous) 1 else -1
+            lastAsk[symbol] = ask
+        }
+    }
+
+    val query = search.trim().uppercase(Locale.ROOT).replace("/", "").replace(" ", "")
+    val matches = remember(query) {
+        if (query.isEmpty()) emptyList()
+        else quoteCatalog.filter { it.uppercase(Locale.ROOT).replace("/", "").contains(query) }
     }
 
     Column(Modifier.fillMaxSize().background(DarkBackground).testTag("quotes_tab")) {
-        if (brokerConnected) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-                    .testTag("broker_connected_strip"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(8.dp).background(ProfitGreen, CircleShape))
-                    Text("Broker Connected", color = ProfitGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    "Balance ${fmtMoney(snapshot?.balance)}",
-                    color = TextPrimary, fontSize = 11.sp
-                )
-                Text(
-                    "Equity ${fmtMoney(snapshot?.equity)}",
-                    color = TextPrimary, fontSize = 11.sp
-                )
-            }
-        }
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            label = { Text("Search pair") },
+            placeholder = { Text("Type a pair, for example EURUSD") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("quote_search_field")
+        )
 
+        // MT5 quote table header.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                label = { Text("Search pair") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                singleLine = true,
-                modifier = Modifier.weight(1f).testTag("quote_search_field")
-            )
-            IconButton(
-                onClick = {
-                    val first = results.firstOrNull() ?: search.trim().uppercase(Locale.ROOT)
-                    if (first.isNotBlank()) { viewModel.addQuoteSymbol(first); search = "" }
-                },
-                modifier = Modifier.testTag("quote_add_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add pair", tint = TextPrimary)
-            }
+            Text("SYMBOL", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.4f))
+            Text("BID", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            Text("ASK", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
+        HorizontalDivider(color = CardBorder)
 
-        if (search.isNotBlank()) {
-            LazyColumn(Modifier.fillMaxWidth()) {
-                items(results) { symbol ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable {
-                            viewModel.addQuoteSymbol(symbol); search = ""
-                        }.padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("quote_result_$symbol"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(symbol, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Box(Modifier.weight(1f))
-                        Icon(Icons.Default.Add, contentDescription = "Add $symbol", tint = ProfitGreen)
+        if (query.isNotEmpty()) {
+            // Search result list. Tap a row to add or remove it from the list.
+            if (matches.isEmpty()) {
+                Text(
+                    "No pair found for \"${search.trim()}\".",
+                    color = TextSecondary, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxSize().testTag("quote_search_results")) {
+                    items(matches, key = { it }) { symbol ->
+                        val inList = symbol in watchlist
+                        Row(
+                            Modifier.fillMaxWidth().background(DarkSurface)
+                                .clickable {
+                                    if (inList) viewModel.removeQuoteSymbol(symbol)
+                                    else viewModel.addQuoteSymbol(symbol)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("quote_search_row_$symbol"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(symbol, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    if (inList) "Added" else "Add",
+                                    color = if (inList) ProfitGreen else ElectricCyan,
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    if (inList) Icons.Default.Check else Icons.Default.Add,
+                                    contentDescription = if (inList) "Remove pair" else "Add pair",
+                                    tint = if (inList) ProfitGreen else ElectricCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = CardBorder)
                     }
                 }
             }
+            return@Column
+        }
+
+        val anyLive = watchlist.any { symbol ->
+            tickers[symbol]?.let { t -> t.bid != null && t.ask != null && t.isLive } == true
+        }
+        if (!anyLive) {
+            Text(
+                "Connecting...",
+                color = WarningAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("quotes_connecting")
+            )
         }
 
         LazyColumn(Modifier.fillMaxSize().testTag("quotes_list")) {
             items(watchlist, key = { it }) { symbol ->
                 val ticker = tickers[symbol] ?: tickers[symbol.replace("/", "")]
-                val live = ticker != null && ticker.isLive && ticker.bid != null && ticker.ask != null &&
-                    ticker.bid!! > 0.0 && ticker.ask!! >= ticker.bid!!
-                // A real last price stays on screen when the feed pauses. No fake value is used.
-                val hasPrice = ticker?.bid?.let { it.isFinite() && it > 0.0 } == true &&
-                    ticker?.ask?.let { it.isFinite() && it >= ticker!!.bid!! } == true
-                val dismissState = rememberSwipeToDismissBoxState(
-                    confirmValueChange = { value ->
-                        if (value == SwipeToDismissBoxValue.EndToStart) {
-                            viewModel.removeQuoteSymbol(symbol); true
-                        } else false
-                    }
-                )
-                SwipeToDismissBox(
-                    state = dismissState,
-                    enableDismissFromStartToEnd = false,
-                    backgroundContent = {
-                        Box(
-                            Modifier.fillMaxSize().background(LossRed, RoundedCornerShape(6.dp))
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            Text("Delete", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().background(DarkSurface)
-                            .clickable { viewModel.selectQuoteSymbol(symbol) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("quote_row_$symbol"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1.2f)) {
-                            Text(symbol, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                when {
-                                    live -> "Bid ${formatQuotePrice(ticker!!.bid!!, symbol)}"
-                                    hasPrice -> "Waiting... last real price"
-                                    else -> "Waiting..."
-                                },
-                                color = TextSecondary, fontSize = 11.sp
-                            )
-                        }
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                            Text(
-                                if (hasPrice) formatQuotePrice(ticker!!.ask!!, symbol) else "—",
-                                color = if (live) ProfitGreen else TextSecondary,
-                                fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                if (hasPrice) String.format(Locale.US, "%.${quoteDigitsFor(symbol)}f", ticker!!.ask!! - ticker!!.bid!!) else "—",
-                                color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
+                val bid = ticker?.bid?.takeIf { it.isFinite() && it > 0.0 }
+                val ask = ticker?.ask?.takeIf { it.isFinite() && it > 0.0 }
+                val live = bid != null && ask != null && ask >= bid
+                val spread = if (ask != null && bid != null) ask - bid else null
+                val move = direction[symbol] ?: 0
+                val priceColor = when {
+                    !live -> TextSecondary
+                    move > 0 -> ProfitGreen
+                    move < 0 -> LossRed
+                    else -> TextPrimary
                 }
+                Row(
+                    Modifier.fillMaxWidth().background(DarkSurface)
+                        .clickable { viewModel.selectQuoteSymbol(symbol) }
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .testTag("quote_row_$symbol"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(symbol, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            spread?.let { "spread ${formatQuotePrice(it, symbol)}" } ?: "Connecting...",
+                            color = if (spread != null) TextMuted else WarningAmber,
+                            fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Text(
+                        bid?.let { formatQuotePrice(it, symbol) } ?: "—",
+                        color = priceColor, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        ask?.let { formatQuotePrice(it, symbol) } ?: "—",
+                        color = priceColor, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                HorizontalDivider(color = CardBorder)
             }
             if (!brokerConnected) {
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp)
-                            .clickable { onOpenLogin() }.testTag("quotes_open_login"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+                            .clickable { onOpenLogin() }.testTag("quotes_open_login")
                     ) {
-                        Box(Modifier.size(8.dp).background(TextSecondary, CircleShape))
                         Text(
-                            "Public live prices. Broker balance and trading need an MT5 login.",
+                            "Public live prices. Tap Trade to log in for your real balance.",
                             color = TextSecondary, fontSize = 11.sp
                         )
                     }

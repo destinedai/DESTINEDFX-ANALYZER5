@@ -70,26 +70,21 @@ allowWeekendGap = false,
     }
 
     @Test
-    fun testMobileNavigationHasThreePrimaryTabsAndSecondaryRoutes() {
+    fun testMobileNavigationHasExactlyFourMt5Tabs() {
         assertEquals(
-            listOf("Quotes", "Charts", "Bot", "Trade Review", "More"),
+            listOf("Quotes", "Charts", "Trade", "History"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
-        assertTrue(DestinedFXScreen.moreScreens.map { it.title }.containsAll(
-            listOf("Analyzer", "Image Analyzer", "Strategies", "Calendar", "Risk", "Chat", "About & Disclosure", "Contact")
-        ))
+        assertEquals(emptyList<DestinedFXScreen>(), DestinedFXScreen.moreScreens)
         assertEquals(
-            DestinedFXScreen.allScreens.toSet(),
-            (DestinedFXScreen.primaryScreens + DestinedFXScreen.moreScreens + DestinedFXScreen.More).toSet()
-        )
-        assertEquals(DestinedFXScreen.allScreens.size, DestinedFXScreen.allScreens.distinct().size)
-        assertEquals(
-            listOf(DestinedFXScreen.Quotes, DestinedFXScreen.Charts, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview, DestinedFXScreen.More),
+            listOf(DestinedFXScreen.Quotes, DestinedFXScreen.Charts, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview),
             DestinedFXScreen.primaryScreens
         )
-        assertTrue(DestinedFXScreen.allScreens.contains(DestinedFXScreen.Analyzer))
-        assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })
-        assertEquals("nav_tab_more", DestinedFXScreen.More.tag)
+        assertEquals(DestinedFXScreen.allScreens, DestinedFXScreen.primaryScreens)
+        assertEquals("nav_tab_trade", DestinedFXScreen.Bot.tag)
+        assertEquals("nav_tab_history", DestinedFXScreen.TradeReview.tag)
+        assertFalse(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.More))
+        assertFalse(DestinedFXScreen.primaryScreens.any { it.title == "More" || it.title == "Terminal" })
     }
 
     @Test

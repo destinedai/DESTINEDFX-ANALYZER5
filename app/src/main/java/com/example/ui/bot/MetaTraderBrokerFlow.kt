@@ -451,6 +451,23 @@ fun MetaTraderBrokerFlow(
                     fontSize = 15.sp,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
                 )
+                // An app cannot open an MT5 account. These open the broker's own page, which can.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { openUrl(spec.demoSignupUrl) },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
+                        modifier = Modifier.weight(1f).height(44.dp).testTag("open_demo_account")
+                    ) { Text("OPEN DEMO ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
+                    Button(
+                        onClick = { openUrl(spec.realAccountUrl) },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
+                        modifier = Modifier.weight(1f).height(44.dp).testTag("open_real_account")
+                    ) { Text("OPEN REAL ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
+                }
+                Text(
+                    "These open ${spec.displayName} in your browser. Only the broker can open an account and issue the login.",
+                    color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp
+                )
                 if (spec.connector == LoginConnector.MT5_TERMINAL) {
                     Text(
                         "Choose the account type. The terminal verifies DEMO or REAL after login.",
