@@ -62,6 +62,8 @@ PROXY_PORT="${MT5_HOST_PROXY_PORT:-8877}"
 SKIP_FULL="${MT5_SKIP_FULL_INSTALLER:-0}"
 SKIP_BRANDED="${MT5_SKIP_DERIV_WEB_INSTALLER:-0}"
 mkdir -p "$DOWNLOADS" "$LOGS" "$ROOT/.data/run"
+CACHE="$ROOT/.data/cache"
+mkdir -p "$CACHE" 2>/dev/null || true
 : > "$LOG_FILE"
 
 T0="$(date +%s)"
@@ -369,9 +371,29 @@ download_with_progress() {
   return "$rc"
 }
 
+# Reuse an installer that is already on disk. A good cached file is never
+# downloaded again; the network probe is only a fallback.
+reuse_cached_file() {
+  local dest="$1" want_exe="${2:-0}" src size
+  for src in "$dest" "$CACHE/$(basename "$dest")"; do
+    [ -s "$src" ] || continue
+    size="$(stat -c%s "$src" 2>/dev/null || echo 0)"
+    case "$size" in ''|*[!0-9]*) continue ;; esac
+    [ "$size" -ge 1000000 ] || continue
+    if [ "$want_exe" = "1" ] && ! head -c 2 "$src" 2>/dev/null | od -An -c | grep -q 'M   Z'; then
+      continue
+    fi
+    if [ "$src" != "$dest" ]; then cp -f "$src" "$dest" 2>/dev/null || continue; fi
+    say "OK: reusing the installer already on disk: $src ($(bytes_mb "$size") MB). No download."
+    return 0
+  done
+  return 1
+}
+
 # Download one file with the numbers, then prove it is a real executable.
 fetch_file() {
   local url="$1" dest="$2" want_exe="$3" code clen ctype part size kind
+  reuse_cached_file "$dest" "$want_exe" && return 0
   read -r code clen ctype <<EOF
 $(http_probe "$url")
 EOF

@@ -163,7 +163,7 @@ fi
 
 CONFIG_LINUX="$TERMINAL_DIR/config/destinedfx-login.ini"
 WIN_DIR="${TERMINAL_DIR#"$WINEPREFIX"/drive_c}"
-CONFIG_WIN="C:${WIN_DIR//\//\\}\\config\\destinedfx-login.ini"
+CONFIG_WIN="C:\\Program Files\\Deriv MT5\\config\\destinedfx-login.ini"
 mkdir -p "$TERMINAL_DIR/config"
 umask 077
 {
