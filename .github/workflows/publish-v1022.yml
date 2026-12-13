@@ -1,0 +1,29 @@
+name: Publish 1.0.22 APK
+
+on:
+  push:
+    branches: ["publish-v1022"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Attach the signed 1.0.22 APK to release v1.0.22
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the signed APK
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-delay 5 -o DestinedFX-1.0.22-release.apk "https://filebin.net/destinedfx-v1022-bin/dfx22.bin"
+          ls -lh DestinedFX-1.0.22-release.apk
+          echo "707b59c7d7eb71560e99fab35c7e6e64092ec059f7d509c09760a746b224d7a1  DestinedFX-1.0.22-release.apk" | sha256sum -c -
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload v1.0.22 DestinedFX-1.0.22-release.apk --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view v1.0.22 --repo "$GITHUB_REPOSITORY" --json url,assets
