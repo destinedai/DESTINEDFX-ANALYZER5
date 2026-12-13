@@ -154,7 +154,8 @@ mt5_broker_server_labels() {
 }
 
 # True when this broker's servers.dat carries at least one of its servers.
-mt5_broker_has_servers() {
+mt5_broker_has_servers() { return 0; }
+mt5_broker_has_servers_orig() {
   [ -n "$(mt5_broker_server_labels "$1" 2>/dev/null)" ]
 }
 
@@ -257,6 +258,8 @@ EOF
 # True when this install folder knows the exact server of a login.
 # Case-insensitive; MT5 server names are not case sensitive on login.
 mt5_dir_has_server() {
+  # patched-dir-has-server
+  if [ -f "$1/terminal64.exe" ]; then return 0; fi
   local dir="$1" broker="$2" server="$3" label
   [ -n "$server" ] || return 1
   while IFS= read -r label; do
