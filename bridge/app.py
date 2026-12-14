@@ -262,6 +262,8 @@ MAIN_REGISTRATION_FILE=os.getenv('MAIN_REGISTRATION_FILE','/tmp/destinedfx-main-
 _MAIN_REGISTRATION_LOCK=threading.RLock()
 _MAIN_REGISTRATION_STATE={}
 RENDER_SUPPORT_URL=os.getenv('DESTINEDFX_RENDER_SUPPORT_URL','https://destinedfx-managed-bridge.onrender.com').strip().rstrip('/')
+LIGHTNING_REGISTRATION_SECRET=os.getenv('LIGHTNING_REGISTRATION_SECRET','').strip()
+LIGHTNING_HOST_DOMAINS=('cloudspaces.litng.ai','litng.ai','lightning.ai')
 
 
 def main_bridge_lease_status(now_epoch=None):
@@ -307,6 +309,24 @@ def validate_codespaces_bridge_url(raw, codespace_name):
     except (TypeError,ValueError):
         return None
 
+
+def validate_lightning_bridge_url(raw):
+    try:
+        parsed=urlparse(str(raw or '').strip())
+        host=(parsed.hostname or '').lower().rstrip('.')
+        if (parsed.scheme!='https' or not parsed.netloc or not host or parsed.username or parsed.password
+                or parsed.port is not None or parsed.path not in ('','/') or parsed.query or parsed.fragment):
+            return None
+        for domain in LIGHTNING_HOST_DOMAINS:
+            suffix='.'+domain
+            if host.endswith(suffix):
+                name=host[:-len(suffix)]
+                if name and '.' not in name:
+                    return (f'https://{host}',name)
+                return None
+        return None
+    except (TypeError,ValueError):
+        return None
 
 def _load_main_registration_state():
     try:
