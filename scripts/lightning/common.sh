@@ -7,6 +7,7 @@ LOGS="$DATA/logs"
 RUN="$DATA/run"
 SECRETS="$DATA/secrets"
 BRIDGE_PORT="${BRIDGE_PORT:-8000}"
+[ -n "$BRIDGE_PORT" ] || BRIDGE_PORT=8000
 VNC_PORT="${VNC_PORT:-5901}"
 NOVNC_PORT="${NOVNC_PORT:-6080}"
 PUBLIC_URL_FILE="$DATA/bridge_public_url.txt"
@@ -102,22 +103,26 @@ public_url_host() {
 }
 
 public_url_from_env() {
-  # Build the real public origin (port included) from env only. Never guess.
-  # BRIDGE_PUBLIC_URL / LIGHTNING_PUBLIC_URL first, then VSCODE_PROXY_URI with
-  # {{port}} replaced by 8000, then LIGHTNING_CLOUDSPACE_HOST (studios.litng.ai).
-  # Prints nothing when no env gives a URL.
-  local url="${BRIDGE_PUBLIC_URL:-${LIGHTNING_PUBLIC_URL:-}}"
-  if [ -n "$url" ]; then printf '%s\n' "${url%/}"; return 0; fi
-  local proxy="${VSCODE_PROXY_URI:-}"
-  if [ -n "$proxy" ]; then
-    local built="${proxy//'{{port}}'/$BRIDGE_PORT}"
-    case "$built" in https://*) printf '%s\n' "${built%/}"; return 0 ;; esac
-  fi
+  local port="${BRIDGE_PORT:-8000}"
+  [ -n "$port" ] || port=8000
   local host="${LIGHTNING_CLOUDSPACE_HOST:-}"
-  local short="${host%%.*}"
-  if [ -n "$short" ]; then
-    printf 'https://%s-%s.studios.litng.ai\n' "$BRIDGE_PORT" "$short"
-    return 0
+  if [ -n "$host" ]; then
+    local short="${host%%.*}"
+    if [ -n "$short" ]; then
+      printf 'https://%s-%s.studios.litng.ai
+' "$port" "$short"
+      return 0
+    fi
+  fi
+  local url="${BRIDGE_PUBLIC_URL:-${LIGHTNING_PUBLIC_URL:-}}"
+  if [ -n "$url" ]; then printf '%s
+' "${url%/}"; return 0; fi
+  local proxy="${VSCODE_PROXY_URI:-}"
+  case "$proxy" in *platform.lightning.ai*|*web-ui*) proxy="";; esac
+  if [ -n "$proxy" ]; then
+    local built="${proxy//'{{port}}'/$port}"
+    case "$built" in https://*) printf '%s
+' "${built%/}"; return 0;; esac
   fi
   return 1
 }
