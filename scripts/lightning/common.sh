@@ -39,16 +39,18 @@ case "$MT5_MODE" in live|LIVE) MT5_MODE="live" ;; *) MT5_MODE="demo" ;; esac
 export MT5_MODE
 if [ "$MT5_MODE" = "live" ]; then
   export MT5_LOGIN="${MT5_LOGIN:-${MT5_LIVE_LOGIN:-}}"
-  export MT5_SERVER="${MT5_SERVER:-${MT5_LIVE_SERVER:-Deriv-Live}}"
+  export MT5_SERVER="${MT5_SERVER:-${MT5_LIVE_SERVER:-}}"
   export MT5_PASSWORD="${MT5_PASSWORD:-${MT5_LIVE_PASSWORD:-}}"
 else
   export MT5_LOGIN="${MT5_LOGIN:-${MT5_DEMO_LOGIN:-}}"
-  export MT5_SERVER="${MT5_SERVER:-${MT5_DEMO_SERVER:-Deriv-Demo}}"
+  export MT5_SERVER="${MT5_SERVER:-${MT5_DEMO_SERVER:-}}"
   export MT5_PASSWORD="${MT5_PASSWORD:-${MT5_DEMO_PASSWORD:-}}"
 fi
-export MT5_DEMO_LOGIN="${MT5_DEMO_LOGIN:-202933884}"
-export MT5_DEMO_SERVER="${MT5_DEMO_SERVER:-Deriv-Demo}"
-export MT5_LIVE_SERVER="${MT5_LIVE_SERVER:-Deriv-Live}"
+# No account number is built in. A hard-coded demo login would log a stranger
+# in when the login file has no Login= of its own. Only the owner's value is used.
+export MT5_DEMO_LOGIN="${MT5_DEMO_LOGIN:-}"
+export MT5_DEMO_SERVER="${MT5_DEMO_SERVER:-}"
+export MT5_LIVE_SERVER="${MT5_LIVE_SERVER:-}"
 
 
 mkdir -p "$LOGS" "$RUN" "$SECRETS" "$DATA/pairing"
@@ -56,6 +58,8 @@ chmod 700 "$SECRETS" 2>/dev/null || true
 
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/wine_prefix.sh"
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/mt5_brokers.sh"
 
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 
@@ -96,6 +100,18 @@ pid_alive() {
 }
 
 write_pid() { printf '%s\n' "$2" > "$RUN/$1.pid"; }
+
+# True only when THIS broker's terminal is running. All brokers share one
+# prefix and one terminal64.exe name.
+broker_terminal_running() {
+  local broker="${1:-${MT5_BROKER:-DERIV}}" dir pid
+  dir="$(mt5_broker_installed_dir "$broker" 2>/dev/null || true)"
+  [ -n "$dir" ] || return 1
+  for pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null); do
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$dir" && return 0
+  done
+  return 1
+}
 
 public_url_host() {
   # Host part of a URL (or a bare host). Empty when nothing useful is there.
@@ -173,12 +189,13 @@ save_public_url() {
 }
 
 bridge_health_current() {
-  # True only when the running Bridge is the current code: its /health
-  # wine_status carries prefix_problem and wine32_present. An old Bridge
-  # (one that still ran the wineboot probe in /health) lacks both fields.
+  # True only when the running Bridge reports the current health schema.
+  # The old check looked for prefix_problem/wine32_present, which the current
+  # /health never returned, so every supervisor cycle restarted a healthy
+  # Bridge. health_schema is the stable marker.
   local body
   body="$(bridge_health)"
-  printf '%s' "$body" | grep -q '"prefix_problem"'
+  printf '%s' "$body" | grep -q '"health_schema":2'
 }
 
 bridge_pid_on_port() {
@@ -221,7 +238,7 @@ start_bridge_bg() {
       log "Bridge already answers on $BRIDGE_PORT (current code)"
       return 0
     fi
-    log "Bridge runs old code (health lacks prefix_problem/wine32_present). Restarting it by exact PID."
+    log "Bridge runs old code (health lacks health_schema 2). Restarting it by exact PID."
     stop_bridge_by_port
   fi
   log "Starting Bridge on $BRIDGE_PORT (DISPLAY=$DISPLAY WINEPREFIX=$WINEPREFIX WINEARCH=$WINEARCH, 1 worker)"
@@ -246,11 +263,11 @@ start_vnc_bg() {
 }
 
 start_mt5_bg() {
-  if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
-    log "MT5 already runs"
+  if broker_terminal_running "${MT5_BROKER:-DERIV}"; then
+    log "${MT5_BROKER:-DERIV} MT5 already runs"
     return 0
   fi
-  log "Starting MT5"
+  log "Starting ${MT5_BROKER:-DERIV} MT5"
   nohup "$ROOT/scripts/lightning/start_mt5.sh" >> "$LOGS/mt5.log" 2>&1 &
   write_pid mt5 $!
   return 0

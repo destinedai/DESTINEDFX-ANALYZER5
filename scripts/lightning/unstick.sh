@@ -57,7 +57,7 @@ stop_bridge_by_port
 if start_bridge_bg; then
   echo "unstick: Bridge answers on $BRIDGE_PORT."
   if bridge_health_current; then
-    echo "unstick: Bridge runs current code (prefix_problem and wine32_present present)."
+    echo "unstick: Bridge runs current code (health_schema 2)."
   else
     echo "unstick: WARNING Bridge health does not show the current fields yet. See $LOGS/bridge.log" >&2
   fi

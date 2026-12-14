@@ -174,6 +174,9 @@ object MT5AnalyzerMath {
         }
 
         // Confidence is always a real number, even for a rejected setup.
+        // WAIT confidence is capped at 59% below. A WAIT with confidence > 59% therefore
+        // means insight.trend was BUY/SELL but the plan had no entry price or no valid stop.
+        // buildAnalyzerPlan names that exact blocker on screen (see planReason).
         val distance = (abs(price - ema20) / atr).coerceIn(0.0, 2.0)
         val rawConfidence = 40 + abs(score) * 5 + (distance * 3.0).roundToInt()
         val confidence = if (trend == "NEUTRAL") rawConfidence.coerceIn(20, 59) else rawConfidence.coerceIn(55, 92)
@@ -191,9 +194,9 @@ object MT5AnalyzerMath {
         val reason = when {
             trend == "BUY" -> "BUY: price above EMA20/EMA50, RSI $rsiText, MACD $macdText, $trendText, HTF $htfText (score +$score/8)."
             trend == "SELL" -> "SELL: price below EMA20/EMA50, RSI $rsiText, MACD $macdText, $trendText, HTF $htfText (score $score/8)."
-            rangingMarket -> "NO TRADE — WAIT: market is ranging (RSI $rsiText, MACD $macdText). No breakout yet (score $score/8, need ±3)."
-            timeframeConflict -> "NO TRADE — WAIT: $timeframe says ${candidate.lowercase(Locale.ROOT)}, higher timeframe says ${higher.direction.lowercase(Locale.ROOT)}. Wait for the timeframes to agree."
-            else -> "NO TRADE — WAIT: score $score/8 is below the ±3 entry threshold. RSI $rsiText, MACD $macdText, $trendText, HTF $htfText."
+            rangingMarket -> "NO TRADE — WAIT [BLOCKER: ranging market]: RSI $rsiText, MACD $macdText, score $score/8 (need +/-3). Market state RANGING on $timeframe or higher timeframe. No trade while ranging."
+            timeframeConflict -> "NO TRADE — WAIT [BLOCKER: timeframe conflict]: $timeframe says ${candidate.lowercase(Locale.ROOT)} (score $score/8), higher timeframe says ${higher.direction.lowercase(Locale.ROOT)} (higher vote $higherVote). No trade until timeframes agree."
+            else -> "NO TRADE — WAIT [BLOCKER: score below entry threshold]: score $score/8, need +/-3 (BUY >= +3, SELL <= -3). RSI $rsiText, MACD $macdText, $trendText, HTF $htfText."
         }
 
         val stop: Double?

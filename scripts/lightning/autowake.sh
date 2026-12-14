@@ -50,7 +50,7 @@ check_once() {
       log "VNC is down. Restarting."
       start_vnc_bg
     fi
-    if [ "${SKIP_MT5:-0}" != "1" ] && [ -f "$RUN/mt5.started" ] && ! pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+    if [ "${SKIP_MT5:-0}" != "1" ] && [ -f "$RUN/mt5.started" ] && ! broker_terminal_running "${MT5_BROKER:-DERIV}"; then
       log "MT5 is down. Restarting."
       start_mt5_bg
     fi

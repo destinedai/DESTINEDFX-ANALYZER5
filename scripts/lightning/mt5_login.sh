@@ -91,10 +91,37 @@ PASSWORD="$(eval "printf '%s' \"\${${VAR}_PASSWORD:-}\"")"
 CERT_PASSWORD="$(eval "printf '%s' \"\${${VAR}_CERT_PASSWORD:-}\"")"
 SECRET_FILE="$(mt5_secret_file_for "$BROKER" "$MODE" "$ROOT" || true)"
 if [ -f "$SECRET_FILE" ]; then
-  [ -n "$LOGIN" ] || LOGIN="$(mt5_secret_value "$SECRET_FILE" LOGIN || true)"
-  [ -n "$SERVER" ] || SERVER="$(mt5_secret_value "$SECRET_FILE" SERVER || true)"
-  [ -n "$PASSWORD" ] || PASSWORD="$(mt5_secret_value "$SECRET_FILE" PASSWORD || true)"
-  [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value "$SECRET_FILE" CERTPASSWORD || true)"
+  [ -n "$LOGIN" ] || LOGIN="$(mt5_secret_value_any "$SECRET_FILE" LOGIN MT5_LOGIN ACCOUNT USER || true)"
+  [ -n "$SERVER" ] || SERVER="$(mt5_secret_value_any "$SECRET_FILE" SERVER MT5_SERVER || true)"
+  [ -n "$PASSWORD" ] || PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" PASSWORD MT5_PASSWORD PASS || true)"
+  [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" CERTPASSWORD CERT_PASSWORD || true)"
+fi
+# A single generic value in .env is accepted only when nothing else supplied
+# it, and only for the mode it belongs to. The old code used MT5_LOGIN and
+# MT5_SERVER in both modes, so a Live run sent the demo account and
+# Deriv-Demo to the Live login.
+if [ -z "$ACCOUNT_ID" ]; then
+  _same_mode=1
+  if [ -n "${MT5_MODE:-}" ]; then
+    case "$(printf '%s' "$MT5_MODE" | tr 'a-z' 'A-Z')" in
+      LIVE|REAL) [ "$MODE" = "LIVE" ] || _same_mode=0 ;;
+      *) [ "$MODE" = "DEMO" ] || _same_mode=0 ;;
+    esac
+  fi
+  if [ "$MODE" = "LIVE" ]; then
+    [ -n "$LOGIN" ] || LOGIN="${MT5_LIVE_LOGIN:-}"
+    [ -n "$SERVER" ] || SERVER="${MT5_LIVE_SERVER:-}"
+    [ -n "$PASSWORD" ] || PASSWORD="${MT5_LIVE_PASSWORD:-}"
+  else
+    [ -n "$LOGIN" ] || LOGIN="${MT5_DEMO_LOGIN:-}"
+    [ -n "$SERVER" ] || SERVER="${MT5_DEMO_SERVER:-}"
+    [ -n "$PASSWORD" ] || PASSWORD="${MT5_DEMO_PASSWORD:-}"
+  fi
+  if [ "$_same_mode" = "1" ]; then
+    [ -n "$LOGIN" ] || LOGIN="${MT5_LOGIN:-}"
+    [ -n "$SERVER" ] || SERVER="${MT5_SERVER:-}"
+    [ -n "$PASSWORD" ] || PASSWORD="${MT5_PASSWORD:-}"
+  fi
 fi
 # The Bridge helper prints MT5_LOGIN / MT5_SERVER / MT5_PASSWORD for the
 # saved account. Accept them only for an account switch, never for a plain
@@ -105,6 +132,11 @@ if [ -n "$ACCOUNT_ID" ]; then
   [ -n "$PASSWORD" ] || PASSWORD="${MT5_PASSWORD:-}"
   [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="${MT5_CERT_PASSWORD:-}"
 fi
+# Deriv is the only brand with a known default server name. Never use a
+# Deriv server for FBS, Exness or HFM.
+if [ -z "$SERVER" ] && [ "$BROKER" = "DERIV" ]; then
+  [ "$MODE" = "LIVE" ] && SERVER="Deriv-Live" || SERVER="Deriv-Demo"
+fi
 
 # No blind login: print exactly which value is missing, and where to put it.
 if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ] || [ -z "$SERVER" ]; then
@@ -113,6 +145,7 @@ if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ] || [ -z "$SERVER" ]; then
   [ -n "$SERVER" ] || echo "  missing: ${VAR}_SERVER (for example Deriv-Demo)"
   [ -n "$PASSWORD" ] || echo "  missing: ${VAR}_PASSWORD"
   echo "  put them in .env, or in .data/secrets/${BROKER,,}-${MODE,,}.ini with Login= / Server= / Password=."
+  echo "  The legacy .data/secrets/mt5_login.ini is read for DERIV; accepted keys: LOGIN/MT5_LOGIN/ACCOUNT, SERVER/MT5_SERVER, PASSWORD/MT5_PASSWORD."
   printf 'FAILED BECAUSE no %s %s password is set (missing %s_LOGIN or %s_SERVER or %s_PASSWORD) - log: %s\n' \
     "$BROKER" "$MODE" "$VAR" "$VAR" "$VAR" \
     "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" \
@@ -223,29 +256,37 @@ if [ ! -s "$CONFIG_LINUX" ] || ! grep -q $'\r' "$CONFIG_LINUX"; then
 fi
 echo "Login config (CRLF, no spaces): $CONFIG_WIN"
 
+# PIDs of THIS broker's terminal only. All brokers share one Wine prefix and
+# one terminal64.exe name, so a plain process match is not enough.
+broker_pids() {
+  local pid
+  for pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null); do
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$TERMINAL_DIR" && printf '%s\n' "$pid"
+  done
+}
+
 # A login must always start a fresh terminal with the new config. Reusing an
 # old window (or exiting early because one runs) is the proven reason the new
-# login was never applied. Stop EVERY terminal64.exe in this prefix first;
-# /portable keeps each broker's data in its own folder, so the new start is
-# the only one that can read the new config.
-kill_all_terminals() {
+# login was never applied. Stop only THIS broker's old terminal; killing every
+# terminal64.exe also stopped the other brokers' terminals.
+kill_broker_terminal() {
   local pids i
-  pids="$(pgrep -f 'terminal64\.exe' 2>/dev/null || true)"
+  pids="$(broker_pids)"
   [ -n "$pids" ] || return 0
-  echo "Stopping the old MT5 terminal process(es): $(printf '%s ' $pids)"
+  echo "Stopping this broker's old MT5 terminal process(es): $(printf '%s ' $pids)"
   kill $pids 2>/dev/null || true
   for i in $(seq 1 20); do
-    pgrep -f 'terminal64\.exe' >/dev/null 2>&1 || break
+    [ -z "$(broker_pids)" ] && break
     sleep 0.5
   done
-  pids="$(pgrep -f 'terminal64\.exe' 2>/dev/null || true)"
+  pids="$(broker_pids)"
   if [ -n "$pids" ]; then
     echo "The old terminal did not stop; killing it hard."
     kill -9 $pids 2>/dev/null || true
     sleep 1
   fi
 }
-kill_all_terminals
+kill_broker_terminal
 
 LOG_DIR="$TERMINAL_DIR/logs"
 mkdir -p "$LOG_DIR"

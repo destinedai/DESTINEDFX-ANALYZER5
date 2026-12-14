@@ -120,7 +120,7 @@ INSTALLED_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
 if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ]; then
   # The installer may have written "MetaTrader 5" or "MetaTrader 5 Terminal".
   # Move that generic folder into the broker's own folder once.
-  if [ "$INSTALLED_DIR" != "$DEST_DIR" ]; then
+  if [ "$INSTALLED_DIR" != "$DEST_DIR" ] && [ "$(basename "$INSTALLED_DIR")" != "Program" ]; then
     if mt5_broker_adopt_install "$BROKER" >/dev/null 2>&1; then
       say "Moved the installer's generic folder into the $BROKER folder: $DEST_DIR"
       INSTALLED_DIR="$DEST_DIR"
@@ -243,7 +243,9 @@ heal_prefix() {
   if [ -n "$reason" ]; then
     say "Prefix is not usable: $reason"
     stamp="$(date -u '+%Y%m%d-%H%M%S')"
-    if [ -e "$prefix" ]; then
+    if [ -e "$prefix" ] && wine_prefix_has_mt5 "$prefix"; then
+      say "The prefix holds the MT5 terminal; repairing it in place and keeping all data."
+    elif [ -e "$prefix" ]; then
       mv "$prefix" "$prefix.broken-$stamp" || {
         err "ERROR: could not move $prefix to $prefix.broken-$stamp."
         err "Nothing was deleted. Free the disk, or move it yourself, then run ./drivesh again."

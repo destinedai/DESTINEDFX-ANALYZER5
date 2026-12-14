@@ -122,7 +122,13 @@ if command -v xdotool >/dev/null 2>&1; then
   if [ -z "$mt5_seen_window" ]; then
     echo "ERROR: MT5 started no window in 30s on $DISPLAY. Last log lines:" >&2
     tail -n 30 "$ROOT/.data/logs/mt5.log" >&2 || true
-    pkill -f 'terminal64.exe' >/dev/null 2>&1 || true
+    # Stop only THIS broker's terminal. A plain pkill also killed the other
+    # brokers' terminals, which share the one Wine prefix.
+    for _pid in $(pgrep -f 'terminal64.exe' 2>/dev/null); do
+      if tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null | grep -qF "$TERMINAL_DIR"; then
+        kill "$_pid" 2>/dev/null || true
+      fi
+    done
     exit 1
   fi
   DISPLAY="$DISPLAY" xdotool "$mt5_window_id" windowactivate >/dev/null 2>&1 || true

@@ -216,8 +216,22 @@ wine_prefix_ok() {
   wine32_ready && wine_prefix_ready "${1:-}" && wineboot_works "${1:-}"
 }
 
+# True when this prefix already holds an installed MT5 terminal.
+# Such a prefix must never be moved aside: the terminal, its logs and its
+# config are good data, and the old repair path lost them (one of the many
+# .wine.broken-* folders on the studio).
+wine_prefix_has_mt5() {
+  local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
+  [ -d "$prefix/drive_c" ] || return 1
+  local found
+  found="$(find "$prefix/drive_c" -maxdepth 3 -name terminal64.exe -type f 2>/dev/null | head -n 1)"
+  [ -n "$found" ]
+}
+
 # Backup a broken prefix and rebuild it from scratch. Never deletes:
 # the old folder moves to <prefix>.broken.<UTC date-time>.
+# When the prefix holds an MT5 terminal, it is repaired in place instead:
+# no folder is moved and no installed terminal is lost.
 # $1 = prefix path (default $WINEPREFIX or ~/.wine)
 # $2 = log file for wineboot output (default /dev/null)
 # Returns 0 only when the new prefix really has syswow64/kernel32.dll.
@@ -225,6 +239,17 @@ repair_wine_prefix() {
   local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
   local log="${2:-/dev/null}"
   local stamp backup
+  if wine_prefix_has_mt5 "$prefix"; then
+    printf 'Keeping the prefix in place: it holds an MT5 terminal (%s).\n' "$prefix"
+    if command -v timeout >/dev/null 2>&1; then
+      WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" WINEDLLOVERRIDES='mscoree,mshtml=' timeout 300 "$(wine_staging_bootcmd "$prefix")" -u > "$log" 2>&1 || true
+    else
+      WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" WINEDLLOVERRIDES='mscoree,mshtml=' wineboot -u > "$log" 2>&1 || true
+    fi
+    [ -f "$prefix/drive_c/windows/syswow64/kernel32.dll" ] || return 1
+    if wine_is_staging; then mark_wine_prefix_staging "$prefix"; fi
+    return 0
+  fi
   stamp="$(date -u '+%Y%m%d%H%M%S')"
   backup="${prefix}.broken.${stamp}"
   # Stop anything using the prefix, so nothing writes into the old folder.
@@ -250,25 +275,26 @@ repair_wine_prefix() {
 # Print a plain, actionable reason the prefix is broken. Empty when fine.
 #   $1 = prefix path
 wine_prefix_problem() {
-  local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
+  local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}" how="back it up and rebuild it"
+  wine_prefix_has_mt5 "$prefix" && how="repair it in place without moving the MT5 folder"
   if ! wine32_ready; then
     printf 'wine32 is missing (the 32-bit Wine part). Install it first: sudo dpkg --add-architecture i386 && sudo apt-get update && sudo apt-get install -y wine32:i386\n'
     return 0
   fi
   if [ ! -s "$prefix/drive_c/windows/syswow64/kernel32.dll" ]; then
-    printf 'the Wine prefix is broken: %s/drive_c/windows/syswow64/kernel32.dll is missing or empty (error c0000135). Run ./drive.sh; it will back it up and rebuild it by itself.\n' "$prefix"
+    printf 'the Wine prefix is broken: %s/drive_c/windows/syswow64/kernel32.dll is missing or empty (error c0000135). Run ./drive.sh; it will %s.\n' "$prefix" "$how"
     return 0
   fi
   if [ ! -s "$prefix/drive_c/windows/system32/kernel32.dll" ]; then
-    printf 'the Wine prefix is broken: %s/drive_c/windows/system32/kernel32.dll is missing or empty. Run ./drive.sh; it will back it up and rebuild it by itself.\n' "$prefix"
+    printf 'the Wine prefix is broken: %s/drive_c/windows/system32/kernel32.dll is missing or empty. Run ./drive.sh; it will %s.\n' "$prefix" "$how"
     return 0
   fi
   if ! wineboot_works "$prefix"; then
     if ! wine_is_staging && ! wine_prefix_is_staging "$prefix"; then
-    printf 'the Wine prefix was built with old Ubuntu wine, not wine-staging WoW64 (MT5 shows a blank window). Run ./drive.sh; it will rebuild it with wine-staging by itself.\n'
+    printf 'the Wine prefix was built with old Ubuntu wine, not wine-staging WoW64 (MT5 shows a blank window). Run ./drive.sh; it will rebuild it with wine-staging and %s.\n' "$how"
     return 0
   fi
-  printf 'wineboot cannot run on prefix %s (it fails before creating the files). Run ./drive.sh; it will back it up and rebuild it by itself.\n' "$prefix"
+  printf 'wineboot cannot run on prefix %s (it fails before creating the files). Run ./drive.sh; it will %s.\n' "$prefix" "$how"
     return 0
   fi
   printf ''

@@ -353,7 +353,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                 if (now - lastWakeAttempt >= 60_000L) {
                     lastWakeAttempt = now
                     runCatching { codespacesLifecycleClient.startRepositoryCodespace() }
-                        .onFailure { mainBridgeWakeMessage = "GitHub authorization is needed before Codespaces can be started. DestinedFX will keep the existing broker connection unchanged." }
+                        .onFailure { mainBridgeWakeMessage = "The Lightning host could not be woken. DestinedFX will keep the existing broker connection unchanged." }
                 }
             }
             delay(5_000L)
@@ -637,7 +637,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                 fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Text("DEMO is the default. LIVE requires a persistent host and verified backups; Codespaces is DEMO-only.", color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("live_host_rule"))
+                    Text("DEMO is the default. LIVE requires a persistent host and verified backups; the Lightning host is DEMO-only.", color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("live_host_rule"))
                     val cardSnapshot = bridgeSnapshot
                     Text("Bridge: $bridgeReachabilityLabel · Host runtime: $bridgeHostRuntimeLabel",
                         color = TextPrimary, fontSize = 11.sp, modifier = Modifier.testTag("mt5_bridge_health_state"))
@@ -683,7 +683,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     Text("News: ${news?.optString("detail", "Authenticated news verdict unavailable") ?: "Authenticated news verdict unavailable"} · retrieved ${news?.optString("retrieved_at_ms", "unavailable") ?: "unavailable"} · event ${news?.optString("event_time_ms", "unavailable") ?: "unavailable"}", color = TextSecondary, fontSize = 10.sp)
                     Text(reportStatus, color = TextSecondary, fontSize = 10.sp)
                     Text("Selected profile: $selectedAccountMode · Verified terminal: ${if (bridgeIdentityFresh) bridgeSnapshot?.account?.ifBlank { "not verified" } ?: "not verified" else "STALE / UNVERIFIED"} · Actual mode: ${if (bridgeIdentityFresh) bridgeSnapshot?.actualAccountMode?.ifBlank { "UNVERIFIED" } ?: "UNVERIFIED" else "UNVERIFIED"}", color = TextSecondary, fontSize = 10.sp)
-                    Text("Main: ${if (mainBridgeDiscovery.status == "ONLINE") "ONLINE via Codespaces" else "OFFLINE"}", color = if (mainBridgeDiscovery.status == "ONLINE") ProfitGreen else WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("Main: ${if (mainBridgeDiscovery.status == "ONLINE") "ONLINE via Lightning" else "OFFLINE"}", color = if (mainBridgeDiscovery.status == "ONLINE") ProfitGreen else WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("Support: ${if (mainBridgeDiscovery.supportOnline) "ONLINE via Render" else "UNREACHABLE"} · Auto-wake: ON", color = if (mainBridgeDiscovery.supportOnline) TextSecondary else WarningAmber, fontSize = 10.sp)
                     Text("Main heartbeat: ${mainBridgeDiscovery.lastHeartbeat.ifBlank { "waiting" }} · ${mainBridgeWakeMessage}", color = TextSecondary, fontSize = 9.sp)
                     if (mainBridgeDiscovery.status != "ONLINE") {
@@ -787,7 +787,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             cardSnapshot?.accessType.equals("MASTER", ignoreCase = true)
                         val liveRiskAccepted = cardSnapshot?.liveAuthorized == true
                         val liveChecklist = listOf(
-                            "Codespaces Main lease" to liveMainBridgeReady,
+                            "Lightning Main lease" to liveMainBridgeReady,
                             "Separate DEMO/LIVE terminals" to liveIsolationReady,
                             "Broker LIVE MASTER" to liveBrokerVerified,
                             "RISK confirmation" to liveRiskAccepted
@@ -807,12 +807,12 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             }
                             Text("Isolated terminals active: ${bridgeServiceReadiness?.isolatedSlots ?: 0}/${bridgeServiceReadiness?.maxIsolatedSlots ?: 0} · DEMO and LIVE must use separate per-account slots.",
                                 color = if (liveIsolationReady) ProfitGreen else LossRed, fontSize = 9.sp)
-                            Text("Any red item blocks LIVE. Codespaces Main must own the active 75-second lease; Render Support is never an execution host.",
+                            Text("Any red item blocks LIVE. Lightning Main must own the active 75-second lease; Render Support is never an execution host.",
                                 color = LossRed, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                         if (!liveMainBridgeReady || !liveIsolationReady) {
                             Text(
-                                "LIVE IS BLOCKED: Codespaces Main lease or independently verified separate-account terminal isolation is not ready. Render Support cannot execute trades.",
+                                "LIVE IS BLOCKED: Lightning Main lease or independently verified separate-account terminal isolation is not ready. Render Support cannot execute trades.",
                                 color = LossRed, fontSize = 10.sp, fontWeight = FontWeight.Bold
                             )
                         }
@@ -1302,7 +1302,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    bridgeMessage = "Close-out is unresolved. Keep Codespaces online and verify each ticket before another close request."
+                                    bridgeMessage = "Close-out is unresolved. Keep the Lightning host online and verify each ticket before another close request."
                                 } finally {
                                     closeoutInProgress = false
                                     bridgeBusy = false

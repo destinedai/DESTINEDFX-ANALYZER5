@@ -30,9 +30,9 @@ object UiErrorMessages {
         "NO_CONNECTION", "MT5_CONNECTION_FAILED" ->
             "No internet or broker connection. Check your connection; DestinedFX will try again automatically."
         "HOST_WAKE_FAILED", "HOST_NOT_READY" ->
-            "Codespaces is still waking. DestinedFX will check host readiness automatically."
+            "The Lightning host is still waking. DestinedFX will check host readiness automatically."
         "CONFIGURATION_REQUIRED" ->
-            "The Main Bridge setup is incomplete. Codespaces Main must be ready before broker login."
+            "The Main Bridge setup is incomplete. The Lightning Main host must be ready before broker login."
         "MANAGEMENT_SIGN_IN_REQUIRED" ->
             "Sign in to your DestinedFX management account before connecting this broker."
         "PER_USER_TERMINAL_ISOLATION_REQUIRED" ->

@@ -9,6 +9,8 @@
 set -uo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "$0")")/common.sh"
+PYTHON_BIN="${PYTHON_BIN:-$(bridge_python 2>/dev/null || command -v python3 || true)}"
+export PYTHON_BIN
 
 echo "== health =="
 T0="$(date +%s%3N 2>/dev/null || echo 0)"

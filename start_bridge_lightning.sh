@@ -89,8 +89,18 @@ echo "MODE=$([ "$LIGHTNING_MODE" = "1" ] && echo lightning || echo codespaces-or
 echo "DB=$BRIDGE_DB_PATH"
 echo "FERNET_LEN=$FERNET_LEN TOKEN_LEN=$TOKEN_LEN"
 if [ "$FERNET_LEN" -ne 44 ] || [ "$TOKEN_LEN" -lt 32 ]; then
-  echo "ERROR: bad key length. Delete .data/secrets and run this script again." >&2
+  echo "ERROR: the key files are corrupt (Fernet must be 44 characters, token at least 32)." >&2
+  echo "Do NOT delete or regenerate them: the encrypted vault needs the same key." >&2
+  echo "Restore the files under .data/secrets from a backup, then run this script again." >&2
   exit 1
+fi
+
+# One Bridge per port. A second copy would open the same SQLite database with
+# a different process state, so an already-answering Bridge is reused as is.
+if curl -s -m 3 "http://127.0.0.1:$BRIDGE_PORT/health" 2>/dev/null | grep -q '"status"'; then
+  echo "Bridge already answers on port $BRIDGE_PORT; this script will not start a second copy."
+  echo "Use ./drive.sh status, or stop the running Bridge first if you really need a restart."
+  exit 0
 fi
 
 PUBLIC_URL="$(./scripts/lightning/detect_public_url.sh 2>/dev/null || true)"

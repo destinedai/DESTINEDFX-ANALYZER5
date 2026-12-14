@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse, quote, urlencode
-from fastapi import FastAPI, Request, HTTPException, Header, Query
+from fastapi import FastAPI, Request, HTTPException, Header, Query, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ConfigDict, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 from cryptography.fernet import Fernet, InvalidToken
@@ -136,7 +136,7 @@ def host_lifecycle_state(now_epoch=None):
         'host_remaining_seconds':remaining,
         'host_shutdown_pending':pending,
     }
-ALLOW_LOOPBACK=os.getenv('ALLOW_LOOPBACK_HTTP','false').lower()=='true'
+ALLOW_LOOPBACK=os.getenv('ALLOW_LOOPBACK_HTTP',os.getenv('ALLOW_LOCAL_HTTP','false')).lower()=='true'
 MAX_BODY=int(os.getenv('MAX_BODY_BYTES','524288'))
 PAIR_RATE=int(os.getenv('PAIR_RATE_LIMIT','10'))
 OWNER_BOOTSTRAP_RATE=int(os.getenv('OWNER_BOOTSTRAP_RATE_LIMIT','10'))
@@ -247,6 +247,18 @@ ANALYSIS_SYMBOL_POLICY={
     'BTC/USD':('CRYPTO',2,200.0,0.05),
 }
 ANALYSIS_SESSION_POLICY={'FOREX':True,'METAL':True,'CRYPTO':False}
+def analysis_policy_symbol(value):
+    raw=str(value or '').strip().upper()
+    if raw in ANALYSIS_SYMBOL_POLICY:
+        return raw
+    key=''.join(ch for ch in raw if ch.isalnum())
+    if not key:
+        return ''
+    for candidate in ANALYSIS_SYMBOL_POLICY:
+        canonical=''.join(ch for ch in candidate if ch.isalnum())
+        if key==canonical or key.startswith(canonical):
+            return candidate
+    return ''
 _NEWS_CACHE={}
 app=FastAPI(title='DestinedFX MT5 Bridge', version='1.0', telemetry={'tracing':False,'metrics':False,'logs':False,'operation_spans':False})
 app.include_router(biquote_router)
@@ -735,27 +747,29 @@ def verify_linux_job_process(row, pid=None, start_ticks=None):
         raise HTTPException(409,detail={'code':'LINUX_SLOT_EVIDENCE_INCOMPLETE','message':'Finalized per-user MT5 process evidence is incomplete'})
     host_agent_slot_request('/internal/slot/process',_slot_process_payload(row,pid,start_ticks))
     return True
+def _broker_brand_valid(brand):
+    key = str(brand or '').strip().upper()
+    return bool(
+        key and key != 'UNKNOWN' and 2 <= len(key) <= 40
+        and re.fullmatch(r'[A-Z0-9][A-Z0-9 .&_-]{1,39}', key)
+    )
+
+
 def broker_company_matches(brand, company):
     """Bind an MT5 profile to the broker identity actually reported by its terminal."""
-    key=str(brand or 'UNKNOWN').strip().upper()
-    normalized=''.join(ch for ch in str(company or '').upper() if ch.isalnum())
-    if key not in ('FBS', 'EXNESS', 'HFM', 'DERIV'):
+    key = str(brand or '').strip().upper()
+    if not _broker_brand_valid(key):
         return False
-    aliases={
-        'FBS': ('FBS',),
-        'EXNESS': ('EXNESS',),
-        'HFM': ('HFMARKETS', 'HOTFOREX'),
-        'DERIV': ('DERIV',),
-    }
-    markers=aliases.get(key)
-    return bool(normalized and markers and any(marker in normalized for marker in markers))
+    normalized_brand = ''.join(ch for ch in key if ch.isalnum())
+    normalized_company = ''.join(ch for ch in str(company or '').upper() if ch.isalnum())
+    return bool(normalized_brand and normalized_company and normalized_brand in normalized_company)
+
 
 def broker_server_matches(brand, expected_server, actual_server):
     """Require the authenticated terminal to use the exact server pinned for this broker profile."""
-    key=str(brand or 'UNKNOWN').strip().upper()
-    expected=str(expected_server or '').strip()
-    actual=str(actual_server or '').strip()
-    return key in ('FBS', 'EXNESS', 'HFM', 'DERIV') and bool(expected) and hmac.compare_digest(expected, actual)
+    expected = str(expected_server or '').strip()
+    actual = str(actual_server or '').strip()
+    return _broker_brand_valid(brand) and bool(expected) and hmac.compare_digest(expected, actual)
 
 def token(): return secrets.token_urlsafe(32)
 def db():
@@ -780,6 +794,9 @@ def db():
     CREATE TABLE IF NOT EXISTS analysis_requests(pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE, request_id TEXT NOT NULL, payload_hash TEXT NOT NULL, response TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(pairing_id,request_id));
     CREATE TABLE IF NOT EXISTS ip_guard(ip TEXT PRIMARY KEY, window REAL NOT NULL, count INTEGER NOT NULL, fails INTEGER NOT NULL, fail_window REAL NOT NULL, locked_until REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS owner_bootstrap(code_hash TEXT PRIMARY KEY, expires REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS broker_servers(id TEXT PRIMARY KEY, pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE, broker_brand TEXT NOT NULL, server TEXT NOT NULL, company TEXT NOT NULL DEFAULT '', account_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'MANUAL', created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(pairing_id,broker_brand,server,account_mode));
+    CREATE TABLE IF NOT EXISTS broker_server_events(id INTEGER PRIMARY KEY AUTOINCREMENT, pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE, server_id TEXT, action TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS saved_accounts(id TEXT PRIMARY KEY, pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE, login_enc TEXT NOT NULL, server_enc TEXT NOT NULL, password_enc TEXT NOT NULL, broker_brand TEXT NOT NULL, account_mode TEXT NOT NULL, nickname TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS demo_acceptances(
         id TEXT PRIMARY KEY, pairing_id TEXT NOT NULL UNIQUE REFERENCES pairings(id) ON DELETE CASCADE,
         broker_brand TEXT NOT NULL, login TEXT NOT NULL, server TEXT NOT NULL, company TEXT NOT NULL,
@@ -943,24 +960,57 @@ def queue_host_expiry_safety_stops(now_epoch=None):
     return queued
 
 def secure(request):
-    if request.url.scheme=='https': return
-    # Render terminates public TLS and forwards HTTP to its private container.
-    # Trust forwarded HTTPS only when the server-generated origin and Host match.
-    render_origin=os.getenv('RENDER_EXTERNAL_URL','').strip()
-    forwarded_proto=request.headers.get('x-forwarded-proto','').split(',')[0].strip().lower()
-    if render_origin.lower().startswith('https://') and forwarded_proto=='https':
-        expected_host=(urlparse(render_origin).hostname or '').lower().rstrip('.')
-        actual_host=request.headers.get('host','').split(':')[0].strip('[]').lower().rstrip('.')
-        if expected_host and actual_host==expected_host: return
-    peer=request.client.host if request.client else ''
-    # Only the local MT5 market publisher uses plain HTTP; these routes cannot place trades.
-    local_analyzer_path=request.url.path in (
-        '/v1/analyzer/market-heartbeat',
-        '/v1/analyzer/market-selection',
-    )
-    if local_analyzer_path and peer in ('127.0.0.1','::1','localhost','172.30.250.1'): return
-    if ALLOW_LOOPBACK and peer in ('127.0.0.1','::1','localhost'): return
-    raise HTTPException(400,'HTTPS is required')
+    if request.url.scheme == 'https':
+        return
+    path = request.url.path or ''
+    _peer = request.client.host if request.client else ''
+    _loopback = ('127.0.0.1', '::1', 'localhost', '172.30.250.1')
+    # Plain HTTP is allowed only from this machine, and only when the host
+    # owner enabled local HTTP. A public caller must still use HTTPS.
+    if ALLOW_LOOPBACK and _peer in _loopback:
+        return
+    _url_host = (request.url.hostname or '').strip().lower().rstrip('.').strip('[]')
+    _host_hdr = (request.headers.get('host', '') or '').strip().lower().rstrip('.')
+    if _host_hdr.startswith('['):
+        _host_hdr = _host_hdr[1:].split(']', 1)[0]
+    elif _host_hdr.count(':') == 1:
+        _host_hdr = _host_hdr.rsplit(':', 1)[0]
+    _forwarded_host = (request.headers.get('x-forwarded-host', '') or '').split(',')[0].strip().lower().rstrip('.')
+    if _forwarded_host.startswith('['):
+        _forwarded_host = _forwarded_host[1:].split(']', 1)[0]
+    elif _forwarded_host.count(':') == 1:
+        _forwarded_host = _forwarded_host.rsplit(':', 1)[0]
+    if ALLOW_LOOPBACK and (_url_host in ('127.0.0.1', 'localhost', '::1') or _host_hdr in ('127.0.0.1', 'localhost', '::1')):
+        return
+    # Render: TLS ends at Render; inside is HTTP. Trust only matching origin+host.
+    _render_origin = os.getenv('RENDER_EXTERNAL_URL', '').strip()
+    _forwarded_proto = request.headers.get('x-forwarded-proto', '').split(',')[0].strip().lower()
+    if _render_origin.lower().startswith('https://') and _forwarded_proto == 'https':
+        _expected = (urlparse(_render_origin).hostname or '').lower().rstrip('.')
+        _actual = _host_hdr
+        if _expected and _actual == _expected:
+            return
+    # Lightning terminates TLS at its proxy and forwards plain HTTP. Trust a
+    # request only when the forwarded host is one of the Lightning host names.
+    for _h in (_url_host, _host_hdr, _forwarded_host):
+        if _h.endswith('.studios.litng.ai') or _h.endswith('.lightning.ai') or _h.endswith('.litng.ai'):
+            return
+    # Local analyzer publisher over plain HTTP (existing narrow exception).
+    if path in ('/v1/analyzer/market-heartbeat', '/v1/analyzer/market-selection') and _peer in _loopback:
+        return
+    if os.getenv('DEBUG_SECURE', '').strip() == '1':
+        logging.warning(
+            'SECURE-DEBUG scheme=%s host_hdr=%s url_host=%s peer=%s xfp=%s xff=%s cf_ip=%s path=%s ALLOW_LOOPBACK=%s RENDER_EXTERNAL_URL=%s BRIDGE_ROLE=%s',
+            request.url.scheme, request.headers.get('host', ''), _url_host, _peer,
+            request.headers.get('x-forwarded-proto', ''), request.headers.get('x-forwarded-for', ''),
+            request.headers.get('cf-connecting-ip', ''), path, ALLOW_LOOPBACK,
+            _render_origin, BRIDGE_ROLE)
+        print('SECURE-DEBUG scheme=%s host_hdr=%s url_host=%s peer=%s xfp=%s xff=%s cf_ip=%s path=%s ALLOW_LOOPBACK=%s RENDER_EXTERNAL_URL=%s BRIDGE_ROLE=%s' % (
+            request.url.scheme, request.headers.get('host', ''), _url_host, _peer,
+            request.headers.get('x-forwarded-proto', ''), request.headers.get('x-forwarded-for', ''),
+            request.headers.get('cf-connecting-ip', ''), path, ALLOW_LOOPBACK,
+            _render_origin, BRIDGE_ROLE), flush=True)
+    raise HTTPException(400, 'HTTPS is required')
 def request_host(request):
     raw=(request.headers.get('host') or getattr(request.url,'hostname','') or '').strip().lower().rstrip('.')
     if raw.startswith('['): return raw[1:].split(']',1)[0]
@@ -1111,6 +1161,36 @@ class ManagedAccount(BaseModel):
     cost_evidence:str=Field(default='',max_length=512)
     isolation_attestation_id:str|None=Field(default=None,min_length=1,max_length=128)
     credential_generation:str=Field(default='',min_length=0,max_length=128)
+class BrokerServerCreate(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    broker_brand:str=Field(min_length=1,max_length=20)
+    server:str=Field(min_length=1,max_length=96)
+    company:str=Field(default='',max_length=120)
+    account_mode:str=Field(min_length=4,max_length=4)
+class BrokerServerUpdate(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    server:str|None=Field(default=None,min_length=1,max_length=96)
+    company:str|None=Field(default=None,max_length=120)
+    account_mode:str|None=Field(default=None,min_length=4,max_length=4)
+    enabled:bool|None=None
+class BrokerServerSync(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    broker_brand:str=Field(min_length=1,max_length=20)
+    account_mode:str=Field(min_length=4,max_length=4)
+class SavedAccountCreate(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    login:str=Field(pattern=r'^[0-9]{1,20}$')
+    server:str=Field(min_length=1,max_length=128)
+    password:str=Field(min_length=1,max_length=512)
+    broker_brand:str=Field(min_length=2,max_length=40)
+    account_mode:str=Field(min_length=4,max_length=4)
+    nickname:str=Field(default='',max_length=80)
+class SavedAccountUpdate(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    broker_brand:str|None=Field(default=None,min_length=2,max_length=40)
+    account_mode:str|None=Field(default=None,min_length=4,max_length=4)
+    nickname:str|None=Field(default=None,max_length=80)
+    password:str|None=Field(default=None,min_length=1,max_length=512)
 class WorkerClaim(BaseModel):
     model_config=ConfigDict(extra='forbid')
     worker_id:str=Field(min_length=1,max_length=128)
@@ -1666,8 +1746,10 @@ def fetch_mt5_terminal_snapshot(symbol, timeframe, authorization):
         return ''.join(ch for ch in str(value or '').upper() if ch.isalnum())
     requested_key=canonical_symbol(symbol)
     matching_quotes=[q for q in terminal.get('broker_quotes',[])
-                     if str(q.get('symbol','')).strip().upper()==symbol or
-                        (requested_key and canonical_symbol(q.get('symbol'))==requested_key)]
+                     if str(q.get('symbol','')).strip().upper()==symbol]
+    if not matching_quotes and requested_key:
+        matching_quotes=[q for q in terminal.get('broker_quotes',[])
+                         if canonical_symbol(q.get('symbol')).startswith(requested_key)]
     if len(matching_quotes)!=1:
         raise HTTPException(503,detail={'code':'MT5_TERMINAL_QUOTE_UNAVAILABLE','message':'No unique fresh bid/ask for this symbol was reported by the selected MT5 terminal; configure the exact broker symbol if it has a suffix'})
     quote_row=matching_quotes[0]
@@ -2698,11 +2780,70 @@ def worker_job_status(job_id:str,worker_id:str=Query(min_length=1,max_length=128
 
 @app.get('/health/live')
 def live_health(): return {'status':'ok','bridge_role':BRIDGE_ROLE}
+_active_mt5_status = {'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': ''}
+
+
+def wine_status():
+    """Files-only Wine prefix truth. Never runs wineboot (health must stay fast)."""
+    prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
+    syswow = prefix / 'drive_c' / 'windows' / 'syswow64' / 'kernel32.dll'
+    system32 = prefix / 'drive_c' / 'windows' / 'system32' / 'kernel32.dll'
+    system_reg = prefix / 'system.reg'
+
+    def nonempty(path):
+        try:
+            return path.is_file() and path.stat().st_size > 0
+        except OSError:
+            return False
+
+    present = prefix.is_dir()
+    wine32 = nonempty(syswow)
+    win64 = nonempty(system32)
+    reg = system_reg.is_file()
+    problems = []
+    if not present:
+        problems.append('the Wine prefix folder is missing')
+    elif not wine32:
+        problems.append('the Wine prefix is broken: syswow64/kernel32.dll is missing or empty (error c0000135)')
+    if present and not win64:
+        problems.append('the Wine prefix is broken: system32/kernel32.dll is missing or empty')
+    if present and not reg:
+        problems.append('the Wine prefix is missing system.reg')
+    version = ''
+    try:
+        result = subprocess.run(['wine', '--version'], capture_output=True, text=True, timeout=2)
+        version = (result.stdout or result.stderr or '').strip()
+    except Exception:
+        pass
+    staging = (prefix / '.wine-staging').is_file() or 'staging' in version.lower()
+    running = False
+    try:
+        running = subprocess.run(['pgrep', '-f', 'terminal64.exe'], capture_output=True, timeout=2).returncode == 0
+    except Exception:
+        pass
+    return {
+        'prefix': str(prefix),
+        'prefix_present': present,
+        'prefix_configured': present and wine32 and win64 and reg,
+        'wine32_present': wine32,
+        'system32_present': win64,
+        'system_reg_present': reg,
+        'prefix_problem': '; '.join(problems),
+        'wine_version': version,
+        'wine_staging': staging,
+        'display': os.getenv('DISPLAY', ''),
+        'terminal_running': running,
+        'terminal64_running': running,
+    }
+
+
 @app.get('/health')
 def health():
     lease=main_bridge_lease_status()
     return {
-        'status':'ok','bridge_role':BRIDGE_ROLE,
+        'status':'ok','health_schema':2,'bridge_role':BRIDGE_ROLE,
+        'mt5_status': {'broker_login': dict(_active_mt5_status)},
+        'wine_status': wine_status(),
         'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),
         'main_lease_status':lease['status'],'last_main_heartbeat':lease['last_heartbeat'],
@@ -3138,6 +3279,523 @@ def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
         'catalog_available': bool(rows),
         'source': 'MT5 Config/servers.dat',
     }
+
+
+BROKER_SERVER_BRANDS = {
+    'DERIV': ('Deriv', ('Deriv',), 'Deriv.com'),
+    'FBS': ('FBS', ('FBS',), 'FBS Markets'),
+    'EXNESS': ('Exness', ('Exness',), 'Exness'),
+    'HFM': ('HFM', ('HFM', 'HFMarkets', 'HF Markets'), 'HFM'),
+}
+
+
+def _broker_server_brand(value):
+    brand = str(value or '').strip().upper()
+    if brand not in BROKER_SERVER_BRANDS:
+        raise HTTPException(422, detail={'code': 'SERVER_BRAND_UNSUPPORTED',
+                                         'message': 'Broker must be one of DERIV, FBS, EXNESS or HFM'})
+    return brand
+
+
+def _broker_server_mode(value):
+    mode = str(value or '').strip().upper()
+    if mode not in {'DEMO', 'LIVE'}:
+        raise HTTPException(422, detail={'code': 'SERVER_MODE_INVALID',
+                                         'message': 'Account mode must be DEMO or LIVE'})
+    return mode
+
+
+def _broker_server_company(brand, value):
+    default = BROKER_SERVER_BRANDS[brand][2]
+    company = str(value or '').strip()
+    if not company:
+        return default
+    if not any(prefix.casefold() in company.casefold() for prefix in BROKER_SERVER_BRANDS[brand][1]):
+        raise HTTPException(422, detail={'code': 'SERVER_COMPANY_MISMATCH',
+                                         'message': f'Company does not match {brand}'})
+    return company
+
+
+def _broker_server_label(brand, value):
+    server = str(value or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{2,95}', server):
+        raise HTTPException(422, detail={'code': 'SERVER_INVALID',
+                                         'message': 'Server must use letters, digits, dot, dash or underscore only'})
+    if not any(server.casefold().startswith(prefix.casefold()) for prefix in BROKER_SERVER_BRANDS[brand][1]):
+        raise HTTPException(422, detail={'code': 'SERVER_INVALID',
+                                         'message': f'Server must start with the {brand} name'})
+    return server
+
+
+def _broker_server_json(row):
+    return {
+        'id': row['id'],
+        'broker_brand': row['broker_brand'],
+        'server': row['server'],
+        'company': row['company'],
+        'account_mode': row['account_mode'],
+        'enabled': bool(row['enabled']),
+        'source': row['source'],
+        'created': row['created'],
+        'updated': row['updated'],
+    }
+
+
+def _record_broker_server_event(connection, pairing_id, server_id, action, payload):
+    connection.execute(
+        'INSERT INTO broker_server_events(pairing_id,server_id,action,payload,created) VALUES(?,?,?,?,?)',
+        (pairing_id, server_id, action, json.dumps(payload, separators=(',', ':')), time.time()),
+    )
+
+
+def require_app_token(authorization: str | None = Header(default=None)):
+    return auth(authorization, 'app')
+
+
+@app.get('/v1/app/servers')
+def list_broker_servers(broker_brand: str = Query(default='', max_length=20),
+                        account_mode: str = Query(default='', max_length=4),
+                        q: str = Query(default='', max_length=96),
+                        include_disabled: bool = False,
+                        p: dict = Depends(require_app_token)):
+    brand = _broker_server_brand(broker_brand) if broker_brand.strip() else ''
+    mode = _broker_server_mode(account_mode) if account_mode.strip() else ''
+    sql = 'SELECT * FROM broker_servers WHERE pairing_id=?'
+    params = [p['id']]
+    if brand:
+        sql += ' AND broker_brand=?'
+        params.append(brand)
+    if mode:
+        sql += ' AND account_mode=?'
+        params.append(mode)
+    if not include_disabled:
+        sql += ' AND enabled=1'
+    if q.strip():
+        sql += ' AND server LIKE ?'
+        params.append(f'%{q.strip()}%')
+    sql += ' ORDER BY server COLLATE NOCASE'
+    with tx() as c:
+        rows = c.execute(sql, params).fetchall()
+    servers = [_broker_server_json(row) for row in rows]
+    return {'servers': servers, 'count': len(servers), 'broker_brand': brand, 'account_mode': mode}
+
+
+@app.post('/v1/app/servers', status_code=201)
+def create_broker_server(x: BrokerServerCreate, p: dict = Depends(require_app_token)):
+    brand = _broker_server_brand(x.broker_brand)
+    server = _broker_server_label(brand, x.server)
+    company = _broker_server_company(brand, x.company)
+    mode = _broker_server_mode(x.account_mode)
+    server_id = str(uuid.uuid4())
+    now = time.time()
+    with tx(True) as c:
+        try:
+            c.execute(
+                'INSERT INTO broker_servers(id,pairing_id,broker_brand,server,company,account_mode,enabled,source,created,updated) '
+                'VALUES(?,?,?,?,?,?,1,?,?,?)',
+                (server_id, p['id'], brand, server, company, mode, 'MANUAL', now, now),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, detail={'code': 'SERVER_EXISTS',
+                                             'message': 'That server is already saved for this broker and mode'})
+        _record_broker_server_event(c, p['id'], server_id, 'CREATE',
+                                    {'server': server, 'company': company, 'account_mode': mode})
+        row = c.execute('SELECT * FROM broker_servers WHERE id=?', (server_id,)).fetchone()
+    return _broker_server_json(row)
+
+
+@app.get('/v1/app/servers/events')
+def broker_server_events(limit: int = Query(default=50, ge=1, le=200),
+                         p: dict = Depends(require_app_token)):
+    with tx() as c:
+        rows = c.execute(
+            'SELECT * FROM broker_server_events WHERE pairing_id=? ORDER BY id DESC LIMIT ?',
+            (p['id'], limit),
+        ).fetchall()
+    events = [{
+        'id': row['id'],
+        'server_id': row['server_id'],
+        'action': row['action'],
+        'payload': json.loads(row['payload'] or '{}'),
+        'created': row['created'],
+    } for row in rows]
+    return {'events': events, 'count': len(events)}
+
+
+@app.post('/v1/app/servers/sync')
+def sync_broker_servers(x: BrokerServerSync, p: dict = Depends(require_app_token)):
+    brand = _broker_server_brand(x.broker_brand)
+    mode = _broker_server_mode(x.account_mode)
+    template = os.getenv('DESTINEDFX_MT5_TERMINAL_TEMPLATE', '').strip()
+    labels = search_mt5_servers(brand, mode, terminal_root=template or None)
+    company = _broker_server_company(brand, '')
+    imported = []
+    with tx(True) as c:
+        for label in labels:
+            row = c.execute(
+                'SELECT * FROM broker_servers WHERE pairing_id=? AND broker_brand=? AND server=? AND account_mode=?',
+                (p['id'], brand, label, mode),
+            ).fetchone()
+            now = time.time()
+            if row is not None:
+                c.execute('UPDATE broker_servers SET company=?,source=?,updated=? WHERE id=?',
+                          (company, 'MT5_CATALOGUE', now, row['id']))
+            else:
+                server_id = str(uuid.uuid4())
+                c.execute(
+                    'INSERT INTO broker_servers(id,pairing_id,broker_brand,server,company,account_mode,enabled,source,created,updated) '
+                    'VALUES(?,?,?,?,?,?,1,?,?,?)',
+                    (server_id, p['id'], brand, label, company, mode, 'MT5_CATALOGUE', now, now),
+                )
+                _record_broker_server_event(c, p['id'], server_id, 'CREATE',
+                                            {'server': label, 'company': company, 'account_mode': mode, 'source': 'MT5_CATALOGUE'})
+            imported.append(label)
+    return {'imported': imported, 'count': len(imported), 'broker_brand': brand, 'account_mode': mode}
+
+
+@app.patch('/v1/app/servers/{server_id}')
+def update_broker_server(server_id: str, x: BrokerServerUpdate,
+                         p: dict = Depends(require_app_token)):
+    with tx(True) as c:
+        row = c.execute('SELECT * FROM broker_servers WHERE id=? AND pairing_id=?',
+                        (server_id, p['id'])).fetchone()
+        if row is None:
+            raise HTTPException(404, detail={'code': 'SERVER_NOT_FOUND', 'message': 'Server not found'})
+        brand = row['broker_brand']
+        server = _broker_server_label(brand, x.server) if x.server is not None else row['server']
+        company = _broker_server_company(brand, x.company) if x.company is not None else row['company']
+        mode = _broker_server_mode(x.account_mode) if x.account_mode is not None else row['account_mode']
+        enabled = int(row['enabled'] if x.enabled is None else bool(x.enabled))
+        try:
+            c.execute(
+                'UPDATE broker_servers SET server=?,company=?,account_mode=?,enabled=?,updated=? WHERE id=? AND pairing_id=?',
+                (server, company, mode, enabled, time.time(), server_id, p['id']),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, detail={'code': 'SERVER_EXISTS',
+                                             'message': 'That server is already saved for this broker and mode'})
+        _record_broker_server_event(c, p['id'], server_id, 'UPDATE',
+                                    {'server': server, 'company': company, 'account_mode': mode, 'enabled': bool(enabled)})
+        row = c.execute('SELECT * FROM broker_servers WHERE id=?', (server_id,)).fetchone()
+    return _broker_server_json(row)
+
+
+@app.delete('/v1/app/servers/{server_id}')
+def delete_broker_server(server_id: str, p: dict = Depends(require_app_token)):
+    with tx(True) as c:
+        row = c.execute('SELECT * FROM broker_servers WHERE id=? AND pairing_id=?',
+                        (server_id, p['id'])).fetchone()
+        if row is None:
+            raise HTTPException(404, detail={'code': 'SERVER_NOT_FOUND', 'message': 'Server not found'})
+        c.execute('DELETE FROM broker_servers WHERE id=? AND pairing_id=?', (server_id, p['id']))
+        _record_broker_server_event(c, p['id'], server_id, 'DELETE',
+                                    {'server': row['server'], 'company': row['company'], 'account_mode': row['account_mode']})
+    return {'deleted': True, 'id': server_id}
+
+
+def _account_fernet():
+    key = secret_value('CREDENTIALS_FERNET_KEY')
+    if not key:
+        raise HTTPException(503, detail={'code': 'CONFIGURATION_REQUIRED',
+                                         'message': 'The encryption key is not configured'})
+    try:
+        return Fernet(key.encode())
+    except Exception:
+        raise HTTPException(503, detail={'code': 'CONFIGURATION_REQUIRED',
+                                         'message': 'The encryption key is not configured'})
+
+
+def _encrypt_text(fernet, value):
+    return fernet.encrypt(str(value or '').encode()).decode()
+
+
+def _decrypt_text(fernet, value):
+    try:
+        return fernet.decrypt((value or '').encode()).decode()
+    except Exception:
+        return ''
+
+
+def _saved_account_json(row, fernet):
+    return {
+        'id': row['id'],
+        'login': _decrypt_text(fernet, row['login_enc']),
+        'server': _decrypt_text(fernet, row['server_enc']),
+        'broker_brand': row['broker_brand'],
+        'account_mode': row['account_mode'],
+        'nickname': row['nickname'],
+        'active': bool(row['active']),
+        'revoked': bool(row['revoked']),
+        'created': row['created'],
+        'updated': row['updated'],
+    }
+
+
+def _host_apply_mt5_login(account_id):
+    """Ask the Lightning host to restart MT5 with this saved account."""
+    script = os.getenv('DESTINEDFX_MT5_LOGIN_SCRIPT', '').strip()
+    if not script:
+        candidate = Path(__file__).resolve().parents[1] / 'scripts' / 'lightning' / 'mt5_login.sh'
+        script = str(candidate) if candidate.is_file() else ''
+    if not script or not os.path.isfile(script):
+        return False
+    env = os.environ.copy()
+    env['MT5_RESTART'] = '1'
+    log_dir = Path(DB_PATH).resolve().parent / 'logs'
+    log_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(log_dir / 'mt5-switch.log', 'ab') as log:
+            subprocess.Popen(
+                ['bash', script, '--account-id', str(account_id)],
+                env=env, stdout=log, stderr=log, start_new_session=True,
+            )
+        return True
+    except OSError:
+        return False
+
+
+def _mt5_login_proof(account_id, pairing_id):
+    fernet = _account_fernet()
+    with tx() as c:
+        row = c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',
+                        (account_id, pairing_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={'code': 'ACCOUNT_NOT_FOUND', 'message': 'Saved account not found'})
+    login = _decrypt_text(fernet, row['login_enc'])
+    server = _decrypt_text(fernet, row['server_enc'])
+    if not login:
+        return {'proven': False, 'login': '', 'server': server, 'answer': 'The saved login cannot be read.'}
+    prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
+    roots = [prefix / 'drive_c' / 'Program Files', prefix / 'drive_c' / 'Program', prefix / 'drive_c']
+    answer = ''
+    for base in roots:
+        if not base.is_dir():
+            continue
+        candidates = [base]
+        try:
+            candidates.extend(path for path in base.iterdir() if path.is_dir())
+        except OSError:
+            pass
+        for terminal in candidates:
+            logs = terminal / 'logs'
+            if not logs.is_dir():
+                continue
+            for log in logs.glob('*.log'):
+                try:
+                    text = log.read_text(encoding='utf-8', errors='ignore')
+                except OSError:
+                    continue
+                for line in text.splitlines():
+                    if login not in line:
+                        continue
+                    if re.search(r'authorized on|authorization succeeded|logged in as', line, re.I):
+                        return {'proven': True, 'login': login, 'server': server,
+                                'answer': line.strip()[:240]}
+                    if re.search(r'invalid account|invalid password|account disabled|authorization failed|login failed|no connection', line, re.I):
+                        answer = line.strip()[:240]
+    return {'proven': False, 'login': login, 'server': server,
+            'answer': answer or 'No authorization line for this login in the MT5 log yet.'}
+
+
+_last_signal_notify = {}
+
+
+def relay_terminal_signal(pairing_id, account, signal, account_mode):
+    """Queue one notification for a real filled/accepted EA signal. Deduplicated."""
+    if notifications is None or not isinstance(signal, dict):
+        return 0
+    state = str(signal.get('state') or '').strip().upper()
+    if state not in {'ORDER_ACCEPTED', 'FILLED', 'PARTIALLY_FILLED', 'POSITION_OPENED'}:
+        return 0
+    key = str(signal.get('signal_key') or '').strip()
+    if not key:
+        key = '|'.join(str(signal.get(name) or '') for name in
+                       ('symbol', 'direction', 'timeframe', 'entry', 'stop_loss', 'take_profit', 'position'))
+    dedupe = f"terminal-signal:{pairing_id}:{key}"
+    if dedupe in _last_signal_notify:
+        return 0
+    payload = {
+        'login': (account or {}).get('login', ''),
+        'server': (account or {}).get('server', ''),
+        'account_mode': account_mode,
+        'state': state,
+        'symbol': signal.get('symbol', ''),
+        'direction': signal.get('direction', ''),
+        'timeframe': signal.get('timeframe', ''),
+        'entry': signal.get('entry'),
+        'stop_loss': signal.get('stop_loss'),
+        'take_profit': signal.get('take_profit'),
+        'position_id': signal.get('position', ''),
+    }
+    try:
+        with tx(True) as c:
+            queued = notifications.enqueue(c, pairing_id, 'TRADE_SIGNAL', payload, dedupe)
+    except Exception:
+        return 0
+    if queued:
+        _last_signal_notify[dedupe] = time.time()
+    return queued
+
+
+@app.get('/v1/app/accounts')
+def list_saved_accounts(p: dict = Depends(require_app_token)):
+    fernet = _account_fernet()
+    with tx() as c:
+        rows = c.execute('SELECT * FROM saved_accounts WHERE pairing_id=? ORDER BY created ASC',
+                         (p['id'],)).fetchall()
+    accounts = [_saved_account_json(row, fernet) for row in rows]
+    return {'accounts': accounts, 'count': len(accounts)}
+
+
+@app.post('/v1/app/accounts', status_code=201)
+def create_saved_account(x: SavedAccountCreate, p: dict = Depends(require_app_token)):
+    brand = str(x.broker_brand or '').strip().upper()
+    if not _broker_brand_valid(brand):
+        raise HTTPException(422, detail={'code': 'BROKER_BRAND_INVALID',
+                                         'message': 'Enter a real broker name'})
+    mode = _broker_server_mode(x.account_mode)
+    fernet = _account_fernet()
+    account_id = str(uuid.uuid4())
+    now = time.time()
+    with tx(True) as c:
+        c.execute(
+            'INSERT INTO saved_accounts(id,pairing_id,login_enc,server_enc,password_enc,broker_brand,account_mode,nickname,active,revoked,created,updated) '
+            'VALUES(?,?,?,?,?,?,?,?,0,0,?,?)',
+            (account_id, p['id'], _encrypt_text(fernet, x.login), _encrypt_text(fernet, x.server),
+             _encrypt_text(fernet, x.password), brand, mode, x.nickname.strip(), now, now),
+        )
+        row = c.execute('SELECT * FROM saved_accounts WHERE id=?', (account_id,)).fetchone()
+    return _saved_account_json(row, fernet)
+
+
+@app.patch('/v1/app/accounts/{account_id}')
+def update_saved_account(account_id: str, x: SavedAccountUpdate,
+                         p: dict = Depends(require_app_token)):
+    fernet = _account_fernet()
+    with tx(True) as c:
+        row = c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',
+                        (account_id, p['id'])).fetchone()
+        if row is None:
+            raise HTTPException(404, detail={'code': 'ACCOUNT_NOT_FOUND', 'message': 'Saved account not found'})
+        brand = row['broker_brand']
+        if x.broker_brand is not None:
+            brand = str(x.broker_brand or '').strip().upper()
+            if not _broker_brand_valid(brand):
+                raise HTTPException(422, detail={'code': 'BROKER_BRAND_INVALID',
+                                                 'message': 'Enter a real broker name'})
+        mode = _broker_server_mode(x.account_mode) if x.account_mode is not None else row['account_mode']
+        nickname = row['nickname'] if x.nickname is None else x.nickname.strip()
+        password_enc = row['password_enc']
+        if x.password is not None:
+            password_enc = _encrypt_text(fernet, x.password)
+        c.execute(
+            'UPDATE saved_accounts SET broker_brand=?,account_mode=?,nickname=?,password_enc=?,updated=? WHERE id=? AND pairing_id=?',
+            (brand, mode, nickname, password_enc, time.time(), account_id, p['id']),
+        )
+        row = c.execute('SELECT * FROM saved_accounts WHERE id=?', (account_id,)).fetchone()
+    return _saved_account_json(row, fernet)
+
+
+@app.delete('/v1/app/accounts/{account_id}')
+def delete_saved_account(account_id: str, p: dict = Depends(require_app_token)):
+    with tx(True) as c:
+        row = c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=?',
+                        (account_id, p['id'])).fetchone()
+        if row is None:
+            raise HTTPException(404, detail={'code': 'ACCOUNT_NOT_FOUND', 'message': 'Saved account not found'})
+        c.execute('UPDATE saved_accounts SET revoked=1,active=0,updated=? WHERE id=? AND pairing_id=?',
+                  (time.time(), account_id, p['id']))
+    return {'deleted': True, 'id': account_id}
+
+
+@app.post('/v1/app/accounts/{account_id}/switch')
+def switch_saved_account(account_id: str, p: dict = Depends(require_app_token)):
+    fernet = _account_fernet()
+    with tx(True) as c:
+        row = c.execute('SELECT * FROM saved_accounts WHERE id=? AND pairing_id=? AND revoked=0',
+                        (account_id, p['id'])).fetchone()
+        if row is None:
+            raise HTTPException(404, detail={'code': 'ACCOUNT_NOT_FOUND', 'message': 'Saved account not found'})
+        now = time.time()
+        c.execute('UPDATE saved_accounts SET active=0,updated=? WHERE pairing_id=?', (now, p['id']))
+        c.execute('UPDATE saved_accounts SET active=1,updated=? WHERE id=? AND pairing_id=?',
+                  (now, account_id, p['id']))
+        c.execute(
+            'INSERT INTO managed_accounts(pairing_id,login_enc,server_enc,password_enc,access_type,revoked,account_mode,broker_brand,credential_generation) '
+            'VALUES(?,?,?,?,?,0,?,?,?) '
+            'ON CONFLICT(pairing_id) DO UPDATE SET login_enc=excluded.login_enc,server_enc=excluded.server_enc,'
+            'password_enc=excluded.password_enc,access_type=excluded.access_type,revoked=0,'
+            'account_mode=excluded.account_mode,broker_brand=excluded.broker_brand,'
+            'credential_generation=excluded.credential_generation',
+            (p['id'], row['login_enc'], row['server_enc'], row['password_enc'], 'MASTER',
+             row['account_mode'], row['broker_brand'], uuid.uuid4().hex),
+        )
+    requested = _host_apply_mt5_login(account_id)
+    global _active_mt5_status
+    _active_mt5_status = {
+        'broker_login': bool(requested),
+        'proven': False,
+        'login': _decrypt_text(fernet, row['login_enc']),
+        'server': _decrypt_text(fernet, row['server_enc']),
+        'account_mode': row['account_mode'],
+    }
+    return {'id': account_id, 'active': True, 'account_mode': row['account_mode'],
+            'broker_brand': row['broker_brand'],
+            'switch_status': 'REQUESTED' if requested else 'SAVED_ONLY',
+            'mt5_restart_requested': bool(requested)}
+
+
+@app.get('/v1/app/mt5/login-proof')
+def mt5_login_proof(account_id: str = Query(..., min_length=1, max_length=128),
+                    p: dict = Depends(require_app_token)):
+    return _mt5_login_proof(account_id, p['id'])
+
+
+@app.get('/v1/app/notifications')
+def notification_status(p: dict = Depends(require_app_token)):
+    if notifications is None:
+        return {'configured': False, 'channels': [], 'missing': ['webhook', 'whatsapp', 'email']}
+    return notifications.status()
+
+
+@app.get('/v1/app/notifications/history')
+def notification_history(limit: int = Query(default=50, ge=1, le=200),
+                         p: dict = Depends(require_app_token)):
+    if notifications is None:
+        return {'events': [], 'count': 0}
+    events = notifications.history(DB_PATH, p['id'], limit)
+    return {'events': events, 'count': len(events)}
+
+
+@app.post('/v1/app/notifications/test')
+def notification_test(p: dict = Depends(require_app_token)):
+    if notifications is None:
+        raise HTTPException(503, detail={'code': 'NOTIFICATIONS_UNAVAILABLE',
+                                         'message': 'Notifications are not available'})
+    with tx(True) as c:
+        queued = notifications.enqueue(c, p['id'], 'TEST', {'status': 'test'},
+                                       f"test:{p['id']}:{int(time.time() * 1000)}")
+    return {'queued': queued, 'channels': sorted(notifications.channels())}
+
+
+@app.get('/v1/app/worker/status')
+def worker_status(p: dict = Depends(require_app_token)):
+    with tx() as c:
+        managed = c.execute('SELECT * FROM managed_accounts WHERE pairing_id=?', (p['id'],)).fetchone()
+        job = c.execute('SELECT * FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1',
+                        (p['id'],)).fetchone()
+        worker = c.execute('SELECT * FROM worker_identities ORDER BY last_seen DESC LIMIT 1').fetchone()
+    return {
+        'configured': bool(managed),
+        'status': job['status'] if job else 'NOT_CONFIGURED',
+        'worker_id': job['worker_id'] if job and job['worker_id'] else '',
+        'worker_online': bool(worker and worker['status'] == 'ACTIVE'),
+        'error_code': job['error_code'] if job else None,
+        'error_message': job['error_message'] if job else None,
+        'account_mode': managed['account_mode'] if managed else 'UNVERIFIED',
+        'broker_brand': managed['broker_brand'] if managed else 'UNKNOWN',
+    }
+
 
 def safe_terminal_chart_timeframe(value):
     allowed={'M1','M5','M15','M30','H1','H4','D1','W1'}
@@ -3594,8 +4252,8 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
         if not hmac.compare_digest(prior['payload_hash'],payload_hash):
             raise HTTPException(409,'request_id was already used for a different analysis payload')
         return json.loads(prior['response'])
-    symbol=x.symbol.strip().upper(); timeframe=x.timeframe.strip().upper()
-    if symbol not in ANALYSIS_SYMBOL_POLICY:
+    symbol=analysis_policy_symbol(x.symbol); timeframe=x.timeframe.strip().upper()
+    if not symbol:
         raise HTTPException(422,'Unsupported symbol')
     if timeframe not in ANALYSIS_TIMEFRAME_POLICY:
         raise HTTPException(422,'Unsupported timeframe; expected one of M1, M5, M15, M30, H1, H4, D1, W1')

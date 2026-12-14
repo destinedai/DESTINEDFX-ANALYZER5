@@ -186,6 +186,7 @@ internal data class AnalyzerPlan(
     val confidence: Int,
     val lines: List<String>,
     val reason: String,
+    val planReason: String = reason,
 )
 
 /** Builds the analyser plan from real math only. No setup means WAIT with the reason. */
@@ -250,6 +251,13 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         add("Higher timeframe ${insight.higherTimeframe}: structure ${insight.structure}, market ${insight.marketState}.")
         if (signal == "WAIT") {
             add("No clear setup: ${insight.reason}")
+            if (entry != null && stop != null && validRisk != null) {
+                add(
+                    "Reference levels only (NOT a trade): Entry ${analyzerFormat(entry, symbol)}, SL ${analyzerFormat(stop, symbol)}, " +
+                        "TP1 ${analyzerFormat(tp1, symbol)}, TP2 ${analyzerFormat(tp2, symbol)} (R:R $rr). " +
+                        "These are shown so you can see the math. Do not trade them while the blocker above is active."
+                )
+            }
         } else {
             add(
                 "Support ${analyzerFormat(insight.support, symbol)}, resistance " +
@@ -265,6 +273,13 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         }
     }
 
+    val planReason = when {
+        signal != "WAIT" -> insight.reason
+        entry == null -> "NO TRADE — WAIT [BLOCKER: no live price]: Analyzer has no fresh live price for $symbol, so no entry can be taken. Insight trend was ${insight.trend} at confidence ${insight.confidence}%. Wait for a live price, then tap again. ${insight.reason}"
+        stop == null || validRisk == null -> "NO TRADE — WAIT [BLOCKER: no valid stop]: Trend was ${insight.trend} at confidence ${insight.confidence}%, but no valid stop-loss could be built from structure/ATR for $symbol. Without a valid stop there is no trade. ${insight.reason}"
+        insight.trend == "NEUTRAL" -> insight.reason
+        else -> insight.reason
+    }
     return AnalyzerPlan(
         signal = signal,
         entry = entry.takeIf { signal != "WAIT" },
@@ -276,6 +291,7 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         confidence = insight.confidence,
         lines = lines,
         reason = insight.reason,
+        planReason = planReason,
     )
 }
 
@@ -636,6 +652,11 @@ fun SimplifiedAnalyzerTab(
                         AnalyzerLevel("TP2", analyzerFormat(result.takeProfit2, symbol), ProfitGreen, Modifier.weight(1f))
                         AnalyzerLevel("R:R", result.rewardRisk, ElectricCyan, Modifier.weight(1f))
                     }
+                    if (result.signal == "WAIT") {
+                        Text(result.planReason, color = LossRed, fontSize = 11.sp, lineHeight = 15.sp,
+                            modifier = Modifier.testTag("analyzer_blocker_reason"))
+                        Text("Levels below are dashes on purpose: no trade is allowed until the blocker above clears. Reference math is in the WHY lines.", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+                    }
                     Text("WHY", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     result.lines.take(5).forEach { line ->
                         Text("• $line", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
@@ -653,7 +674,7 @@ fun SimplifiedAnalyzerTab(
                                 takeProfit2 = result.takeProfit2 ?: 0.0,
                                 rewardRisk = result.rewardRisk,
                                 confidence = result.confidence,
-                                reason = result.lines.joinToString(" | "),
+                                reason = result.planReason + " | " + result.lines.joinToString(" | "),
                                 createdAtMs = System.currentTimeMillis(),
                             )
                             savedItems = (listOf(record) + savedItems).take(100)

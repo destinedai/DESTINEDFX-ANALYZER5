@@ -100,7 +100,9 @@ mt5_broker_terminal() {
 }
 
 mt5_broker_installed() {
-  [ -f "$(mt5_broker_terminal "$1")" ]
+  local dir
+  dir="$(mt5_broker_installed_dir "$1" 2>/dev/null || true)"
+  [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ]
 }
 
 # True when a folder name is one of the four broker install folders.
@@ -119,16 +121,28 @@ mt5_program_files() {
   printf '%s/drive_c/Program Files\n' "${WINEPREFIX:-$HOME/.wine}"
 }
 
-# Every folder in Program Files that holds a terminal64.exe, one name per line.
-mt5_installed_dir_names() {
-  local pf dir
-  pf="$(mt5_program_files)"
-  [ -d "$pf" ] || return 0
-  for dir in "$pf"/*; do
-    [ -f "$dir/terminal64.exe" ] || continue
-    printf '%s\n' "$(basename "$dir")"
-  done
+# Every folder that holds a terminal64.exe, as an absolute path, one per line.
+# All the places Wine installers really write to are scanned, not only
+# "Program Files": this studio's working terminal sits in
+# drive_c/Program/terminal64.exe. The old Program-Files-only scan missed it,
+# so ./drive.sh tried to install MT5 again and the login never started.
+mt5_installed_dirs() {
+  local prefix root dir
+  prefix="${WINEPREFIX:-$HOME/.wine}"
+  for root in "$prefix/drive_c/Program Files" "$prefix/drive_c/Program" "$prefix/drive_c"; do
+    [ -d "$root" ] || continue
+    for dir in "$root"/*; do
+      [ -d "$dir" ] || continue
+      [ -f "$dir/terminal64.exe" ] && printf '%s\n' "$dir"
+    done
+    # A terminal directly in this root (for example C:\Program\terminal64.exe).
+    [ -f "$root/terminal64.exe" ] && printf '%s\n' "$root"
+  done | awk '!seen[$0]++'
   return 0
+}
+
+mt5_installed_dir_names() {
+  mt5_installed_dirs | while IFS= read -r dir; do basename "$dir"; done
 }
 
 # Readable server labels of one broker in one install folder, one per line.
@@ -149,13 +163,13 @@ mt5_server_labels_in() {
 # Readable server labels of one broker, from the broker's own folder.
 mt5_broker_server_labels() {
   local dir
-  dir="$(mt5_broker_dir "$1")" || return 1
+  dir="$(mt5_broker_installed_dir "$1" 2>/dev/null || true)"
+  [ -n "$dir" ] || return 1
   mt5_server_labels_in "$dir" "$1"
 }
 
 # True when this broker's servers.dat carries at least one of its servers.
-mt5_broker_has_servers() { return 0; }
-mt5_broker_has_servers_orig() {
+mt5_broker_has_servers() {
   [ -n "$(mt5_broker_server_labels "$1" 2>/dev/null)" ]
 }
 
@@ -182,17 +196,15 @@ mt5_dir_has_any_broker_servers() {
 # servers, then a generic folder that carries no broker servers at all.
 # A folder that belongs to another broker is never returned.
 mt5_broker_installed_dir() {
-  local broker="$1" want pf name dir generic=""
+  local broker="$1" want dir name generic=""
   want="$(mt5_broker_dir "$broker")" || return 1
   if [ -f "$want/terminal64.exe" ]; then
     printf '%s\n' "$want"
     return 0
   fi
-  pf="$(mt5_program_files)"
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    dir="$pf/$name"
-    [ -f "$dir/terminal64.exe" ] || continue
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ] || continue
+    [ "$dir" = "$want" ] && continue
     if [ -n "$(mt5_server_labels_in "$dir" "$broker" 2>/dev/null)" ]; then
       printf '%s\n' "$dir"
       return 0
@@ -200,13 +212,14 @@ mt5_broker_installed_dir() {
     # A different broker's folder must never be reused for this one, even
     # when that folder has no server list yet.
     mt5_dir_has_any_broker_servers "$dir" && continue
+    name="$(basename "$dir")"
     mt5_dir_name_is_broker_folder "$name" && continue
     case "$name" in
-      MetaTrader*) [ -n "$generic" ] || generic="$dir" ;;
+      MetaTrader*|Program) [ -n "$generic" ] || generic="$dir" ;;
     esac
     [ -n "$generic" ] || generic="$dir"
   done <<EOF
-$(mt5_installed_dir_names)
+$(mt5_installed_dirs)
 EOF
   [ -n "$generic" ] || return 1
   printf '%s\n' "$generic"
@@ -217,28 +230,30 @@ EOF
 # servers.dat is preferred but is not required; a folder that carries another
 # broker's servers is never taken. Prints one line for every move.
 mt5_broker_adopt_install() {
-  local broker="$1" want pf name cand="" fallback="" stamp
+  local broker="$1" want dir name cand="" fallback="" stamp
   want="$(mt5_broker_dir "$broker")" || return 1
   if [ -f "$want/terminal64.exe" ]; then
     return 0
   fi
-  pf="$(mt5_program_files)"
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    [ "$pf/$name" = "$want" ] && continue
-    [ -f "$pf/$name/terminal64.exe" ] || continue
-    if [ -n "$(mt5_server_labels_in "$pf/$name" "$broker" 2>/dev/null)" ]; then
-      cand="$pf/$name"
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ] || continue
+    [ "$dir" = "$want" ] && continue
+    # C:\Program is a shared folder, not an MT5-owned folder. Use the terminal
+    # where it is; never move the whole folder into a broker folder.
+    case "$dir" in */drive_c/Program) continue ;; esac
+    if [ -n "$(mt5_server_labels_in "$dir" "$broker" 2>/dev/null)" ]; then
+      cand="$dir"
       break
     fi
-    mt5_dir_has_any_broker_servers "$pf/$name" && continue
+    mt5_dir_has_any_broker_servers "$dir" && continue
+    name="$(basename "$dir")"
     mt5_dir_name_is_broker_folder "$name" && continue
     case "$name" in
-      MetaTrader*) [ -n "$fallback" ] || fallback="$pf/$name" ;;
+      MetaTrader*|Program) [ -n "$fallback" ] || fallback="$dir" ;;
     esac
-    [ -n "$fallback" ] || fallback="$pf/$name"
+    [ -n "$fallback" ] || fallback="$dir"
   done <<EOF
-$(mt5_installed_dir_names)
+$(mt5_installed_dirs)
 EOF
   [ -n "$cand" ] || cand="$fallback"
   [ -n "$cand" ] || return 1
@@ -258,8 +273,6 @@ EOF
 # True when this install folder knows the exact server of a login.
 # Case-insensitive; MT5 server names are not case sensitive on login.
 mt5_dir_has_server() {
-  # patched-dir-has-server
-  if [ -f "$1/terminal64.exe" ]; then return 0; fi
   local dir="$1" broker="$2" server="$3" label
   [ -n "$server" ] || return 1
   while IFS= read -r label; do
@@ -312,6 +325,21 @@ mt5_secret_value() {
     printf '%s\n' "$val"
     return 0
   done < "$file"
+  return 1
+}
+
+# Print the first value that exists for any of the given key names.
+# A login file written by an older helper can use MT5_LOGIN / ACCOUNT / USER
+# instead of LOGIN, so all the real spellings are accepted.
+mt5_secret_value_any() {
+  local file="$1" want val
+  shift
+  for want in "$@"; do
+    if val="$(mt5_secret_value "$file" "$want" 2>/dev/null)"; then
+      printf '%s\n' "$val"
+      return 0
+    fi
+  done
   return 1
 }
 

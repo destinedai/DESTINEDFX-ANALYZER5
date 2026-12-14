@@ -56,7 +56,7 @@ HOST_GENERATION = os.environ.get("HOST_GENERATION", "persistent-default")
 HEARTBEAT_SECONDS = max(2, int(os.environ.get("HEARTBEAT_SECONDS", "5")))
 
 ACCOUNT = {
-    "login": os.environ.get("ACCOUNT_LOGIN", "202933884"),
+    "login": os.environ.get("ACCOUNT_LOGIN", ""),
     "server": os.environ.get("ACCOUNT_SERVER", "Deriv-Demo"),
     "company": os.environ.get("ACCOUNT_COMPANY", "Deriv.com"),
     "currency": os.environ.get("ACCOUNT_CURRENCY", "USD"),

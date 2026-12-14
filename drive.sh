@@ -13,6 +13,7 @@
 # Optional switches:
 #   SKIP_VNC=1   no desktop
 #   SKIP_MT5=1   no Wine/MT5
+#   --skip-mt5   same as SKIP_MT5=1: skip step 3/8, Bridge must still start
 #   SKIP_VENV=1  never make a venv; use the conda/system python
 #   USE_CONDA=1  use the conda python on purpose
 #   FORCE_SETUP=1 reinstall the desktop and MT5 packages
@@ -25,12 +26,14 @@ ROOT="$(pwd)"
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 
 # Flags: --broker FBS|EXNESS|HFM|DERIV   --mode DEMO|LIVE   --list-brokers
+#        --skip-mt5           skip Wine/MT5 install (step 3/8); Bridge still starts
 #        --force-reinstall [BROKER]  delete that broker folder and install clean
 # Bare ./drive.sh starts everything for DERIV DEMO, as before.
 BROKER_ARG=""
 MODE_ARG=""
 LIST_BROKERS=0
 FORCE_REINSTALL=0
+SKIP_MT5_FLAG=0
 ACTION="start"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,9 +49,10 @@ while [ $# -gt 0 ]; do
         *) BROKER_ARG="$2"; shift 2 ;;
       esac ;;
     --force-reinstall=*) FORCE_REINSTALL=1; BROKER_ARG="${1#--force-reinstall=}"; shift ;;
+    --skip-mt5) SKIP_MT5_FLAG=1; export SKIP_MT5=1; shift ;;
     start|stop|status) ACTION="$1"; shift ;;
     "") shift ;;
-    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]]" >&2; exit 2 ;;
+    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
   esac
 done
 case "$ACTION" in
@@ -93,6 +97,24 @@ case "$MODE_UP" in
   LIVE|REAL) MODE_UP="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
+# The mode of this run is the mode for every child (Bridge, login, worker).
+# --mode LIVE used to leave MT5_MODE=demo, so the demo login stayed exported
+# and the Live run tried the demo account with the demo server. Set the mode
+# and keep the three login values in step with it.
+if [ -n "$MODE_ARG" ]; then
+  export MT5_MODE="$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z')"
+  if [ "$MODE_UP" = "LIVE" ]; then
+    MT5_LOGIN="${MT5_LIVE_LOGIN:-}"; MT5_SERVER="${MT5_LIVE_SERVER:-}"; MT5_PASSWORD="${MT5_LIVE_PASSWORD:-}"
+  else
+    MT5_LOGIN="${MT5_DEMO_LOGIN:-}"; MT5_SERVER="${MT5_DEMO_SERVER:-}"; MT5_PASSWORD="${MT5_DEMO_PASSWORD:-}"
+  fi
+  # Deriv is the only brand with a known default server name. Other brokers
+  # must supply Server= in their secret file; a Deriv server would be wrong.
+  if [ -z "$MT5_SERVER" ] && [ "$BROKER" = "DERIV" ]; then
+    [ "$MODE_UP" = "LIVE" ] && MT5_SERVER="Deriv-Live" || MT5_SERVER="Deriv-Demo"
+  fi
+  export MT5_LOGIN MT5_SERVER MT5_PASSWORD
+fi
 export MT5_BROKER="$BROKER"
 # Lower-case broker name for the one install-log path below.
 LOWER_SUB="$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')"
@@ -119,7 +141,13 @@ broker_secret_field() {
   local file field
   file="$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" || true)"
   [ -f "$file" ] || return 1
-  field="$(mt5_secret_value "$file" "$1" || true)"
+  # The login file may spell the keys LOGIN, MT5_LOGIN, ACCOUNT or USER.
+  # The old single-key read printed "?" for a login that had worked.
+  case "$1" in
+    LOGIN) field="$(mt5_secret_value_any "$file" LOGIN MT5_LOGIN ACCOUNT USER || true)" ;;
+    SERVER) field="$(mt5_secret_value_any "$file" SERVER MT5_SERVER || true)" ;;
+    *) field="$(mt5_secret_value_any "$file" "$1" || true)" ;;
+  esac
   [ -n "$field" ] || return 1
   printf '%s\n' "$field"
 }
@@ -209,16 +237,28 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
       warn "Wine prefix is not usable: $_why"
       warn "whoami=$(whoami) uid=$(id -u)"
       ls -ld "$WINEPREFIX_PATH" 2>/dev/null | sed 's/^/   /' | while IFS= read -r _l; do warn "$_l"; done
-      _backup="$WINEPREFIX_PATH.broken-$(date -u +%Y%m%d-%H%M%S)"
-      if mv "$WINEPREFIX_PATH" "$_backup"; then
-        ok "Backed up the broken prefix: $WINEPREFIX_PATH -> $_backup"
+      if wine_prefix_has_mt5 "$WINEPREFIX_PATH"; then
+        # The prefix holds the real MT5 terminal. Never move it aside:
+        # that is how the old runs made .wine.broken-* folders and lost
+        # the working terminal. Repair it in place instead.
+        warn "The prefix holds the MT5 terminal; repairing it in place and keeping all data"
         if repair_wine_prefix "$WINEPREFIX_PATH" "$LOGS/wineboot.log"; then
-          ok "Wine prefix rebuilt by itself; the install continues in this run"
+          ok "Wine prefix repaired in place; the install continues in this run"
         else
-          warn "The prefix could not be rebuilt; see $LOGS/wineboot.log"
+          warn "The prefix could not be repaired; see $LOGS/wineboot.log"
         fi
       else
-        warn "Could not move $WINEPREFIX_PATH aside; the Wine setup below will try"
+        _backup="$WINEPREFIX_PATH.broken-$(date -u +%Y%m%d-%H%M%S)"
+        if mv "$WINEPREFIX_PATH" "$_backup"; then
+          ok "Backed up the broken prefix: $WINEPREFIX_PATH -> $_backup"
+          if repair_wine_prefix "$WINEPREFIX_PATH" "$LOGS/wineboot.log"; then
+            ok "Wine prefix rebuilt by itself; the install continues in this run"
+          else
+            warn "The prefix could not be rebuilt; see $LOGS/wineboot.log"
+          fi
+        else
+          warn "Could not move $WINEPREFIX_PATH aside; the Wine setup below will try"
+        fi
       fi
     fi
   fi
@@ -315,9 +355,9 @@ fi
 # with the /config: file so no VNC click is needed.
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   step "5b/8 MT5 auto-login ($BROKER $MODE_UP)"
-  if [ -n "$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" || true)" ]; then
+  if [ -n "$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" || true)" ] || { [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; }; then
     if MT5_RESTART=1 DISPLAY="${DISPLAY:-:1}" "$ROOT/scripts/lightning/mt5_login.sh" --broker "$BROKER" --mode "$MODE_UP"; then
-      ok "MT5 LOGGED IN: $(broker_secret_field LOGIN || echo '?') @ $(broker_secret_field SERVER || echo '?') [$BROKER]"
+      ok "MT5 LOGGED IN: $(broker_secret_field LOGIN || printf '%s' "${MT5_LOGIN:-?}") @ $(broker_secret_field SERVER || printf '%s' "${MT5_SERVER:-?}") [$BROKER]"
     else
       warn "MT5 LOGIN: NOT PROVEN [$BROKER] — the message above and the $BROKER log say why"
     fi
@@ -362,6 +402,20 @@ else
 fi
 
 # Resume everything after a studio restart, without the user doing anything.
+# Official Lightning hook first: ~/.lightning_studio/on_start.sh runs on every
+# Studio start with NO terminal open. Then .bashrc/.studiorc as backup.
+mkdir -p "$HOME/.lightning_studio" 2>/dev/null || true
+HOOK_FILE="$HOME/.lightning_studio/on_start.sh"
+if [ ! -f "$HOOK_FILE" ] || ! grep -qF "DESTINEDFX on_start" "$HOOK_FILE" 2>/dev/null; then
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '# DESTINEDFX on_start: resume Bridge + registrar after Studio start. Idempotent.\n'
+    printf 'ROOT="%s"\n' "$ROOT"
+    printf 'if [ -x "$ROOT/on_studio_start.sh" ]; then\n'
+    printf '  nohup "$ROOT/on_studio_start.sh" >> "$ROOT/.data/logs/studio-start.log" 2>&1 &\n'
+    printf 'fi\n'
+  } > "$HOOK_FILE.new" && chmod +x "$HOOK_FILE.new" && mv -f "$HOOK_FILE.new" "$HOOK_FILE" && ok "installed official Lightning on-start hook: $HOOK_FILE"
+fi
 HOOK="[ -x $ROOT/on_studio_start.sh ] && $ROOT/on_studio_start.sh >/dev/null 2>&1 || true"
 for rc in "$HOME/.bashrc" "$HOME/.studiorc"; do
   [ -f "$rc" ] || : > "$rc"

@@ -18,11 +18,23 @@ mt5_install_root() {
 
 # Print the install folder of the best installed terminal, or nothing.
 mt5_terminal_dir() {
-  local root dir
+  local prefix root dir
+  prefix="${WINEPREFIX:-$HOME/.wine}"
   root="$(mt5_install_root)"
-  for dir in "Deriv MT5" "MetaTrader 5" "Deriv-MT5"; do
+  for dir in "Deriv MT5" "MetaTrader 5" "Deriv-MT5" "Program"; do
     if [ -f "$root/$dir/terminal64.exe" ]; then
       printf '%s\n' "$root/$dir"
+      return 0
+    fi
+  done
+  if [ -f "$prefix/drive_c/Program Files/terminal64.exe" ]; then
+    printf '%s\n' "$prefix/drive_c/Program Files"
+    return 0
+  fi
+  for dir in "$prefix/drive_c"/*; do
+    [ -d "$dir" ] || continue
+    if [ -f "$dir/terminal64.exe" ]; then
+      printf '%s\n' "$dir"
       return 0
     fi
   done
@@ -75,7 +87,7 @@ mt5_latest_log() {
 }
 
 # True when a log proves a broker authorization (no password involved).
-# MT5 writes:  ...  Network  '202933884': authorized on Deriv-Demo through ...
+# MT5 writes:  ...  Network  '<login>': authorized on <Server> through ...
 mt5_login_authorized() {
   local f line
   while IFS= read -r f; do
