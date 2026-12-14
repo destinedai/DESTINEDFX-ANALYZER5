@@ -392,13 +392,6 @@ def validate_codespaces_bridge_url(raw, codespace_name):
 
 
 def validate_lightning_bridge_url(raw):
-    """Accept a Lightning AI Studio public Bridge URL, or return None.
-
-    HTTPS only, no login part, no path, no query. The host must end with a
-    Lightning domain. The name before the domain is the studio name.
-    Examples: https://8000-<studio>.cloudspaces.litng.ai
-              https://<studio>-8000.studios.litng.ai
-    """
     try:
         parsed=urlparse(str(raw or '').strip())
         host=(parsed.hostname or '').lower().rstrip('.')
@@ -406,4 +399,12 @@ def validate_lightning_bridge_url(raw):
                 or parsed.port is not None or parsed.path not in ('','/')
                 or parsed.query or parsed.fragment):
             return None
-        for domain in LIGHTNING_HOS
+        for domain in LIGHTNING_HOST_DOMAINS:
+            if host.endswith('.'+domain):
+                name=host[:-(len(domain)+1)]
+                if name and '.' not in name:
+                    return (f'https://{host}', name)
+                return None
+        return None
+    except Exception:
+        return None
