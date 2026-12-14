@@ -59,6 +59,7 @@ fi
 
 step "6/6 Auto-wake supervisor"
 start_autowake_bg
+start_registrar_bg
 
 PUBLIC="$(public_url || true)"
 echo

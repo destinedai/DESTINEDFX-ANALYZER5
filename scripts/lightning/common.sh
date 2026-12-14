@@ -251,6 +251,17 @@ start_mt5_bg() {
   return 0
 }
 
+start_registrar_bg() {
+  if pgrep -f 'registrar_loop.sh' >/dev/null 2>&1; then
+    log "Registrar already runs"
+    return 0
+  fi
+  log "Starting registrar loop"
+  nohup "$ROOT/scripts/lightning/registrar_loop.sh" >> "$LOGS/registrar.log" 2>&1 &
+  write_pid registrar $!
+  return 0
+}
+
 start_autowake_bg() {
   if pid_alive "$RUN/autowake.pid"; then
     log "Auto-wake already runs"

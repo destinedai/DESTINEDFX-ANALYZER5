@@ -56,6 +56,7 @@ check_once() {
     fi
   fi
   save_public_url || true
+  start_registrar_bg || true
 }
 
 if [ "$FORCE" = "1" ]; then
