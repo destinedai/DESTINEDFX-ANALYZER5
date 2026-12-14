@@ -263,7 +263,7 @@ _MAIN_REGISTRATION_LOCK=threading.RLock()
 _MAIN_REGISTRATION_STATE={}
 RENDER_SUPPORT_URL=os.getenv('DESTINEDFX_RENDER_SUPPORT_URL','https://destinedfx-managed-bridge.onrender.com').strip().rstrip('/')
 LIGHTNING_REGISTRATION_SECRET=os.getenv('LIGHTNING_REGISTRATION_SECRET','').strip()
-LIGHTNING_HOST_DOMAINS=('cloudspaces.litng.ai','litng.ai','lightning.ai')
+LIGHTNING_HOST_DOMAINS=('cloudspaces.litng.ai','studios.litng.ai','litng.ai','lightning.ai')
 
 
 def main_bridge_lease_status(now_epoch=None):
