@@ -20,7 +20,16 @@ TMP_PATCH="${TMPDIR:-/tmp}/dfx-login-ui-fix.patch"
 
 sha_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
-if [ -f "$TMP_PATCH" ] && [ "$(sha_of "$TMP_PATCH")" = "$PATCH_SHA" ]; then
+fix_already_present() {
+  [ -f app/src/debug/java/com/example/ui/DestinedFXPreview.kt ] &&
+    [ ! -f app/src/main/java/com/example/ui/DestinedFXPreview.kt ] &&
+    grep -q 'kill_broker_terminal' scripts/lightning/mt5_login.sh 2>/dev/null &&
+    ! grep -q '202933884' scripts/lightning/common.sh 2>/dev/null
+}
+
+if fix_already_present; then
+  echo "The fix is already applied in this checkout. Skipping the patch download."
+elif [ -f "$TMP_PATCH" ] && [ "$(sha_of "$TMP_PATCH")" = "$PATCH_SHA" ]; then
   echo "Using the verified patch already in $TMP_PATCH"
 else
   echo "Downloading the fix patch ..."
@@ -41,16 +50,18 @@ else
   echo "Downloaded and verified: $TMP_PATCH"
 fi
 
-if git apply --check --3way "$TMP_PATCH" >/dev/null 2>&1; then
-  git apply --3way "$TMP_PATCH" || { echo "ERROR: the patch did not apply. Nothing else was changed."; exit 1; }
-  echo "FIX APPLIED to $ROOT"
-elif git apply --check --reverse "$TMP_PATCH" >/dev/null 2>&1; then
-  echo "The fix is already applied here. Nothing to do."
-else
-  echo "ERROR: this checkout has other edits on the same lines, so the patch does not fit."
-  echo "Nothing was changed. Send this line back so the patch can be rebuilt for this checkout:"
-  git log --oneline -1
-exit 1
+if ! fix_already_present; then
+  if git apply --check --3way "$TMP_PATCH" >/dev/null 2>&1; then
+    git apply --3way "$TMP_PATCH" || { echo "ERROR: the patch did not apply. Nothing else was changed."; exit 1; }
+    echo "FIX APPLIED to $ROOT"
+  elif git apply --check --reverse "$TMP_PATCH" >/dev/null 2>&1; then
+    echo "The fix is already applied here. Nothing to do."
+  else
+    echo "ERROR: this checkout has other edits on the same lines, so the patch does not fit."
+    echo "Nothing was changed. Send this line back so the patch can be rebuilt for this checkout:"
+    git log --oneline -1
+    exit 1
+  fi
 fi
 
 for f in drive.sh drivesh start_bridge_lightning.sh on_studio_start.sh scripts/lightning/*.sh; do
