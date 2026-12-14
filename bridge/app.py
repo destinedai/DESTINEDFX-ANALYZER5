@@ -396,15 +396,18 @@ def validate_codespaces_bridge_url(raw, codespace_name):
 
 def validate_lightning_bridge_url(raw):
     try:
-        parsed=urlparse(str(raw or '').strip())
-        host=(parsed.hostname or '').lower().rstrip('.')
-        if (parsed.scheme!='https' or not parsed.netloc or parsed.username or parsed.password
-                or parsed.port is not None or parsed.path not in ('','/')
-                or parsed.query or parsed.fragment):
+        raw_str = str(raw or '').strip()
+        parsed = urlparse(raw_str)
+        host = (parsed.hostname or '').lower().rstrip('.')
+        if parsed.scheme != 'https' or not parsed.netloc or not host or parsed.username or parsed.password:
             return None
+        # Lightning URLs have path + query: /.../web-ui?port=8000 — ACCEPT THEM
+        # Keep full URL as-is so app can reach it
+        if host == 'platform.lightning.ai' or host.endswith('.lightning.ai') or host.endswith('.litng.ai') or host.endswith('.cloudspaces.litng.ai'):
+            return (raw_str, 'lightning')
         for domain in LIGHTNING_HOST_DOMAINS:
             if host.endswith('.'+domain):
-                name=host[:-(len(domain)+1)]
+                name = host[:-(len(domain)+1)]
                 if name and '.' not in name:
                     return (f'https://{host}', name)
                 return None
