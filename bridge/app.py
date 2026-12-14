@@ -38,8 +38,15 @@ from quantitative import STRATEGY_RULESETS, analyze_json
 from mt5_server_catalog import search_mt5_servers
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
 from biquote_client import router as biquote_router
+<<<<<<< HEAD
 from discovery import router as discovery_router
 import notifications
+=======
+try:
+    import notifications
+except ImportError:
+    notifications = None
+>>>>>>> 6358396b (Update app.py)
 
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
