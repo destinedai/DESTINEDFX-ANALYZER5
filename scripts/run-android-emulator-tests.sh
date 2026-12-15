@@ -8,7 +8,7 @@ collect_ui_screenshots() {
   mkdir -p "$destination"
   rm -f "$destination"/*.png
   for width in 320 430; do
-    for screen in quotes charts bot trade_review; do
+    for screen in quotes charts trade history; do
       local name="${screen}_${width}dp.png"
       local output="$destination/$name"
       local magic
