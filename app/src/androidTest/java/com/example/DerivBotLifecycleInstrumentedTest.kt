@@ -227,7 +227,7 @@ class DerivBotLifecycleInstrumentedTest {
             "STOP reached STOPPED after the Bot-owned DEMO contract close-out.")
         assertFalse(gateway.sellRequests.contains(unownedAtStop))
         assertTrue(gateway.activeContracts.value.containsKey(unownedAtStop))
-        assertTrue(DerivDemoBotService.statusReason.value.contains("broker confirms all DestinedFX Bot contracts are closed"))
+        assertTrue(DerivDemoBotService.statusReason.value.contains("Stopped — Deriv broker confirms all managed contracts are closed"))
 
         val buysAfterStop = gateway.purchaseAttempts.get()
         assertFalse("STOP must disable persisted automatic recovery", secrets.isDerivBotRecoveryEnabled())
@@ -328,7 +328,7 @@ class DerivBotLifecycleInstrumentedTest {
         assertTrue(
             "Cleanup STOP must report the complete broker-confirmed close-out",
             DerivDemoBotService.statusReason.value.endsWith(
-                "Stopped — Deriv broker confirms all DestinedFX Bot contracts are closed"
+                "Stopped — Deriv broker confirms all managed contracts are closed"
             )
         )
         // STOP publishes STOPPED before its coroutine has fully returned. Let that already
@@ -394,7 +394,7 @@ class DerivBotLifecycleInstrumentedTest {
         gateway.autoManageCycles = false
         val beforeFinalStop = DerivDemoBotService.state.value
         val activeBeforeFinalStop = resumedContract
-        val expectedStopReason = "Stopped — Deriv broker confirms all DestinedFX Bot contracts are closed"
+        val expectedStopReason = "Stopped — Deriv broker confirms all managed contracts are closed"
         DerivDemoBotService.stop(context)
         await("final STOP after resumed DEMO loop") {
             DerivDemoBotService.state.value == "STOPPED" &&
