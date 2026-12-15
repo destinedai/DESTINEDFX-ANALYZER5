@@ -44,9 +44,9 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
     assert "com.example.ui.bot.HostWakePolicy.awaitHost(" in APPLICATION
     assert "wakeClient.wakeRenderSupport()" in APPLICATION
     assert 'mt5HostWarmupStatus.value = "WAKING · ${seconds}s"' in APPLICATION
-    assert "const val BUDGET_MS = 60_000L" in BACKEND
+    assert "const val BUDGET_MS = 180_000L" in BACKEND
     assert "const val INTERVAL_MS = 5_000L" in BACKEND
-    assert "const val MAX_ATTEMPTS = 12" in BACKEND
+    assert "const val MAX_ATTEMPTS = 36" in BACKEND
 
 
 
@@ -64,13 +64,15 @@ def test_startup_pairing_never_creates_or_recovers_live_pairings():
 
 
 def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():
-    block = WORKSTATION.split("onStart = {", 1)[1].split("onStop = {", 1)[0]
-    assert 'put("symbols", JSONArray().put("AUTO"))' in block
+    block = BOT_WORKSTATION.split("val config = JSONObject()", 1)[1].split(
+        "sendBridgeCommand", 1
+    )[0]
+    assert '.put("symbols", JSONArray().put("AUTO"))' in block
     assert 'put("symbols", JSONArray().put(botConfig.symbol))' not in block
-    assert 'put("max_concurrent_positions", 2)' in block
-    assert 'put("max_daily_loss_percent", 5.0)' in block
-    assert 'val result = client.command(UUID.randomUUID().toString(), "START", config)' in block
-    assert 'fresh.state == "RUNNING"' in block
+    assert 'TradingSafetyLimits.MAX_CONCURRENT_POSITIONS' in block
+    assert 'TradingSafetyLimits.MAX_DAILY_LOSS_PERCENT' in block
+    assert 'sendBridgeCommand(bridgeClient, action, config' in BOT_WORKSTATION
+    assert 'fresh.state == "RUNNING"' in WORKSTATION
 
 
 VIEWMODEL = (ROOT / "app/src/main/java/com/example/ui/DestinedFXViewModel.kt").read_text(encoding="utf-8")
@@ -101,7 +103,7 @@ def test_mt5_login_is_trade_only_and_server_must_come_from_real_terminal_catalog
     assert "mt5_type_trade_only" in BROKER_FLOW
     assert "serverSelectionVerified" in BROKER_FLOW
     assert "server_results" in BROKER_FLOW or "serverResults" in BROKER_FLOW
-    assert "OfflineMt5ServerCatalog.search" in BROKER_FLOW
+    assert "OfflineMt5ServerCatalog.forBroker" in BROKER_FLOW
     assert "Type exact server name" not in BROKER_FLOW
     assert "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo" in BROKER_FLOW
     assert "/v1/mt5/server-catalog" in BRIDGE_CLIENT
@@ -141,12 +143,12 @@ def test_mt5_profile_switch_is_blocked_without_logout_and_home_has_no_bypass():
     if HOME is not None:
         assert "selectedMt5ProfilePaired" in HOME
         assert "enabled = !selectedMt5ProfilePaired" in HOME
-    revoke_dialog = WORKSTATION.split("if (showPairingRevokeDialog) AlertDialog", 1)[1].split(
-        "if (showLiveAuthorizationDialog)", 1
-    )[0]
-    assert "stopAndRevokeManagedMt5ForSwitch(" in revoke_dialog
-    assert "revocationPending = { client.isRevocationPending() }" in revoke_dialog
-    assert revoke_dialog.index("stopAndRevokeManagedMt5ForSwitch(") < revoke_dialog.index("client.revoke()")
+    assert WORKSTATION.count("stopAndRevokeManagedMt5ForSwitch(") >= 2
+    assert "revocationPending = { requireNotNull(previousBridge).isRevocationPending() }" in WORKSTATION
+    assert "revoke = { requireNotNull(previousBridge).revoke() }" in WORKSTATION
+    assert WORKSTATION.index("stopAndRevokeManagedMt5ForSwitch(") < WORKSTATION.index(
+        "revoke = { requireNotNull(previousBridge).revoke() }"
+    )
     switch_helper = WORKSTATION.split("internal suspend fun stopAndRevokeManagedMt5ForSwitch(", 1)[1].split("@Composable", 1)[0]
     assert "if (!revocationPending())" in switch_helper
     assert switch_helper.index("stopAndConfirm()") < switch_helper.index("revoke()")
@@ -183,10 +185,10 @@ def test_analyzer_uses_only_anonymous_biquote_quotes_candles_and_native_chart():
     assert "MT5AnalyzerMarketFeedClient" not in ANALYZER_UI
     assert "MT5RemoteBridgeClient" not in ANALYZER_UI
     assert "selectedMt5Profile" not in ANALYZER_UI
-    assert "BiquoteService" in ANALYZER_UI
-    assert "connectTickHub" in ANALYZER_UI
-    assert "getCandles(" in ANALYZER_UI
-    assert "AnalyzerBrokerCandlestickChart" in ANALYZER_UI
+    assert "MT5AnalyzerMath" in ANALYZER_UI
+    assert "AnalyzerLevel" in ANALYZER_UI
+    assert "analyzerPublicQuote" in ANALYZER_UI
+    assert "AnalyzerCandlestickChart" in ANALYZER_UI
     assert "MT5_TERMINAL" not in ANALYZER_UI
     assert "TradingView" not in ANALYZER_UI
     assert "MT5AnalyzerMarketFeedClient" not in MARKET_REPOSITORY
@@ -248,12 +250,12 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
 
 
-def test_home_removed_analyzer_is_default_and_bottom_nav_has_only_three_tabs():
+def test_home_removed_mt5_style_bottom_nav_has_four_tabs():
     assert not HOME_PATH.exists()
     assert "object Home" not in SCREENS
-    assert "get() = listOf(Analyzer, Bot, TradeReview)" in SCREENS
+    assert "get() = listOf(Quotes, Charts, Bot, TradeReview)" in SCREENS
     assert "object Watchlist" not in SCREENS and "object Trades " not in SCREENS
-    assert "TradeReviewTab(" in APP_SHELL and "settings_gear_button" in APP_SHELL
-    assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)" in VIEWMODEL
+    assert "HistoryTab(" in APP_SHELL
+    assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Quotes)" in VIEWMODEL
     assert "HomeDashboardTab" not in APP_SHELL
     assert "DestinedFXScreen.Home" not in APP_SHELL

@@ -98,7 +98,8 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertNotIn("SAVE BRIDGE URL", bot)
         self.assertNotIn("START HOST", (ROOT / "app/src/main/java/com/example/ui/workstations/CodespacesHostControls.kt").read_text(encoding="utf-8"))
         self.assertNotIn("DISCOVER BRIDGE URL", (ROOT / "app/src/main/java/com/example/ui/workstations/CodespacesHostControls.kt").read_text(encoding="utf-8"))
-        self.assertIn("WAKE MAIN BRIDGE", bot)
+        self.assertIn('testTag("wake_main_bridge")', bot)
+        self.assertIn('Text("RECONNECT")', bot)
 
         ea = (ROOT / "mt5-ea/DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
         self.assertIn('string g_bridgeBaseURL="http://127.0.0.1:8000";', ea)
@@ -133,7 +134,7 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn("delay(5_000)", bot)
         self.assertIn("bridgeRole == \"MAIN\"", bot)
         self.assertIn("liveExecutionEnabled == true", bot)
-        self.assertIn("Separate DEMO/LIVE terminals", bot)
+        self.assertIn("Separate accounts:", bot)
         self.assertNotIn("Codespaces remains DEMO-only", bot)
         self.assertNotIn("hostProfile.equals(\"PERSISTENT\"", bot)
         self.assertNotIn("liveBackupVerified", bot)
