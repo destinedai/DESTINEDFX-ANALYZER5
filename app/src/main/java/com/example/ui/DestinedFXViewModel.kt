@@ -586,7 +586,7 @@ open class DestinedFXViewModel(
             val eaSymbol = before.raw.optJSONObject("configuration")?.optJSONArray("symbols")
                 ?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
             require(eaSymbol.isNotBlank() && eaSymbol.uppercase().startsWith(symbol.uppercase())) {
-                "Set the Bot symbol to $symbol before trading it from the Analyzer"
+                "Set the trade symbol to $symbol before trading it from the Analyzer"
             }
             val cap = before.raw.optJSONObject("risk_controls")?.optDouble("risk_percent", Double.NaN)
                 ?.takeIf { it.isFinite() && it > 0.0 } ?: throw IllegalStateException("EA risk controls unavailable")
@@ -1075,13 +1075,13 @@ open class DestinedFXViewModel(
                     telegramChatId.value = ""
                     telegramStatus.value = "Not configured"
                     telegramNotificationsEnabled.value = false
-                    telegramTestMessageResult.value = "Telegram OFF — enter a Bot Token inside the app."
+                    telegramTestMessageResult.value = "Telegram OFF — enter a Telegram token inside the app."
                     return@launch
                 }
                 if (!app.secretsManager.saveTelegramToken(cleanToken)) {
                     telegramStatus.value = "Connection failed"
                     telegramNotificationsEnabled.value = false
-                    telegramTestMessageResult.value = "Telegram Bot Token could not be saved in encrypted device storage."
+                    telegramTestMessageResult.value = "Telegram token could not be saved in encrypted device storage."
                     return@launch
                 }
                 telegramBotToken.value = cleanToken
@@ -2177,22 +2177,22 @@ open class DestinedFXViewModel(
         val riskPercent = botRiskPercent.value
         val lot = botLot.value
         require(symbol.isNotBlank() && !symbol.any { it.isWhitespace() }) {
-            "Bot symbol is not configured."
+            "Trade symbol is not configured."
         }
         require(com.destinedfx.core.marketdata.Timeframe.parse(timeframe) != null) {
-            "Bot timeframe is not supported."
+            "Trade timeframe is not supported."
         }
         require(com.destinedfx.core.strategy.StrategyRegistry.managedStrategyIds.contains(strategyId) &&
             com.destinedfx.core.strategy.StrategyRegistry.allStrategies.any {
                 it.id == strategyId && it.botExecutionEligible
             }) {
-            "Bot strategy is not enabled for managed execution."
+            "Strategy is not enabled for managed execution."
         }
         require(com.destinedfx.core.risk.RiskEngine.isValidRiskPercent(riskPercent)) {
-            "Bot risk must be greater than 0 and no more than 1 percent."
+            "Risk must be greater than 0 and no more than 1 percent."
         }
         require(lot.isFinite() && lot >= 0.01 && lot <= 100.0) {
-            "Bot lot must be between 0.01 and 100.00."
+            "Lot must be between 0.01 and 100.00."
         }
         BotStartConfiguration(symbol, timeframe, strategyId, riskPercent, lot)
     }
@@ -2206,7 +2206,7 @@ open class DestinedFXViewModel(
                     }
                     val gateway = app.brokerManager.activeBroker.value
                     if (gateway.connectionStatus.value != com.example.data.broker.BrokerConnectionStatus.CONNECTED || gateway.accountMetrics.value == null) {
-                        throw IllegalStateException("Bot activation blocked: a verified authenticated account snapshot is required.")
+                        throw IllegalStateException("Start blocked: a verified account snapshot is required.")
                     }
                     val startResult = app.autonomousBotEngine.startBot(
                         symbol = botSelectedTicker.value,
@@ -2448,12 +2448,12 @@ open class DestinedFXViewModel(
         onResult: (Boolean, String?) -> Unit
     ) {
         val message = if (isPreview) "Broker login is disabled in preview mode." else
-            "Direct MT5 login is disabled. Use Bot → Managed MT5; credentials are accepted only through the configured HTTPS bridge."
+            "Direct MT5 login is disabled. Use Trade → Managed MT5; credentials are accepted only through the configured HTTPS bridge."
         onResult(false, message)
     }
 
     fun reconnectMT5Session(onResult: (Boolean, String?) -> Unit) {
-        onResult(false, "The old MT5 login is closed. Use the Bot login and verify a fresh terminal heartbeat.")
+        onResult(false, "The old MT5 login is closed. Use the Trade login and verify a fresh terminal heartbeat.")
     }
     fun selectBroker(type: com.example.data.broker.BrokerType) {
         if (isPreview) return

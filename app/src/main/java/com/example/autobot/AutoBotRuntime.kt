@@ -158,7 +158,7 @@ object AutoBotRuntime {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
-            NotificationChannel(EVENTS_CHANNEL, "Bot trades & alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(EVENTS_CHANNEL, "Trades & alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Real MT5 bot opens/closes, MT5 login, signals, news and daily P/L"
             }
         )

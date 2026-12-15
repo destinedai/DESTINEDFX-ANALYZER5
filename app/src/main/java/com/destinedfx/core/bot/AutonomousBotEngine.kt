@@ -44,7 +44,7 @@ data class BotStatusSummary(
     val riskPercent: Double = 1.0,
     val marketState: String = "DISCONNECTED",
     val currentSignal: String = "WAIT",
-    val lastAction: String = "Bot is idle",
+    val lastAction: String = "Idle",
     val lastError: String? = null,
     val lastExecutionRef: String? = null,
     val openPositionsCount: Int = 0
@@ -203,7 +203,7 @@ class AutonomousBotEngine(
 
         _status.value = _status.value.copy(
             state = BotLifecycleState.ACTIVE_SCANNING,
-            lastAction = "Bot active and scanning $symbol on $timeframe"
+            lastAction = "Auto Trade active and scanning $symbol on $timeframe"
         )
 
         // Launch autonomous evaluation loop
@@ -220,7 +220,7 @@ class AutonomousBotEngine(
         _status.value = _status.value.copy(
             state = BotLifecycleState.STOPPED,
             isRunning = false,
-            lastAction = "Bot stopped cleanly by user",
+            lastAction = "Stopped by user",
             lastError = null
         )
         Log.i(TAG, "Autonomous bot stopped cleanly.")
@@ -237,7 +237,7 @@ class AutonomousBotEngine(
         while (scope.isActive) {
             try {
                 if (!sensitiveActionAuthorized()) {
-                    _status.value = _status.value.copy(state = BotLifecycleState.STOPPED, isRunning = false, lastError = "REAUTHENTICATION_REQUIRED: trading authorization expired", lastAction = "Bot stopped after app backgrounding or timeout")
+                    _status.value = _status.value.copy(state = BotLifecycleState.STOPPED, isRunning = false, lastError = "REAUTHENTICATION_REQUIRED: trading authorization expired", lastAction = "Stopped after app backgrounding or timeout")
                     return
                 }
                 val now = System.currentTimeMillis()
@@ -377,14 +377,14 @@ class AutonomousBotEngine(
                         lastAction = "CONFIRMED: Executed ${tradeSig.direction} on $symbol @ ${tradeSig.entryPrice}",
                         lastExecutionRef = tradeSig.id
                     )
-                    Log.i(TAG, "Bot execution successful for $symbol: ${tradeSig.id}")
+                    Log.i(TAG, "Execution successful for $symbol: ${tradeSig.id}")
                 } catch (e: Exception) {
                     _status.value = _status.value.copy(
                         state = BotLifecycleState.ACTIVE_SCANNING,
                         lastError = "Execution rejected: ${e.message}",
                         lastAction = "Execution rejected: ${e.message?.take(80)}"
                     )
-                    Log.w(TAG, "Bot execution rejected: ${e.message}")
+                    Log.w(TAG, "Execution rejected: ${e.message}")
                 }
 
                 // Wait before next scan cycle to prevent tight loops

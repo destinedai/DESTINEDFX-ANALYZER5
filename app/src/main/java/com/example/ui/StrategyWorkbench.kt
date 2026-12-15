@@ -41,7 +41,7 @@ internal fun StrategyWorkbench(
             strategy.id.contains(search, true) || strategy.description.contains(search, true) ||
             strategy.rulesSummary.contains(search, true) || strategy.requiredEvidence.any { it.contains(search, true) }
         val matchesFilter = when (filter) {
-            "BOT ELIGIBLE" -> strategy.botExecutionEligible
+            "AUTO" -> strategy.botExecutionEligible
             "PYTHON CANDIDATES" -> strategy.pythonStatus == com.destinedfx.core.strategy.StrategyCapabilityStatus.CANDIDATE_ONLY
             else -> true
         }
@@ -55,7 +55,7 @@ internal fun StrategyWorkbench(
             TerminalPageHeader(
                 eyebrow = "RULESET REGISTRY · EXECUTION PARITY",
                 title = "Strategy workbench",
-                subtitle = "Python outputs are candidates only. Bot routing requires a Kotlin strategy and final validation."
+                subtitle = "Python outputs are candidates only. Live routing requires a Kotlin strategy and final validation."
             )
         }
         item {
@@ -63,7 +63,7 @@ internal fun StrategyWorkbench(
                 StatChip(label = "KOTLIN READY", value = strategies.count { it.kotlinStatus == com.destinedfx.core.strategy.StrategyCapabilityStatus.IMPLEMENTED && it.kotlinFinalValidation }.toString(), modifier = Modifier.weight(1f), color = ProfitGreen)
                 StatChip(label = "PY CANDIDATE ONLY", value = strategies.count { it.pythonStatus == com.destinedfx.core.strategy.StrategyCapabilityStatus.CANDIDATE_ONLY }.toString(),
                     modifier = Modifier.weight(1f), color = WarningAmber)
-                StatChip(label = "BOT ELIGIBLE", value = strategies.count { it.botExecutionEligible }.toString(),
+                StatChip(label = "AUTO", value = strategies.count { it.botExecutionEligible }.toString(),
                     modifier = Modifier.weight(1f), color = ElectricCyan)
             }
         }
@@ -87,7 +87,7 @@ internal fun StrategyWorkbench(
                             fontFamily = FontFamily.Monospace, lineHeight = 15.sp)
                         CapabilityLine("KOTLIN", capabilityLabel(selected.kotlinStatus, selected.kotlinFinalValidation), selected.kotlinStatus == com.destinedfx.core.strategy.StrategyCapabilityStatus.IMPLEMENTED && selected.kotlinFinalValidation)
                         CapabilityLine("PYTHON", if (selected.pythonVersion == null) "NOT IMPLEMENTED" else "CANDIDATE ONLY · ${selected.pythonVersion}", false)
-                        CapabilityLine("BOT CAPABILITY", if (selected.botExecutionEligible) "ELIGIBLE · RUNTIME GATES STILL APPLY" else "NOT ELIGIBLE", selected.botExecutionEligible)
+                        CapabilityLine("AUTO CAPABILITY", if (selected.botExecutionEligible) "ELIGIBLE · RUNTIME GATES STILL APPLY" else "NOT ELIGIBLE", selected.botExecutionEligible)
                         Text("REQUIRED EVIDENCE", fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace, letterSpacing = .7.sp)
                         selected.requiredEvidence.forEach { evidence ->
@@ -122,7 +122,7 @@ internal fun StrategyWorkbench(
                 )
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ALL", "BOT ELIGIBLE", "PYTHON CANDIDATES").forEach { option ->
+                listOf("ALL", "AUTO", "PYTHON CANDIDATES").forEach { option ->
                     FilterChip(
                         selected = filter == option,
                         onClick = { filter = option },
@@ -156,7 +156,7 @@ internal fun StrategyWorkbench(
                         fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
                     CapabilityLine("KOTLIN", capabilityLabel(strat.kotlinStatus, strat.kotlinFinalValidation), ready)
                     CapabilityLine("PYTHON", if (strat.pythonVersion == null) "NOT IMPLEMENTED" else "CANDIDATE ONLY", false)
-                    CapabilityLine("BOT", if (strat.botExecutionEligible) "ELIGIBLE · RUNTIME GATES APPLY" else "NOT ELIGIBLE", strat.botExecutionEligible)
+                    CapabilityLine("AUTO", if (strat.botExecutionEligible) "ELIGIBLE · RUNTIME GATES APPLY" else "NOT ELIGIBLE", strat.botExecutionEligible)
                     Text("EVIDENCE: ${strat.requiredEvidence.joinToString(" · ")}", fontSize = 9.sp,
                         color = TextSecondary, lineHeight = 14.sp)
                 }

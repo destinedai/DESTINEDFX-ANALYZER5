@@ -176,7 +176,7 @@ class MT5AccountSessionService : Service() {
             serviceScope.launch {
                 delay(60_000L)
                 val elapsed = android.os.SystemClock.uptimeMillis() - serviceStartedAt
-                val line = "Bot is running in background - service alive ${com.example.autobot.AutoBotRuntime.secs(elapsed)}s after start"
+                val line = "Auto Trade is running in background - service alive ${com.example.autobot.AutoBotRuntime.secs(elapsed)}s after start"
                 com.example.autobot.AutoBotRuntime.record(com.example.autobot.AutoBotRuntime.JournalKind.BACKGROUND, line)
                 com.example.autobot.AutoBotRuntime.post(
                     com.destinedfx.core.autobot.NotificationCategory.BOT_TRADES,
@@ -226,7 +226,7 @@ class MT5AccountSessionService : Service() {
         val why = signal.optString("rationale").take(160)
         com.example.autobot.AutoBotRuntime.record(
             com.example.autobot.AutoBotRuntime.JournalKind.BOT,
-            "Bot decision: $profile $symbol $tf $trend" + (state.takeIf { it.isNotBlank() }?.let { " [$it]" } ?: "") +
+            "Decision: $profile $symbol $tf $trend" + (state.takeIf { it.isNotBlank() }?.let { " [$it]" } ?: "") +
                 (why.takeIf { it.isNotBlank() }?.let { " - $it" } ?: ""),
         )
     }

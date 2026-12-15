@@ -1154,7 +1154,7 @@ class MT5RemoteBridgeClient(
                     return CommandResult(
                         requestId,
                         false,
-                        "LIVE_CONFIRMATION_REQUIRED: press CONFIRM REAL TRADE for this authenticated REAL MT5 account before starting the Bot",
+                        "LIVE_CONFIRMATION_REQUIRED: press CONFIRM REAL TRADE for this authenticated REAL MT5 account before starting Auto Trade",
                         rejected = true
                     )
                 }

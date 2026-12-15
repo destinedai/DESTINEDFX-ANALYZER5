@@ -87,7 +87,7 @@ fun NotificationSheet(onDismiss: () -> Unit, onNavigate: (NotificationTarget) ->
                         modifier = Modifier.testTag("clear_all")) { Text("Clear all", color = LossRed) }
                 }
                 if (items.isEmpty()) {
-                    Text("No notifications yet. Bot trades, MT5 login, signals and P/L alerts appear here.",
+                    Text("No notifications yet. Trades, MT5 login, signals and P/L alerts appear here.",
                         color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 24.dp))
                 } else {
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

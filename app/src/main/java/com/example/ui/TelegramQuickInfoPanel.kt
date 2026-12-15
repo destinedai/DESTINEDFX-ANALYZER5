@@ -73,7 +73,7 @@ fun TelegramQuickInfoPanel(viewModel: DestinedFXViewModel) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("TELEGRAM QUICK INFO", color = TextPrimary, fontSize = 13.sp)
             Text(
-                "Enter these four values once on this phone. They are stored in encrypted Android Keystore-backed storage. api_id and api_hash are reference values; the Bot API test uses the Bot Token.",
+                "Enter these four values once on this phone. They are stored in encrypted Android Keystore-backed storage. api_id and api_hash are reference values; the Bot API test uses the Telegram token.",
                 color = TextSecondary,
                 fontSize = 10.sp
             )
@@ -89,7 +89,7 @@ fun TelegramQuickInfoPanel(viewModel: DestinedFXViewModel) {
                 visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation()
             )
             OutlinedTextField(
-                botToken, { botToken = it }, label = { Text("Bot Token") },
+                botToken, { botToken = it }, label = { Text("Telegram Token") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                 visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation()
             )
@@ -98,7 +98,7 @@ fun TelegramQuickInfoPanel(viewModel: DestinedFXViewModel) {
                     localMessage = if (viewModel.saveTelegramQuickInfo(appName, apiId, apiHash, botToken)) {
                         "Saved in encrypted storage on this phone."
                     } else {
-                        "SAVE FAILED: enter App Name, numeric api_id, api_hash and Bot Token; encrypted storage must be available."
+                        "SAVE FAILED: enter App Name, numeric api_id, api_hash and Telegram token; encrypted storage must be available."
                     }
                 },
                 enabled = appName.isNotBlank() && apiId.toLongOrNull() != null &&

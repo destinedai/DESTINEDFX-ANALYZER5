@@ -70,7 +70,7 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
     val quickQuestions = listOf(
         "📊 Current $symbol Price & Bias",
         "📱 How to connect Telegram?",
-        "🤖 How does the Demo Bot work?",
+        "🤖 How does Demo trading work?",
         "🧠 Explain SMC & Order Blocks",
         "🛡️ What are the Risk Rules?",
         "📈 How to use Analyzer?"
@@ -129,12 +129,12 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
                 "1. Open Telegram and search for the verified @BotFather.\n" +
                 "2. Send '/newbot' to create your bot and copy the HTTP API Token.\n" +
                 "3. In Telegram, search for your new bot and tap START (send /start).\n" +
-                "4. In DestinedFX, go to More → Settings → Telegram Notifications, enter your Bot Token, and tap 'Auto-Detect'!\n" +
+                "4. In DestinedFX, go to More → Settings → Telegram Notifications, enter your Telegram token, and tap 'Auto-Detect'!\n" +
                 "5. Tap 'Connect Telegram' and test with 'Test Message' to verify instant delivery."
 
             // Execution settings are explicitly outside this non-Bot chat scope.
             listOf("bot", "demo", "paper", "automate", "automated", "metaapi", "mt5", "account").any(q::contains) ->
-                "This deterministic chat does not inspect broker accounts or Bot/execution state, which is outside this non-Bot scope. Check the relevant workspace for its current, verified status."
+                "This deterministic chat does not inspect broker accounts or trade/execution state, which is outside this non-Bot scope. Check the relevant workspace for its current, verified status."
 
             // Strategies (SMC, ICT, Order Blocks, FVGs)
             listOf("smc", "ict", "order block", "fvg", "liquidity", "bos", "choch", "silver bullet").any(q::contains) ->
@@ -163,7 +163,7 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
 
             // Balance & MT5 Account queries
             listOf("balance", "capital", "equity", "dollar", "$", "deposit", "funds", "3k", "100k").any(q::contains) ->
-                "Chat cannot verify broker balances. Review the displayed account values and sizing assumptions in the Risk workspace. Bot and execution features are outside this non-Bot scope."
+                "Chat cannot verify broker balances. Review the displayed account values and sizing assumptions in the Risk workspace. Trade and execution features are outside this non-Bot scope."
 
             // How to use the Analyzer
             listOf("analyzer", "chart", "timeframe", "pairs", "markets").any(q::contains) ->

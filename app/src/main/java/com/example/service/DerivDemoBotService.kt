@@ -105,7 +105,7 @@ class DerivDemoBotService : Service() {
         }
         private val _state = MutableStateFlow("STOPPED")
         val state: StateFlow<String> = _state.asStateFlow()
-        private val _statusReason = MutableStateFlow("BOT NOT RUNNING — not started")
+        private val _statusReason = MutableStateFlow("NOT RUNNING — not started")
         val statusReason: StateFlow<String> = _statusReason.asStateFlow()
 
         fun hasNotificationPermission(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
@@ -113,7 +113,7 @@ class DerivDemoBotService : Service() {
 
         fun recordStartBlocked(context: Context, reason: String) {
             val exact = reason.trim().take(240).let {
-                if (it.startsWith("BOT NOT RUNNING")) it else "BOT NOT RUNNING — $it"
+                if (it.startsWith("NOT RUNNING")) it else "NOT RUNNING — $it"
             }
             publishStatus(context, "STOPPED", exact, disableRecovery = true)
         }
@@ -122,12 +122,12 @@ class DerivDemoBotService : Service() {
             if (_state.value in setOf("STARTING", "CONNECTING", "RECONCILING", "RUNNING")) return
             val secure = secureStore(context)
             val savedState = secure?.getDerivBotServiceState() ?: "STOPPED"
-            val savedReason = secure?.getDerivBotServiceReason() ?: "BOT NOT RUNNING — secure storage unavailable"
+            val savedReason = secure?.getDerivBotServiceReason() ?: "NOT RUNNING — secure storage unavailable"
             if (savedState in setOf("STARTING", "CONNECTING", "RECONCILING", "RUNNING")) {
-                publishStatus(context, "STOPPED", "BOT NOT RUNNING — previous service state was not re-verified after process restart. Tap Start to connect again.")
+                publishStatus(context, "STOPPED", "NOT RUNNING — previous service state was not re-verified after process restart. Tap Start to connect again.")
             } else {
                 _state.value = savedState
-                _statusReason.value = savedReason.ifBlank { "BOT NOT RUNNING — no active service status" }
+                _statusReason.value = savedReason.ifBlank { "NOT RUNNING — no active service status" }
             }
         }
 
@@ -138,9 +138,9 @@ class DerivDemoBotService : Service() {
         }
 
         fun start(context: android.content.Context, symbol: String, strategy: String, timeframe: String, riskPercent: Double = 0.25) {
-            require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= 1.0) { "Bot risk must be greater than 0 and no more than 1 percent." }
+            require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= 1.0) { "Risk must be greater than 0 and no more than 1 percent." }
             if (!hasNotificationPermission(context)) {
-                val reason = "BOT NOT RUNNING — enable DestinedFX notifications, then tap Start again."
+                val reason = "NOT RUNNING — enable DestinedFX notifications, then tap Start again."
                 recordStartBlocked(context, reason)
                 throw SecurityException(reason)
             }
@@ -184,7 +184,7 @@ class DerivDemoBotService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        publishStatus(this, "STARTING", "BOT NOT RUNNING — service is starting and has not verified broker readiness")
+        publishStatus(this, "STARTING", "NOT RUNNING — service is starting and has not verified broker readiness")
         startForeground(NOTIFICATION_ID, notification("Starting — verifying selected Deriv account"))
     }
 
@@ -202,9 +202,9 @@ class DerivDemoBotService : Service() {
                         loopJob = null
                         activeExecutor = null
                         stopSafely(if (closed) {
-                            "Stopped — Deriv broker confirms all DestinedFX Bot contracts are closed"
+                            "Stopped — Deriv broker confirms all managed contracts are closed"
                         } else {
-                            "BOT NOT RUNNING — STOP requested; Deriv did not confirm every Bot-owned contract closed. Check the broker account immediately."
+                            "NOT RUNNING — STOP requested; Deriv did not confirm every managed contract closed. Check the broker account immediately."
                         })
                     }
                 }
@@ -222,7 +222,7 @@ class DerivDemoBotService : Service() {
             }
             ACTION_START -> {
                 if (stopJob?.isActive == true) {
-                    stopSafely("BOT NOT RUNNING — a previous Deriv STOP close-out is still being verified")
+                    stopSafely("NOT RUNNING — a previous Deriv STOP close-out is still being verified")
                     return START_NOT_STICKY
                 }
                 if (loopJob?.isActive == true) return START_NOT_STICKY
@@ -240,11 +240,11 @@ class DerivDemoBotService : Service() {
                     strategy !in StrategyRegistry.managedStrategyIds ||
                     Timeframe.parse(timeframe) == null || !riskPercent.isFinite() || riskPercent <= 0.0 || riskPercent > 1.0) {
                     (application as? MyApplication)?.secretsManager?.setDerivBotRecoveryEnabled(false)
-                    stopSafely("BOT NOT RUNNING — incomplete or unsupported start intent; trading remains stopped")
+                    stopSafely("NOT RUNNING — incomplete or unsupported start intent; trading remains stopped")
                     return START_NOT_STICKY
                 }
                 if (!hasNotificationPermission(this)) {
-                    stopSafely("BOT NOT RUNNING — notification permission is denied; allow notifications and tap Start again")
+                    stopSafely("NOT RUNNING — notification permission is denied; allow notifications and tap Start again")
                     return START_NOT_STICKY
                 }
                 val currentMode = startApp?.secretsManager?.getDerivAccountMode().orEmpty()
@@ -254,14 +254,14 @@ class DerivDemoBotService : Service() {
                 val hasCredentials = currentGeneration.isNotBlank() &&
                     startApp?.secretsManager?.getDerivAppId()?.isNotBlank() == true
                 if (!policyReady || !hasCredentials || !DerivBotRecoveryPolicy.canStartExplicitDemo(currentMode, accepted, hasNotificationPermission(this))) {
-                    stopSafely("BOT NOT RUNNING — select DEMO and complete current account verification and explicit acceptance first")
+                    stopSafely("NOT RUNNING — select DEMO and complete current account verification and explicit acceptance first")
                     return START_NOT_STICKY
                 }
                 val secure = startApp?.secretsManager
                 if (secure == null || !secure.isSecureStorageAvailable ||
                     !secure.saveDerivBotRecoveryConfiguration(symbol, strategy, timeframe) ||
                     !secure.setDerivBotRecoveryEnabled(true)) {
-                    stopSafely("BOT NOT RUNNING — encrypted Bot recovery settings could not be saved; trading remains stopped")
+                    stopSafely("NOT RUNNING — encrypted recovery settings could not be saved; trading remains stopped")
                     return START_NOT_STICKY
                 }
                 update("STARTING — verifying selected account; no order requests will be sent")
@@ -290,12 +290,12 @@ class DerivDemoBotService : Service() {
                     loopJob?.cancel()
                     loopJob = serviceScope.launch { runBot(symbol, strategy, timeframe, riskPercent) }
                 } else {
-                    stopSafely(if (mode == "real") "BOT NOT RUNNING — persisted REAL configuration is never restarted automatically" else "BOT NOT RUNNING — saved DEMO configuration, current acceptance, credentials, or notifications are unavailable")
+                    stopSafely(if (mode == "real") "NOT RUNNING — persisted REAL configuration is never restarted automatically" else "NOT RUNNING — saved DEMO configuration, current acceptance, credentials, or notifications are unavailable")
                     return START_NOT_STICKY
                 }
             }
             else -> {
-                stopSafely("BOT NOT RUNNING — unsupported or missing service action; explicit DEMO start is required")
+                stopSafely("NOT RUNNING — unsupported or missing service action; explicit DEMO start is required")
                 return START_NOT_STICKY
             }
         }
@@ -324,7 +324,7 @@ class DerivDemoBotService : Service() {
         // the exact DEMO authentication path before permitting any entries.
         while (currentCoroutineContext().isActive && !stopRequested) {
             if (!app.secretsManager.getDerivAccountMode().equals("demo", true)) {
-                stopSafely("BOT NOT RUNNING — Deriv mode changed from DEMO; this service will not open a REAL session")
+                stopSafely("NOT RUNNING — Deriv mode changed from DEMO; this service will not open a REAL session")
                 return
             }
             if (connectWithBoundedRetry(gateway)) break
@@ -399,7 +399,7 @@ class DerivDemoBotService : Service() {
             )
         )
         if (connectorValidation.isFailure) {
-            stopSafely("BOT NOT RUNNING - DEMO arming blocked: " + (connectorValidation.exceptionOrNull()?.message ?: "MODE_POLICY_BLOCKED"))
+            stopSafely("NOT RUNNING - DEMO arming blocked: " + (connectorValidation.exceptionOrNull()?.message ?: "MODE_POLICY_BLOCKED"))
             return
         }
         healthJob?.cancel()
@@ -512,7 +512,7 @@ class DerivDemoBotService : Service() {
         while (currentCoroutineContext().isActive && !stopRequested) {
             try {
                 if (!app.secretsManager.getDerivAccountMode().equals("demo", true)) {
-                    stopSafely("BOT NOT RUNNING — Deriv mode changed from DEMO; this service will not connect again or trade REAL")
+                    stopSafely("NOT RUNNING — Deriv mode changed from DEMO; this service will not connect again or trade REAL")
                     return
                 }
                 // Reconcile the portfolio and all prior intents before every new scan.
@@ -736,7 +736,7 @@ class DerivDemoBotService : Service() {
                     symbol, DerivMultiplierProduct.MULTUP.contractType
                 )
                 if (stake < minimumStake) {
-                    val reason = "configured ${riskPercent}% Bot risk permits $stake, below broker minimum $minimumStake"
+                    val reason = "configured ${riskPercent}% risk permits $stake, below broker minimum $minimumStake"
                     emitLifecycleEvent("RISK_BLOCK", mapOf("symbol" to symbol, "reason" to reason))
                     update("Running — risk blocked this entry: $reason; scanning continues")
                     delay(lifecycleHarness?.scanDelayMs ?: 30_000L)
@@ -855,7 +855,7 @@ class DerivDemoBotService : Service() {
         // broker is reachable. A manual reconciliation requirement remains a hard stop.
         while (currentCoroutineContext().isActive && !stopRequested) {
             if ((application as? MyApplication)?.secretsManager?.getDerivAccountMode()?.equals("demo", true) != true) {
-                stopSafely("BOT NOT RUNNING — Deriv mode changed from DEMO; reconciliation and REAL login are blocked")
+                stopSafely("NOT RUNNING — Deriv mode changed from DEMO; reconciliation and REAL login are blocked")
                 return false
             }
             val result = executor.reconcileBeforeNewEntriesResult()
@@ -925,15 +925,15 @@ class DerivDemoBotService : Service() {
             text.startsWith("CONNECTING") || text.startsWith("Connecting") || text.startsWith("RECONNECTING") -> "CONNECTING"
             text.startsWith("RECONCILING") -> "RECONCILING"
             text.startsWith("ERROR") -> "ERROR"
-            text.startsWith("BOT NOT RUNNING") -> "STOPPED"
+            text.startsWith("NOT RUNNING") -> "STOPPED"
             text.startsWith("Stopped") -> "STOPPED"
             text.startsWith("Safety blocked") -> "PAUSED"
             else -> "PAUSED"
         }
         val reason = when {
             nextState == "RUNNING" -> text
-            text.startsWith("BOT NOT RUNNING") -> text
-            else -> "BOT NOT RUNNING — $text"
+            text.startsWith("NOT RUNNING") -> text
+            else -> "NOT RUNNING — $text"
         }
         publishStatus(this, nextState, reason)
         runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(text)) }
@@ -941,7 +941,7 @@ class DerivDemoBotService : Service() {
 
     private fun notification(text: String): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_launcher_foreground)
-        .setContentTitle("DestinedFX · Deriv DEMO bot · ${_state.value}")
+        .setContentTitle("DestinedFX · Deriv DEMO · ${_state.value}")
         .setContentText(text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
@@ -951,7 +951,7 @@ class DerivDemoBotService : Service() {
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Deriv account bot", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "Deriv account", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }

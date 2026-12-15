@@ -5,8 +5,8 @@ import java.time.ZoneId
 import java.util.Locale
 
 enum class NotificationCategory(val label: String, val defaultOn: Boolean) {
-    BOT_TRADES("Bot trades", true),
-    BOT_SKIPS("Bot skips (grouped every 15 min)", false),
+    BOT_TRADES("Trades", true),
+    BOT_SKIPS("Skipped setups (every 15 min)", false),
     LOGIN("MT5 login & connection", true),
     SIGNALS("Analyzer signals", true),
     NEWS("High-impact news", true),
@@ -117,7 +117,7 @@ class SkipDigest(private val windowMillis: Long = 15 * 60 * 1000L) {
 
     private fun flushText(): String {
         val top = bySymbol.values.take(3).joinToString("; ") { "${it.symbol}: ${it.reason}" }
-        val text = "Bot skipped $count setups on ${bySymbol.size} pairs in the last ${windowMillis / 60_000} min. $top"
+        val text = "Skipped $count setups on ${bySymbol.size} pairs in the last ${windowMillis / 60_000} min. $top"
         bySymbol.clear(); count = 0
         return text
     }
@@ -130,13 +130,13 @@ class BotEventNotifier(
 ) {
     fun onEvent(event: BotEvent): AppNotification? = when (event) {
         is BotEvent.Started -> center.post(event.timeMillis, NotificationCategory.BOT_TRADES, NotificationTone.INFO,
-            "Auto Bot STARTED", "Scanning ${event.pairCount} pairs (${event.bridgeMode})", NotificationTarget.BOT)
+            "Auto Trade started", "Scanning ${event.pairCount} pairs (${event.bridgeMode})", NotificationTarget.BOT)
         is BotEvent.Stopped -> center.post(event.timeMillis, NotificationCategory.BOT_TRADES, NotificationTone.WARNING,
-            "Auto Bot STOPPED", event.reason, NotificationTarget.BOT)
+            "Auto Trade stopped", event.reason, NotificationTarget.BOT)
         is BotEvent.Opened -> event.position.let { p ->
             center.post(event.timeMillis, NotificationCategory.BOT_TRADES, NotificationTone.INFO,
-                "Bot OPENED ${p.side} ${p.symbol}",
-                "Bot OPENED ${p.side} ${p.symbol} ${p.volume} @ ${AutoTraderEngine.px(p.entry)} - Ticket #${p.ticket} - Confidence ${p.confidence}%",
+                "Trade opened ${p.side} ${p.symbol}",
+                "Trade opened ${p.side} ${p.symbol} ${p.volume} @ ${AutoTraderEngine.px(p.entry)} - Ticket #${p.ticket} - Confidence ${p.confidence}%",
                 NotificationTarget.BOT)
         }
         is BotEvent.Closed -> event.deal.let { d ->
@@ -144,25 +144,25 @@ class BotEventNotifier(
             val amount = (if (profit) "+$" else "-$") + AutoTraderEngine.money(kotlin.math.abs(d.profit))
             val today = (if (event.todayProfit >= 0) "+$" else "-$") + AutoTraderEngine.money(kotlin.math.abs(event.todayProfit))
             center.post(event.timeMillis, NotificationCategory.BOT_TRADES, if (profit) NotificationTone.PROFIT else NotificationTone.LOSS,
-                "Bot CLOSED ${d.side} ${d.symbol} $amount on ${d.reason.label}",
+                "Trade closed ${d.side} ${d.symbol} $amount on ${d.reason.label}",
                 "Ticket #${d.ticket} - Trade closed: $amount - Today's P/L now $today", NotificationTarget.TRADE_REVIEW).also {
                 if (event.newDailyHigh) center.post(event.timeMillis, NotificationCategory.PROFIT_LOSS, NotificationTone.PROFIT,
                     "New Daily High Profit", "Today's P/L reached $today", NotificationTarget.TRADE_REVIEW)
             }
         }
         is BotEvent.Skipped -> skipDigest.add(event)?.let {
-            center.post(event.timeMillis, NotificationCategory.BOT_SKIPS, NotificationTone.WARNING, "Bot skips (15 min)", it, NotificationTarget.BOT)
+            center.post(event.timeMillis, NotificationCategory.BOT_SKIPS, NotificationTone.WARNING, "Skipped setups (15 min)", it, NotificationTarget.BOT)
         }
         is BotEvent.Paused -> center.post(event.timeMillis, NotificationCategory.BOT_TRADES, NotificationTone.WARNING,
-            "Bot PAUSED", "${event.losses} losses in a row, cooling 1h", NotificationTarget.BOT)
+            "Auto Trade paused", "${event.losses} losses in a row, cooling 1h", NotificationTarget.BOT)
         is BotEvent.DailyProfitTargetHit -> center.post(event.timeMillis, NotificationCategory.PROFIT_LOSS, NotificationTone.PROFIT,
-            "Daily Profit Target reached", "Bot stopped. Today's P/L +$${AutoTraderEngine.money(event.todayProfit)}", NotificationTarget.TRADE_REVIEW)
+            "Daily Profit Target reached", "Auto Trade stopped. Today's P/L +$${AutoTraderEngine.money(event.todayProfit)}", NotificationTarget.TRADE_REVIEW)
         is BotEvent.DailyLossLimitHit -> center.post(event.timeMillis, NotificationCategory.PROFIT_LOSS, NotificationTone.LOSS,
-            "Daily Loss Limit reached", "Bot stopped. Today's P/L -$${AutoTraderEngine.money(kotlin.math.abs(event.todayProfit))}", NotificationTarget.TRADE_REVIEW)
+            "Daily Loss Limit reached", "Auto Trade stopped. Today's P/L -$${AutoTraderEngine.money(kotlin.math.abs(event.todayProfit))}", NotificationTarget.TRADE_REVIEW)
         is BotEvent.Disconnected -> center.post(event.timeMillis, NotificationCategory.LOGIN, NotificationTone.LOSS,
-            "MT5 Disconnected", "Waiting for connection. Bot paused, no trades will be sent", NotificationTarget.BOT)
+            "MT5 Disconnected", "Waiting for connection. Auto Trade paused, no trades will be sent", NotificationTarget.BOT)
         is BotEvent.Reconnected -> center.post(event.timeMillis, NotificationCategory.LOGIN, NotificationTone.PROFIT,
-            "MT5 Connected", "Bot scanning resumed", NotificationTarget.BOT)
+            "MT5 Connected", "Scanning resumed", NotificationTarget.BOT)
         is BotEvent.SignalFound -> event.signal.let { s ->
             center.post(event.timeMillis, NotificationCategory.SIGNALS, NotificationTone.INFO,
                 "New Signal: ${s.action} ${s.symbol} ${s.confidence}%",

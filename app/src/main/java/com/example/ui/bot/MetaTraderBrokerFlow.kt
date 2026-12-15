@@ -636,7 +636,7 @@ fun MetaTraderBrokerFlow(
                                     serverSaveStatus = "Saving..."
                                     val local = secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)
                                     val remoteError = runCatching { onSaveServer(spec, form.mode, candidate) }
-                                        .getOrElse { it.message ?: "Server could not be stored in the Bridge database." }
+                                        .getOrElse { it.message ?: "Server could not be saved. Try again." }
                                     serverSaveStatus = when {
                                         !local -> "Server could not be saved to encrypted storage."
                                         remoteError != null -> remoteError

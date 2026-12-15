@@ -645,7 +645,7 @@ class DerivBrokerGateway(
         onStage: suspend (requestId: Int?, proposalId: String?, stage: DerivSubmissionStage) -> Unit
     ): Result<DerivBuyResult> = withContext(Dispatchers.IO) {
         if (_connectionState.value != DerivConnectionState.READY) {
-            return@withContext Result.failure(Exception("Deriv broker is not connected. Please connect in the Bot tab."))
+            return@withContext Result.failure(Exception("Deriv broker is not connected. Please connect in the Trade tab."))
         }
         val account = _accountInfo.value
             ?: return@withContext Result.failure(DerivExecutionFailure(DerivExecutionFailureKind.VALIDATION_REJECTED, "ACCOUNT_UNVERIFIED: no verified Deriv account snapshot is available."))

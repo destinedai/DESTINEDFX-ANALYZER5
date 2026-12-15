@@ -15,7 +15,7 @@ class MT5AccountSwitchSafetyTest {
             accountMode = "DEMO",
             revocationPending = { false },
             clearLiveAuthorization = { events += "DISARM_LIVE" },
-            stopAndConfirm = { events += "STOP_CONFIRMED"; "BOT STOPPED - All Bot trades closed" },
+            stopAndConfirm = { events += "STOP_CONFIRMED"; "STOPPED - All trades closed" },
             revoke = { events += "LOGOUT" },
         )
         assertEquals(listOf("STOP_CONFIRMED", "LOGOUT"), events)
@@ -29,7 +29,7 @@ class MT5AccountSwitchSafetyTest {
             accountMode = "LIVE",
             revocationPending = { false },
             clearLiveAuthorization = { events += "DISARM_LIVE" },
-            stopAndConfirm = { events += "STOP_CONFIRMED"; "BOT STOPPED - All Bot trades closed" },
+            stopAndConfirm = { events += "STOP_CONFIRMED"; "STOPPED - All trades closed" },
             revoke = { events += "LOGOUT" },
         )
         assertEquals(listOf("DISARM_LIVE", "STOP_CONFIRMED", "LOGOUT"), events)
@@ -59,7 +59,7 @@ class MT5AccountSwitchSafetyTest {
                 accountMode = "UNKNOWN",
                 revocationPending = { false },
                 clearLiveAuthorization = {},
-                stopAndConfirm = { "BOT STOPPED - All Bot trades closed" },
+                stopAndConfirm = { "STOPPED - All trades closed" },
                 revoke = {},
             )
             fail("An unverified account mode must not be switched.")
@@ -74,7 +74,7 @@ class MT5AccountSwitchSafetyTest {
             accountMode = "LIVE",
             revocationPending = { events += "REVOCATION_PENDING"; true },
             clearLiveAuthorization = { events += "DISARM_LIVE" },
-            stopAndConfirm = { events += "STOP_UNEXPECTED"; "BOT STOPPED - All Bot trades closed" },
+            stopAndConfirm = { events += "STOP_UNEXPECTED"; "STOPPED - All trades closed" },
             revoke = { events += "LOGOUT_CONFIRMED" },
         )
         assertEquals(listOf("REVOCATION_PENDING", "LOGOUT_CONFIRMED"), events)

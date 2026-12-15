@@ -346,8 +346,8 @@ class SecretsManager internal constructor(
         if (isSecureStorageAvailable) prefs.getString(DERIV_BOT_STATUS_STATE, "STOPPED") ?: "STOPPED" else "STOPPED"
 
     fun getDerivBotServiceReason(): String =
-        if (isSecureStorageAvailable) prefs.getString(DERIV_BOT_STATUS_REASON, "BOT NOT RUNNING — not started")
-            ?: "BOT NOT RUNNING — not started" else "BOT NOT RUNNING — secure storage unavailable"
+        if (isSecureStorageAvailable) prefs.getString(DERIV_BOT_STATUS_REASON, "NOT RUNNING — not started")
+            ?: "NOT RUNNING — not started" else "NOT RUNNING — secure storage unavailable"
 
     private fun tradeSyncKey(profile: String, field: String): String {
         val normalized = profile.trim().lowercase()

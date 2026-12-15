@@ -61,7 +61,7 @@ enum class CloseReason(val label: String) {
     REVERSAL("Reversal"),
     DAILY_LOSS_LIMIT("Daily loss limit"),
     DAILY_PROFIT_TARGET("Daily profit target"),
-    BOT_STOPPED("Bot stopped"),
+    BOT_STOPPED("Auto Trade stopped"),
 }
 
 data class ClosedDeal(

@@ -140,7 +140,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
             DashboardLine("Management API /health", hostHealth)
             if (hostError.isNotBlank()) Text(hostError, color = LossRed, fontSize = 10.sp)
 
-            Text("BRIDGE", color = TextPrimary, fontSize = 11.sp)
+            Text("MT5", color = TextPrimary, fontSize = 11.sp)
             DashboardLine("Status", if (bridgeReady) "READY" else "NOT READY")
             DashboardLine("URL", client.baseUrl().ifBlank { "Not configured" })
             DashboardLine("Last Heartbeat", lastHeartbeat)
@@ -240,7 +240,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
                 ) { Text("TEST TELEGRAM", fontSize = 10.sp) }
             }
             if (pendingBridgeCommand.isNotBlank()) {
-                Text("Unresolved saved MT5 request $pendingBridgeCommand · open Bot to reconcile it; do not resend.", color = WarningAmber, fontSize = 10.sp)
+                Text("Unresolved MT5 request $pendingBridgeCommand · open Trade to check it; do not resend.", color = WarningAmber, fontSize = 10.sp)
             }
             if (!demoOrderReady) {
                 Text(
@@ -251,7 +251,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
             }
             if (actionMessage.isNotBlank()) Text(actionMessage, color = TextSecondary, fontSize = 10.sp)
             Text(
-                "START HOST starts the owner-authorized repository Codespace when enabled, then checks Bridge and Management API /health. An offline Ubuntu host must be powered on by its operator. Production target: persistent Ubuntu Linux; Windows worker is limited and LIVE-blocked.",
+                "START HOST starts the owner-authorized repository Codespace when enabled, then checks MT5 and management health. An offline Ubuntu host must be powered on by its operator. Production target: persistent Ubuntu Linux; Windows worker is limited and LIVE-blocked.",
                 color = TextSecondary,
                 fontSize = 10.sp
             )
@@ -301,7 +301,7 @@ private suspend fun runQuickDemoOrder(
     val before = client.state()
     val age = before.raw.optLong("heartbeat_age_seconds", Long.MAX_VALUE)
     require(before.raw.optBoolean("execution_storage_durable", false)) {
-        "Bridge execution storage is not durable; DEMO order requests are disabled to prevent an unreconciled order after restart"
+        "MT5 execution storage is not durable; DEMO order requests are disabled to prevent an unreconciled order after restart"
     }
     require(before.connected && before.terminalOnline && before.terminalConnected &&
         before.heartbeatFresh && age in 0..60) { "MT5 heartbeat is stale or terminal is disconnected" }

@@ -91,7 +91,7 @@ class MT5AnalyzerMarketFeedClient(
                 .uppercase(Locale.ROOT).takeIf { it in SUPPORTED_TIMEFRAMES } ?: "M15",
             errorMessage = when {
                 !terminalConnected -> body.optString("error_message").takeIf { it.isNotBlank() } ?: "MT5 not connected"
-                expectedAccountIdentityHash.isBlank() -> "Connect the selected MT5 account in Bot first"
+                expectedAccountIdentityHash.isBlank() -> "Connect the selected MT5 account in Trade first"
                 !identityMatches -> "Analyzer MT5 terminal does not match the selected $normalizedMode account"
                 else -> ""
             }

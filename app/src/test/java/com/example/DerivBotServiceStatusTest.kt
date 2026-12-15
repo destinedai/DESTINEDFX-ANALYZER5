@@ -19,7 +19,7 @@ class DerivBotServiceStatusTest {
     @Test
     fun blockedStartPersistsExactOwnerFacingReasonAndDisablesAutomaticRecovery() {
         context.getSharedPreferences("deriv_bot_config", 0).edit().clear().putBoolean("enabled", true).commit()
-        val reason = "BOT NOT RUNNING — notification permission was denied."
+        val reason = "NOT RUNNING — notification permission was denied."
 
         DerivDemoBotService.recordStartBlocked(context, reason)
 
@@ -52,7 +52,7 @@ class DerivBotServiceStatusTest {
         DerivDemoBotService.restorePersistedStatus(context)
 
         assertEquals("STOPPED", DerivDemoBotService.state.value)
-        assertTrue(DerivDemoBotService.statusReason.value.startsWith("BOT NOT RUNNING"))
+        assertTrue(DerivDemoBotService.statusReason.value.startsWith("NOT RUNNING"))
         assertFalse(DerivDemoBotService.statusReason.value.contains("prior process"))
         assertTrue(secure.isDerivBotRecoveryEnabled())
     }

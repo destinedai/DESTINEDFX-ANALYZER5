@@ -203,7 +203,7 @@ fun RiskRewardCalculatorComponent(
                 if (liveAccount != null) {
                     "VERIFIED BROKER SNAPSHOT · Balance, equity, currency, free margin and leverage come from the authenticated broker account. This remains a sizing estimate, not an execution authorization."
                 } else {
-                    "SCENARIO ONLY · This manually entered equity is not a broker balance, is not synced to the Bot, and cannot authorize an order."
+                    "SCENARIO ONLY · This manually entered equity is not a broker balance, is not synced to Auto Trade, and cannot authorize an order."
                 },
                 fontSize = 10.sp,
                 color = WarningAmber,

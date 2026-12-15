@@ -230,13 +230,13 @@ class DerivMultiplierExecutor(
                 return@withContext DerivTradeManagementResult(true, blockedReason = "Broker connection is not READY")
             }
             if (!syncKnownContracts()) {
-                return@withContext DerivTradeManagementResult(true, blockedReason = "Fresh account-matched portfolio could not reconcile Bot-owned contracts")
+                return@withContext DerivTradeManagementResult(true, blockedReason = "Fresh account-matched portfolio could not reconcile managed contracts")
             }
             val closed = mutableListOf<DerivManagedTradeClose>()
             val records = dao.knownContracts(current.loginId, current.mode.uppercase())
             for (record in records) {
                 val contractId = record.contractId
-                    ?: return@withContext DerivTradeManagementResult(true, closed, "Persisted Bot contract ID is missing")
+                    ?: return@withContext DerivTradeManagementResult(true, closed, "Persisted contract ID is missing")
                 val brokerContract = gateway.activeContracts.value[contractId]
                     ?: gateway.lookupHistoricalContract(contractId, record.createdAtMs)
                     ?: return@withContext DerivTradeManagementResult(true, closed, "Broker has not confirmed contract $contractId")

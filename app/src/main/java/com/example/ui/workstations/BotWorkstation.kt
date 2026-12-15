@@ -1204,7 +1204,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     if (showCloseAllDialog) AlertDialog(
                         onDismissRequest = { if (!bridgeBusy) showCloseAllDialog = false },
                         title = { Text("STOP ALL + CLOSE ALL?") },
-                        text = { Text("Account ${actionSnapshot?.actualLogin?.takeIf { it.isNotBlank() } ?: "unverified"} @ ${actionSnapshot?.actualServer?.takeIf { it.isNotBlank() } ?: "unverified"} · profile $selectedAccountMode · positions ${actionSnapshot?.positions?.size ?: "unavailable"} · pending orders ${actionSnapshot?.activeOrders?.size ?: "unavailable"}. This blocks new Bot entries, cancels every pending order and closes every open position, including profitable and losing positions. Irreversible. No success is shown until a fresh MT5 heartbeat confirms zero positions and zero pending orders.") },
+                        text = { Text("Account ${actionSnapshot?.actualLogin?.takeIf { it.isNotBlank() } ?: "unverified"} @ ${actionSnapshot?.actualServer?.takeIf { it.isNotBlank() } ?: "unverified"} · profile $selectedAccountMode · positions ${actionSnapshot?.positions?.size ?: "unavailable"} · pending orders ${actionSnapshot?.activeOrders?.size ?: "unavailable"}. This blocks new entries, cancels every pending order and closes every open trade, including profitable and losing trades. This cannot be undone. Success is shown only after MT5 confirms zero open trades.") },
                         confirmButton = { TextButton(enabled = !bridgeBusy && !bridgeCommandPending &&
                             closeoutPendingHeartbeat.isBlank() && !closeoutInProgress, onClick = {
                             showCloseAllDialog = false
@@ -1238,7 +1238,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                                 runCatching {
                                                     val config = MT5RemoteBridgeClient.actionConfig(initial, "CANCEL_PENDING_SELECTED", listOf(ticket))
                                                     val result = bridgeClient.command(java.util.UUID.randomUUID().toString(), "CANCEL_PENDING_SELECTED", config)
-                                                    if (result.queued) null else "$ticket: cancellation was not accepted by the Bridge"
+                                                    if (result.queued) null else "$ticket: cancellation was not accepted by MT5"
                                                 }.getOrElse { "$ticket: close or cancellation was not confirmed" }
                                             } }.awaitAll()
                                         }.filterNotNull().toMutableList()
@@ -1295,7 +1295,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                             delay(150L)
                                         }
                                         check(confirmed) {
-                                            "Close-out unresolved: ${ticketFailures.joinToString("; ").ifBlank { "broker confirmation is pending" }}. Keep the Bridge online; do not retry."
+                                            "Close-out unresolved: ${ticketFailures.joinToString("; ").ifBlank { "broker confirmation is pending" }}. Keep MT5 online; do not retry."
                                         }
                                     }
                                 } catch (e: Exception) {
@@ -1347,7 +1347,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                             Icon(Icons.Default.Memory, contentDescription = null, tint = statusColor, modifier = Modifier.size(19.dp))
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("BOT TERMINAL", fontSize = 9.sp, color = ElectricCyan, fontWeight = FontWeight.Black,
+                            Text("MT5 TERMINAL", fontSize = 9.sp, color = ElectricCyan, fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace, letterSpacing = 1.sp)
                             Text("${if (bridgeMode) "MT5" else activeBrokerType.name} · ${if (bridgeMode) selectedAccountMode else "LOCAL"}", fontSize = 16.sp, color = TextPrimary, fontWeight = FontWeight.Black)
                             Text("$activeSymbol · $selectedTimeframe · $selectedStrategyId",
@@ -1362,7 +1362,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     HorizontalDivider(color = CardBorder)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("BOT STATE", fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
+                            Text("STATUS", fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
                             Text(
                             if (bridgeMode) bridgeDisplayState
                             else if (botSummary.state == BotLifecycleState.ERROR) "NEEDS ATTENTION"
@@ -1574,7 +1574,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
 
                     if (botSummary.lastError != null) {
                         Text(
-                            text = "Bot action needs attention. Check the account status and broker history before another action.",
+                            text = "Action needs attention. Check the account and trade history before another action.",
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             color = LossRed
@@ -1639,7 +1639,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     ) {
                         Column {
                             Text(
-                                text = "BOT INSTRUMENT SELECTION & MARGIN CHECK",
+                                text = "SYMBOL & MARGIN",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace,
@@ -1714,7 +1714,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                     }
 
-                    Text("2. BOT STRATEGY • changes apply on the next explicit start", fontSize = 9.sp,
+                    Text("2. STRATEGY • changes apply on the next start", fontSize = 9.sp,
                         fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = TextSecondary)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(StrategyRegistry.allStrategies.filter { it.botExecutionEligible }) { strategy ->
@@ -1727,7 +1727,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                     }
 
-                    Text("3. BOT PRIMARY TIMEFRAME • running Bot keeps its captured timeframe", fontSize = 9.sp,
+                    Text("3. TIMEFRAME • a running trade keeps its captured timeframe", fontSize = 9.sp,
                         fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = TextSecondary)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(listOf("M15", "M30", "H1", "H4", "D1", "W1")) { timeframe ->
@@ -1740,7 +1740,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                     }
 
-                    Text("4. BOT RISK PER TRADE • hard maximum 1%", fontSize = 9.sp,
+                    Text("4. RISK PER TRADE • hard maximum 1%", fontSize = 9.sp,
                         fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0.25, 0.5, 1.0).forEach { risk ->
@@ -1870,7 +1870,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     HorizontalDivider(color = CardBorder)
 
                     Text(
-                        text = "3. BOT ENTRY, STOP LOSS & TARGET PLAN",
+                        text = "3. ENTRY, STOP LOSS & TARGET",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace,
@@ -3049,7 +3049,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Select a pair for bot analysis. Account figures come from MT5. Execution still needs live price and risk checks.",
+                        text = "Select a pair for analysis. Account figures come from MT5. Execution still needs live price and risk checks.",
                         fontSize = 11.sp,
                         color = TextPrimary,
                         lineHeight = 16.sp
@@ -3086,7 +3086,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                 onClick = {
                                     viewModel.selectBotTicker(pair)
                                     showPostLoginPairSelectorModal = false
-                                    statusMessage = "Bot configured for $pair. Verified account metrics are used when available; live execution requires all safety checks."
+                                    statusMessage = "Configured for $pair. Verified account metrics are used when available; live execution requires all safety checks."
                                 },
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (pair == activeSymbol) ElectricCyan.copy(alpha = 0.15f) else DarkSurfaceVariant

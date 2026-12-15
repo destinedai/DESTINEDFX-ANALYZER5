@@ -245,7 +245,7 @@ private suspend fun stopManagedMt5AndConfirm(
     onSnapshot: (MT5RemoteBridgeClient.Snapshot) -> Unit
 ): String {
     val submitted = client.command(UUID.randomUUID().toString(), action)
-    if (!submitted.queued) return submitted.detail.ifBlank { "BOT STOPPED - MT5 close-out was not confirmed." }
+    if (!submitted.queued) return submitted.detail.ifBlank { "STOPPED - MT5 close was not confirmed." }
     var lastSnapshot: MT5RemoteBridgeClient.Snapshot? = null
     for (attempt in 0 until 60) {
         delay(1_000L)
@@ -256,7 +256,7 @@ private suspend fun stopManagedMt5AndConfirm(
         val botOrders = fresh.activeOrders.orEmpty().filter { it.optBoolean("managed_by_ea", false) }
         if (fresh.connected && fresh.heartbeatFresh && fresh.snapshotsValid && fresh.state == "STOPPED" &&
             botPositions.isEmpty() && botOrders.isEmpty()) {
-            return "BOT STOPPED - All Bot trades closed"
+            return "STOPPED - All trades closed"
         }
     }
     val finalState = lastSnapshot
@@ -287,8 +287,8 @@ internal suspend fun stopAndRevokeManagedMt5ForSwitch(
     if (!revocationPending()) {
         if (accountMode == "LIVE") clearLiveAuthorization()
         val stopResult = stopAndConfirm()
-        check(stopResult == "BOT STOPPED - All Bot trades closed") {
-            "Account switch blocked because the previous MT5 account did not confirm Bot close-out: $stopResult"
+        check(stopResult == "STOPPED - All trades closed") {
+            "Account switch blocked because the previous MT5 account did not confirm trade close: $stopResult"
         }
     }
     revoke()
@@ -565,8 +565,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var hostApiStatus by remember { mutableStateOf<JSONObject?>(null) }
     var githubHostOperationState by remember { mutableStateOf("UNKNOWN") }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val reason = if (granted) "BOT NOT RUNNING — notifications are enabled. Tap Start again to begin the foreground service."
-        else "BOT NOT RUNNING — notification permission was denied. Allow DestinedFX notifications in Android Settings, then tap Start again."
+        val reason = if (granted) "NOT RUNNING — notifications are enabled. Tap START again."
+        else "NOT RUNNING — allow notifications in Android Settings, then tap START again."
         DerivDemoBotService.recordStartBlocked(context, reason)
         message = reason
     }
@@ -650,7 +650,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             selectedMt5Broker = brand; mt5Mode = mode
             broker = BrokerType.FBS; viewModel.selectBroker(BrokerType.FBS)
             message = if (mode == "LIVE") {
-                "REAL MT5 selected. Log in to the exact REAL broker account, then press CONFIRM REAL TRADE in Bot controls."
+                "REAL MT5 selected. Log in to the REAL account, then press CONFIRM REAL TRADE."
             } else null
         }
         if (changed && broker.usesManagedMt5Terminal && previousBridge?.hasPairing() == true) {
@@ -1030,7 +1030,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 .put("max_daily_loss_percent", 5.0)
                                 .put("max_concurrent_positions", 2)
                             val result = client.command(UUID.randomUUID().toString(), "START", config)
-                            if (result.queued) "Bot start requested for ${symbols.optString(0)} on ${botConfig.timeframe}." else "MT5 did not accept the start request."
+                            if (result.queued) "Start requested for ${symbols.optString(0)} on ${botConfig.timeframe}." else "MT5 did not accept the start request."
                         }
                         "STOP" -> stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
                         "CLOSE_POSITION_SELECTED", "CANCEL_PENDING_SELECTED" -> {
@@ -1139,7 +1139,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 }
                                 val botConfig = viewModel.findBestBotOpportunity()
                                 DerivDemoBotService.start(context, botConfig.symbol, botConfig.strategyId, botConfig.timeframe, botConfig.riskPercent)
-                                "DEMO Bot start requested for ${botConfig.symbol} ${botConfig.timeframe}; the foreground service will re-verify session, risk data and reconciliation."
+                                "DEMO start requested for ${botConfig.symbol} ${botConfig.timeframe}."
                             }
                         }
                         "PAUSE" -> {
@@ -1358,7 +1358,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             selectedMt5Broker = brand
                             mt5Mode = "LIVE"
                             mt5Snapshot = verified
-                            "REAL TRADE CONFIRMED for $brand $expectedLogin @ $expectedServer. No order was sent; press START in Bot controls when ready."
+                            "REAL TRADE CONFIRMED for $brand $expectedLogin @ $expectedServer. No order was sent; press START when ready."
                         } catch (failure: Exception) {
                             if (bridgeAuthorized) runCatching { liveClient.clearLiveAuthorization() }
                             throw failure
@@ -1527,21 +1527,20 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 val botConfig = viewModel.findBestBotOpportunity()
                                 val account = requireNotNull(derivAccount) { "Deriv account is not authenticated." }
                                 require(derivMode.equals("demo", true) && account.mode.equals("demo", true) && account.accountType.equals("demo", true)) {
-                                    "BOT NOT RUNNING — this foreground service accepts DEMO accounts only. REAL remains blocked here."
+                                    "NOT RUNNING — this service accepts DEMO accounts only. REAL is blocked here."
                                 }
-                                require(derivDemoAccepted) { "BOT NOT RUNNING — complete fresh DEMO verification and explicitly accept this exact account before Start." }
+                                require(derivDemoAccepted) { "NOT RUNNING — verify the DEMO account and accept it before START." }
                                 val unresolved = viewModel.app.db.derivExecutionDao().unresolved(account.loginId, "DEMO").size
-                                require(viewModel.app.derivBrokerGateway.isAccountReadyForTrading(account, unresolved)) { "BOT NOT RUNNING — Deriv DEMO needs fresh authenticated balance, account-matched portfolio, and clear reconciliation." }
+                                require(viewModel.app.derivBrokerGateway.isAccountReadyForTrading(account, unresolved)) { "NOT RUNNING — Deriv DEMO needs a fresh balance and account match." }
                                 if (!DerivDemoBotService.hasNotificationPermission(context)) {
-                                    val reason = "BOT NOT RUNNING — notification permission is required for the persistent foreground-service status."
+                                    val reason = "NOT RUNNING — allow notifications for the status service."
                                     DerivDemoBotService.recordStartBlocked(context, reason)
                                     message = reason
                                     if (android.os.Build.VERSION.SDK_INT >= 33) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     return@launch
                                 }
                                 DerivDemoBotService.start(context, botConfig.symbol, botConfig.strategyId, botConfig.timeframe, botConfig.riskPercent)
-                                message = "DEMO Bot start requested for " + botConfig.symbol + " " + botConfig.timeframe +
-                                    ". The service re-verifies account, risk and reconciliation before entries."
+                                message = "DEMO start requested for " + botConfig.symbol + " " + botConfig.timeframe + "."
                             }
                         } catch (e: Exception) {
                             val detail = listOf(derivToken, cTraderClientSecret).filter { it.isNotBlank() }
@@ -1559,17 +1558,17 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             if (broker.usesManagedMt5Terminal) {
                                 val client = requireNotNull(bridge)
                                 message = stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
-                                if (message == "BOT STOPPED - All Bot trades closed") {
+                                if (message == "STOPPED - All trades closed") {
                                     val finalState = mt5Snapshot
-                                    verifyMessage = "Verified MT5 balance: ${finalState?.balance} ${finalState?.currency}; Bot open trades: 0."
+                                    verifyMessage = "Verified MT5 balance: ${finalState?.balance} ${finalState?.currency}; open trades: 0."
                                 }
                             } else {
                                 DerivDemoBotService.stop(context)
                                 viewModel.setBotStatus(false)
-                                message = "BOT STOP REQUESTED — Deriv is stopping new entries and checking closure of Bot-owned contracts. Broker confirmation is required."
+                                message = "STOP REQUESTED — Deriv is stopping new entries and closing trades. Waiting for broker confirmation."
                             }
                         } catch (e: Exception) {
-                            message = "BOT STOPPED was not verified. Keep the terminal connected and check broker positions and pending orders."
+                            message = "STOP not confirmed. Keep MT5 connected and check open trades."
                         } finally { busy = false; commandPending = false }
                     }
                 },
@@ -1589,7 +1588,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     ?.takeIf { it.isFinite() } ?: lastClosed?.optDouble("profit", Double.NaN)
                                     ?.takeIf { it.isFinite() }
                                 verifyMessage = if (fresh.connected && fresh.snapshotsValid && fresh.balance != null) {
-                                    "MT5 VERIFIED · Balance ${fresh.balance} ${fresh.currency} · Open Bot trades ${botPositions.size} · Last ticket $lastTicket · Last trade profit ${lastProfit?.toString() ?: "—"}"
+                                    "MT5 VERIFIED · Balance ${fresh.balance} ${fresh.currency} · Open trades ${botPositions.size} · Last ticket $lastTicket · Last trade profit ${lastProfit?.toString() ?: "—"}"
                                 } else {
                                     "Disconnected. Waiting for MT5."
                                 }

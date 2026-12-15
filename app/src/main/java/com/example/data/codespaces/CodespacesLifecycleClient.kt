@@ -237,7 +237,7 @@ class CodespacesLifecycleClient(
             .takeIf { it.matches(Regex("[A-Za-z0-9._-]{8,128}")) }
             ?: secrets.getCodespacesGitHubClientId()
                 .takeIf { it.matches(Regex("[A-Za-z0-9._-]{8,128}")) }
-            ?: throw IllegalStateException("Configure the public GitHub OAuth App Client ID in this build or enter it in the Bot host controls.")
+            ?: throw IllegalStateException("Configure the public GitHub OAuth App Client ID in this build or enter it in the MT5 controls.")
 
     suspend fun beginDeviceAuthorization(): DeviceAuthorization = withContext(Dispatchers.IO) {
         val body = FormBody.Builder()

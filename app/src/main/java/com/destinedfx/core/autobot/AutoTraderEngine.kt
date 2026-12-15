@@ -106,7 +106,7 @@ class AutoTraderEngine(
         stopReason = null
         rollDay(now)
         bridge.openPositions().forEach { tracked[it.ticket] = it }
-        log(now, LogKind.INFO, LogTone.SCANNING, "Auto Bot STARTED - scanning ${symbols.size} pairs every ${config.scanIntervalMillis / 1000}s (${bridge.mode})")
+        log(now, LogKind.INFO, LogTone.SCANNING, "Auto Trade STARTED - scanning ${symbols.size} pairs every ${config.scanIntervalMillis / 1000}s (${bridge.mode})")
         emit(BotEvent.Started(now, symbols.size, bridge.mode))
         return true
     }
@@ -117,7 +117,7 @@ class AutoTraderEngine(
         running = false
         stopReason = reason
         scanningNow = null
-        log(now, LogKind.INFO, LogTone.WAITING, "Auto Bot STOPPED - $reason")
+        log(now, LogKind.INFO, LogTone.WAITING, "Auto Trade STOPPED - $reason")
         emit(BotEvent.Stopped(now, reason))
     }
 
@@ -189,7 +189,7 @@ class AutoTraderEngine(
                 tradesToday++
                 val p = result.position
                 log(now, LogKind.OPEN, LogTone.SCANNING,
-                    "Bot OPENED $side $symbol ${p.volume} @ ${px(p.entry)} - Ticket #${p.ticket} - Confidence ${p.confidence}% - SL ${px(p.stopLoss)} TP ${px(p.takeProfit)} - ${signal.reason}")
+                    "Trade OPENED $side $symbol ${p.volume} @ ${px(p.entry)} - Ticket #${p.ticket} - Confidence ${p.confidence}% - SL ${px(p.stopLoss)} TP ${px(p.takeProfit)} - ${signal.reason}")
                 emit(BotEvent.Opened(now, p, signal))
             }
             is OrderResult.Rejected -> skip(now, symbol, signal.confidence, "Broker rejected order: ${result.message}")
@@ -238,8 +238,8 @@ class AutoTraderEngine(
         if (tradesToday >= config.maxTradesPerDay) return "Max ${config.maxTradesPerDay} trades/day reached"
         if (bridge.openPositions().size >= config.maxOpenPositions) return "Max ${config.maxOpenPositions} open positions"
         if (signal.action == SignalAction.WAIT) return "NO TRADE - WAIT [BLOCKER: signal WAIT] confidence=${signal.confidence}% reason=${signal.reason}"
-        if (signal.confidence < config.minConfidence) return "NO TRADE - WAIT [BLOCKER: confidence below Bot threshold] confidence=${signal.confidence}% < required ${config.minConfidence}% | signal ${signal.action} reason=${signal.reason}"
-        if (!(signal.entry > 0.0) || !(signal.stopLoss > 0.0) || !(signal.takeProfit > 0.0) || signal.stopLoss == signal.entry || signal.takeProfit == signal.entry) return "NO TRADE - WAIT [BLOCKER: invalid levels] entry=${signal.entry} stopLoss=${signal.stopLoss} takeProfit=${signal.takeProfit} (Bot never executes with empty/dash levels)"
+        if (signal.confidence < config.minConfidence) return "NO TRADE - WAIT [BLOCKER: confidence below trade threshold] confidence=${signal.confidence}% < required ${config.minConfidence}% | signal ${signal.action} reason=${signal.reason}"
+        if (!(signal.entry > 0.0) || !(signal.stopLoss > 0.0) || !(signal.takeProfit > 0.0) || signal.stopLoss == signal.entry || signal.takeProfit == signal.entry) return "NO TRADE - WAIT [BLOCKER: invalid levels] entry=${signal.entry} stopLoss=${signal.stopLoss} takeProfit=${signal.takeProfit} (trade never executes with empty/dash levels)"
         val q = bridge.quote(signal.symbol) ?: return "No live quote"
         if (signal.atr > 0 && q.spread > config.maxSpreadAtrFraction * signal.atr) return "NO TRADE - WAIT [BLOCKER: spread too high] spread=${px(q.spread)} maxAllowed=${px(config.maxSpreadAtrFraction * signal.atr)} (maxSpreadAtrFraction=${config.maxSpreadAtrFraction} x ATR=${px(signal.atr)})"
         return null
@@ -288,12 +288,12 @@ class AutoTraderEngine(
         if (deal.profit > 0) { winsToday++; lossStreak = 0 } else { lossesToday++; lossStreak++ }
         val sign = if (deal.profit >= 0) "+" else "-"
         log(now, LogKind.CLOSE, if (deal.profit >= 0) LogTone.PROFIT else LogTone.LOSS,
-            "Bot CLOSED ${deal.side} ${deal.symbol} $sign$${money(kotlin.math.abs(deal.profit))} on ${deal.reason.label} - Ticket #${deal.ticket}")
+            "Trade CLOSED ${deal.side} ${deal.symbol} $sign$${money(kotlin.math.abs(deal.profit))} on ${deal.reason.label} - Ticket #${deal.ticket}")
         emit(BotEvent.Closed(now, deal, realisedToday, newHigh))
         if (lossStreak >= config.lossStreakLimit) {
             val until = now + config.cooldownMillis
             pausedUntil = until
-            log(now, LogKind.INFO, LogTone.WAITING, "Bot PAUSED - $lossStreak losses in a row, cooling until ${clock(until)}")
+            log(now, LogKind.INFO, LogTone.WAITING, "Auto Trade PAUSED - $lossStreak losses in a row, cooling until ${clock(until)}")
             emit(BotEvent.Paused(now, until, lossStreak))
             lossStreak = 0
         }
@@ -331,7 +331,7 @@ class AutoTraderEngine(
     }
 
     private fun skip(now: Long, symbol: String, confidence: Int, reason: String) {
-        log(now, LogKind.SKIP, LogTone.WAITING, "Bot SKIPPED $symbol - $reason")
+        log(now, LogKind.SKIP, LogTone.WAITING, "Trade SKIPPED $symbol - $reason")
         emit(BotEvent.Skipped(now, symbol, confidence, reason))
     }
 
