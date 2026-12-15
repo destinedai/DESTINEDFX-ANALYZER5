@@ -572,6 +572,7 @@ fun SimplifiedAnalyzerTab(
                 }
             }
             // Live public price
+            Text("CURRENT PRICE", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     displayedPrice?.let { formatQuotePrice(it, symbol) } ?: "—",

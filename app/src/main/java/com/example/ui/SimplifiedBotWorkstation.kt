@@ -134,18 +134,18 @@ private fun formatDestinedFxDuration(totalSeconds: Long): String {
 
 sealed interface BotUiState {
     val label: String
-    data object NOT_CONFIGURED : BotUiState { override val label = "NOT CONFIGURED" }
-    data object CONNECTING : BotUiState { override val label = "CONNECTING" }
-    data object PAIRING_REQUIRED : BotUiState { override val label = "PAIRING REQUIRED" }
-    data object CONNECTED : BotUiState { override val label = "CONNECTED" }
-    data object TERMINAL_OFFLINE : BotUiState { override val label = "TERMINAL OFFLINE" }
-    data object EA_OFFLINE : BotUiState { override val label = "EA OFFLINE" }
-    data object READY : BotUiState { override val label = "READY" }
-    data object RUNNING : BotUiState { override val label = "RUNNING" }
-    data object PAUSED : BotUiState { override val label = "PAUSED" }
-    data object STOPPED : BotUiState { override val label = "STOPPED" }
-    data object ERROR : BotUiState { override val label = "NEEDS ATTENTION" }
-    data object BLOCKED : BotUiState { override val label = "BLOCKED" }
+    data object NOT_CONFIGURED : BotUiState { override val label = "Disconnected" }
+    data object CONNECTING : BotUiState { override val label = "Logging in..." }
+    data object PAIRING_REQUIRED : BotUiState { override val label = "Disconnected" }
+    data object CONNECTED : BotUiState { override val label = "Connected" }
+    data object TERMINAL_OFFLINE : BotUiState { override val label = "Disconnected" }
+    data object EA_OFFLINE : BotUiState { override val label = "Disconnected" }
+    data object READY : BotUiState { override val label = "Connected" }
+    data object RUNNING : BotUiState { override val label = "Running" }
+    data object PAUSED : BotUiState { override val label = "Paused" }
+    data object STOPPED : BotUiState { override val label = "Stopped" }
+    data object ERROR : BotUiState { override val label = "Needs attention" }
+    data object BLOCKED : BotUiState { override val label = "Blocked" }
 }
 
 fun deriveBotUiState(
@@ -234,9 +234,9 @@ internal fun botStartTimeframes(selected: String): JSONArray {
 }
 
 fun liveLeaseStatusLabel(serverLeaseActive: Boolean): String = if (serverLeaseActive) {
-    "LIVE ARMED · SERVER LEASE ACTIVE"
+    "LIVE ON"
 } else {
-    "LIVE NOT ARMED · SERVER LEASE INACTIVE"
+    "LIVE OFF"
 }
 
 private suspend fun stopManagedMt5AndConfirm(
@@ -260,10 +260,10 @@ private suspend fun stopManagedMt5AndConfirm(
         }
     }
     val finalState = lastSnapshot
-        ?: return "BOT STOPPED - close-out not confirmed; no fresh MT5 snapshot was received."
+        ?: return "Stop not confirmed. No fresh MT5 data."
     val remainingPositions = finalState.positions.orEmpty().count { it.optBoolean("managed_by_ea", false) }
     val remainingOrders = finalState.activeOrders.orEmpty().count { it.optBoolean("managed_by_ea", false) }
-    return "BOT STOPPED - close-out not confirmed; $remainingPositions Bot position(s) and $remainingOrders Bot pending order(s) remain. Keep MT5 connected; do not assume closure."
+    return "Stop not confirmed. $remainingPositions open trade(s) and $remainingOrders pending order(s) remain. Keep MT5 connected."
 }
 
 /**
@@ -279,7 +279,7 @@ internal suspend fun stopAndRevokeManagedMt5ForSwitch(
     revoke: suspend () -> Unit,
 ) {
     require(accountMode == "DEMO" || accountMode == "LIVE") {
-        "Account switch requires a verified DEMO or LIVE profile."
+        "Connect a verified DEMO or LIVE account first."
     }
     // A prior attempt may have stopped the Bot and queued terminal teardown before
     // the app was closed. Resume that exact worker hand-off instead of issuing a
@@ -428,7 +428,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
             val paired = client.autoConnect()
             serviceUrl = paired.bridgeUrl
-            message = "READY · Lightning Bridge connected and paired."
+            message = "Connected."
         }
     }
     LaunchedEffect(context) {
@@ -444,7 +444,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         val channelId = "live_lease_renewal"
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             manager?.createNotificationChannel(android.app.NotificationChannel(
-                channelId, "LIVE lease renewal reminders", android.app.NotificationManager.IMPORTANCE_HIGH
+                channelId, "LIVE renewal reminders", android.app.NotificationManager.IMPORTANCE_HIGH
             ))
         }
         while (true) {
@@ -488,8 +488,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     val minutes = ((lease.expiresAtMs - now + 59_999L) / 60_000L).coerceAtLeast(1L)
                     manager?.notify(reminderKey.hashCode(), androidx.core.app.NotificationCompat.Builder(context, channelId)
                         .setSmallIcon(com.example.R.drawable.ic_launcher_foreground)
-                        .setContentTitle("DestinedFX · LIVE lease renewal required")
-                        .setContentText("${lease.identity.broker}: $minutes min remain. Reverify and renew; no silent extension.")
+                        .setContentTitle("DestinedFX · LIVE renewal")
+                        .setContentText("${lease.identity.broker}: $minutes min left. Tap to renew.")
                         .setContentIntent(openApp).setAutoCancel(true)
                         .addAction(0, "Review renewal", openApp)
                         .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STATUS).build())
@@ -558,7 +558,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var githubDeviceAuthorization by remember { mutableStateOf<GitHubCodespacesClient.DeviceAuthorization?>(null) }
     var githubCodespaces by remember { mutableStateOf<List<GitHubCodespacesClient.Codespace>>(emptyList()) }
     var selectedGithubCodespace by remember { mutableStateOf<GitHubCodespacesClient.Codespace?>(null) }
-    var githubHostMessage by remember { mutableStateOf("Connect the GitHub App to manage this Codespace.") }
+    var githubHostMessage by remember { mutableStateOf("Sign in to keep the connection alive.") }
     var showTradeHelp by remember { mutableStateOf(false) }
     var hostLifecycleBusy by remember { mutableStateOf(false) }
     var showHostStopConfirmation by remember { mutableStateOf(false) }
@@ -604,7 +604,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 )
                 require(valid) { "DEMO PASS evidence is incomplete or does not match the selected broker's saved DEMO account." }
                 require(mt5Mode == "DEMO") { "Select and verify the DEMO slot before importing a DEMO PASS." }
-                val fresh = mt5Snapshot ?: throw IllegalStateException("A current MT5 account snapshot is required before DEMO acceptance.")
+                val fresh = mt5Snapshot ?: throw IllegalStateException("Connect MT5 before DEMO acceptance.")
                 require(isVerifiedMt5Connection(
                     snapshotConnected = fresh.connected,
                     workerReady = fresh.workerStatus == "READY",
@@ -618,7 +618,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     expectedLogin = demoLogin,
                     actualServer = fresh.actualServer,
                     expectedServer = demoServer
-                ) && fresh.snapshotsValid) { "Fresh terminal identity, heartbeat or account snapshots do not match the selected DEMO account." }
+                ) && fresh.snapshotsValid) { "The connected MT5 account does not match the selected DEMO account." }
                 val generation = secrets.getManagedMT5CredentialGeneration("${broker}_DEMO")
                 require(generation.isNotBlank()) { "Current MT5 credential generation is unavailable; log in to the DEMO account again." }
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -644,7 +644,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         val previousBridge = bridge
         val applySelection = selection@{
             if (!viewModel.selectMt5AccountProfile(brand, mode)) {
-                message = "MT5 profile could not be saved securely."
+                message = "Could not save the MT5 account."
                 return@selection
             }
             selectedMt5Broker = brand; mt5Mode = mode
@@ -774,7 +774,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     )
 
     if (broker.usesManagedMt5Terminal && !connected) {
-        Text("MT5 NOT CONNECTED", color = LossRed, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        Text("Disconnected", color = LossRed, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
     }
 
     suspend fun wakeCodespacesHostForMt5(
@@ -787,13 +787,13 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             readiness.database.equals("ok", ignoreCase = true) &&
             readiness.managedExecution.equals("configured", ignoreCase = true) &&
             readiness.perUserTerminalIsolation.equals("VERIFIED", ignoreCase = true)) {
-            "HOST NOT READY: Bridge, durable storage, Management API, or isolated MT5 host verification failed. Broker credentials were not submitted."
+            "Connection is not ready. Your login was not sent."
         }
         serviceUrl = secrets.getManagedMT5ServiceUrl()
         serviceReadiness = readiness
         githubHostOperationState = "ACTIVE"
         githubHostMessage =
-            "Host ready · shared background wake reused. A fresh broker login and MT5 heartbeat are still required."
+            "Connection ready. Continue with your MT5 login."
     }
 
     if (!connected) {
@@ -1030,7 +1030,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 .put("max_daily_loss_percent", 5.0)
                                 .put("max_concurrent_positions", 2)
                             val result = client.command(UUID.randomUUID().toString(), "START", config)
-                            if (result.queued) "Bot start requested for ${symbols.optString(0)} on ${botConfig.timeframe}." else "The MT5 Bridge did not accept the start request. No execution is confirmed."
+                            if (result.queued) "Bot start requested for ${symbols.optString(0)} on ${botConfig.timeframe}." else "MT5 did not accept the start request."
                         }
                         "STOP" -> stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
                         "CLOSE_POSITION_SELECTED", "CANCEL_PENDING_SELECTED" -> {
@@ -1038,11 +1038,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 ?: return@MetaTraderBrokerFlow "ACTION_BLOCKED: selected broker ticket is unavailable"
                             val config = JSONObject().put("tickets", JSONArray().put(target))
                             val result = client.command(UUID.randomUUID().toString(), action, config)
-                            if (result.queued) "Action queued for broker confirmation." else "The MT5 Bridge did not accept this action. No broker change is confirmed."
+                            if (result.queued) "Sent. Waiting for MT5 confirmation." else "MT5 did not accept this action."
                         }
                         else -> {
                             val result = client.command(UUID.randomUUID().toString(), action)
-                            if (result.queued) "$action requested; waiting for fresh broker acknowledgement." else "The MT5 Bridge did not accept this action. No broker change is confirmed."
+                            if (result.queued) "$action sent. Waiting for MT5 confirmation." else "MT5 did not accept this action."
                         }
                     }
                 } else if (spec.connector == LoginConnector.DERIV_OPTIONS) {
@@ -1056,7 +1056,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 (loginForm.login.isNotBlank() && account.loginId != loginForm.login) ||
                                 (loginForm.accountId != null && account.loginId != loginForm.accountId)
                             ) {
-                                "BLOCKED: account identity does not match the selected Deriv $expectedMode profile"
+                                "Account does not match the selected $expectedMode account."
                             } else {
                                 val now = System.currentTimeMillis()
                                 val retrievedAt = gateway.accountMetricsUpdatedAtMs.value
@@ -1153,9 +1153,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         "STOP" -> {
                             DerivDemoBotService.stop(context)
                             viewModel.setBotStatus(false)
-                            "DEMO stop requested. Existing positions remain broker-tracked."
+                            "Stop requested. Open trades stay open."
                         }
-                        else -> "READ_ONLY_PROVIDER: the selected Deriv action is not available in this account flow"
+                        else -> "This action is not available for this account."
                     }
                 } else {
                     "CTRADER_TRADING_NOT_IMPLEMENTED: cTrader account verification is read-only"
@@ -1176,11 +1176,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         val client = mt5Client("${brand}_${mode}", mode, brand)
                         client.command(UUID.randomUUID().toString(), "EMERGENCY_STOP")
                     }.fold(
-                        { if (it.queued) "Selected MT5 bridge stop acknowledged" else "Selected MT5 bridge stop not acknowledged: ${it.detail.take(120)}" },
-                        { "Selected MT5 bridge stop failed; verify at the owner host" },
+                        { if (it.queued) "Stop confirmed" else "Stop not confirmed: ${it.detail.take(120)}" },
+                        { "Stop failed. Check MT5." },
                     )
                 } else "No MT5 account selected in this flow"
-                "Emergency stop requested; $disarmed LIVE lease(s) disarmed. $derivResult. $mt5Result. Existing positions were not liquidated."
+                "Emergency stop sent. $derivResult. $mt5Result. Open trades were not closed."
             },
             onAcceptDemo = { spec, loginForm ->
                 when (spec.connector) {
@@ -1204,26 +1204,26 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         require(snapshot.managedState == "READY" && snapshot.accountVerified && snapshot.brokerIdentityVerified &&
                             snapshot.heartbeatFresh && snapshot.actualLogin == identity.accountId && snapshot.actualServer == identity.server &&
                             snapshot.actualAccountMode == "DEMO"
-                        ) { "DEMO_ACCEPTANCE_BLOCKED: fresh identity-matched DEMO heartbeat is required" }
+                        ) { "DEMO not ready. Connect the DEMO account again." }
                         val passDocument = requireNotNull(pendingMt5DemoPassDocument) {
-                            "DEMO_ACCEPTANCE_BLOCKED: the original validated PASS document is no longer available; import it again."
+                            "DEMO confirmation expired. Import the file again."
                         }
                         val serverAcceptance = demoClient.acceptDemo(digest, passDocument)
                         require(serverAcceptance.identity == identity &&
                             serverAcceptance.evidenceDigest.equals(digest, ignoreCase = true)) {
-                            "DEMO_ACCEPTANCE_BLOCKED: Bridge acceptance does not match the validated DEMO PASS identity."
+                            "DEMO confirmation does not match this account."
                         }
                         require(secrets.savePathDemoAcceptance(identity, digest)) {
-                            "DEMO_ACCEPTANCE_BLOCKED: encrypted owner acceptance could not be saved"
+                            "Could not save DEMO confirmation."
                         }
                         demoPassDigests = demoPassDigests + (brand to digest)
                         pendingMt5DemoPassDigest = null
                         pendingMt5DemoPassDocument = null
                         pendingMt5DemoPassIdentity = null
-                        "DEMO_ENABLED: Bridge accepted the original PASS document for the verified $brand DEMO account"
+                        "DEMO enabled for the verified $brand account."
                     }
                     LoginConnector.DERIV_OPTIONS -> {
-                        require(loginForm.mode == LoginMode.DEMO) { "DEMO_ACCEPTANCE_BLOCKED: verify the Deriv DEMO account first" }
+                        require(loginForm.mode == LoginMode.DEMO) { "Verify the Deriv DEMO account first." }
                         val gateway = viewModel.app.derivBrokerGateway
                         val account = requireNotNull(gateway.accountInfo.value) { "DEMO_ACCEPTANCE_BLOCKED: authenticated Deriv account is unavailable" }
                         val metrics = gateway.accountMetrics.value
@@ -1305,7 +1305,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 when (spec.connector) {
                     LoginConnector.MT5_TERMINAL -> {
                         require(loginForm.mode == LoginMode.LIVE) {
-                            "LIVE_PROFILE_REQUIRED: select the broker's REAL account first."
+                            "Select the REAL account first."
                         }
                         val brand = spec.id.removeSuffix("_MT5")
                         val profileKey = "${brand}_LIVE"
@@ -1327,7 +1327,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 before.brokerIdentityVerified && before.tradeAllowed &&
                                 before.accessType == "MASTER"
                         ) {
-                            "REAL_MT5_SESSION_REQUIRED: log in to the exact REAL account with MASTER/TRADE access and wait for its fresh terminal heartbeat."
+                            "Log in to the REAL account with trading access."
                         }
                         val challenge = liveClient.liveChallenge()
                         require(
@@ -1353,7 +1353,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     verified.brokerIdentityVerified && verified.tradeAllowed &&
                                     verified.accessType == "MASTER"
                             ) {
-                                "REAL_TRADE_CONFIRMATION_NOT_VERIFIED: Bridge did not confirm the current LIVE MT5 session."
+                                "MT5 did not confirm the LIVE session."
                             }
                             selectedMt5Broker = brand
                             mt5Mode = "LIVE"
@@ -1420,9 +1420,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             )
                         ) {
                             viewModel.app.modeArmingPolicy.disarm(liveIdentity, "DERIV_SESSION_LEASE_FAILED")
-                            throw IllegalStateException("Deriv's authenticated-session REAL lease could not be armed.")
+                            throw IllegalStateException("Could not turn on REAL for Deriv.")
                         }
-                        "LIVE_ARMED: Deriv local lease until ${lease.expiresAtMs}. No order was sent."
+                        "REAL on until ${lease.expiresAtMs}. No order was sent."
                     }
                     LoginConnector.CTRADER -> "CTRADER_TRADING_NOT_IMPLEMENTED: cTrader actions are read-only"
                 }
@@ -1450,12 +1450,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 statusMessage = message,
                 onStart = {
                     scope.launch {
-                        busy = true; commandPending = true; message = "Starting the MT5 EA bot with the selected setup…"
+                        busy = true; commandPending = true; message = "Starting Auto Trade..."
                         try {
                             if (broker.usesManagedMt5Terminal) {
                                 val client = requireNotNull(bridge)
                                 require(mt5Mode != "LIVE" || mt5Snapshot?.liveAuthorized == true) {
-                                    "LIVE START blocked: explicitly authorize this exact LIVE profile first."
+                                    "Turn on LIVE for this account first."
                                 }
                                 // Step 2-4 of Start: a fresh login and real balance data
                                 // must pass before one byte is sent to the EA.
@@ -1477,7 +1477,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 require(viewModel.botLot.value > 0.0) {
                                     "Cannot start: lot size must be greater than 0."
                                 }
-                                message = "Balance $balanceNow ${preflight.currency} · Free Margin $freeMarginNow ${preflight.currency} · waking MT5 and starting the EA…"
+                                message = "Balance $balanceNow ${preflight.currency} · Free Margin $freeMarginNow ${preflight.currency} · connecting to MT5 and starting Auto Trade..."
                                 val symbols = botStartSymbols(
                                     viewModel.botSelectedTicker.value,
                                     mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol },
@@ -1496,7 +1496,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 if (!result.queued) {
                                     message = UiErrorMessages.safeDetail(
                                         result.detail,
-                                        "EA START was not accepted by the MT5 Bridge. No execution is confirmed."
+                                        "Auto Trade start was not accepted by MT5."
                                     )
                                 } else {
                                     var confirmed = false
@@ -1515,12 +1515,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     }
                                     message = if (confirmed) {
                                         if (symbols.optString(0) == "AUTO") {
-                                            "EA RUNNING · scanning up to 32 instruments selected in MT5 Market Watch. The EA chooses entries only after higher-timeframe confirmation."
+                                            "Auto Trade is running · scanning up to 32 symbols in Market Watch."
                                         } else {
-                                            "EA RUNNING · ${symbols.optString(0)} on ${viewModel.botSelectedTimeframe.value}. The EA chooses entries only after higher-timeframe confirmation."
+                                            "Auto Trade is running · ${symbols.optString(0)} on ${viewModel.botSelectedTimeframe.value}."
                                         }
                                     } else {
-                                        "START queued, but a fresh EA RUNNING heartbeat was not confirmed. No trade execution is being claimed. " + latest?.connectionWarning.orEmpty()
+                                        "Start sent. Waiting for MT5 to confirm."
                                     }
                                 }
                             } else {
@@ -1591,13 +1591,13 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 verifyMessage = if (fresh.connected && fresh.snapshotsValid && fresh.balance != null) {
                                     "MT5 VERIFIED · Balance ${fresh.balance} ${fresh.currency} · Open Bot trades ${botPositions.size} · Last ticket $lastTicket · Last trade profit ${lastProfit?.toString() ?: "—"}"
                                 } else {
-                                    "MT5 NOT CONNECTED · Waiting for a fresh authenticated broker snapshot."
+                                    "Disconnected. Waiting for MT5."
                                 }
                             } else {
                                 verifyMessage = "Verify is available for the selected MT5 terminal account."
                             }
                         } catch (e: Exception) {
-                            verifyMessage = "MT5 NOT CONNECTED · No fresh authenticated broker snapshot is available. DestinedFX will retry."
+                            verifyMessage = "Disconnected. DestinedFX will retry."
                         } finally { commandPending = false }
                     }
                 }
@@ -1627,7 +1627,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 ) {
                     listOf(
                         "1. LOGIN — type your MT5 account number, MT5 trading (master) password and the exact server name in the boxes below. Tap Login. Your password never leaves this phone except to your broker terminal.",
-                        "2. CONNECT BRIDGE — the app wakes the MT5 host for you. If it says GitHub sign-in expired, tap AUTHORIZE GITHUB below and approve the one-time code.",
+                        "2. CONNECT — the app wakes MT5 for you. If it asks for GitHub sign-in, tap AUTHORIZE GITHUB.",
                         "3. CHOOSE SYMBOL + LOT — pick the pair, lot size and risk on the account page. Balance, Equity and Margin appear only after the broker verifies the account.",
                         "4. BUY or SELL — the trade buttons send one market order for the chosen lot.",
                         "5. TP / SL — set Take Profit and Stop Loss on the ticket before you send it.",
@@ -1643,14 +1643,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             onClick = {
                                 scope.launch {
                                     busy = true
-                                    message = "Waking the MT5 bridge. This can take up to 3 minutes after the host sleeps..."
+                                    message = "Connecting to MT5. This can take up to 3 minutes."
                                     try {
                                         wakeCodespacesHostForMt5(hostClient) { }
-                                        message = "BRIDGE READY · Now tap Login with your MT5 login, master password and server."
+                                        message = "Connected. Now tap Login with your MT5 login, master password and server."
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (failure: Exception) {
-                                        message = "BRIDGE NOT READY · " + (failure.message ?: "unknown error")
+                                        message = "NOT CONNECTED · " + (failure.message ?: "unknown error")
                                     } finally {
                                         busy = false
                                     }
@@ -1659,9 +1659,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth().testTag("reconnect_bridge_button"),
                             colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground)
-                        ) { Text("WAKE BRIDGE / RECONNECT", fontWeight = FontWeight.Black) }
+                        ) { Text("RECONNECT", fontWeight = FontWeight.Black) }
                         Text(
-                            "GitHub sign-in expired? Tap AUTHORIZE GITHUB below. The app refreshes the GitHub token by itself; this button restarts the sign-in when the refresh token has ended.",
+                            "If GitHub sign-in expired, tap AUTHORIZE GITHUB below.",
                             fontSize = 10.sp, color = TextSecondary
                         )
                         com.example.ui.workstations.CodespacesHostControls(
@@ -1670,7 +1670,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         )
                     } else {
                         Text(
-                            "Bridge is not configured for this broker. Pick FBS, Exness, HFM or Deriv MT5, then reopen this help.",
+                            "MT5 is not configured for this broker. Pick FBS, Exness, HFM or Deriv MT5, then reopen this help.",
                             fontSize = 10.sp, color = WarningAmber
                         )
                     }
@@ -1717,7 +1717,7 @@ private fun ConnectedBotDashboard(
     val botOrders = if (mt5Ready) mt5Snapshot?.activeOrders.orEmpty().filter { it.optBoolean("managed_by_ea", false) } else emptyList()
     val closedDeals = if (mt5Ready) mt5Snapshot?.closedDeals.orEmpty().take(10) else emptyList()
     val accountType = if (broker.usesManagedMt5Terminal) {
-        mt5Snapshot?.actualAccountMode?.takeIf { mt5Ready } ?: "MT5 NOT CONNECTED"
+        mt5Snapshot?.actualAccountMode?.takeIf { mt5Ready } ?: "Disconnected"
     } else derivAccount?.mode?.uppercase() ?: "NOT CONNECTED"
     val displayBalance = if (broker.usesManagedMt5Terminal) {
         if (mt5Ready) "${mt5Snapshot?.balance} ${mt5Snapshot?.currency}" else "—"
@@ -1740,7 +1740,7 @@ private fun ConnectedBotDashboard(
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ACCOUNT · $accountType", color = if (accountType == "MT5 NOT CONNECTED") LossRed else ElectricCyan,
+                Text("ACCOUNT · $accountType", color = if (accountType == "Disconnected") LossRed else ElectricCyan,
                     fontSize = 12.sp, fontWeight = FontWeight.Black)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
@@ -1776,7 +1776,7 @@ private fun ConnectedBotDashboard(
                         Text("Margin: ${mt5Snapshot?.margin} · Free margin: ${mt5Snapshot?.freeMargin}",
                             color = TextSecondary, fontSize = 10.sp)
                     } else {
-                        Text("MT5 NOT CONNECTED", color = LossRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Disconnected", color = LossRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 } else {
                     Text("Account: ${derivAccount?.loginId ?: "—"} · Currency: ${derivAccount?.currency ?: "—"}",
@@ -1786,12 +1786,12 @@ private fun ConnectedBotDashboard(
         }
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("BOT", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text("AUTO TRADE", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
                 Text("Symbol: $botSymbol · $botTimeframe", color = TextPrimary, fontSize = 13.sp)
                 Text("Strategy: $strategyName", color = TextPrimary, fontSize = 12.sp)
                 Text(if (broker.usesManagedMt5Terminal) "Lot: ${botLot} · Risk: ${botRiskPercent}%" else "Deriv cash stake · Risk: ${botRiskPercent}%", color = TextPrimary, fontSize = 12.sp)
-                val statusText = if (broker.usesManagedMt5Terminal && !mt5Ready) "MT5 NOT CONNECTED" else if (running) "RUNNING" else "STOPPED"
-                Text("Status: $statusText", color = if (statusText == "RUNNING") ProfitGreen else TextSecondary,
+                val statusText = if (broker.usesManagedMt5Terminal && !mt5Ready) "Disconnected" else if (running) "Running" else "Stopped"
+                Text("● $statusText", color = when (statusText) { "Running" -> ProfitGreen; "Disconnected" -> LossRed; else -> TextSecondary },
                     fontSize = 15.sp, fontWeight = FontWeight.Black)
                 Text(displayProfit.let { "Profit today: " + it }, color = TextSecondary, fontSize = 11.sp)
             }
@@ -1804,8 +1804,8 @@ private fun ConnectedBotDashboard(
             val lastTp = lastSignal?.optDouble("take_profit", 0.0)?.takeIf { it.isFinite() && it > 0.0 }
             Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("BOT SETUP", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                    Text("PAIR · exact MT5 Market Watch symbol", color = TextSecondary, fontSize = 9.sp)
+                    Text("TRADE SETUP", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    Text("SYMBOL", color = TextSecondary, fontSize = 9.sp)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1820,10 +1820,10 @@ private fun ConnectedBotDashboard(
                         }
                     }
                     if (brokerSymbols.isEmpty()) {
-                        Text("No fresh MT5 quotes yet, so START safely falls back to a Market Watch scan.",
+                        Text("No live quotes yet. START scans Market Watch.",
                             color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
                     } else if (effectiveSymbol == "AUTO") {
-                        Text("Selected pair is not in this account's Market Watch. START scans all Market Watch symbols.",
+                        Text("Symbol not in Market Watch. START scans all symbols.",
                             color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1875,12 +1875,12 @@ private fun ConnectedBotDashboard(
                             }
                     }
                     Text(
-                        "SL " + (lastSl?.let { String.format(Locale.US, "%.5f", it) } ?: "set by EA on entry") +
-                            " · TP " + (lastTp?.let { String.format(Locale.US, "%.5f", it) } ?: "set by EA on entry"),
+                        "SL " + (lastSl?.let { String.format(Locale.US, "%.5f", it) } ?: "auto") +
+                            " · TP " + (lastTp?.let { String.format(Locale.US, "%.5f", it) } ?: "auto"),
                         color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                         modifier = Modifier.testTag("bot_sl_tp")
                     )
-                    Text("SL/TP are calculated and sent by the EA for each entry from this account's live price, spread and risk.",
+                    Text("SL/TP are set automatically for each trade.",
                         color = TextMuted, fontSize = 8.5.sp, lineHeight = 12.sp)
                 }
             }
@@ -1891,14 +1891,14 @@ private fun ConnectedBotDashboard(
                     modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_stop_button"),
                     colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White)) {
                     Icon(Icons.Default.Stop, contentDescription = null)
-                    Text("STOP BOT", fontWeight = FontWeight.Black)
+                    Text("STOP", fontWeight = FontWeight.Black)
                 }
             } else {
                 Button(onClick = onStart, enabled = canStart && !commandPending,
                     modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_start_button"),
                     colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground)) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Text("START BOT", fontWeight = FontWeight.Black)
+                    Text("START", fontWeight = FontWeight.Black)
                 }
             }
             OutlinedButton(onClick = onVerify, enabled = !commandPending,
@@ -1911,7 +1911,7 @@ private fun ConnectedBotDashboard(
             fontSize = 10.sp, lineHeight = 14.sp)
         Text("OPEN TRADES (${botPositions.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
         if (botPositions.isEmpty()) {
-            Text("No open Bot trades.", color = TextSecondary, fontSize = 11.sp)
+            Text("No open trades.", color = TextSecondary, fontSize = 11.sp)
         } else {
             botPositions.forEach { position ->
                 val ticket = position.optString("ticket")
@@ -1943,7 +1943,7 @@ private fun ConnectedBotDashboard(
         }
         Text("CLOSED TRADES", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
         if (closedDeals.isEmpty()) {
-            Text("No closed Bot trades reported by MT5.", color = TextSecondary, fontSize = 11.sp)
+            Text("No closed trades.", color = TextSecondary, fontSize = 11.sp)
         } else {
             closedDeals.forEach { deal ->
                 Text(

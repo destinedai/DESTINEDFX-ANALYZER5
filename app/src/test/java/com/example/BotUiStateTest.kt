@@ -140,7 +140,7 @@ class BotUiStateTest {
         assertEquals(true, canSelectMt5Mode("LIVE", "EXNESS", emptyMap()))
         assertEquals(true, canSelectMt5Mode("LIVE", "FBS", mapOf("FBS" to "accepted-demo-pass-sha256")))
 
-        assertEquals("LIVE NOT ARMED · SERVER LEASE INACTIVE", liveLeaseStatusLabel(false))
-        assertEquals("LIVE ARMED · SERVER LEASE ACTIVE", liveLeaseStatusLabel(true))
+        assertEquals("LIVE OFF", liveLeaseStatusLabel(false))
+        assertEquals("LIVE ON", liveLeaseStatusLabel(true))
     }
 }

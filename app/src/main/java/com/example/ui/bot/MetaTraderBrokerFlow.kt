@@ -1001,7 +1001,7 @@ private fun AccountSummary(
             MetricLine("Leverage", details.leverage?.toDouble().takeIf { !stale }, "x")
             MetricLine("Margin level", details.marginLevel.takeIf { !stale }, "%")
             if (details.hostProfile == HostProfile.EPHEMERAL) {
-                Text("Codespaces host can stop at its reported lifetime; START → DIE and remaining time are shown in the host panel.",
+                Text("MT5 may disconnect after a while. The app reconnects automatically.",
                     color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("ephemeral_host_notice"))
             }
         }
