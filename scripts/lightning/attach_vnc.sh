@@ -76,7 +76,7 @@ for pat in "x11vnc .*${VNC_DISPLAY}" "websockify .*${NOVNC_PORT}"; do
 done
 sleep 1
 
-nohup x11vnc -display "$VNC_DISPLAY" -auth guess -rfbport "$VNC_PORT" \
+nohup x11vnc -display "$VNC_DISPLAY" -auth "$HOME/.Xauthority" -rfbport "$VNC_PORT" \
   -localhost -forever -shared -rfbauth "$HOME/.vnc/passwd" \
   -noxdamage -repeat > "$LOGS/x11vnc.log" 2>&1 &
 X11VNC_PID=$!
@@ -107,13 +107,17 @@ fi
 
 # Derive the public 6080 link only from real env. Never guess a host.
 DIRECT="${NOVNC_PUBLIC_URL:-}"
+# Prefer the platform web-ui proxy while the direct 6080 host is in maintenance.
+if [ -z "$DIRECT" ] && [ -n "${VSCODE_PROXY_URI:-}" ]; then
+  PROXY="${VSCODE_PROXY_URI//'{{port}}'/$NOVNC_PORT}"
+  case "$PROXY" in
+    *\?*) DIRECT="${PROXY%%\?*}/vnc.html?autoconnect=1&resize=scale&port=${NOVNC_PORT}" ;;
+    *) DIRECT="${PROXY%/}/vnc.html?autoconnect=1&resize=scale" ;;
+  esac
+fi
 if [ -z "$DIRECT" ] && [ -n "${LIGHTNING_CLOUDSPACE_HOST:-}" ]; then
   SHORT="${LIGHTNING_CLOUDSPACE_HOST%%.*}"
   DIRECT="https://${NOVNC_PORT}-${SHORT}.studios.litng.ai/vnc.html?autoconnect=1&resize=scale"
-fi
-if [ -z "$DIRECT" ] && [ -n "${VSCODE_PROXY_URI:-}" ]; then
-  DIRECT="${VSCODE_PROXY_URI//'{{port}}'/$NOVNC_PORT}"
-  DIRECT="${DIRECT%/}/vnc.html?autoconnect=1&resize=scale"
 fi
 
 echo "VNC display:     $VNC_DISPLAY (existing; not restarted)"
