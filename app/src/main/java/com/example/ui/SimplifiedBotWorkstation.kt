@@ -1174,13 +1174,13 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         val brand = spec.id.removeSuffix("_MT5")
                         val mode = loginForm.mode.name
                         val client = mt5Client("${brand}_${mode}", mode, brand)
-                        client.command(UUID.randomUUID().toString(), "EMERGENCY_STOP")
+                        stopManagedMt5AndConfirm(client, "EMERGENCY_STOP") { }
                     }.fold(
-                        { if (it.queued) "Stop confirmed" else "Stop not confirmed: ${it.detail.take(120)}" },
+                        { it },
                         { "Stop failed. Check MT5." },
                     )
                 } else "No MT5 account selected in this flow"
-                "Emergency stop sent. $derivResult. $mt5Result. Open trades were not closed."
+                "Emergency stop sent. $derivResult. $mt5Result"
             },
             onAcceptDemo = { spec, loginForm ->
                 when (spec.connector) {

@@ -339,7 +339,7 @@ def test_ticket_operation_safety_contracts():
                     'fresh.connected && fresh.heartbeatFresh && fresh.snapshotsValid && fresh.state == "STOPPED"',
                     "botPositions.isEmpty() && botOrders.isEmpty()",
                     'stopManagedMt5AndConfirm(client, "STOP")',
-                    'stopManagedMt5AndConfirm(requireNotNull(bridge), "EMERGENCY_STOP")',
+                    'stopManagedMt5AndConfirm(client, "EMERGENCY_STOP")',
                 )
             )
         ),
@@ -556,7 +556,7 @@ def test_stop_and_emergency_stop_have_identical_verified_closeout_semantics():
     assert "fresh.heartbeatFresh && fresh.snapshotsValid && fresh.state == \"STOPPED\"" in helper
     assert "botPositions.isEmpty() && botOrders.isEmpty()" in helper
     assert 'stopManagedMt5AndConfirm(client, "STOP")' in workstation
-    assert 'stopManagedMt5AndConfirm(requireNotNull(bridge), "EMERGENCY_STOP")' in workstation
+    assert 'stopManagedMt5AndConfirm(client, "EMERGENCY_STOP")' in workstation
     assert "existing positions are not liquidated" not in workstation
     assert "EA-side liquidation of every DestinedFX-owned open position and pending order" in protocol
     assert "retries any remaining exposure on subsequent timer cycles" in protocol
