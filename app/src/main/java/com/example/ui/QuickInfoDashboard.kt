@@ -251,7 +251,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
             }
             if (actionMessage.isNotBlank()) Text(actionMessage, color = TextSecondary, fontSize = 10.sp)
             Text(
-                "START HOST starts the owner-authorized repository Codespace when enabled, then checks MT5 and management health. An offline Ubuntu host must be powered on by its operator. Production target: persistent Ubuntu Linux; Windows worker is limited and LIVE-blocked.",
+                "START HOST starts the owner-authorized host when enabled, then checks MT5 and management health. An offline host must be powered on by its operator. Production target: persistent Ubuntu Linux; Windows worker is limited and LIVE-blocked.",
                 color = TextSecondary,
                 fontSize = 10.sp
             )

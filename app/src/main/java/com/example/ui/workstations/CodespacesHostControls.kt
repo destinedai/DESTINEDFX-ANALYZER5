@@ -54,7 +54,7 @@ fun CodespacesHostControls(
         mutableStateOf(packagedClientId.ifBlank { secrets.getCodespacesGitHubClientId() })
     }
     var device by remember { mutableStateOf<CodespacesLifecycleClient.DeviceAuthorization?>(null) }
-    var message by remember { mutableStateOf("Connect your GitHub App to control the DestinedFX Codespace from this phone.") }
+    var message by remember { mutableStateOf("Connect your GitHub account to control the DestinedFX host from this phone.") }
     var busy by remember { mutableStateOf(false) }
     var authorized by remember { mutableStateOf(secrets.getCodespacesGitHubAccessToken().isNotBlank()) }
     var showStopHostConfirmation by remember { mutableStateOf(false) }
@@ -110,13 +110,13 @@ fun CodespacesHostControls(
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Text(
-            "CODESPACES HOST · PHONE CONTROL",
+            "HOST CONTROL",
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = androidx.compose.material3.MaterialTheme.colorScheme.primary
         )
         Text(
-            "Owner-only GitHub App Device Flow. This app requests the codespace and offline_access scopes so it can manage this repository's Codespace and refresh its short-lived token. No OAuth client secret is bundled.",
+            "Owner-only GitHub sign-in. This app requests host control and offline access so it can manage the DestinedFX host and refresh its short-lived token. No client secret is bundled.",
             fontSize = 10.sp,
             color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -159,7 +159,7 @@ fun CodespacesHostControls(
                             }
                             val result = github.beginDeviceAuthorization()
                             device = result
-                            message = "Approve the one-time device code in GitHub. This app requests Codespaces access and refresh-token access, checks authorization automatically, and saves the token securely."
+                            message = "Approve the one-time device code in GitHub. This app requests host access and refresh-token access, checks authorization automatically, and saves the token securely."
                         } catch (error: Exception) {
                             message = "GitHub authorization could not start. Check the connection and try again."
                         } finally {
@@ -258,7 +258,7 @@ fun CodespacesHostControls(
                             "GitHub reports $githubState. Shutdown preparation is retained because the stop request may already be in progress."
                         }
                         bridgeClient.cancelHostStop()
-                        message = "Shutdown preparation cancelled. GitHub confirms the Codespace is Available and the Bridge command gate is cleared."
+                        message = "Shutdown preparation cancelled. GitHub confirms the host is Available and the Bridge command gate is cleared."
                     } catch (error: Exception) {
                         message = "Shutdown preparation could not be cancelled safely. The host remains locked until status is verified."
                     } finally {
@@ -307,7 +307,7 @@ fun CodespacesHostControls(
                 text = {
                     Text(
                         "DestinedFX will check the live EA heartbeat, broker account state, open positions, pending orders, unresolved commands, and an integrity-verified backup. " +
-                            "The Bridge must also confirm deploy/codespaces/stop.sh preflight. If any state is unsafe, missing, or unknown, the Codespace will remain running. " +
+                            "The Bridge must also confirm the stop preflight. If any state is unsafe, missing, or unknown, the host will remain running. " +
                             "This action does not close trades or cancel orders."
                     )
                 },
@@ -322,7 +322,7 @@ fun CodespacesHostControls(
                                 try {
                                     val preflight = bridgeClient.prepareHostStop()
                                     check(isSafeHostStopPreflight(preflight)) {
-                                        "STOP HOST BLOCKED: the Bridge did not prove current and backup broker safety, integrity-verified backup, and stop.sh preflight acknowledgement. The Codespace was not stopped."
+                                        "STOP HOST BLOCKED: the Bridge did not prove current and backup broker safety, integrity-verified backup, and stop preflight acknowledgement. The host was not stopped."
                                     }
                                     shutdownPrepared = true
                                     val stopped = github.stopRepositoryCodespace()
@@ -330,7 +330,7 @@ fun CodespacesHostControls(
                                         " · verified backup: " + preflight.optString("backup_name") +
                                         " · stop.sh preflight: " + preflight.optString("stop_script_status")
                                 } catch (error: Exception) {
-                                    val detail = "STOP HOST could not be confirmed. The Codespace remains in its last verified state."
+                                    val detail = "STOP HOST could not be confirmed. The host remains in its last verified state."
                                     message = if (shutdownPrepared) {
                                         "$detail The result may be uncertain; the Bridge safety lock remains closed. Check GitHub host status before cancelling preparation."
                                     } else {
@@ -358,7 +358,7 @@ fun CodespacesHostControls(
                 text = {
                     Text(
                         "This asks the configured Bridge to revoke the complete GitHub App authorization grant using the server-held App credentials. " +
-                            "The grant is cleared from this phone only after GitHub confirms revocation. Codespaces start/stop from this phone will then require new authorization."
+                            "The grant is cleared from this phone only after GitHub confirms revocation. Host start/stop from this phone will then require new authorization."
                     )
                 },
                 confirmButton = {

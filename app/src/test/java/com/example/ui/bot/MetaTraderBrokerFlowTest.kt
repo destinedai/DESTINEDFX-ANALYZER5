@@ -108,7 +108,7 @@ class MetaTraderBrokerFlowTest {
 
         composeRule.onNodeWithTag("login_button").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Codespace is not ready yet. Please retry Login when it is ready.")
+            composeRule.onAllNodesWithText("Host is not ready yet. Please retry Login when it is ready.")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()

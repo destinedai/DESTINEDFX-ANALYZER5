@@ -235,7 +235,7 @@ object ConnectFailures {
         "OWNER_BOOTSTRAP_REQUIRED" to "Enter the one-time owner bootstrap code for this first public bridge pairing. It expires after 10 minutes.",
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
         "MANAGEMENT_SERVICE_UNAVAILABLE" to "DestinedFX is not ready yet. Check your internet connection; your broker password has not been sent.",
-        "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL Codespaces host can disconnect during LIVE use. Start the host again and verify the MT5 account again.",
+        "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL host can disconnect during LIVE use. Start the host again and verify the MT5 account again.",
         "HOST_WAKE_FAILED" to "MT5 host did not answer after 3 minutes of automatic wake checks. No broker password was sent. Tap HELP · HOW TO TRADE + RECONNECT, then tap WAKE BRIDGE / RECONNECT.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
         "PROVIDER_AUTH_FAILED" to "Provider authorization failed. Check the grant and try again.",
@@ -266,7 +266,7 @@ object ConnectFailures {
             listOf("SERVER_NOT_FOUND", "INVALID_SERVER", "UNKNOWN_SERVER", "SERVER_REJECTED")
                 .any { detail.contains(it) } -> sentence("SERVER_NOT_FOUND")
             listOf("HTTP 404", "HTTP 500", "HTTP 401", "HTTP 403", "NULLPOINTER", "STACK TRACE", "EXCEPTION")
-                .any { detail.contains(it) } -> "Codespace is not ready yet. Please retry Login when it is ready."
+                .any { detail.contains(it) } -> "Host is not ready yet. Please retry Login when it is ready."
             error is java.net.UnknownHostException ||
                 error is java.net.ConnectException ||
                 error is java.net.SocketTimeoutException ||

@@ -268,7 +268,7 @@ class MyApplication : Application() {
     }
 
     suspend fun awaitManagedMt5Host(): com.example.data.trade.MT5RemoteBridgeClient.ServiceReadiness {
-        check(storageAvailable.value) { "Secure storage is unavailable; Codespaces wake is blocked." }
+        check(storageAvailable.value) { "Secure storage is unavailable; host wake is blocked." }
         val job = scheduleManagedMt5HostWarmup()
             ?: throw IllegalStateException("MT5 host warm-up could not be started.")
         return job.await().getOrElse { throw it }
@@ -320,7 +320,7 @@ class MyApplication : Application() {
                 } else {
                     mt5WarmupReadyUntilMs = 0L
                     mt5HostWarmupStatus.value = "FAILED"
-                    Result.failure(lastFailure ?: IllegalStateException("Codespace is not ready yet."))
+                    Result.failure(lastFailure ?: IllegalStateException("Host is not ready yet."))
                 }
             }
             mt5WarmupJob = next
@@ -355,12 +355,12 @@ class MyApplication : Application() {
         val usage = github.usageEstimate()
         val targets = github.listTargetCodespaces()
         val target = targets.singleOrNull()
-            ?: error("Exactly one DestinedFX Codespaces host on the configured branch must be discoverable.")
+            ?: error("Exactly one DestinedFX host on the configured branch must be discoverable.")
         var current = github.getCodespace(target.name)
 
         if (!current.state.equals("Available", ignoreCase = true)) {
             check(!usage.blockStart) {
-                "HOST WAKE BLOCKED: the local daily or monthly Codespaces usage reserve has been reached."
+                "HOST WAKE BLOCKED: the local daily or monthly host usage reserve has been reached."
             }
             github.recordCodespaceStarted(current)
             try {
@@ -378,7 +378,7 @@ class MyApplication : Application() {
                     current = github.getCodespace(target.name)
                     check(!current.state.equals("Failed", ignoreCase = true) &&
                         !current.state.equals("Deleted", ignoreCase = true)) {
-                        "GitHub reports that the DestinedFX Codespace failed to start."
+                        "GitHub reports that the DestinedFX host failed to start."
                     }
                 }
             }
@@ -387,7 +387,7 @@ class MyApplication : Application() {
         }
 
         check(current.state.equals("Available", ignoreCase = true)) {
-            "GitHub did not confirm that the DestinedFX Codespace is Available."
+            "GitHub did not confirm that the DestinedFX host is Available."
         }
         lifecycle.discoverAndSaveBridge()
         lifecycle.discoverAndSaveManagementApi()

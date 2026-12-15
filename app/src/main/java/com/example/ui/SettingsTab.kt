@@ -103,7 +103,7 @@ fun SettingsTab(viewModel: DestinedFXViewModel) {
                     )
                     Text(
                         if (com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY)
-                            "This locked APK discovers both endpoints from the GitHub Codespace you authorize. No URL is entered or pasted."
+                            "This locked APK discovers both endpoints from the GitHub host you authorize. No URL is entered or pasted."
                         else
                             "The self-hosted host supplies this verified HTTPS endpoint at build time. There is no phone-side URL field.",
                         fontSize = 9.sp, color = TextMuted

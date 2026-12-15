@@ -1345,7 +1345,7 @@ open class DestinedFXViewModel(
                     withContext(Dispatchers.IO) { bridge.hostLifecycle() }
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    bridgeFailure = "Codespaces Main is not ready yet."
+                    bridgeFailure = "Host is not ready yet."
                     null
                 }
                 if (existingHost != null) {
@@ -1356,25 +1356,25 @@ open class DestinedFXViewModel(
                     return@launch
                 }
                 check(com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY) {
-                    "RED NOT READY · Bridge GET /health failed ($bridgeFailure). This APK has no owner-authorized Codespaces start control; power on the persistent Ubuntu host and its Bridge/Management API services, then retry."
+                    "RED NOT READY · Bridge GET /health failed ($bridgeFailure). Power on the host and its Bridge/Management API services, then retry."
                 }
                 val lifecycle = com.example.data.codespaces.CodespacesLifecycleClient(app.secretsManager)
                 val started = withContext(Dispatchers.IO) { lifecycle.startRepositoryCodespace() }
-                check(started.accepted) { "GitHub did not accept Codespaces start: ${started.message}" }
+                check(started.accepted) { "GitHub did not accept host start: ${started.message}" }
                 val bridgeUrl = withContext(Dispatchers.IO) { lifecycle.discoverAndSaveBridge() }
                 val managementUrl = withContext(Dispatchers.IO) { lifecycle.discoverAndSaveManagementApi() }
                 managementApiOrigin.value = managementUrl
                 requireManagementApiHealth()
                 val startedHost = withContext(Dispatchers.IO) { bridge.hostLifecycle() }
                 check(startedHost.hostProfile.toString().equals("EPHEMERAL", ignoreCase = true)) {
-                    "Started Codespace did not report expected EPHEMERAL host profile."
+                    "Started host did not report expected EPHEMERAL host profile."
                 }
                 quickHostHealth.value = "READY"
                 quickHostError.value = ""
-                onResult("GREEN READY · Codespace ${started.codespaceName}; Bridge /health passed at $bridgeUrl; Management API /health passed at $managementUrl. EPHEMERAL is DEMO-only; LIVE remains locked.")
+                onResult("GREEN READY · Host ${started.codespaceName}; Bridge /health passed at $bridgeUrl; Management API /health passed at $managementUrl. EPHEMERAL is DEMO-only; LIVE remains locked.")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                val safe = "Codespaces is not ready yet. DestinedFX will retry host discovery automatically."
+                val safe = "Host is not ready yet. DestinedFX will retry host discovery automatically."
                 quickHostHealth.value = "NOT READY"
                 quickHostHealth.value = "NOT READY"
                 quickHostError.value = safe
@@ -1386,7 +1386,7 @@ open class DestinedFXViewModel(
 
     fun discoverCodespacesManagementApi() = managementAction {
         check(com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY) {
-            "This APK was not built with GitHub Codespaces host discovery enabled."
+            "This APK was not built with host discovery enabled."
         }
         check(app.secretsManager.isSecureStorageAvailable) {
             "Android Keystore-backed storage is unavailable."
@@ -1394,8 +1394,8 @@ open class DestinedFXViewModel(
         val lifecycle = com.example.data.codespaces.CodespacesLifecycleClient(app.secretsManager)
         val verifiedOrigin = lifecycle.discoverAndSaveManagementApi()
         managementApiOrigin.value = verifiedOrigin
-        managementServiceState.value = "GitHub Codespaces Management API verified: HTTPS, PostgreSQL readiness and EdDSA key passed."
-        managementMessage.value = "Management API discovered automatically from your GitHub-owned Codespace."
+        managementServiceState.value = "Host Management API verified: HTTPS, PostgreSQL readiness and EdDSA key passed."
+        managementMessage.value = "Management API discovered automatically from your GitHub-owned host."
     }
 
     /** Verify readiness and EdDSA public-key publication before persisting a runtime API origin. */
