@@ -70,4 +70,9 @@ for f in drive.sh drivesh start_bridge_lightning.sh on_studio_start.sh scripts/l
 done
 chmod +x drive.sh drivesh start_bridge_lightning.sh on_studio_start.sh scripts/lightning/*.sh 2>/dev/null || true
 echo "Scripts check: OK. Starting everything now."
-exec ./drive.sh "$@"
+./drive.sh "$@"
+_rc=$?
+if [ "$_rc" -ne 0 ]; then
+  echo "FAILED BECAUSE drive.sh exited $_rc - log: $ROOT/.data/logs/lightning-run.log"
+fi
+exit "$_rc"

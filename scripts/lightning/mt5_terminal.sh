@@ -55,11 +55,13 @@ mt5_terminal_exe() {
 # True when the installed terminal really knows the Deriv servers.
 # servers.dat is UTF-16, so read it with strings -e l.
 mt5_servers_has_deriv() {
-  local dir="${1:-}"
+  local dir="${1:-}" dat
   [ -n "$dir" ] || dir="$(mt5_terminal_dir)" || return 1
-  [ -s "$dir/config/servers.dat" ] || return 1
-  strings -e l "$dir/config/servers.dat" 2>/dev/null | grep -qi 'Deriv' && return 0
-  strings -a "$dir/config/servers.dat" 2>/dev/null | grep -qi 'Deriv'
+  dat="$(mt5_servers_dat_in "$dir" 2>/dev/null || true)"
+  [ -n "$dat" ] || dat="$dir/config/servers.dat"
+  [ -s "$dat" ] || return 1
+  strings -e l "$dat" 2>/dev/null | grep -qi 'Deriv' && return 0
+  strings -a "$dat" 2>/dev/null | grep -qi 'Deriv'
 }
 
 # Every MT5 log file this prefix can have: portable logs (install folder)
@@ -71,6 +73,10 @@ mt5_log_files() {
   if [ -n "$dir" ]; then
     for f in "$dir"/logs/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
   fi
+  # This Studio's working terminal is C:\Program, not Program Files.
+  for f in "$WINEPREFIX/drive_c/Program/logs"/*.log "$WINEPREFIX/drive_c/Program Files"/*/logs/*.log; do
+    [ -f "$f" ] && printf '%s\n' "$f"
+  done
   for f in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
     [ -f "$f" ] && printf '%s\n' "$f"
   done

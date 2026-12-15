@@ -145,18 +145,51 @@ mt5_installed_dir_names() {
   mt5_installed_dirs | while IFS= read -r dir; do basename "$dir"; done
 }
 
+# Return the real servers.dat path for a terminal. The official installer
+# writes "Config" with a capital C; older builds read "config". The old
+# lowercase-only check reported "Servers on disk: none" for the real 47K
+# Config file. Check both, then any case variant.
+mt5_servers_dat_in() {
+  local dir="$1" f
+  [ -n "$dir" ] || return 1
+  for f in "$dir/Config/servers.dat" "$dir/config/servers.dat"; do
+    [ -s "$f" ] && { printf '%s\n' "$f"; return 0; }
+  done
+  f="$(find "$dir" -maxdepth 2 -type f -iname 'servers.dat' 2>/dev/null | head -n 1)"
+  [ -n "$f" ] && { printf '%s\n' "$f"; return 0; }
+  return 1
+}
+
+# True when a folder has a real server list: the bundled official file, a
+# large installer-written file, or readable broker labels. The 47K Config
+# file on this Studio is real even when its labels are binary.
+mt5_dir_has_trusted_servers_dat() {
+  local dir="$1" dat size known
+  dat="$(mt5_servers_dat_in "$dir")" || return 1
+  size="$(stat -c%s "$dat" 2>/dev/null || echo 0)"
+  [ "$size" -ge 30000 ] && return 0
+  for known in \
+    "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+    "${ROOT:-}/.data/deriv/servers.dat"; do
+    [ -s "$known" ] || continue
+    cmp -s "$known" "$dat" && return 0
+  done
+  strings -e l "$dat" 2>/dev/null | grep -qi 'Deriv' && return 0
+  strings -a "$dat" 2>/dev/null | grep -qi 'Deriv'
+}
+
 # Readable server labels of one broker in one install folder, one per line.
 mt5_server_labels_in() {
-  local dir="$1" broker="$2" prefix
+  local dir="$1" broker="$2" prefix dat
   prefix="$(mt5_broker_server_prefix "$broker")" || return 1
-  [ -s "$dir/config/servers.dat" ] || return 1
+  dat="$(mt5_servers_dat_in "$dir")" || return 1
   # servers.dat is normally UTF-16LE (strings -e l). Some builds and some
   # known-good copies hold plain ASCII, so both are read. Reading only one
   # encoding is the proven reason a good install was reported as
   # "NO DERIV server" and the login was refused.
   {
-    strings -e l "$dir/config/servers.dat" 2>/dev/null
-    strings -a "$dir/config/servers.dat" 2>/dev/null
+    strings -e l "$dat" 2>/dev/null
+    strings -a "$dat" 2>/dev/null
   } | grep -iE "^${prefix}[A-Za-z0-9._-]*$" | sort -u
 }
 
@@ -170,18 +203,20 @@ mt5_broker_server_labels() {
 
 # True when this broker's servers.dat carries at least one of its servers.
 # The real Deriv servers.dat from the official installer is encrypted/binary,
-# so the readable-label check cannot see the names. An exact copy of the
-# bundled official file is trusted as well.
+# so the readable-label check cannot see the names. A trusted real file
+# (the 47K Config one or the bundled official one) is accepted as well.
 mt5_broker_has_servers() {
-  local broker="$1" dir known
+  local broker="$1" dir dat known
   [ -n "$(mt5_broker_server_labels "$broker" 2>/dev/null)" ] && return 0
   dir="$(mt5_broker_installed_dir "$broker" 2>/dev/null || true)"
-  [ -n "$dir" ] && [ -s "$dir/config/servers.dat" ] || return 1
+  [ -n "$dir" ] || return 1
+  dat="$(mt5_servers_dat_in "$dir")" || return 1
+  [ "$(stat -c%s "$dat" 2>/dev/null || echo 0)" -ge 30000 ] && return 0
   for known in \
     "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
     "${ROOT:-}/.data/deriv/servers.dat"; do
     [ -s "$known" ] || continue
-    cmp -s "$known" "$dir/config/servers.dat" && return 0
+    cmp -s "$known" "$dat" && return 0
   done
   return 1
 }
@@ -330,14 +365,22 @@ mt5_seed_servers_dat_from_installer() {
 # terminal's config folder. The files come from the official branded
 # installer, never from a hand-written server.
 mt5_seed_server_files_from_dir() {
-  local src_dir="$1" dest_dir="$2" f cfg
+  local src_dir="$1" dest_dir="$2" f cfg existing
   [ -n "$src_dir" ] && [ -n "$dest_dir" ] || return 1
   [ -s "$src_dir/servers.dat" ] || return 1
   # The official installer writes "Config" with a capital C; older terminals
-  # read "config". Write both so either build finds the real list.
+  # read "config". Write both so either build finds the real list, but never
+  # replace a real 47K Config file with the smaller bundled copy.
   for cfg in "$dest_dir/config" "$dest_dir/Config"; do
     mkdir -p "$cfg" || return 1
-    cp -f "$src_dir/servers.dat" "$cfg/servers.dat" || return 1
+    existing="$(mt5_servers_dat_in "$dest_dir" || true)"
+    if [ -n "$existing" ] && [ "$(stat -c%s "$existing" 2>/dev/null || echo 0)" -ge 30000 ]; then
+      if [ "$existing" != "$cfg/servers.dat" ]; then
+        cp -f "$existing" "$cfg/servers.dat" || return 1
+      fi
+    else
+      cp -f "$src_dir/servers.dat" "$cfg/servers.dat" || return 1
+    fi
     for f in "$src_dir"/*.srv; do
       [ -s "$f" ] || continue
       cp -f "$f" "$cfg/" || return 1

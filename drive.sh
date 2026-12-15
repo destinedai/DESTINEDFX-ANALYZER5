@@ -129,14 +129,21 @@ broker_terminal_dir() {
 
 # Proof of a login, read from this broker's own terminal log.
 broker_login_proof() {
-  local dir
+  local dir login server f
   dir="$(broker_terminal_dir)"
-  [ -n "$dir" ] || return 0
+  login="$(broker_secret_field LOGIN || echo '')"
+  server="$(broker_secret_field SERVER || echo '')"
   {
-    grep -haiE 'authorized on|authorization succeeded|logged in as' "$dir"/logs/*.log 2>/dev/null || true
-    grep -haiE 'authorized on|authorization succeeded|logged in as' \
-      "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log 2>/dev/null || true
-  } | tail -n 1
+    for f in "$dir"/logs/*.log \
+      "$WINEPREFIX/drive_c/Program/logs"/*.log \
+      "$WINEPREFIX/drive_c/Program Files"/*/logs/*.log \
+      "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
+      [ -f "$f" ] || continue
+      grep -haiE 'authorized on|authorization succeeded|logged in as' "$f" 2>/dev/null || true
+    done
+  } | { if [ -n "$login" ]; then grep -F "$login"; else cat; fi; } \
+    | { if [ -n "$server" ]; then grep -aiF "authorized on $server"; else cat; fi; } \
+    | tail -n 1
 }
 broker_secret_field() {
   local file field
@@ -168,6 +175,18 @@ if [ "$LIST_BROKERS" = "1" ]; then
   printf '\nOnly the four brands above are accepted. Nothing was started.\n'
   exit 0
 fi
+
+# If anything exits before the final READY/FAILED line, print one plain
+# sentence instead of dying silently. The Bridge/MT5 processes are not killed.
+FINAL_LINE=0
+_final_trap() {
+  local rc=$?
+  if [ "$FINAL_LINE" != "1" ]; then
+    printf 'FAILED BECAUSE drive.sh exited unexpectedly (rc=%s) - log: %s\n' \
+      "$rc" "$ROOT/.data/logs/lightning-run.log"
+  fi
+}
+trap _final_trap EXIT
 
 step() { printf '\n== %s ==\n' "$*"; }
 ok()   { printf '   ok: %s\n' "$*"; }
@@ -486,7 +505,9 @@ fi
 
 # Prove the MT5 window is real (not the 312x102 ghost) and health is fast.
 if [ "${SKIP_MT5:-0}" != "1" ]; then
-  if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+  if [ -n "$(broker_login_proof)" ]; then
+    ok "MT5 login already proven; skipping the window wait."
+  elif command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
     # MT5 needs up to ~90 s to paint its first real frame on a cold start.
     # Wait for it here, so a re-run does not fail the proof just because the
     # window is still opening.
@@ -562,3 +583,4 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     printf 'FAILED BECAUSE the %s terminal did not confirm the %s login - log: %s\n' "$BROKER" "$MODE_UP" "$LOGS/$LOWER_SUB-mt5-install.log"
   fi
 fi
+FINAL_LINE=1

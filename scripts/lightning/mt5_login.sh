@@ -212,6 +212,66 @@ if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   exit 1
 fi
 
+# The real MT5 log is the proof. This Studio's working terminal is
+# C:\Program, so read Program/logs as well as the resolved folder and
+# AppData. The old code read only $TERMINAL_DIR/logs and missed the proof.
+login_log_files() {
+  local d f
+  {
+    for d in "$TERMINAL_DIR" "$WINEPREFIX/drive_c/Program" "$WINEPREFIX/drive_c/Program Files"/*; do
+      [ -d "$d/logs" ] || continue
+      for f in "$d"/logs/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
+    done
+    for f in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
+      [ -f "$f" ] && printf '%s\n' "$f"
+    done
+  } | awk '!seen[$0]++'
+}
+
+login_log_text() {
+  local f
+  while IFS= read -r f; do
+    [ -f "$f" ] && cat "$f" 2>/dev/null || true
+  done <<EOF
+$(login_log_files)
+EOF
+}
+
+login_proof_line() {
+  local text="${1:-}"
+  printf '%s\n' "$text" | grep -aiF "authorized on $SERVER" | grep -F "$LOGIN" | tail -n 1
+}
+
+login_sync_line() {
+  local text="${1:-}"
+  printf '%s\n' "$text" | grep -aiF 'terminal synchronized' | grep -F "$LOGIN" | tail -n 1
+}
+
+login_trade_line() {
+  local text="${1:-}"
+  printf '%s\n' "$text" | grep -aiF 'trading has been enabled' | grep -F "$LOGIN" | tail -n 1
+}
+
+terminal_alive() {
+  pgrep -f 'terminal64\.exe' >/dev/null 2>&1
+}
+
+# Fast path: the terminal is already logged in. Do not kill it, do not
+# restart it, and do not wait 180s x2. The real MT5 log already proves it.
+_existing_text="$(login_log_text)"
+_existing_proof="$(login_proof_line "$_existing_text")"
+_existing_sync="$(login_sync_line "$_existing_text")"
+_existing_trade="$(login_trade_line "$_existing_text")"
+if [ -n "$_existing_proof" ] && terminal_alive; then
+  echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
+  echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+  [ -n "$_existing_sync" ] && echo "Sync (MT5 log): $(printf '%s' "$_existing_sync" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+  [ -n "$_existing_trade" ] && echo "Trading (MT5 log): $(printf '%s' "$_existing_trade" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+  printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
+    >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
+  exit 0
+fi
+
 # The generic MetaQuotes terminal has no broker server list, so MT5 ignores
 # Server=Deriv-Demo and writes no login line. Pull the real list from the
 # official branded installer before starting. Nothing is fabricated.
@@ -259,8 +319,14 @@ if ! mt5_broker_has_servers "$BROKER"; then
 fi
 if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
   _labels="$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
+  _dat="$(mt5_servers_dat_in "$TERMINAL_DIR" 2>/dev/null || true)"
   echo "WARNING: $BROKER servers.dat does not list '$SERVER' yet."
-  echo "  Servers on disk: ${_labels:-none}"
+  if [ -n "$_dat" ]; then
+    echo "  Servers file: $_dat ($(stat -c%s "$_dat" 2>/dev/null || echo 0) bytes)"
+  else
+    echo "  Servers file: none"
+  fi
+  echo "  Readable labels: ${_labels:-binary/not readable}"
   echo "  Trying the typed server."
 fi
 
@@ -334,10 +400,13 @@ kill_broker_terminal() {
 kill_broker_terminal
 
 LOG_DIR="$TERMINAL_DIR/logs"
+if [ ! -d "$LOG_DIR" ] && [ -d "$WINEPREFIX/drive_c/Program/logs" ]; then
+  LOG_DIR="$WINEPREFIX/drive_c/Program/logs"
+fi
 mkdir -p "$LOG_DIR"
-# Move every old log out of the way. A login is proven only by a line written
-# by THIS start, never by an earlier session in the same folder.
-if compgen -G "$LOG_DIR/*.log" >/dev/null 2>&1; then
+# Keep the existing log by default: it is the proof of a login that already
+# succeeded. Archiving is opt-in only.
+if [ "${MT5_ARCHIVE_LOGS:-0}" = "1" ] && compgen -G "$LOG_DIR/*.log" >/dev/null 2>&1; then
   ARCHIVE="$LOGS/archive-$LOWER-$(date +%Y%m%d%H%M%S)"
   mkdir -p "$ARCHIVE"
   mv "$LOG_DIR"/*.log "$ARCHIVE"/ 2>/dev/null || true
@@ -368,18 +437,20 @@ if command -v xdotool >/dev/null 2>&1; then
   fi
 fi
 
-# Prove the login from this broker's own log. A process is not a login.
-log_text() { cat "$LOG_DIR"/*.log 2>/dev/null || true; }
-# The first login also fetches the broker server list, so 60 s was too short.
-# Wait up to 180 s, then restart the terminal once with the same config.
-LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-180}"
+# Prove the login from the real MT5 log. A process is not a login, and the
+# old $LOG_DIR-only read missed C:\Program\logs\20261215.log.
+log_text() { login_log_text; }
+# Stop as soon as the authorization line appears; do not wait 180s x2.
+LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-60}"
 for _attempt in 1 2; do
   echo "Waiting for the $BROKER authorization (attempt $_attempt/2, up to ${LOGIN_WAIT}s)"
-  PROVEN=""
+  PROVEN=""; SYNC=""; TRADE=""
   for _ in $(seq 1 "$LOGIN_WAIT"); do
-    PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | grep -F "$LOGIN" | tail -n 1)"
+    _text="$(login_log_text)"
+    PROVEN="$(login_proof_line "$_text")"
+    SYNC="$(login_sync_line "$_text")"
+    TRADE="$(login_trade_line "$_text")"
     [ -n "$PROVEN" ] && break
-    PROVEN=""
     if [ $((_ % 5)) -eq 0 ] && [ -z "$(broker_pids)" ]; then
       echo "The $BROKER terminal exited before it wrote a login line."
       break
@@ -399,6 +470,8 @@ done
 if [ -n "$PROVEN" ]; then
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
   echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  [ -n "$SYNC" ] && echo "Sync (MT5 log): $(printf '%s' "$SYNC" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
   exit 0
@@ -412,12 +485,14 @@ else
   echo "Broker answer: no login line in $LOG_DIR after ${LOGIN_WAIT}s per attempt."
   echo "  The terminal wrote no authorization line; check the launcher log below for the Wine/startup error."
 fi
-echo "Log folder: $LOG_DIR"
-_log_file="$(ls -1t "$LOG_DIR"/*.log 2>/dev/null | head -n 1 || true)"
+_log_file="$(login_log_files | while IFS= read -r f; do
+  printf '%s %s\n' "$(stat -c %Y "$f" 2>/dev/null || echo 0)" "$f"
+done | sort -k1,1n | tail -n 1 | cut -d' ' -f2-)"
+echo "Log folder: $([ -n "$_log_file" ] && dirname "$_log_file" || echo "$LOG_DIR")"
 if [ -n "$_log_file" ]; then
   echo "Log: $_log_file"
 else
-  echo "No log file was written in $LOG_DIR."
+  echo "No log file was written in $LOG_DIR or $WINEPREFIX/drive_c/Program/logs."
 fi
 echo "Terminal log tail:"
 log_text | tail -n 20 | sed 's/^/  /' || true

@@ -632,4 +632,60 @@ def test_log_path_follows_the_real_terminal_folder():
     assert "log: %s/logs" not in text
     login = (LIGHTNING / "mt5_login.sh").read_text()
     assert "mt5_broker_installed_dir" in login
-    assert "Log folder: $LOG_DIR" in login
+    assert "Log folder:" in login
+    assert "login_log_files" in login
+
+
+def test_program_log_proof_fast_path_does_not_kill_terminal(tmp_path):
+    repo, home = make_repo(tmp_path, installed=["DERIV"])
+    program = home / ".wine/drive_c/Program"
+    program.mkdir(parents=True)
+    shutil.copy("/bin/sleep", program / "terminal64.exe")
+    (program / "terminal64.exe").chmod(0o755)
+    (program / "Config").mkdir()
+    (program / "Config/servers.dat").write_bytes(b"R" * 47000)
+    logs = program / "logs"
+    logs.mkdir()
+    (logs / "20261215.log").write_text(
+        "11:33:27.493 Network '700004': authorized on Deriv-Demo through Access Point 1\n"
+        "11:33:29.619 Network '700004': terminal synchronized with Deriv.com Limited: 0 positions, 0 orders, 730 symbols, 0 spreads\n"
+        "11:33:29.619 Network '700004': trading has been enabled, demo account - hedging mode\n"
+    )
+    proc = subprocess.Popen([str(program / "terminal64.exe"), "30"])
+    try:
+        out = run_login(repo, home, make_bin(tmp_path), "DERIV")
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "MT5 LOGGED IN: 700004 @ Deriv-Demo [DERIV]" in out.stdout
+        assert "Proof (MT5 log):" in out.stdout
+        assert proc.poll() is None, "the successful terminal was killed"
+    finally:
+        proc.kill()
+
+
+def test_capital_config_servers_dat_is_found_and_not_overwritten(tmp_path):
+    repo = tmp_path / "repo"
+    terminal = tmp_path / "home/.wine/drive_c/Program"
+    terminal.mkdir(parents=True)
+    (terminal / "terminal64.exe").write_text("")
+    real = b"R" * 47000
+    (terminal / "Config").mkdir()
+    (terminal / "Config/servers.dat").write_bytes(real)
+    bundled = repo / "scripts/lightning/deriv-servers"
+    bundled.mkdir(parents=True)
+    (bundled / "servers.dat").write_bytes(b"B" * 21880)
+    shutil.copy(LIGHTNING / "mt5_brokers.sh", repo / "scripts/lightning/mt5_brokers.sh")
+
+    script = f'''
+set -e
+ROOT="{repo}"
+WINEPREFIX="{tmp_path}/home/.wine"
+. "{repo}/scripts/lightning/mt5_brokers.sh"
+mt5_servers_dat_in "{terminal}"
+mt5_broker_has_servers DERIV
+mt5_seed_server_files_from_dir "{bundled}" "{terminal}"
+stat -c%s "{terminal}/Config/servers.dat"
+'''
+    out = subprocess.check_output(["bash", "-c", script], text=True).strip().splitlines()
+    assert out[0] == str(terminal / "Config/servers.dat")
+    assert out[-1] == "47000"
+    assert (terminal / "Config/servers.dat").read_bytes() == real
