@@ -17,6 +17,14 @@ XSTARTUP="$DATA/vnc/xstartup"
 mkdir -p "$DATA/vnc" "$DATA/logs" "$SECRETS"
 chmod 700 "$SECRETS" 2>/dev/null || true
 
+# If :1 is already alive (Xvfb/TigerVNC), attaching x11vnc is the only safe
+# action. Never call vncserver -kill or remove the X lock here.
+if command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "$VNC_DISPLAY" >/dev/null 2>&1; then
+  echo "Existing X display $VNC_DISPLAY is alive; attaching x11vnc instead of starting a second X."
+  exec env VNC_DISPLAY="$VNC_DISPLAY" VNC_PORT="$VNC_PORT" NOVNC_PORT="$NOVNC_PORT" \
+    "$ROOT/scripts/lightning/attach_vnc.sh"
+fi
+
 if ! command -v vncserver >/dev/null 2>&1; then
   echo "ERROR: vncserver is missing. Run ./scripts/lightning/setup_vnc.sh first." >&2
   exit 1
@@ -97,9 +105,9 @@ echo "VNC public:    $VNC_PUBLIC"
 echo "noVNC local:   http://localhost:$NOVNC_PORT/vnc.html?autoconnect=1&resize=scale"
 echo "noVNC public:  $NOVNC_PUBLIC"
 if [ "$GENERATED" = "1" ]; then
-  echo "VNC password:  $PASSWORD   (generated once, saved in .data/secrets/vnc_password)"
+  echo "VNC password file: $PASSWORD_FILE (generated once, mode 600; value not printed)"
 else
-  echo "VNC password:  $PASSWORD   (saved in .data/secrets/vnc_password)"
+  echo "VNC password file: $PASSWORD_FILE (mode 600; value not printed)"
 fi
 
 # MT5 starts with the desktop by default. Set START_MT5=0 to skip it.

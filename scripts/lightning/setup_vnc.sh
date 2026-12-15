@@ -11,7 +11,7 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 PACKAGES=(
   tigervnc-standalone-server tigervnc-common tigervnc-tools
   xfce4 xfce4-goodies dbus-x11 xterm
-  novnc websockify python3-numpy
+  novnc websockify python3-numpy x11vnc
   curl ca-certificates
 )
 
