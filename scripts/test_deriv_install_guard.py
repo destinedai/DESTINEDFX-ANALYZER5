@@ -139,8 +139,8 @@ def read_log(repo: Path) -> str:
 
 
 def test_vendor_installer_runs_exactly_once(tmp_path):
-    """A terminal without broker labels is a real install: no retry, no loop."""
-    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
+    """A terminal with the broker server list is a real install: no retry."""
+    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="servers")
     runs = tmp_path / "runs.txt"
     out = run_setup(repo, home, bin_dir, pkg, mode, runs)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -153,6 +153,19 @@ def test_vendor_installer_runs_exactly_once(tmp_path):
     assert "already installed" in second.stdout
     assert runs.read_text().split().count("deriv5setup.exe") == 1, (
         "the second run started the same installer again: that is the old loop")
+
+
+def test_stale_fail_marker_does_not_block_a_terminal_without_servers(tmp_path):
+    """The Dec 14 marker must not stop the Dec 15 fix."""
+    repo, home, bin_dir, _prefix, pkg, mode = make_repo(tmp_path, mode="noservers")
+    marker = repo / ".data/downloads/.tried-deriv5setup.exe"
+    marker.write_text("2026-12-14T15:59:54Z\n")
+    runs = tmp_path / "runs.txt"
+    out = run_setup(repo, home, bin_dir, pkg, mode, runs)
+    text = out.stdout + out.stderr
+    assert out.returncode == 0, text
+    assert "Cleared the stale installer-failed marker" in text
+    assert "deriv5setup.exe" in runs.read_text().split()
 
 
 def test_successful_install_keeps_the_folder_and_the_installer(tmp_path):

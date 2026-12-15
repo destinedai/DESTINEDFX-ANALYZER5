@@ -537,6 +537,41 @@ def test_generic_install_without_broker_servers_is_adopted_and_accepted(tmp_path
     assert took < 90, f"a generic install held the script for {took:.1f}s"
 
 
+def test_bundled_official_server_files_are_seeded(tmp_path):
+    """The real Deriv servers.dat and .srv files ship with the repo."""
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(
+        tmp_path, mode="genericservers")
+    src = repo / "scripts/lightning/deriv-servers"
+    src.mkdir(parents=True)
+    (src / "servers.dat").write_bytes(b"official-deriv-server-list")
+    (src / "Deriv-Demo.srv").write_bytes(b"official-srv")
+    out, _took = run_setup(repo, home, bin_dir, "DERIV")
+    assert out.returncode == 0, out.stdout + out.stderr
+    term = home / ".wine/drive_c/Program Files/Deriv MT5"
+    assert (term / "config/servers.dat").read_bytes() == b"official-deriv-server-list"
+    assert (term / "config/Deriv-Demo.srv").read_bytes() == b"official-srv"
+
+
+def test_existing_terminal_with_bundled_list_skips_the_installer(tmp_path):
+    """The 174 MB terminal only needs the real servers.dat, not a new install."""
+    repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(
+        tmp_path, mode="sleep")
+    generic = home / ".wine/drive_c/Program Files/MetaTrader 5"
+    (generic / "config").mkdir(parents=True)
+    (generic / "terminal64.exe").write_bytes(b"MZ" + b"\0" * 1_200_000)
+    (generic / "config/servers.dat").write_bytes(_servers_dat(["MetaQuotes-Demo"]))
+    src = repo / "scripts/lightning/deriv-servers"
+    src.mkdir(parents=True)
+    (src / "servers.dat").write_bytes(b"official-deriv-server-list")
+    out, took = run_setup(repo, home, bin_dir, "DERIV")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "seeding it into the existing terminal" in out.stdout
+    assert "PASS: DERIV MT5 installed" in out.stdout
+    assert took < 20, f"the fast seed path waited on the installer for {took:.1f}s"
+    term = home / ".wine/drive_c/Program Files/Deriv MT5"
+    assert (term / "config/servers.dat").read_bytes() == b"official-deriv-server-list"
+
+
 def test_terminal_folder_named_metatrader_5_terminal_is_adopted(tmp_path):
     repo, home, bin_dir, _prefix, _marker, _lock = make_install_repo(tmp_path, mode="sleep")
     # The installer wrote the other generic name, with no broker labels.

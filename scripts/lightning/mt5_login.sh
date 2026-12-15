@@ -216,6 +216,14 @@ fi
 # Server=Deriv-Demo and writes no login line. Pull the real list from the
 # official branded installer before starting. Nothing is fabricated.
 if ! mt5_broker_has_servers "$BROKER"; then
+  for _src_dir in "$ROOT/scripts/lightning/deriv-servers" "$ROOT/.data/deriv"; do
+    if mt5_seed_server_files_from_dir "$_src_dir" "$TERMINAL_DIR"; then
+      echo "Seeded the real $BROKER servers.dat and .srv files from $_src_dir"
+      break
+    fi
+  done
+fi
+if ! mt5_broker_has_servers "$BROKER"; then
   _seed_url="$(mt5_broker_installer_url "$BROKER" 2>/dev/null || true)"
   _seed_exe=""
   if [ -n "$_seed_url" ]; then
@@ -372,6 +380,10 @@ for _attempt in 1 2; do
     PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | grep -F "$LOGIN" | tail -n 1)"
     [ -n "$PROVEN" ] && break
     PROVEN=""
+    if [ $((_ % 5)) -eq 0 ] && [ -z "$(broker_pids)" ]; then
+      echo "The $BROKER terminal exited before it wrote a login line."
+      break
+    fi
     sleep 1
   done
   [ -n "$PROVEN" ] && break
@@ -407,6 +419,8 @@ if [ -n "$_log_file" ]; then
 else
   echo "No log file was written in $LOG_DIR."
 fi
+echo "Terminal log tail:"
+log_text | tail -n 20 | sed 's/^/  /' || true
 echo "Launcher log: $LAUNCH_LOG"
 tail -n 20 "$LAUNCH_LOG" 2>/dev/null | sed 's/^/  /' || true
 printf 'FAILED BECAUSE no %s authorization for %s on %s - log: %s\n' \

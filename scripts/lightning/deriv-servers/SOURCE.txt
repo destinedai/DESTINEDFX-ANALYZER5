@@ -1,0 +1,4 @@
+Source: https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe
+Extracted: 2026-12-15 from C:\DerivMT5Probe\Config\servers.dat
+SHA-256: DB199BE4672F921AFE55F836DC1831C5CC5A29B4E283DC1EEFC7449A426832B0
+This is the real Deriv server list written by the official Deriv MT5 installer.

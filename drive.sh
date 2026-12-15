@@ -284,7 +284,7 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   # terminal64.exe is the proof of an install. A broker label in servers.dat
   # is not required: MT5 fetches the broker .srv at the first login.
   _have_broker_servers=""
-  if [ -n "$(broker_terminal_dir)" ] && [ -n "$(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" 2>/dev/null)" ]; then
+  if mt5_broker_has_servers "$BROKER"; then
     _have_broker_servers=1
   fi
   if [ "$FORCE_REINSTALL" = "1" ] || [ -z "$MT5_TERMINAL" ] || [ ! -f "$MT5_TERMINAL" ] || [ -z "$_have_broker_servers" ]; then
@@ -301,8 +301,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   MT5_TERMINAL="$(broker_terminal_dir)"
   [ -n "$MT5_TERMINAL" ] && MT5_TERMINAL="$MT5_TERMINAL/terminal64.exe"
   if [ -n "$MT5_TERMINAL" ]; then ok "terminal folder: $(dirname "$MT5_TERMINAL")"; fi
-  if [ -n "$(broker_terminal_dir)" ] && [ -n "$(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" 2>/dev/null)" ]; then
-    ok "servers.dat has $BROKER servers: $(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" | head -2 | tr '\n' ' ')"
+  if mt5_broker_has_servers "$BROKER"; then
+    ok "servers.dat: the official $BROKER server list is present"
   else
     ok "note: servers.dat has no $BROKER label yet; the terminal fetches it at the first login"
   fi

@@ -169,8 +169,21 @@ mt5_broker_server_labels() {
 }
 
 # True when this broker's servers.dat carries at least one of its servers.
+# The real Deriv servers.dat from the official installer is encrypted/binary,
+# so the readable-label check cannot see the names. An exact copy of the
+# bundled official file is trusted as well.
 mt5_broker_has_servers() {
-  [ -n "$(mt5_broker_server_labels "$1" 2>/dev/null)" ]
+  local broker="$1" dir known
+  [ -n "$(mt5_broker_server_labels "$broker" 2>/dev/null)" ] && return 0
+  dir="$(mt5_broker_installed_dir "$broker" 2>/dev/null || true)"
+  [ -n "$dir" ] && [ -s "$dir/config/servers.dat" ] || return 1
+  for known in \
+    "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+    "${ROOT:-}/.data/deriv/servers.dat"; do
+    [ -s "$known" ] || continue
+    cmp -s "$known" "$dir/config/servers.dat" && return 0
+  done
+  return 1
 }
 
 # True when this folder carries a server list of any of the four brokers.
@@ -311,6 +324,26 @@ mt5_seed_servers_dat_from_installer() {
   fi
   rm -rf "$work"
   return 1
+}
+
+# Copy a bundled real broker server list and its .srv address files into a
+# terminal's config folder. The files come from the official branded
+# installer, never from a hand-written server.
+mt5_seed_server_files_from_dir() {
+  local src_dir="$1" dest_dir="$2" f cfg
+  [ -n "$src_dir" ] && [ -n "$dest_dir" ] || return 1
+  [ -s "$src_dir/servers.dat" ] || return 1
+  # The official installer writes "Config" with a capital C; older terminals
+  # read "config". Write both so either build finds the real list.
+  for cfg in "$dest_dir/config" "$dest_dir/Config"; do
+    mkdir -p "$cfg" || return 1
+    cp -f "$src_dir/servers.dat" "$cfg/servers.dat" || return 1
+    for f in "$src_dir"/*.srv; do
+      [ -s "$f" ] || continue
+      cp -f "$f" "$cfg/" || return 1
+    done
+  done
+  return 0
 }
 
 # True when the exact server name from a login is known to this broker's own

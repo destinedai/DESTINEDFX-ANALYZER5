@@ -134,7 +134,7 @@ if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_
 fi
 if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ] && ! mt5_broker_has_servers "$BROKER"; then
   say "The existing terminal has no $BROKER server list: $INSTALLED_DIR"
-  say "Installing the official $BROKER terminal to add the real server list."
+  say "The official $BROKER server list is bundled; it will be seeded without moving the folder."
   say "The existing folder is kept in place; nothing is moved or deleted."
 fi
 
@@ -616,12 +616,33 @@ run_once_guarded() {
   return 0
 }
 
+# A missing broker server list makes the old "already failed once" marker
+# stale: the terminal cannot log in, so the installer must be allowed one
+# new try. Only the tiny .tried-* marker files are removed; downloads, the
+# MT5 folder, the database, secrets and the login file are untouched.
+clear_stale_install_markers() {
+  local marker removed=0
+  for marker in "$DOWNLOADS"/.tried-*; do
+    [ -e "$marker" ] || continue
+    rm -f "$marker" || continue
+    say "Cleared the stale installer-failed marker: $(basename "$marker")"
+    removed=1
+  done
+  [ "$removed" = "1" ] || say "No stale installer-failed marker was present."
+}
+
 # ---- E. real checks with the labels that were found ----------------------
 seed_servers_dat() {
-  local src term_dir
+  local src term_dir src_dir
   term_dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
   [ -n "$term_dir" ] || term_dir="$DEST_DIR"
   mkdir -p "$term_dir/config" 2>/dev/null || true
+  for src_dir in "$ROOT/scripts/lightning/deriv-servers" "$ROOT/.data/deriv"; do
+    if mt5_seed_server_files_from_dir "$src_dir" "$term_dir"; then
+      say "Seeded the real $BROKER servers.dat and .srv files from $src_dir"
+      return 0
+    fi
+  done
   for src in \
     "$ROOT/.data/deriv/servers.dat" \
     "$ROOT/scripts/lightning/deriv-servers.dat" \
@@ -684,15 +705,20 @@ verify_install() {
 adopt() { mt5_broker_adopt_install "$BROKER" 2>/dev/null || true; }
 
 finish_ok() {
-  local dir
+  local dir labels
   dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
   [ -n "$dir" ] || dir="$DEST_DIR"
   say "Folder: $dir"
   say "Log: $LOG_FILE"
   say "PASS: $BROKER MT5 installed: $dir/terminal64.exe"
   if mt5_broker_has_servers "$BROKER"; then
-    say "OK: servers.dat has $BROKER servers:"
-    mt5_broker_server_labels "$BROKER" | head -n 10 | sed 's/^/    /' | while IFS= read -r l; do say "    $l"; done
+    labels="$(mt5_broker_server_labels "$BROKER" | head -n 10)"
+    if [ -n "$labels" ]; then
+      say "OK: servers.dat has $BROKER servers:"
+      printf '%s\n' "$labels" | sed 's/^/    /'
+    else
+      say "OK: the official $BROKER servers.dat is present (binary list; labels are not printed)."
+    fi
   else
     say "note: servers.dat has no $BROKER label yet; it is fetched at the first login."
   fi
@@ -914,6 +940,26 @@ if [ "$FORCE_REINSTALL" = "1" ] && [ -e "$DEST_DIR" ]; then
   mv "$DEST_DIR" "$DEST_DIR.old-$(date +%Y%m%d%H%M%S)" || {
     err "ERROR: could not move the old folder aside."
     finish_fail "could not move $DEST_DIR aside"; }
+fi
+
+# A terminal with no broker server list cannot log in. The old .tried-*
+# markers are stale in that state, so remove only those markers. No data,
+# folder, database, secret or login file is touched.
+if ! mt5_broker_has_servers "$BROKER"; then
+  clear_stale_install_markers
+fi
+
+# Fast path: the existing terminal only needs the real server list. Seed the
+# bundled official file and finish before the Wine installer, which can stall
+# at 0.0 MB. The existing folder is never moved or deleted.
+if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ] \
+  && [ -s "$ROOT/scripts/lightning/deriv-servers/servers.dat" ] \
+  && ! mt5_broker_has_servers "$BROKER"; then
+  say "The official $BROKER server list is bundled; seeding it into the existing terminal."
+  if seed_servers_dat; then
+    adopt
+    if verify_install; then finish_ok; fi
+  fi
 fi
 
 # A generic install in the way makes the next install land on top of it.
