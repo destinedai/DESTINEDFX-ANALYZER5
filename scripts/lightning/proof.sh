@@ -17,6 +17,7 @@ set -uo pipefail
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 PYTHON_BIN="${PYTHON_BIN:-$(bridge_python 2>/dev/null || command -v python3 || true)}"
 export PYTHON_BIN
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 
 echo "== health =="
 T0="$(date +%s%3N 2>/dev/null || echo 0)"
@@ -67,6 +68,11 @@ else
 fi
 echo "mt5_log=$LOGS/mt5.log ($(stat -c%s "$LOGS/mt5.log" 2>/dev/null || echo 0) bytes)"
 tail -n 5 "$LOGS/mt5.log" 2>/dev/null || true
+REAL_LOG="$(ls -1t "$WINEPREFIX"/drive_c/Program/logs/*.log 2>/dev/null | head -n 1 || true)"
+if [ -n "$REAL_LOG" ]; then
+  echo "mt5_real_log=$REAL_LOG"
+  tail -n 4 "$REAL_LOG" 2>/dev/null || true
+fi
 echo
 echo "== login (file or env, password never shown) =="
 _PROOF_MODE="$(printf '%s' "${MT5_MODE:-demo}" | tr 'a-z' 'A-Z')"
