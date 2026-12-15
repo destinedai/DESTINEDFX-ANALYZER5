@@ -139,7 +139,7 @@ broker_login_proof() {
       "$WINEPREFIX/drive_c/Program Files"/*/logs/*.log \
       "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
       [ -f "$f" ] || continue
-      grep -haiE 'authorized on|authorization succeeded|logged in as' "$f" 2>/dev/null || true
+      tr -d '\0' < "$f" 2>/dev/null | grep -haiE 'authorized on|authorization succeeded|logged in as' 2>/dev/null || true
     done
   } | { if [ -n "$login" ]; then grep -F "$login"; else cat; fi; } \
     | { if [ -n "$server" ]; then grep -aiF "authorized on $server"; else cat; fi; } \

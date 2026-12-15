@@ -119,7 +119,7 @@ if [ -n "$DIR" ] && [ -f "$DIR/terminal64.exe" ]; then
   else
     skip "MT5 process is not running; log in first"
   fi
-  if grep -aqiE 'authorized on|login successful' "$DIR"/logs/*.log 2>/dev/null; then
+  if cat "$DIR"/logs/*.log 2>/dev/null | tr -d '\0' | grep -aqiE 'authorized on|login successful'; then
     pass "a login line exists in the MT5 log"
   else
     skip "no login line in the MT5 log yet; log in first"

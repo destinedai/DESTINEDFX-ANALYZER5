@@ -98,7 +98,7 @@ mt5_login_authorized() {
   local f line
   while IFS= read -r f; do
     [ -f "$f" ] || continue
-    line="$(grep -aiE 'authorized on|authorization succeeded|logged in as|login [0-9]{4,}' "$f" 2>/dev/null | tail -n 1)"
+    line="$(tr -d '\0' < "$f" 2>/dev/null | grep -aiE 'authorized on|authorization succeeded|logged in as|login [0-9]{4,}' 2>/dev/null | tail -n 1)"
     case "$line" in
       *uthorized*|*ogged*|*ogin*) printf '%s\n' "$line"; return 0 ;;
     esac
@@ -112,5 +112,5 @@ EOF
 mt5_login_evidence_line() {
   local f
   f="$(mt5_latest_log)" || return 1
-  grep -aiE 'authorized on|login|invalid account|invalid password|account disabled|no connection|failed' "$f" 2>/dev/null | tail -n 1
+  tr -d '\0' < "$f" 2>/dev/null | grep -aiE 'authorized on|login|invalid account|invalid password|account disabled|no connection|failed' 2>/dev/null | tail -n 1
 }

@@ -231,7 +231,10 @@ login_log_files() {
 login_log_text() {
   local f
   while IFS= read -r f; do
-    [ -f "$f" ] && cat "$f" 2>/dev/null || true
+    [ -f "$f" ] || continue
+    # MT5 writes UTF-16LE (ASCII chars separated by NUL). Remove the NULs
+    # before grep; UTF-8 logs pass through unchanged.
+    tr -d '\0' < "$f" 2>/dev/null || true
   done <<EOF
 $(login_log_files)
 EOF

@@ -71,7 +71,7 @@ tail -n 5 "$LOGS/mt5.log" 2>/dev/null || true
 REAL_LOG="$(ls -1t "$WINEPREFIX"/drive_c/Program/logs/*.log 2>/dev/null | head -n 1 || true)"
 if [ -n "$REAL_LOG" ]; then
   echo "mt5_real_log=$REAL_LOG"
-  tail -n 4 "$REAL_LOG" 2>/dev/null || true
+  tr -d '\0' < "$REAL_LOG" 2>/dev/null | tail -n 4 || true
 fi
 echo
 echo "== login (file or env, password never shown) =="

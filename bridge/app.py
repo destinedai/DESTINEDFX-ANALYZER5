@@ -2837,6 +2837,20 @@ def wine_status():
     }
 
 
+def _read_mt5_log(path):
+    """MT5 logs are UTF-16LE (every ASCII byte followed by NUL), not UTF-8.
+
+    Read bytes, decode UTF-16LE when NULs/BOM are present, otherwise UTF-8.
+    Strip any remaining NULs before regex/grep.
+    """
+    raw = path.read_bytes()
+    if raw.startswith(b'\xff\xfe') or b'\x00' in raw[:200]:
+        text = raw.decode('utf-16le', errors='ignore')
+    else:
+        text = raw.decode('utf-8', errors='ignore')
+    return text.replace('\x00', '')
+
+
 def mt5_log_proof():
     """Prove the terminal login from the real MT5 log, not from the EA heartbeat.
 
@@ -2858,7 +2872,7 @@ def mt5_log_proof():
             return 0
     for path in sorted(set(files), key=_mtime, reverse=True):
         try:
-            text = path.read_text(encoding='utf-8', errors='ignore')[-600_000:]
+            text = _read_mt5_log(path)[-600_000:]
         except OSError:
             continue
         lines = text.splitlines()
@@ -3643,7 +3657,7 @@ def _mt5_login_proof(account_id, pairing_id):
                 continue
             for log in logs.glob('*.log'):
                 try:
-                    text = log.read_text(encoding='utf-8', errors='ignore')
+                    text = _read_mt5_log(log)
                 except OSError:
                     continue
                 for line in text.splitlines():

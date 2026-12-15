@@ -646,11 +646,11 @@ def test_program_log_proof_fast_path_does_not_kill_terminal(tmp_path):
     (program / "Config/servers.dat").write_bytes(b"R" * 47000)
     logs = program / "logs"
     logs.mkdir()
-    (logs / "20261215.log").write_text(
+    (logs / "20261215.log").write_bytes((
         "11:33:27.493 Network '700004': authorized on Deriv-Demo through Access Point 1\n"
         "11:33:29.619 Network '700004': terminal synchronized with Deriv.com Limited: 0 positions, 0 orders, 730 symbols, 0 spreads\n"
         "11:33:29.619 Network '700004': trading has been enabled, demo account - hedging mode\n"
-    )
+    ).encode("utf-16le"))
     proc = subprocess.Popen([str(program / "terminal64.exe"), "30"])
     try:
         out = run_login(repo, home, make_bin(tmp_path), "DERIV")

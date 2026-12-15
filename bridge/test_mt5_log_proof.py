@@ -11,17 +11,18 @@ from fastapi.testclient import TestClient
 
 import app
 
+LOG_TEXT = (
+    "11:33:27.493 Network '202946319': authorized on Deriv-Demo through Access Point 1\n"
+    "11:33:29.619 Network '202946319': terminal synchronized with Deriv.com Limited: 0 positions, 0 orders, 730 symbols, 0 spreads\n"
+    "11:33:29.619 Network '202946319': trading has been enabled, demo account - hedging mode\n"
+)
 
-def test_program_log_proof_and_health(tmp_path, monkeypatch):
+
+def test_program_log_proof_and_health_utf16le(tmp_path, monkeypatch):
     prefix = tmp_path / 'wine'
     logs = prefix / 'drive_c/Program/logs'
     logs.mkdir(parents=True)
-    (logs / '20261215.log').write_text(
-        "11:33:27.493 Network '202946319': authorized on Deriv-Demo through Access Point 1\n"
-        "11:33:29.619 Network '202946319': terminal synchronized with Deriv.com Limited: 0 positions, 0 orders, 730 symbols, 0 spreads\n"
-        "11:33:29.619 Network '202946319': trading has been enabled, demo account - hedging mode\n",
-        encoding='utf-8',
-    )
+    (logs / '20261215.log').write_bytes(LOG_TEXT.encode('utf-16le'))
     monkeypatch.setenv('WINEPREFIX', str(prefix))
     monkeypatch.setattr(app, '_active_mt5_status', {
         'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': '',
@@ -42,3 +43,16 @@ def test_program_log_proof_and_health(tmp_path, monkeypatch):
     assert status['login'] == '202946319'
     assert status['server'] == 'Deriv-Demo'
     assert status['account_mode'] == 'DEMO'
+
+
+def test_program_log_proof_utf8_fallback(tmp_path, monkeypatch):
+    prefix = tmp_path / 'wine'
+    logs = prefix / 'drive_c/Program/logs'
+    logs.mkdir(parents=True)
+    (logs / '20261215.log').write_text(LOG_TEXT, encoding='utf-8')
+    monkeypatch.setenv('WINEPREFIX', str(prefix))
+
+    proof = app.mt5_log_proof()
+    assert proof['proven'] is True
+    assert proof['login'] == '202946319'
+    assert proof['server'] == 'Deriv-Demo'
