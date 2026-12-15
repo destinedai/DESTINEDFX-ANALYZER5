@@ -117,7 +117,7 @@ say "Wine: $WINE_BIN ($("$WINE_BIN" --version 2>/dev/null || echo 'version unkno
 # not required: the terminal fetches the broker .srv at the first login. The
 # old server-label gate reinstalled a working terminal again and again.
 INSTALLED_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
-if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ]; then
+if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ] && mt5_broker_has_servers "$BROKER"; then
   # The installer may have written "MetaTrader 5" or "MetaTrader 5 Terminal".
   # Move that generic folder into the broker's own folder once.
   if [ "$INSTALLED_DIR" != "$DEST_DIR" ] && [ "$(basename "$INSTALLED_DIR")" != "Program" ]; then
@@ -127,14 +127,15 @@ if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_
     fi
   fi
   say "OK: $BROKER MT5 is already installed: $INSTALLED_DIR/terminal64.exe"
-  if mt5_broker_has_servers "$BROKER"; then
-    say "OK: servers.dat has $BROKER servers: $(mt5_broker_server_labels "$BROKER" | head -3 | tr '\n' ' ')"
-  else
-    say "note: servers.dat has no $BROKER label yet; the terminal fetches it at the first login."
-  fi
+  say "OK: servers.dat has $BROKER servers: $(mt5_broker_server_labels "$BROKER" | head -3 | tr '\n' ' ')"
   say "Install $BROKER took 0s (nothing to do)"
   printf 'MT5 INSTALLED - %s - %s\n' "$BROKER" "$INSTALLED_DIR" >> "$LOG_FILE"
   exit 0
+fi
+if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ] && ! mt5_broker_has_servers "$BROKER"; then
+  say "The existing terminal has no $BROKER server list: $INSTALLED_DIR"
+  say "Installing the official $BROKER terminal to add the real server list."
+  say "The existing folder is kept in place; nothing is moved or deleted."
 fi
 
 wineserver_bin() {
@@ -617,26 +618,34 @@ run_once_guarded() {
 
 # ---- E. real checks with the labels that were found ----------------------
 seed_servers_dat() {
-  local src
-  mkdir -p "$DEST_DIR/config" 2>/dev/null || true
+  local src term_dir
+  term_dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+  [ -n "$term_dir" ] || term_dir="$DEST_DIR"
+  mkdir -p "$term_dir/config" 2>/dev/null || true
   for src in \
     "$ROOT/.data/deriv/servers.dat" \
     "$ROOT/scripts/lightning/deriv-servers.dat" \
     "$ROOT/.data/secrets/deriv-servers.dat"; do
     [ -s "$src" ] || continue
-    if cp -f "$src" "$DEST_DIR/config/servers.dat"; then
+    if cp -f "$src" "$term_dir/config/servers.dat"; then
       say "Copied a known-good $BROKER servers.dat from $src"
       return 0
     fi
   done
+  # The branded installer is the authoritative server list. Extract it even
+  # when the generic MetaQuotes terminal was installed first.
+  if mt5_seed_servers_dat_from_installer "$BROKER" "$BRANDED_EXE" "$term_dir"; then
+    say "Extracted the real $BROKER servers.dat from $BRANDED_EXE"
+    return 0
+  fi
   # Any earlier install in this prefix that still carries a broker server
   # list. A --force-reinstall move or a parked generic folder keeps one.
   while IFS= read -r src; do
     [ -n "$src" ] || continue
-    [ "$src" = "$DEST_DIR/config/servers.dat" ] && continue
+    [ "$src" = "$term_dir/config/servers.dat" ] && continue
     if grep -qi "$(mt5_broker_server_prefix "$BROKER")" "$src" 2>/dev/null \
       || strings -e l "$src" 2>/dev/null | grep -qi "$(mt5_broker_server_prefix "$BROKER")"; then
-      if cp -f "$src" "$DEST_DIR/config/servers.dat"; then
+      if cp -f "$src" "$term_dir/config/servers.dat"; then
         say "Copied the $BROKER server list from an earlier install: $src"
         return 0
       fi
@@ -912,7 +921,12 @@ park_generic_mt5 || true
 
 if [ "$SKIP_FULL" != "1" ]; then
   if method_full_bootstrapper; then
-    if verify_install; then finish_ok; fi
+    # A generic MetaQuotes terminal is not a usable $BROKER install: it has
+    # no $BROKER server list, so MT5 ignores Server=Deriv-Demo and never
+    # writes a login line. Only stop here when the broker list is present.
+    if mt5_broker_has_servers "$BROKER"; then
+      if verify_install; then finish_ok; fi
+    fi
     say "METHOD 1 gave a terminal but no $BROKER server list."
     say "  The MetaQuotes file carries only MetaQuotes servers, so $BROKER login is impossible from it."
     say "  METHOD 2 runs next, and it is not a retry of METHOD 1."
@@ -923,7 +937,9 @@ fi
 
 if method_branded_installer; then
   adopt
-  if verify_install; then finish_ok; fi
+  if mt5_broker_has_servers "$BROKER"; then
+    if verify_install; then finish_ok; fi
+  fi
   if [ -s "$TERMINAL" ] && ! mt5_broker_has_servers "$BROKER"; then
     if seed_servers_dat; then
       adopt
@@ -944,11 +960,19 @@ if install_from_package; then finish_ok; fi
 
 say "Nothing was deleted: folder $DEST_DIR, installer $BRANDED_EXE and log $LOG_FILE are kept."
 # An installer can ignore /path: and write "MetaTrader 5 Terminal". Adopt that
-# generic terminal into the broker folder and accept it: a terminal is an
-# install, and MT5 fetches the broker server list at the first login.
+# terminal into the broker folder. Before accepting it, make one last attempt
+# to put the real broker servers.dat beside it; a terminal without that file
+# cannot log in to Deriv.
 adopt
 if [ -n "$(mt5_broker_installed_dir "$BROKER" 2>/dev/null)" ]; then
-  say "The installer wrote a generic terminal; it was adopted as $BROKER MT5."
+  if ! mt5_broker_has_servers "$BROKER"; then
+    seed_servers_dat || true
+  fi
+  say "The installer wrote a terminal; it was adopted as $BROKER MT5."
+  if ! mt5_broker_has_servers "$BROKER"; then
+    say "WARNING: config/servers.dat still has no $BROKER server list."
+    say "         The login step will try to extract it from $BRANDED_EXE before starting."
+  fi
   verify_install || true
   finish_ok
 fi

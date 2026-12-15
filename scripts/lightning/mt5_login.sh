@@ -138,6 +138,10 @@ if [ -z "$SERVER" ] && [ "$BROKER" = "DERIV" ]; then
   [ "$MODE" = "LIVE" ] && SERVER="Deriv-Live" || SERVER="Deriv-Demo"
 fi
 
+# Show the source and the exact account/server/mode without the password.
+# This is how the owner checks a wrong login file without revealing it.
+echo "Login source: ${SECRET_FILE:-environment} (LOGIN=${LOGIN:-missing} SERVER=${SERVER:-missing} MODE=$MODE)"
+
 # No blind login: print exactly which value is missing, and where to put it.
 if [ -z "$LOGIN" ] || [ -z "$PASSWORD" ] || [ -z "$SERVER" ]; then
   echo "MT5 LOGIN: NOT SET [$BROKER $MODE]"
@@ -208,15 +212,48 @@ if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   exit 1
 fi
 
-# A server that is not in servers.dat yet is a warning, not a refusal. MT5
-# downloads the broker .srv at the first login, so a typed server such as
-# Deriv-Demo, FBS-Real or HFM-Real must still be tried. The old hard refusal
-# blocked a working terminal whose servers.dat was still generic.
+# The generic MetaQuotes terminal has no broker server list, so MT5 ignores
+# Server=Deriv-Demo and writes no login line. Pull the real list from the
+# official branded installer before starting. Nothing is fabricated.
+if ! mt5_broker_has_servers "$BROKER"; then
+  _seed_url="$(mt5_broker_installer_url "$BROKER" 2>/dev/null || true)"
+  _seed_exe=""
+  if [ -n "$_seed_url" ]; then
+    _seed_exe="$ROOT/.data/downloads/$(basename "${_seed_url%%\?*}")"
+    if [ ! -s "$_seed_exe" ]; then
+      mkdir -p "$ROOT/.data/downloads"
+      echo "Downloading the official $BROKER installer for its server list ..."
+      if curl -fsSL --max-time 180 "$_seed_url" -o "$_seed_exe.part"; then
+        mv -f "$_seed_exe.part" "$_seed_exe"
+      else
+        rm -f "$_seed_exe.part"
+        _seed_exe=""
+      fi
+    fi
+  fi
+  if [ -z "$_seed_exe" ]; then
+    for _cand in \
+      "$ROOT/.data/downloads/deriv5setup.exe" \
+      "$ROOT/.data/cache/deriv5setup.exe" \
+      "$ROOT/.data/downloads/broker5setup.exe"; do
+      [ -s "$_cand" ] && { _seed_exe="$_cand"; break; }
+    done
+  fi
+  if [ -n "$_seed_exe" ] && mt5_seed_servers_dat_from_installer "$BROKER" "$_seed_exe" "$TERMINAL_DIR"; then
+    echo "Seeded the real $BROKER servers.dat from $_seed_exe"
+  fi
+fi
+
+if ! mt5_broker_has_servers "$BROKER"; then
+  echo "WARNING: $BROKER config/servers.dat has no $BROKER server list."
+  echo "  The login still tries the typed server; MT5 may fetch the list itself."
+  echo "  If it fails, run: ./drivesh --force-reinstall $BROKER"
+fi
 if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
   _labels="$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
   echo "WARNING: $BROKER servers.dat does not list '$SERVER' yet."
   echo "  Servers on disk: ${_labels:-none}"
-  echo "  MT5 will fetch the server (.srv) from the broker at first login. Trying the typed server."
+  echo "  Trying the typed server."
 fi
 
 # One config per broker in the Wine drive_c root: C:\destinedfx-<broker>.ini.
@@ -299,6 +336,7 @@ if compgen -G "$LOG_DIR/*.log" >/dev/null 2>&1; then
 fi
 LAUNCH_LOG="$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5.log"
 : > "$LAUNCH_LOG"
+echo "Launcher log: $LAUNCH_LOG"
 echo "Starting $BROKER MT5 for login $LOGIN on $SERVER (password hidden)"
 nohup "$WINE_BIN" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" \
   >> "$LAUNCH_LOG" 2>&1 &
@@ -324,13 +362,26 @@ fi
 
 # Prove the login from this broker's own log. A process is not a login.
 log_text() { cat "$LOG_DIR"/*.log 2>/dev/null || true; }
-echo "Waiting for the $BROKER authorization (up to 60 s)"
-PROVEN=""
-for _ in $(seq 1 60); do
-  PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | grep -F "$LOGIN" | tail -n 1)"
-  [ -n "$PROVEN" ] && break
+# The first login also fetches the broker server list, so 60 s was too short.
+# Wait up to 180 s, then restart the terminal once with the same config.
+LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-180}"
+for _attempt in 1 2; do
+  echo "Waiting for the $BROKER authorization (attempt $_attempt/2, up to ${LOGIN_WAIT}s)"
   PROVEN=""
-  sleep 1
+  for _ in $(seq 1 "$LOGIN_WAIT"); do
+    PROVEN="$(log_text | grep -aiE 'authorized on|authorization succeeded|logged in as' | grep -F "$LOGIN" | tail -n 1)"
+    [ -n "$PROVEN" ] && break
+    PROVEN=""
+    sleep 1
+  done
+  [ -n "$PROVEN" ] && break
+  if [ "$_attempt" = "1" ]; then
+    echo "No login line after ${LOGIN_WAIT}s; restarting the terminal once with the same config."
+    kill_broker_terminal
+    : > "$LAUNCH_LOG"
+    nohup "$WINE_BIN" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" >> "$LAUNCH_LOG" 2>&1 &
+    sleep 3
+  fi
 done
 
 if [ -n "$PROVEN" ]; then
@@ -341,12 +392,13 @@ if [ -n "$PROVEN" ]; then
   exit 0
 fi
 
-ANSWER="$(log_text | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection' | tail -n 1)"
+ANSWER="$(log_text | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection|server not found|invalid server|cannot connect|network' | tail -n 1)"
 echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
 if [ -n "$ANSWER" ]; then
   echo "Broker answer: $(printf '%s' "$ANSWER" | sed 's/^[[:space:]]*//' | cut -c1-200)"
 else
-  echo "Broker answer: no login line in $LOG_DIR after 60 s."
+  echo "Broker answer: no login line in $LOG_DIR after ${LOGIN_WAIT}s per attempt."
+  echo "  The terminal wrote no authorization line; check the launcher log below for the Wine/startup error."
 fi
 echo "Log folder: $LOG_DIR"
 _log_file="$(ls -1t "$LOG_DIR"/*.log 2>/dev/null | head -n 1 || true)"
@@ -355,6 +407,8 @@ if [ -n "$_log_file" ]; then
 else
   echo "No log file was written in $LOG_DIR."
 fi
+echo "Launcher log: $LAUNCH_LOG"
+tail -n 20 "$LAUNCH_LOG" 2>/dev/null | sed 's/^/  /' || true
 printf 'FAILED BECAUSE no %s authorization for %s on %s - log: %s\n' \
   "$BROKER" "$LOGIN" "$SERVER" "${_log_file:-$LOG_DIR}" \
   >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true

@@ -283,6 +283,36 @@ EOF
   return 1
 }
 
+# Pull a broker's real servers.dat out of its branded installer and write it
+# into <terminal-dir>/config/servers.dat. The generic MetaQuotes bootstrapper
+# carries no broker server list, so MT5 ignores Server=Deriv-Demo and writes
+# no login line. The branded installer is the authoritative source; nothing
+# is fabricated here. innoextract handles Inno Setup, 7z is the fallback.
+mt5_seed_servers_dat_from_installer() {
+  local broker="$1" exe="$2" dest_dir="$3" prefix work found
+  [ -s "$exe" ] || return 1
+  [ -n "$dest_dir" ] || return 1
+  prefix="$(mt5_broker_server_prefix "$broker")" || return 1
+  work="$(mktemp -d "${TMPDIR:-/tmp}/mt5-servers.XXXXXX")" || return 1
+  if command -v innoextract >/dev/null 2>&1; then
+    innoextract -s -e -d "$work" "$exe" >/dev/null 2>&1 || true
+  fi
+  if ! find "$work" -iname 'servers.dat' -type f 2>/dev/null | grep -q .; then
+    if command -v 7z >/dev/null 2>&1; then
+      7z x -y -o"$work" "$exe" >/dev/null 2>&1 || true
+    fi
+  fi
+  found="$(find "$work" -iname 'servers.dat' -type f 2>/dev/null | head -n 1)"
+  if [ -n "$found" ] && { strings -e l "$found" 2>/dev/null | grep -qi "$prefix" || strings -a "$found" 2>/dev/null | grep -qi "$prefix"; }; then
+    mkdir -p "$dest_dir/config" || { rm -rf "$work"; return 1; }
+    cp -f "$found" "$dest_dir/config/servers.dat" || { rm -rf "$work"; return 1; }
+    rm -rf "$work"
+    return 0
+  fi
+  rm -rf "$work"
+  return 1
+}
+
 # True when the exact server name from a login is known to this broker's own
 # terminal folder.
 mt5_broker_has_server() {

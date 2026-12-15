@@ -29,6 +29,7 @@ PACKAGES=(
   "unzip for a .zip package|unzip"
   "7z for a .7z package|p7zip-full"
   "cabextract for vendor cabs|cabextract"
+  "innoextract for the broker server list|innoextract"
   "winbind for name lookup in Wine|winbind"
   "xvfb for a headless display|xvfb"
   "x11-utils (xdpyinfo)|x11-utils"

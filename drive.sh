@@ -80,6 +80,7 @@ export BRIDGE_TRUSTED_PROXIES="${BRIDGE_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10
 export DISPLAY="${DISPLAY:-:1}"
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export WINEARCH="${WINEARCH:-win64}"
+export WINEBOOT_LOG="$LOGS/wineboot.log"
 # One Wine for every child. A plain "wine" that launches a prefix built by
 # wine-staging is the proven ghost window and install hang.
 wine_launch_path_fix
@@ -282,14 +283,20 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   # --force-reinstall deletes that broker folder and installs it clean.
   # terminal64.exe is the proof of an install. A broker label in servers.dat
   # is not required: MT5 fetches the broker .srv at the first login.
-  if [ "$FORCE_REINSTALL" = "1" ] || [ -z "$MT5_TERMINAL" ] || [ ! -f "$MT5_TERMINAL" ]; then
-    if [ "$FORCE_REINSTALL" != "1" ]; then
+  _have_broker_servers=""
+  if [ -n "$(broker_terminal_dir)" ] && [ -n "$(mt5_server_labels_in "$(broker_terminal_dir)" "$BROKER" 2>/dev/null)" ]; then
+    _have_broker_servers=1
+  fi
+  if [ "$FORCE_REINSTALL" = "1" ] || [ -z "$MT5_TERMINAL" ] || [ ! -f "$MT5_TERMINAL" ] || [ -z "$_have_broker_servers" ]; then
+    if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$MT5_TERMINAL" ] && [ -f "$MT5_TERMINAL" ] && [ -z "$_have_broker_servers" ]; then
+      warn "The $BROKER terminal has no $BROKER server list; running the official installer to add it"
+    elif [ "$FORCE_REINSTALL" != "1" ]; then
       warn "The $BROKER terminal is missing; installing the official one"
     fi
     MT5_FORCE_REINSTALL="$FORCE_REINSTALL" "$ROOT/scripts/lightning/setup_broker_mt5.sh" "$BROKER" \
       || warn "$BROKER MT5 install stopped; the lines above say why and what to paste back"
   else
-    ok "Wine and $BROKER MT5 already installed"
+    ok "Wine and $BROKER MT5 already installed with its server list"
   fi
   MT5_TERMINAL="$(broker_terminal_dir)"
   [ -n "$MT5_TERMINAL" ] && MT5_TERMINAL="$MT5_TERMINAL/terminal64.exe"
@@ -336,12 +343,22 @@ if [ "${SKIP_VNC:-0}" != "1" ]; then
   step "5/8 Desktop running: VNC $VNC_PORT, noVNC $NOVNC_PORT, MT5"
   start_vnc_bg
   touch "$RUN/vnc.started"
-  for _ in $(seq 1 20); do
-    ss -ltn 2>/dev/null | grep -q ":$NOVNC_PORT " && break
+  # Wait for the noVNC HTTP page, not only the TCP port, so MT5 starts on a
+  # desktop that can actually show it.
+  for _ in $(seq 1 30); do
+    ss -ltn 2>/dev/null | grep -q ":$NOVNC_PORT " && \
+      curl -fsS --max-time 2 "http://127.0.0.1:$NOVNC_PORT/vnc.html" >/dev/null 2>&1 && break
     sleep 1
   done
   if [ "${SKIP_MT5:-0}" != "1" ]; then
-    start_mt5_bg
+    # When a login file/env exists, step 5b starts MT5 with the /config: file.
+    # Starting it here first only creates a window that step 5b must kill.
+    if [ -n "$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" 2>/dev/null || true)" ] || \
+       { [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; }; then
+      ok "MT5 starts with the login config in step 5b"
+    else
+      start_mt5_bg
+    fi
     touch "$RUN/mt5.started"
   fi
   ok "desktop started"
@@ -516,7 +533,7 @@ fi
 
 printf '\n'
 if [ "${PUBLIC_VALID:-0}" = "1" ]; then
-  printf 'READY — Open this link: %s · App: open DestinedFX, tap Bot, it auto-connects.\n' "$NOVNC_PUBLIC"
+  printf 'READY — Open this link: %s · App: open DestinedFX, tap Trade, it auto-connects.\n' "$NOVNC_PUBLIC"
   if [ -n "${NOVNC_DIRECT:-}" ]; then
     printf 'Old 6080 link (works only if this studio exposes port 6080): %s\n' "$NOVNC_DIRECT"
   fi

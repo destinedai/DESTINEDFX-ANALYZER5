@@ -196,6 +196,7 @@ wine_prefix_ready() {
 wineboot_works() {
   local prefix="${1:-${WINEPREFIX:-$HOME/.wine}}"
   local bootcmd="wineboot"
+  local blog="${WINEBOOT_LOG:-${TMPDIR:-/tmp}/wineboot-check.log}"
   if wine_is_staging; then
     local _w _b _c _bc _line=""
     _line="$(wine_staging_candidates 2>/dev/null || true)"
@@ -204,9 +205,9 @@ wineboot_works() {
   fi
   command -v "$bootcmd" >/dev/null 2>&1 || [ -x "$bootcmd" ] || return 1
   if command -v timeout >/dev/null 2>&1; then
-    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" timeout 120 "$bootcmd" -u >/dev/null 2>&1
+    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" timeout 300 "$bootcmd" -u >>"$blog" 2>&1
   else
-    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" "$bootcmd" -u >/dev/null 2>&1
+    WINEPREFIX="$prefix" WINEARCH="${WINEARCH:-win64}" "$bootcmd" -u >>"$blog" 2>&1
   fi
 }
 
