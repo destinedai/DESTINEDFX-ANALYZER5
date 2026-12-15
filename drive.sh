@@ -552,8 +552,33 @@ if [ -n "$PUBLIC" ] && [ "${PUBLIC_VALID:-0}" = "1" ]; then
   chmod 600 "$DATA/bridge_link.txt" 2>/dev/null || true
 fi
 
+# Broker login state first. Never print FAILED BECAUSE after READY.
+_MT5_LOGIN_OK=1
+if [ "${SKIP_MT5:-0}" != "1" ]; then
+  _login="$(broker_secret_field LOGIN || echo '')"
+  _server="$(broker_secret_field SERVER || echo '')"
+  _proof="$(broker_login_proof)"
+  if [ -n "$_proof" ]; then
+    printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE_UP" "${_login:-?}" "${_server:-?}"
+    printf 'Proof (MT5 log): %s\n' "$(printf '%s' "$_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+    _MT5_LOGIN_OK=1
+  elif [ -z "$(broker_terminal_dir)" ]; then
+    printf 'FAILED BECAUSE no %s terminal is installed - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"
+    _MT5_LOGIN_OK=0
+  elif ! mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
+    printf 'FAILED BECAUSE no %s %s login file: set MT5_%s_%s_LOGIN, MT5_%s_%s_SERVER and MT5_%s_%s_PASSWORD, or make .data/secrets/%s-%s.ini - log: %s\n' \
+      "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "${LOWER_SUB}" "$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z')" "$LOGS/$LOWER_SUB-mt5-install.log"
+    _MT5_LOGIN_OK=0
+  else
+    printf 'FAILED BECAUSE the %s terminal did not confirm the %s login - log: %s\n' "$BROKER" "$MODE_UP" "$LOGS/$LOWER_SUB-mt5-install.log"
+    _MT5_LOGIN_OK=0
+  fi
+fi
+
 printf '\n'
-if [ "${PUBLIC_VALID:-0}" = "1" ]; then
+if [ "$_MT5_LOGIN_OK" != "1" ]; then
+  printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the FAILED line above.\n'
+elif [ "${PUBLIC_VALID:-0}" = "1" ]; then
   printf 'READY — Open this link: %s · App: open DestinedFX, tap Trade, it auto-connects.\n' "$NOVNC_PUBLIC"
   if [ -n "${NOVNC_DIRECT:-}" ]; then
     printf 'Old 6080 link (works only if this studio exposes port 6080): %s\n' "$NOVNC_DIRECT"
@@ -565,22 +590,5 @@ else
   printf 'PUBLIC URL INVALID — %s\n' "${PUBLIC:-<none yet>}"
   printf 'The public link above does not resolve by DNS from here, so it is not printed as READY.\n'
   printf 'Local checks passed above (Bridge + desktop). Set BRIDGE_PUBLIC_URL to the real URL, then run ./drive.sh again.\n'
-fi
-# Broker login state, in plain words. The password itself is never printed.
-# The last line is always ONE sentence: either the proof of the login or the
-# exact reason it did not happen, with the log path.
-if [ "${SKIP_MT5:-0}" != "1" ]; then
-  _login="$(broker_secret_field LOGIN || echo '')"
-  _server="$(broker_secret_field SERVER || echo '')"
-  if [ -n "$(broker_login_proof)" ]; then
-    printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE_UP" "${_login:-?}" "${_server:-?}"
-  elif [ -z "$(broker_terminal_dir)" ]; then
-    printf 'FAILED BECAUSE no %s terminal is installed - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"
-  elif ! mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
-    printf 'FAILED BECAUSE no %s %s login file: set MT5_%s_%s_LOGIN, MT5_%s_%s_SERVER and MT5_%s_%s_PASSWORD, or make .data/secrets/%s-%s.ini - log: %s\n' \
-      "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "$BROKER" "$MODE_UP" "${LOWER_SUB}" "$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z')" "$LOGS/$LOWER_SUB-mt5-install.log"
-  else
-    printf 'FAILED BECAUSE the %s terminal did not confirm the %s login - log: %s\n' "$BROKER" "$MODE_UP" "$LOGS/$LOWER_SUB-mt5-install.log"
-  fi
 fi
 FINAL_LINE=1

@@ -9,6 +9,12 @@
 set -uo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "$0")")/common.sh"
+# Source the same helpers drive.sh uses, so wine_owned_bin and the login-file
+# reader are always defined even if an older common.sh is cached.
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_prefix.sh"
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/mt5_brokers.sh"
 PYTHON_BIN="${PYTHON_BIN:-$(bridge_python 2>/dev/null || command -v python3 || true)}"
 export PYTHON_BIN
 
@@ -17,6 +23,22 @@ T0="$(date +%s%3N 2>/dev/null || echo 0)"
 curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/health" || echo "health: no answer"
 T1="$(date +%s%3N 2>/dev/null || echo 0)"
 case "$T0$T1" in *[!0-9]*) ;; *) echo; echo "health_ms=$((T1-T0))" ;; esac
+echo
+echo "== MT5 process =="
+MT5_PIDS="$(pgrep -af 'terminal64\.exe' 2>/dev/null || true)"
+if [ -n "$MT5_PIDS" ]; then
+  echo "mt5: running"
+  printf '%s\n' "$MT5_PIDS" | head -n 5
+else
+  echo "mt5: not found by pgrep"
+fi
+echo "== wine =="
+WINE_BIN="$(wine_owned_bin 2>/dev/null || true)"
+if [ -n "$WINE_BIN" ]; then
+  echo "wine=$WINE_BIN ($("$WINE_BIN" --version 2>/dev/null | head -1))"
+else
+  echo "wine: no owned staging binary found; pgrep terminal64.exe above is the live proof"
+fi
 echo
 echo "== MT5 window =="
 if command -v xdotool >/dev/null 2>&1; then
@@ -46,8 +68,18 @@ fi
 echo "mt5_log=$LOGS/mt5.log ($(stat -c%s "$LOGS/mt5.log" 2>/dev/null || echo 0) bytes)"
 tail -n 5 "$LOGS/mt5.log" 2>/dev/null || true
 echo
-echo "== login (env only, password never shown) =="
-echo "mode=$MT5_MODE login_set=$([ -n "${MT5_LOGIN:-}" ] && echo yes || echo no) server=${MT5_SERVER:-unset} password_set=$([ -n "${MT5_PASSWORD:-}" ] && echo yes || echo no)"
+echo "== login (file or env, password never shown) =="
+_PROOF_MODE="$(printf '%s' "${MT5_MODE:-demo}" | tr 'a-z' 'A-Z')"
+_PROOF_SECRET="$(mt5_secret_file_for DERIV "$_PROOF_MODE" "$ROOT" 2>/dev/null || true)"
+if [ -f "$_PROOF_SECRET" ]; then
+  _PROOF_LOGIN="$(mt5_secret_value_any "$_PROOF_SECRET" LOGIN MT5_LOGIN ACCOUNT USER 2>/dev/null || true)"
+  _PROOF_SERVER="$(mt5_secret_value_any "$_PROOF_SECRET" SERVER MT5_SERVER 2>/dev/null || true)"
+  _PROOF_FILE_MODE="$(mt5_secret_mode "$_PROOF_SECRET" 2>/dev/null || true)"
+  _PROOF_PASSWORD="$(mt5_secret_value_any "$_PROOF_SECRET" PASSWORD MT5_PASSWORD PASS 2>/dev/null || true)"
+  echo "source=$_PROOF_SECRET mode=$(printf '%s' "${_PROOF_FILE_MODE:-$_PROOF_MODE}" | tr 'A-Z' 'a-z') login_set=$([ -n "$_PROOF_LOGIN" ] && echo yes || echo no) login=${_PROOF_LOGIN:-unset} server=${_PROOF_SERVER:-unset} password_set=$([ -n "$_PROOF_PASSWORD" ] && echo yes || echo no)"
+else
+  echo "source=environment mode=$MT5_MODE login_set=$([ -n "${MT5_LOGIN:-}" ] && echo yes || echo no) login=${MT5_LOGIN:-unset} server=${MT5_SERVER:-unset} password_set=$([ -n "${MT5_PASSWORD:-}" ] && echo yes || echo no)"
+fi
 echo
 echo "== host =="
 URL="$(public_url_from_env || true)"
@@ -56,13 +88,17 @@ if [ -n "$URL" ] && public_url_resolves "$URL"; then echo "dns: resolves"; else 
 curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/vnc/status" || true; echo
 echo "== supervisors =="
 for S in autowake keepalive bridge mt5 vnc; do
+  if [ "$S" = "mt5" ] && [ -n "$MT5_PIDS" ]; then
+    echo "mt5: running (pgrep)"
+    continue
+  fi
   if pid_alive "$RUN/$S.pid"; then echo "$S: running pid=$(cat "$RUN/$S.pid" 2>/dev/null)"; else echo "$S: not running (pid file $RUN/$S.pid)"; fi
 done
 pgrep -af 'autowake.sh|keepalive.sh|terminal64.exe|Xtigervnc' 2>/dev/null | head -n 10 || true
 FREE_KB="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
 case "$FREE_KB" in ''|*[!0-9]*) ;; *) echo "mem_available_mb=$((FREE_KB/1024))";; esac
 echo
-echo "== analyzer feed (candles per symbol x timeframe) =="
+echo "== local MT5 EA feed (optional; not the APK chart source) =="
 curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/v1/analyzer/market-state" > "$LOGS/proof-market.json" 2>/dev/null || true
 "$PYTHON_BIN" - "$LOGS/proof-market.json" <<'PY' 2>/dev/null || echo "analyzer feed: no market-state yet (terminal/EA not publishing)"
 import json, sys, collections
@@ -81,4 +117,25 @@ for sym in ("EURUSD","GBPUSD","XAUUSD"):
         row.append(f"{tf}={n}")
     print(sym, " ".join(row))
 PY
-echo "proof done. Full health JSON above; window title must read MetaTrader; analyzer rows must be >=22 (non-empty, no crash)."
+echo
+echo "== APK analyzer feed (Biquote, same source as the app) =="
+for SYM in EURUSD GBPUSD XAUUSD; do
+  JSON="$LOGS/proof-biquote-$SYM.json"
+  HTTP="$(curl -sS -m 15 -o "$JSON" -w '%{http_code}' "https://biquote.io/api/$SYM/ohlc?interval=15m&limit=200" 2>/dev/null || echo 000)"
+  BARS="$("$PYTHON_BIN" - "$JSON" <<'PY' 2>/dev/null || echo 0
+import json, sys
+try:
+    print(len(json.load(open(sys.argv[1])).get('bars') or []))
+except Exception:
+    print(0)
+PY
+)"
+  case "$BARS" in ''|*[!0-9]*) BARS=0 ;; esac
+  if [ "$BARS" -ge 22 ]; then
+    echo "$SYM M15 connected=True candles=$BARS http=$HTTP"
+  else
+    echo "$SYM M15 connected=False candles=$BARS http=$HTTP"
+  fi
+done
+echo
+echo "proof done. Health must show broker_login:true/proven:true; Biquote rows must be >=22."

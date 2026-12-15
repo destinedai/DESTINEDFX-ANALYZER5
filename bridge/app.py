@@ -2837,12 +2837,73 @@ def wine_status():
     }
 
 
+def mt5_log_proof():
+    """Prove the terminal login from the real MT5 log, not from the EA heartbeat.
+
+    This Studio writes C:\\Program\\logs\\<date>.log. The old /health used only
+    _active_mt5_status, so it said false while the terminal was authorized.
+    """
+    prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
+    files = []
+    for pattern in (
+        'drive_c/Program/logs/*.log',
+        'drive_c/Program Files/*/logs/*.log',
+        'drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log',
+    ):
+        files.extend(prefix.glob(pattern))
+    def _mtime(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0
+    for path in sorted(set(files), key=_mtime, reverse=True):
+        try:
+            text = path.read_text(encoding='utf-8', errors='ignore')[-600_000:]
+        except OSError:
+            continue
+        lines = text.splitlines()
+        for line in reversed(lines):
+            match = re.search(r"Network\s+'(\d{4,})':\s+authorized on\s+([^\s]+)", line, re.I)
+            if not match:
+                continue
+            login, server = match.group(1), match.group(2)
+            sync = next((row.strip() for row in lines
+                         if login in row and 'terminal synchronized' in row.lower()), '')
+            trade = next((row.strip() for row in lines
+                          if login in row and 'trading has been enabled' in row.lower()), '')
+            if not sync or not trade:
+                continue
+            low = f'{server} {trade}'.lower()
+            mode = 'DEMO' if ('demo' in low or 'trial' in low) else (
+                'LIVE' if ('live' in low or 'real' in low) else '')
+            return {
+                'broker_login': True, 'proven': True,
+                'login': login, 'server': server, 'account_mode': mode,
+                'proof': line.strip()[:240],
+                'sync': sync[:240], 'trade': trade[:240],
+                'log': str(path),
+            }
+    return {'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': ''}
+
+
+def mt5_status_for_health():
+    global _active_mt5_status
+    active = dict(_active_mt5_status)
+    if active.get('proven') and active.get('login'):
+        return active
+    proof = mt5_log_proof()
+    if proof.get('proven'):
+        _active_mt5_status = proof
+        return proof
+    return active
+
+
 @app.get('/health')
 def health():
     lease=main_bridge_lease_status()
     return {
         'status':'ok','health_schema':2,'bridge_role':BRIDGE_ROLE,
-        'mt5_status': {'broker_login': dict(_active_mt5_status)},
+        'mt5_status': {'broker_login': mt5_status_for_health()},
         'wine_status': wine_status(),
         'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),
