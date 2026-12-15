@@ -1,0 +1,67 @@
+name: Deriv Server Files
+
+on:
+  workflow_dispatch:
+
+jobs:
+  extract:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the official Deriv installer and collect its server files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = Join-Path $env:RUNNER_TEMP 'deriv5setup.exe'
+          $dest = 'C:\DerivMT5Probe'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+          Invoke-WebRequest 'https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe' -OutFile $exe -TimeoutSec 120
+          Get-Item $exe | Format-List Name,Length
+
+          $p = Start-Process -FilePath $exe -ArgumentList ('/auto /path:"' + $dest + '"') -PassThru -WindowStyle Hidden
+          $p | Wait-Process -Timeout 240 -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 5
+
+          $roots = @($dest, 'C:\Program Files\Deriv MT5', 'C:\Program Files\MetaTrader 5', "$env:APPDATA\MetaQuotes")
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'deriv-server-files'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $found = @()
+
+          foreach ($root in $roots) {
+            if (-not (Test-Path $root)) { continue }
+            $files = Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -eq 'servers.dat' -or $_.Extension -eq '.srv' }
+            foreach ($f in $files) {
+              $safe = ($root -replace '[^A-Za-z0-9]+', '_').Trim('_')
+              $out = Join-Path $stage $safe
+              New-Item -ItemType Directory -Force -Path $out | Out-Null
+              Copy-Item $f.FullName (Join-Path $out $f.Name) -Force
+              $found += [pscustomobject]@{
+                Root = $root
+                Path = $f.FullName
+                Name = $f.Name
+                Size = $f.Length
+                Sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+              }
+            }
+          }
+
+          $found | ConvertTo-Json -Depth 3 |
+            Tee-Object -FilePath (Join-Path $env:GITHUB_WORKSPACE 'deriv-server-files.json') |
+            Out-Host
+          Get-ChildItem -Path $stage -Recurse -File | Format-Table FullName,Length
+
+      - name: Upload the real server files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deriv-server-files
+          path: |
+            deriv-server-files
+            deriv-server-files.json
+          if-no-files-found: warn
+          retention-days: 7
