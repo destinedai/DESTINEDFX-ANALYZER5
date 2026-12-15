@@ -8,6 +8,9 @@ ROOT="$(pwd)"
 export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 export DISPLAY="${DISPLAY:-:1}"
 
+# wine_owned_bin lives here; it must be defined before the WINE_BIN check.
+# shellcheck source=/dev/null
+. "$ROOT/scripts/lightning/wine_prefix.sh"
 # The branded terminal of this broker (MT5_BROKER, default DERIV).
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_terminal.sh"
@@ -40,8 +43,6 @@ export WINE_BIN
 # Fail fast on a broken prefix (wine32 missing -> no syswow64/kernel32.dll,
 # c0000135). Without this check MT5 starts as a ghost process with no
 # window and only /health mt5_status.reachable:false shows the failure.
-# shellcheck source=/dev/null
-. "$ROOT/scripts/lightning/wine_prefix.sh"
 # Launch with the same Wine that built the prefix (staging), never whatever
 # "wine" happens to be first in PATH.
 wine_launch_path_fix

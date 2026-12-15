@@ -25,6 +25,22 @@ export BRIDGE_DB_PATH="${BRIDGE_DB_PATH:-$DATA_DIR/bridge.sqlite3}"
 export DESTINEDFX_HOST_CONTROL_DIR="${DESTINEDFX_HOST_CONTROL_DIR:-$DATA_DIR/runtime}"
 export BRIDGE_PORT="${BRIDGE_PORT:-8000}"
 export BRIDGE_BASE_URL="${BRIDGE_BASE_URL:-http://localhost:$BRIDGE_PORT}"
+RUN_DIR="${BRIDGE_RUN_DIR:-$DATA_DIR/run}"
+mkdir -p "$RUN_DIR"
+
+bridge_listener_pid() {
+  local pid=""
+  if command -v ss >/dev/null 2>&1; then
+    pid="$(ss -tlnp 2>/dev/null | grep ":$BRIDGE_PORT " | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)"
+  fi
+  if [ -z "$pid" ] && command -v lsof >/dev/null 2>&1; then
+    pid="$(lsof -t -i ":$BRIDGE_PORT" 2>/dev/null | head -1 || true)"
+  fi
+  if [ -z "$pid" ]; then
+    pid="$(pgrep -f 'uvicorn bridge.app:app' 2>/dev/null | head -1 || true)"
+  fi
+  printf '%s\n' "$pid"
+}
 
 # These defaults are safe on every host and keep the vault working even when
 # detection fails: the DB is on local disk, so storage is durable, and plain
@@ -98,6 +114,8 @@ fi
 # One Bridge per port. A second copy would open the same SQLite database with
 # a different process state, so an already-answering Bridge is reused as is.
 if curl -s -m 3 "http://127.0.0.1:$BRIDGE_PORT/health" 2>/dev/null | grep -q '"status"'; then
+  _bridge_pid="$(bridge_listener_pid)"
+  [ -n "$_bridge_pid" ] && printf '%s\n' "$_bridge_pid" > "$RUN_DIR/bridge.pid"
   echo "Bridge already answers on port $BRIDGE_PORT; this script will not start a second copy."
   echo "Use ./drive.sh status, or stop the running Bridge first if you really need a restart."
   exit 0
@@ -116,6 +134,7 @@ else
   echo "               set BRIDGE_PUBLIC_URL to pin the exact value"
 fi
 
+printf '%s\n' "$$" > "$RUN_DIR/bridge.pid"
 exec "$PYTHON_BIN" -m uvicorn bridge.app:app \
   --host 0.0.0.0 --port "$BRIDGE_PORT" --workers 1 \
   --proxy-headers --forwarded-allow-ips "*"

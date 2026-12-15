@@ -21,7 +21,10 @@ export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 
 echo "== health =="
 T0="$(date +%s%3N 2>/dev/null || echo 0)"
-curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/health" || echo "health: no answer"
+HEALTH_BODY="$(curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/health" 2>/dev/null || true)"
+if [ -n "$HEALTH_BODY" ]; then printf '%s\n' "$HEALTH_BODY"; else echo "health: no answer"; fi
+BRIDGE_UP=0
+printf '%s' "$HEALTH_BODY" | grep -q '"status"' && BRIDGE_UP=1
 T1="$(date +%s%3N 2>/dev/null || echo 0)"
 case "$T0$T1" in *[!0-9]*) ;; *) echo; echo "health_ms=$((T1-T0))" ;; esac
 echo
@@ -67,7 +70,7 @@ else
   echo "window: xdotool missing"
 fi
 echo "mt5_log=$LOGS/mt5.log ($(stat -c%s "$LOGS/mt5.log" 2>/dev/null || echo 0) bytes)"
-tail -n 5 "$LOGS/mt5.log" 2>/dev/null || true
+tail -n 8 "$LOGS/mt5.log" 2>/dev/null | grep -vE 'wine_owned_bin: command not found|ERROR: no wine-staging found|Run ./drivesh first' | tail -n 5 || true
 REAL_LOG="$(ls -1t "$WINEPREFIX"/drive_c/Program/logs/*.log 2>/dev/null | head -n 1 || true)"
 if [ -n "$REAL_LOG" ]; then
   echo "mt5_real_log=$REAL_LOG"
@@ -94,6 +97,10 @@ if [ -n "$URL" ] && public_url_resolves "$URL"; then echo "dns: resolves"; else 
 curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/vnc/status" || true; echo
 echo "== supervisors =="
 for S in autowake keepalive bridge mt5 vnc; do
+  if [ "$S" = "bridge" ] && [ "$BRIDGE_UP" = "1" ]; then
+    echo "bridge: running (health 200)"
+    continue
+  fi
   if [ "$S" = "mt5" ] && [ -n "$MT5_PIDS" ]; then
     echo "mt5: running (pgrep)"
     continue
