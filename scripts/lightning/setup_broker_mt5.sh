@@ -935,6 +935,13 @@ else
   say "METHOD 1 skipped: MT5_SKIP_FULL_INSTALLER=1"
 fi
 
+# A missing broker server list outranks the skip switch: the branded
+# installer is the only file that carries the real Deriv server list.
+if [ "$SKIP_BRANDED" = "1" ] && ! mt5_broker_has_servers "$BROKER"; then
+  say "MT5_SKIP_DERIV_WEB_INSTALLER=1 is ignored: the terminal has no $BROKER server list."
+  SKIP_BRANDED=0
+fi
+
 if method_branded_installer; then
   adopt
   if mt5_broker_has_servers "$BROKER"; then
