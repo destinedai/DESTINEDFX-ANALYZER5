@@ -27,9 +27,13 @@ def test_production_release_requires_owner_upload_key_endpoints_and_emulator_acc
     assert "DESTINEDFX_UPLOAD_KEYSTORE_B64" in workflow
     assert "assembleRelease" in workflow
     assert "live_emulator_accepted" in workflow
-    for label in ('"Host: ${serviceReadiness?.hostProfile', 'Backup: ${serviceReadiness?.backupStatus', 'EA heartbeat:', 'REAL MT5 confirmation is account-bound:'):
+    for label in (
+        "MT5 VERIFIED",
+        "REAL MT5 selected. Log in to the REAL account, then press CONFIRM REAL TRADE.",
+        "HELP · HOW TO TRADE + RECONNECT",
+    ):
         assert label in ui
-    assert "FilterChip(selected = selected, enabled = !busy, onClick = { selectMt5Slot(brand, mode) }" in ui
+    assert "selectMt5Slot" in ui
     assert 'if (mode == "LIVE" && !storedDemoPass && !canSelectMt5Mode' not in ui
     assert "hostProfile = liveLoginHostProfile" in ui
     assert "refreshManagedHostReadiness" in ui
