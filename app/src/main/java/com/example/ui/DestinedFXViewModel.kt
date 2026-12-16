@@ -806,6 +806,14 @@ open class DestinedFXViewModel(
             val broker = candlestickHistoryByTimeframe[variant + "-" + tfKey].orEmpty()
             if (broker.isNotEmpty()) return broker
         }
+        if (tfKey == "W1" || tfKey == "MN") {
+            val daily = ensureChartCandles(symbol, "D1")
+            val aggregated = aggregateCandles(daily, tfKey)
+            if (aggregated.isNotEmpty()) {
+                candlestickHistoryByTimeframe[symbol + "-" + tfKey] = aggregated
+                return aggregated
+            }
+        }
         val fetched = withTimeoutOrNull(8_000L) {
             app.marketDataRepository.getCandles(symbol, tfKey, 200)
         }.orEmpty()
@@ -817,6 +825,36 @@ open class DestinedFXViewModel(
     }
 
     /**
+     * W1 and MN are derived from real completed D1 bars because the public feed rejects
+     * those intervals. No synthetic bar is created; an empty input stays empty.
+     */
+    private fun aggregateCandles(candles: List<Candle>, timeframe: String): List<Candle> {
+        if (candles.isEmpty()) return emptyList()
+        val grouped = LinkedHashMap<String, MutableList<Candle>>()
+        candles.forEach { candle ->
+            val date = java.time.Instant.ofEpochMilli(candle.timestamp)
+                .atZone(java.time.ZoneOffset.UTC).toLocalDate()
+            val key = when (timeframe) {
+                "W1" -> date.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString()
+                "MN" -> date.withDayOfMonth(1).toString()
+                else -> return candles
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(candle)
+        }
+        return grouped.values.map { rows ->
+            Candle(
+                timestamp = rows.first().timestamp,
+                open = rows.first().open,
+                high = rows.maxOf { it.high },
+                low = rows.minOf { it.low },
+                close = rows.last().close,
+                volume = rows.sumOf { it.volume },
+                complete = rows.all { it.complete },
+            )
+        }
+    }
+
+    /**
      * Chart bars for the Analyzer. Public live feed only, so no login is needed and a broker
      * account can never change an Analyzer bar. An empty list means "waiting"; no bar is faked.
      */
@@ -824,6 +862,14 @@ open class DestinedFXViewModel(
         if (isPreview) return emptyList()
         val tfKey = if (timeframe == "60") "H1" else timeframe
         val memoryKey = symbol + "-" + tfKey
+        if (tfKey == "W1" || tfKey == "MN") {
+            val daily = ensurePublicChartCandles(symbol, "D1")
+            val aggregated = aggregateCandles(daily, tfKey)
+            if (aggregated.isNotEmpty()) {
+                candlestickHistoryByTimeframe[memoryKey] = aggregated
+                return aggregated
+            }
+        }
         val fetched = withTimeoutOrNull(8_000L) {
             app.marketDataRepository.getCandles(symbol, tfKey, 200)
         }.orEmpty()

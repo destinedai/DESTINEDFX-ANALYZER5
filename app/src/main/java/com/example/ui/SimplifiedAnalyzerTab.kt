@@ -36,8 +36,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -87,8 +93,10 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.sqrt
 
-private val analyzerTimeframes = listOf("M1", "M5", "M15", "H1", "H4", "D1")
+private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN")
 
 private val analyzerPairs = listOf(
     "EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD", "ETHUSD", "AUDUSD", "US30", "US100"
@@ -97,10 +105,13 @@ private val analyzerPairs = listOf(
 internal fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
     "M1" -> "M5"
     "M5" -> "M15"
-    "M15" -> "H1"
+    "M15" -> "M30"
+    "M30" -> "H1"
     "H1" -> "H4"
     "H4" -> "D1"
-    "D1" -> "D1"
+    "D1" -> "W1"
+    "W1" -> "MN"
+    "MN" -> "MN"
     else -> "H1"
 }
 
@@ -380,8 +391,9 @@ fun SimplifiedAnalyzerTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Public live feed only. This price list is independent from every broker login.
-    val publicTickers by viewModel.publicTickers.collectAsStateWithLifecycle()
+    // MT5 quote first when logged in, public live feed otherwise. The chart uses the
+    // same broker-first source so Quotes, Chart and Trade do not disagree.
+    val publicTickers by viewModel.tickers.collectAsStateWithLifecycle()
 
     val selectedPair by viewModel.selectedTicker.collectAsStateWithLifecycle()
     val topTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
@@ -401,6 +413,15 @@ fun SimplifiedAnalyzerTab(
     var message by remember { mutableStateOf<String?>(null) }
     var savedItems by remember { mutableStateOf(loadSavedAnalyses(context)) }
     var openSaved by remember { mutableStateOf<SavedAnalysis?>(null) }
+    var ticketSide by remember { mutableStateOf("") }
+    var ticketVolume by remember { mutableStateOf("0.01") }
+    var ticketSl by remember { mutableStateOf("") }
+    var ticketTp by remember { mutableStateOf("") }
+    var ticketSending by remember { mutableStateOf(false) }
+    var ticketError by remember { mutableStateOf<String?>(null) }
+    var chartStyle by remember { mutableStateOf("CANDLE") }
+    var indicators by remember { mutableStateOf(setOf("MA20")) }
+    val executionAvailable = viewModel.analyzerExecutionAvailable()
 
     val nowMs by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
@@ -426,8 +447,8 @@ fun SimplifiedAnalyzerTab(
         bars = emptyList()
         plan = null
         while (true) {
-            val primary = viewModel.ensurePublicChartCandles(symbol, timeframe)
-            val higherBars = if (higher != timeframe) viewModel.ensurePublicChartCandles(symbol, higher) else emptyList()
+            val primary = viewModel.ensureChartCandles(symbol, timeframe)
+            val higherBars = if (higher != timeframe) viewModel.ensureChartCandles(symbol, higher) else emptyList()
             val fresh = primary.filter { it.complete }.map {
                 AnalyzerBar(timeframe, it.timestamp, it.open, it.high, it.low, it.close, true)
             } + higherBars.filter { it.complete }.map {
@@ -454,8 +475,8 @@ fun SimplifiedAnalyzerTab(
                 } else {
                     var readyBars = bars
                     if (readyBars.isEmpty()) {
-                        val primary = viewModel.ensurePublicChartCandles(symbol, timeframe)
-                        val higherBars = if (higher != timeframe) viewModel.ensurePublicChartCandles(symbol, higher) else emptyList()
+                        val primary = viewModel.ensureChartCandles(symbol, timeframe)
+                        val higherBars = if (higher != timeframe) viewModel.ensureChartCandles(symbol, higher) else emptyList()
                         readyBars = primary.filter { it.complete }.map {
                             AnalyzerBar(timeframe, it.timestamp, it.open, it.high, it.low, it.close, true)
                         } + higherBars.filter { it.complete }.map {
@@ -662,6 +683,36 @@ fun SimplifiedAnalyzerTab(
                     result.lines.take(5).forEach { line ->
                         Text("• $line", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                ticketSide = "BUY"
+                                ticketVolume = "0.01"
+                                ticketSl = analyzerFormat(result.stopLoss, symbol)
+                                ticketTp = analyzerFormat(result.takeProfit1, symbol)
+                                ticketError = null
+                            },
+                            enabled = result.signal != "WAIT" && executionAvailable && !ticketSending,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("analyzer_buy_ticket"),
+                            colors = ButtonDefaults.buttonColors(containerColor = MT5Blue, contentColor = TextPrimary)
+                        ) { Text("BUY", fontWeight = FontWeight.Black) }
+                        Button(
+                            onClick = {
+                                ticketSide = "SELL"
+                                ticketVolume = "0.01"
+                                ticketSl = analyzerFormat(result.stopLoss, symbol)
+                                ticketTp = analyzerFormat(result.takeProfit1, symbol)
+                                ticketError = null
+                            },
+                            enabled = result.signal != "WAIT" && executionAvailable && !ticketSending,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("analyzer_sell_ticket"),
+                            colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = TextPrimary)
+                        ) { Text("SELL", fontWeight = FontWeight.Black) }
+                    }
+                    if (!executionAvailable) {
+                        Text("Login to MT5 to enable the order ticket. No order is sent without a verified account.",
+                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
+                    }
                     Button(
                         onClick = {
                             val record = SavedAnalysis(
@@ -693,7 +744,35 @@ fun SimplifiedAnalyzerTab(
             }
         }
 
-        // 4. Chart from the same public bars
+        // 4. Chart controls and chart from the same broker-first bars
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("CANDLE", "LINE", "BARS").forEach { style ->
+                FilterChip(
+                    selected = chartStyle == style,
+                    onClick = { chartStyle = style },
+                    label = { Text(style, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("chart_style_$style")
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("MA20", "MA50", "BOLLINGER", "RSI14", "MACD", "STOCH").forEach { name ->
+                FilterChip(
+                    selected = name in indicators,
+                    onClick = {
+                        indicators = if (name in indicators) indicators - name else indicators + name
+                    },
+                    label = { Text(name, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("indicator_$name")
+                )
+            }
+        }
         Box(
             Modifier.fillMaxWidth().height(220.dp).background(ChartBackground, RoundedCornerShape(6.dp))
                 .border(1.dp, CardBorder, RoundedCornerShape(6.dp)).testTag("mt5_chart")
@@ -703,12 +782,17 @@ fun SimplifiedAnalyzerTab(
                 symbol = symbol,
                 timeframe = timeframe,
                 livePrice = displayedPrice,
+                chartStyle = chartStyle,
+                overlays = indicators,
                 modifier = Modifier.fillMaxSize()
             )
             Text(
-                "$symbol, $timeframe", color = TextSecondary, fontSize = 11.sp,
+                "$symbol, $timeframe · $chartStyle", color = TextSecondary, fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace, modifier = Modifier.padding(8.dp)
             )
+        }
+        if (indicators.isNotEmpty()) {
+            AnalyzerIndicatorPanel(bars, indicators)
         }
 
         // 5. Saved analysis list
@@ -775,6 +859,86 @@ fun SimplifiedAnalyzerTab(
             }
         )
     }
+
+    if (ticketSide.isNotBlank()) {
+        val entry = displayedPrice
+        val sl = ticketSl.trim().toDoubleOrNull()
+        val tp = ticketTp.trim().toDoubleOrNull()
+        val volume = ticketVolume.trim().toDoubleOrNull()
+        val risk = if (entry != null && sl != null) abs(entry - sl) else null
+        val reward = if (entry != null && tp != null) abs(tp - entry) else null
+        val rr = if (risk != null && reward != null && risk > 0.0) reward / risk else null
+        val valid = entry != null && sl != null && tp != null && volume != null &&
+            volume > 0.0 && sl > 0.0 && tp > 0.0 &&
+            if (ticketSide == "BUY") sl < entry && entry < tp else tp < entry && entry < sl
+        AlertDialog(
+            onDismissRequest = { if (!ticketSending) ticketSide = "" },
+            title = { Text("${ticketSide} $symbol · $timeframe", fontWeight = FontWeight.Black) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Market execution. The Bridge checks the exact MT5 quote, SL/TP, margin and risk before sending.",
+                        fontSize = 10.sp, color = TextSecondary, lineHeight = 14.sp)
+                    Text("Entry: ${entry?.let { analyzerFormat(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    OutlinedTextField(
+                        value = ticketVolume,
+                        onValueChange = { ticketVolume = it },
+                        label = { Text("Volume / lot") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().testTag("ticket_volume")
+                    )
+                    OutlinedTextField(
+                        value = ticketSl,
+                        onValueChange = { ticketSl = it },
+                        label = { Text("Stop Loss") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().testTag("ticket_sl")
+                    )
+                    OutlinedTextField(
+                        value = ticketTp,
+                        onValueChange = { ticketTp = it },
+                        label = { Text("Take Profit") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().testTag("ticket_tp")
+                    )
+                    Text("Risk / reward: ${rr?.let { String.format(Locale.US, "%.2f", it) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text("Pending Buy Limit / Sell Limit / Buy Stop / Sell Stop / Stop Limit: not available in this build. The ticket sends market orders only.",
+                        fontSize = 9.sp, color = WarningAmber, lineHeight = 13.sp)
+                    ticketError?.let { Text(it, color = LossRed, fontSize = 10.sp, lineHeight = 14.sp) }
+                    if (!valid) {
+                        Text("Enter a positive lot and put SL/TP on the correct side of the current price.",
+                            color = WarningAmber, fontSize = 9.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid && !ticketSending && executionAvailable,
+                    onClick = {
+                        if (!valid || entry == null || sl == null || tp == null || volume == null) return@TextButton
+                        scope.launch {
+                            ticketSending = true
+                            ticketError = null
+                            try {
+                                val result = viewModel.placeAnalyzerMarketOrder(symbol, ticketSide, volume, sl, tp)
+                                message = result
+                                ticketSide = ""
+                            } catch (failure: Exception) {
+                                ticketError = failure.message ?: "Order failed"
+                            } finally {
+                                ticketSending = false
+                            }
+                        }
+                    }
+                ) { Text(if (ticketSending) "SENDING..." else "CONFIRM & SEND") }
+            },
+            dismissButton = {
+                TextButton(enabled = !ticketSending, onClick = { ticketSide = "" }) { Text("CANCEL") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -785,12 +949,126 @@ private fun AnalyzerLevel(label: String, value: String, color: androidx.compose.
     }
 }
 
+private fun smaSeries(values: List<Double>, period: Int): List<Double?> {
+    if (period <= 0) return values.map { null }
+    var sum = 0.0
+    return values.indices.map { index ->
+        sum += values[index]
+        if (index >= period) sum -= values[index - period]
+        if (index >= period - 1) sum / period else null
+    }
+}
+
+private fun bollingerSeries(values: List<Double>, period: Int, multiplier: Double): List<Pair<Double?, Double?>> {
+    val means = smaSeries(values, period)
+    return values.indices.map { index ->
+        val mean = means[index]
+        if (mean == null || index < period - 1) null to null
+        else {
+            val slice = values.subList(index - period + 1, index + 1)
+            val variance = slice.sumOf { (it - mean) * (it - mean) } / period
+            val deviation = sqrt(variance)
+            (mean + multiplier * deviation) to (mean - multiplier * deviation)
+        }
+    }
+}
+
+private fun rsiLast(values: List<Double>, period: Int = 14): Double? {
+    if (values.size <= period) return null
+    var gain = 0.0
+    var loss = 0.0
+    for (index in 1..period) {
+        val delta = values[index] - values[index - 1]
+        if (delta >= 0.0) gain += delta else loss -= delta
+    }
+    var averageGain = gain / period
+    var averageLoss = loss / period
+    for (index in period + 1 until values.size) {
+        val delta = values[index] - values[index - 1]
+        averageGain = (averageGain * (period - 1) + maxOf(delta, 0.0)) / period
+        averageLoss = (averageLoss * (period - 1) + maxOf(-delta, 0.0)) / period
+    }
+    return if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
+}
+
+private fun emaSeries(values: List<Double>, period: Int): List<Double?> {
+    if (values.isEmpty()) return emptyList()
+    val multiplier = 2.0 / (period + 1.0)
+    var previous = values.first()
+    return values.indices.map { index ->
+        previous = if (index == 0) values[0] else values[index] * multiplier + previous * (1.0 - multiplier)
+        if (index >= period - 1) previous else null
+    }
+}
+
+private fun macdLast(values: List<Double>): Triple<Double?, Double?, Double?> {
+    if (values.size < 26) return Triple(null, null, null)
+    val fast = emaSeries(values, 12)
+    val slow = emaSeries(values, 26)
+    val macd = fast.indices.map { index ->
+        val f = fast[index]
+        val s = slow[index]
+        if (f != null && s != null) f - s else null
+    }
+    val signal = emaSeries(macd.map { it ?: 0.0 }, 9)
+    val last = macd.lastOrNull { it != null }
+    val signalLast = signal.lastOrNull { it != null }
+    return Triple(last, signalLast, if (last != null && signalLast != null) last - signalLast else null)
+}
+
+private fun stochasticLast(bars: List<AnalyzerBar>, period: Int = 14): Double? {
+    if (bars.size < period) return null
+    val slice = bars.takeLast(period)
+    val high = slice.maxOf { it.high }
+    val low = slice.minOf { it.low }
+    if (!high.isFinite() || !low.isFinite() || high <= low) return null
+    return (slice.last().close - low) / (high - low) * 100.0
+}
+
+@Composable
+private fun AnalyzerIndicatorPanel(bars: List<AnalyzerBar>, selected: Set<String>) {
+    val values = remember(bars, selected) {
+        val closes = bars.filter { it.complete }.map { it.close }
+        val ma20 = smaSeries(closes, 20).lastOrNull { it != null }
+        val ma50 = smaSeries(closes, 50).lastOrNull { it != null }
+        val bands = bollingerSeries(closes, 20, 2.0).lastOrNull()
+        val macd = macdLast(closes)
+        mapOf(
+            "MA20" to ma20?.let { String.format(Locale.US, "%.5f", it) },
+            "MA50" to ma50?.let { String.format(Locale.US, "%.5f", it) },
+            "BOLLINGER" to bands?.let { (upper, lower) ->
+                if (upper != null && lower != null) String.format(Locale.US, "%.5f / %.5f", upper, lower) else null
+            },
+            "RSI14" to rsiLast(closes)?.let { String.format(Locale.US, "%.1f", it) },
+            "MACD" to macd.third?.let { String.format(Locale.US, "%.5f", it) },
+            "STOCH" to stochasticLast(bars)?.let { String.format(Locale.US, "%.1f", it) },
+        )
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.fillMaxWidth().testTag("analyzer_indicators")
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("INDICATORS", color = ElectricCyan, fontSize = 9.sp, fontWeight = FontWeight.Black)
+            selected.forEach { name ->
+                Text(
+                    "$name: ${values[name] ?: "not enough bars"}",
+                    color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun AnalyzerCandlestickChart(
     candles: List<AnalyzerBar>,
     symbol: String,
     timeframe: String,
     livePrice: Double?,
+    chartStyle: String = "CANDLE",
+    overlays: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val visible = remember(candles, symbol, timeframe) {
@@ -855,13 +1133,58 @@ private fun AnalyzerCandlestickChart(
                 val slot = plotWidth / visible.size.toFloat()
                 val bodyWidth = (slot * 0.62f).coerceAtLeast(2f)
                 val wickWidth = 1.dp.toPx()
-                visible.forEachIndexed { index, candle ->
-                    val x = (index + 0.5f) * slot
-                    val color = if (candle.close >= candle.open) ProfitGreen else LossRed
-                    drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), strokeWidth = wickWidth)
-                    val bodyTop = minOf(y(candle.open), y(candle.close))
-                    val bodyHeight = kotlin.math.abs(y(candle.open) - y(candle.close)).coerceAtLeast(1.5.dp.toPx())
-                    drawRect(color, Offset(x - bodyWidth / 2f, bodyTop), Size(bodyWidth, bodyHeight))
+                when (chartStyle) {
+                    "LINE" -> {
+                        val path = Path()
+                        visible.forEachIndexed { index, candle ->
+                            val x = (index + 0.5f) * slot
+                            val py = y(candle.close)
+                            if (index == 0) path.moveTo(x, py) else path.lineTo(x, py)
+                        }
+                        drawPath(path, ElectricCyan, style = Stroke(width = 1.6.dp.toPx()))
+                    }
+                    "BARS" -> {
+                        visible.forEachIndexed { index, candle ->
+                            val x = (index + 0.5f) * slot
+                            val color = if (candle.close >= candle.open) ProfitGreen else LossRed
+                            drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), strokeWidth = 1.4.dp.toPx())
+                            drawLine(color, Offset(x - bodyWidth / 2f, y(candle.open)), Offset(x, y(candle.open)), strokeWidth = 1.4.dp.toPx())
+                            drawLine(color, Offset(x, y(candle.close)), Offset(x + bodyWidth / 2f, y(candle.close)), strokeWidth = 1.4.dp.toPx())
+                        }
+                    }
+                    else -> {
+                        visible.forEachIndexed { index, candle ->
+                            val x = (index + 0.5f) * slot
+                            val color = if (candle.close >= candle.open) ProfitGreen else LossRed
+                            drawLine(color, Offset(x, y(candle.high)), Offset(x, y(candle.low)), strokeWidth = wickWidth)
+                            val bodyTop = minOf(y(candle.open), y(candle.close))
+                            val bodyHeight = kotlin.math.abs(y(candle.open) - y(candle.close)).coerceAtLeast(1.5.dp.toPx())
+                            drawRect(color, Offset(x - bodyWidth / 2f, bodyTop), Size(bodyWidth, bodyHeight))
+                        }
+                    }
+                }
+                val closes = visible.map { it.close }
+                fun overlayPath(series: List<Double?>): Path {
+                    val path = Path()
+                    var started = false
+                    series.forEachIndexed { index, value ->
+                        if (value == null || !value.isFinite()) return@forEachIndexed
+                        val x = (index + 0.5f) * slot
+                        val py = y(value)
+                        if (!started) { path.moveTo(x, py); started = true } else path.lineTo(x, py)
+                    }
+                    return path
+                }
+                if ("MA20" in overlays) {
+                    drawPath(overlayPath(smaSeries(closes, 20)), WarningAmber, style = Stroke(width = 1.2.dp.toPx()))
+                }
+                if ("MA50" in overlays) {
+                    drawPath(overlayPath(smaSeries(closes, 50)), ElectricCyan, style = Stroke(width = 1.2.dp.toPx()))
+                }
+                if ("BOLLINGER" in overlays) {
+                    val bands = bollingerSeries(closes, 20, 2.0)
+                    drawPath(overlayPath(bands.map { it.first }), TextSecondary, style = Stroke(width = 0.9.dp.toPx()))
+                    drawPath(overlayPath(bands.map { it.second }), TextSecondary, style = Stroke(width = 0.9.dp.toPx()))
                 }
 
                 livePrice?.let { price ->

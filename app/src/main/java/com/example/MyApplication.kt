@@ -435,7 +435,7 @@ class MyApplication : Application() {
                     for (brand in listOf("FBS", "EXNESS", "HFM", "DERIV")) {
                         for (mode in listOf("DEMO", "LIVE")) {
                             val profile = "${brand}_${mode}"
-                            if (!secrets.isMT5BridgeAutoPaired(profile)) continue
+                            if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) continue
                             val client = runCatching {
                                 com.example.data.trade.MT5RemoteBridgeClient(
                                     secrets = secrets, profile = profile,

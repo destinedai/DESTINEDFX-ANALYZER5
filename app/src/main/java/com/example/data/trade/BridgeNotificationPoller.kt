@@ -100,22 +100,28 @@ class BridgeNotificationPoller(
 
     /** Returns the number of new events posted. Safe to call repeatedly. */
     suspend fun pollOnce(): Int {
+        if (!BridgeNotificationChannels.canPost(context)) return 0
         val payload = runCatching { client.notificationHistory(50) }.getOrNull() ?: return 0
         val events = payload.optJSONArray("events") ?: return 0
         val lastSeen = prefs.getLong(KEY_LAST_EVENT_ID, 0L)
-        var highest = lastSeen
+        var cursor = lastSeen
+        var maxSeen = lastSeen
         var posted = 0
         // Newest first: walk backwards so the oldest new event is posted first.
         for (index in events.length() - 1 downTo 0) {
             val event = events.optJSONObject(index) ?: continue
             val id = event.optLong("id", 0L)
             if (id <= 0L) continue
-            if (id > highest) highest = id
-            if (id <= lastSeen) continue
+            if (id > maxSeen) maxSeen = id
+            if (id <= cursor) continue
             if (lastSeen == 0L) continue // first run: record the cursor, do not replay history
-            if (post(event)) posted += 1
+            // A failed post must not advance the cursor, or the event is lost forever.
+            if (!post(event)) break
+            cursor = id
+            posted += 1
         }
-        prefs.edit().putLong(KEY_LAST_EVENT_ID, highest).apply()
+        val saved = if (lastSeen == 0L) maxSeen else cursor
+        prefs.edit().putLong(KEY_LAST_EVENT_ID, saved).apply()
         return posted
     }
 

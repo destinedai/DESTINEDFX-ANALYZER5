@@ -1628,8 +1628,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         "1. LOGIN — type your MT5 account number, MT5 trading (master) password and the exact server name in the boxes below. Tap Login. Your password never leaves this phone except to your broker terminal.",
                         "2. CONNECT — the app wakes MT5 for you. If it asks for GitHub sign-in, tap AUTHORIZE GITHUB.",
                         "3. CHOOSE SYMBOL + LOT — pick the pair, lot size and risk on the account page. Balance, Equity and Margin appear only after the broker verifies the account.",
-                        "4. BUY or SELL — the trade buttons send one market order for the chosen lot.",
-                        "5. TP / SL — set Take Profit and Stop Loss on the ticket before you send it.",
+                        "4. BUY or SELL — open Charts, run ANALYZE, then tap BUY or SELL to open the order ticket. The ticket sends one market order for the chosen lot.",
+                        "5. TP / SL — the ticket starts with the Analyzer levels; edit them before you send.",
                         "6. CLOSE — tap the position's close button. The app checks the broker reply and shows the result.",
                         "Never send your password in chat or email. Login happens only inside this app."
                     ).forEach { step ->
@@ -1712,7 +1712,8 @@ private fun ConnectedBotDashboard(
             it.actualLogin.isNotBlank() && it.actualServer.isNotBlank() &&
             it.balance != null && it.equity != null && it.margin != null && it.freeMargin != null
     } == true
-    val botPositions = if (mt5Ready) mt5Snapshot?.positions.orEmpty().filter { it.optBoolean("managed_by_ea", false) } else emptyList()
+    val displayPositions = if (mt5Ready) mt5Snapshot?.positions.orEmpty() else emptyList()
+    val botPositions = displayPositions.filter { it.optBoolean("managed_by_ea", false) }
     val botOrders = if (mt5Ready) mt5Snapshot?.activeOrders.orEmpty().filter { it.optBoolean("managed_by_ea", false) } else emptyList()
     val closedDeals = if (mt5Ready) mt5Snapshot?.closedDeals.orEmpty().take(10) else emptyList()
     val accountType = if (broker.usesManagedMt5Terminal) {
@@ -1760,9 +1761,32 @@ private fun ConnectedBotDashboard(
                         )
                     }
                     Column(Modifier.weight(1f)) {
+                        Text("FREE MARGIN", color = TextSecondary, fontSize = 9.sp)
+                        Text(
+                            if (mt5Ready) "${mt5Snapshot?.freeMargin} ${mt5Snapshot?.currency}" else "—",
+                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("MARGIN LEVEL", color = TextSecondary, fontSize = 9.sp)
+                        Text(
+                            if (mt5Ready) mt5Snapshot?.marginLevel?.let { String.format(Locale.US, "%.2f%%", it) } ?: "—" else "—",
+                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("LEVERAGE", color = TextSecondary, fontSize = 9.sp)
+                        Text(
+                            if (mt5Ready) mt5Snapshot?.leverage?.let { "1:$it" } ?: "—" else "—",
+                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
                         Text("OPEN TRADES", color = TextSecondary, fontSize = 9.sp)
                         Text(
-                            if (mt5Ready) botPositions.size.toString() else "—",
+                            if (mt5Ready) displayPositions.size.toString() else "—",
                             color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                             modifier = Modifier.testTag("bot_open_trades")
                         )
@@ -1908,32 +1932,50 @@ private fun ConnectedBotDashboard(
         statusMessage?.takeIf { it.isNotBlank() }?.let { Text(it, color = if (it.contains("NOT CONNECTED") || it.contains("not confirmed")) LossRed else TextSecondary, fontSize = 11.sp, lineHeight = 15.sp) }
         Text(verifyMessage, color = if (verifyMessage.contains("NOT CONNECTED")) LossRed else TextSecondary,
             fontSize = 10.sp, lineHeight = 14.sp)
-        Text("OPEN TRADES (${botPositions.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
-        if (botPositions.isEmpty()) {
+        Text("OPEN TRADES (${displayPositions.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
+        if (displayPositions.isEmpty()) {
             Text("No open trades.", color = TextSecondary, fontSize = 11.sp)
         } else {
-            botPositions.forEach { position ->
+            displayPositions.forEach { position ->
                 val ticket = position.optString("ticket")
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${position.optString("symbol")} · ${position.optString("direction")} · Lot ${position.optDouble("volume", 0.0)} · Profit ${position.optDouble("floating_profit", 0.0)}",
-                        color = TextPrimary, fontSize = 11.sp, modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            if (ticket.isBlank() || closingTicket != null) return@OutlinedButton
-                            scope.launch {
-                                closingTicket = ticket
-                                closeMessage = runCatching { viewModel.closeAnalyzerPosition(ticket) }
-                                    .getOrElse { "Close failed: ${it.message ?: "unknown error"}" }
-                                closingTicket = null
-                            }
-                        },
-                        enabled = closingTicket == null && ticket.isNotBlank(),
-                        modifier = Modifier.testTag("bot_close_$ticket")
-                    ) {
-                        Text(if (closingTicket == ticket) "CLOSING" else "CLOSE", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                val managed = position.optBoolean("managed_by_ea", false)
+                val openPrice = position.optDouble("open_price", 0.0)
+                val currentPrice = position.optDouble("current_price", position.optDouble("price", 0.0))
+                val sl = position.optDouble("stop_loss", 0.0)
+                val tp = position.optDouble("take_profit", 0.0)
+                val swap = position.optDouble("swap", 0.0)
+                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${position.optString("symbol")} · ${position.optString("direction")} · ${if (managed) "BOT" else "MANUAL"}",
+                            color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (ticket.isBlank() || closingTicket != null) return@OutlinedButton
+                                scope.launch {
+                                    closingTicket = ticket
+                                    closeMessage = runCatching { viewModel.closeAnalyzerPosition(ticket) }
+                                        .getOrElse { "Close failed: ${it.message ?: "unknown error"}" }
+                                    closingTicket = null
+                                }
+                            },
+                            enabled = closingTicket == null && ticket.isNotBlank(),
+                            modifier = Modifier.testTag("bot_close_$ticket")
+                        ) {
+                            Text(if (closingTicket == ticket) "CLOSING" else "CLOSE", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        }
                     }
+                    Text(
+                        "Lot ${position.optDouble("volume", 0.0)} · Open ${if (openPrice > 0.0) String.format(Locale.US, "%.5f", openPrice) else "—"} · " +
+                            "Now ${if (currentPrice > 0.0) String.format(Locale.US, "%.5f", currentPrice) else "—"} · " +
+                            "SL ${if (sl > 0.0) String.format(Locale.US, "%.5f", sl) else "—"} · " +
+                            "TP ${if (tp > 0.0) String.format(Locale.US, "%.5f", tp) else "—"} · " +
+                            "Swap ${String.format(Locale.US, "%.2f", swap)} · " +
+                            "P/L ${String.format(Locale.US, "%.2f", position.optDouble("floating_profit", 0.0))}",
+                        color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                    )
                 }
             }
         }
