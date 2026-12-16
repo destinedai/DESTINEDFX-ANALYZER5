@@ -393,6 +393,23 @@ broker_pids() {
   done
 }
 
+# All broker terminals share Wine, the data folder and MCP port 22346. Starting
+# FBS while DERIV still runs leaves FBS with no window and no Network line.
+# Stop every other terminal, never the one this run is about to start.
+kill_other_broker_terminals() {
+  local pid cmd win_dir
+  win_dir="$(printf '%s' "$TERMINAL_DIR" | sed "s#^${WINEPREFIX}/drive_c#C:#" | tr '/' '\\')"
+  for pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null); do
+    cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+    case "$cmd" in
+      *"$TERMINAL_DIR"*|*"$win_dir"*) continue ;;
+    esac
+    echo "Stopping other MT5 terminal PID $pid: $(printf '%s' "$cmd" | cut -c1-120)"
+    kill "$pid" 2>/dev/null || true
+  done
+  sleep 2
+}
+
 # A login must always start a fresh terminal with the new config. Reusing an
 # old window (or exiting early because one runs) is the proven reason the new
 # login was never applied. Stop only THIS broker's old terminal; killing every
@@ -414,6 +431,7 @@ kill_broker_terminal() {
     sleep 1
   fi
 }
+kill_other_broker_terminals
 kill_broker_terminal
 
 LOG_DIR="$TERMINAL_DIR/logs"
