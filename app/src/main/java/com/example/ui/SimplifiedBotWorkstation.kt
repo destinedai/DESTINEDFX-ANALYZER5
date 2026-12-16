@@ -420,16 +420,21 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         derivAppId = secrets.getDerivAppId()
         derivSaveToken = secrets.isDerivApiTokenSaveEnabled()
     }
-    // Lightning: on open, connect and pair with no tap when a URL is already saved.
+    // Lightning: pair on open with no URL field and no tap. A saved Lightning
+    // origin is used first; otherwise the Render discovery relay finds the host.
+    // Retry quietly while a sleeping/waking studio is still coming up.
     LaunchedEffect(Unit) {
-        val saved = secrets.getManagedMT5ServiceUrl()
-        if (!MT5RemoteBridgeClient.isLightningBridgeOrigin(saved)) return@LaunchedEffect
-        runCatching {
+        repeat(12) { attempt ->
             val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
-            val paired = client.autoConnect()
-            serviceUrl = paired.bridgeUrl
-            message = "Connected."
+            val paired = runCatching { client.autoConnect() }.getOrNull()
+            if (paired != null) {
+                serviceUrl = paired.bridgeUrl
+                message = "Connected."
+                return@LaunchedEffect
+            }
+            if (attempt < 11) delay(5_000L)
         }
+        message = "Waiting for the studio Bridge. Start the studio; this screen will pair automatically."
     }
     LaunchedEffect(context) {
         DerivDemoBotService.restorePersistedStatus(context)
