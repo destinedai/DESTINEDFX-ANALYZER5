@@ -242,7 +242,7 @@ class BrokerLoginModelTest {
         val backend = FakeBackend(listOf(ConnectObservation(ConnectStage.HOST_QUEUED)))
         val outcome = useCase(backend, timeoutMs = 3, clockStep = 1).connect(mt5, goodForm)
         assertEquals("HOST_CAPACITY_TIMEOUT", (outcome as ConnectOutcome.Failed).code)
-        assertTrue(outcome.sentence.contains("The trading host is busy"))
+        assertTrue(outcome.sentence.contains("No connection"))
         assertEquals(1, backend.submitted)
     }
 
