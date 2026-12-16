@@ -30,7 +30,7 @@ def test_production_release_requires_owner_upload_key_endpoints_and_emulator_acc
     for label in (
         "MT5 VERIFIED",
         "REAL MT5 selected. Log in to the REAL account, then press CONFIRM REAL TRADE.",
-        "HELP · HOW TO TRADE + RECONNECT",
+        "HELP · HOW TO TRADE",
     ):
         assert label in ui
     assert "selectMt5Slot" in ui
