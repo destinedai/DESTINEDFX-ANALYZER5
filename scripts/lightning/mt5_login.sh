@@ -386,6 +386,7 @@ broker_pids() {
   # terminal and never applied the new config.
   win_dir="$(printf '%s' "$TERMINAL_DIR" | sed "s#^${WINEPREFIX}/drive_c#C:#" | tr '/' '\\')"
   for pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null); do
+    [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" = "Z" ] && continue
     cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
     case "$cmd" in
       *"$TERMINAL_DIR"*|*"$win_dir"*) printf '%s\n' "$pid" ;;
@@ -400,6 +401,7 @@ kill_other_broker_terminals() {
   local pid cmd win_dir
   win_dir="$(printf '%s' "$TERMINAL_DIR" | sed "s#^${WINEPREFIX}/drive_c#C:#" | tr '/' '\\')"
   for pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null); do
+    [ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null)" = "Z" ] && continue
     cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
     case "$cmd" in
       *"$TERMINAL_DIR"*|*"$win_dir"*) continue ;;
