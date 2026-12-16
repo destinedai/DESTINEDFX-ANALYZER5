@@ -154,23 +154,25 @@ broker_terminal_dir() {
   mt5_broker_installed_dir "$BROKER" 2>/dev/null || true
 }
 
-# Proof of a login, read from this broker's own terminal log.
+# Proof of a login, read from this broker's own terminal log. A missing
+# login/server must never fall back to "any authorized line": that made an
+# EXNESS run with no secret file print READY using an old DERIV line.
 broker_login_proof() {
   local dir login server f
   dir="$(broker_terminal_dir)"
+  [ -n "$dir" ] || return 1
   login="$(broker_secret_field LOGIN || echo '')"
   server="$(broker_secret_field SERVER || echo '')"
-  {
-    for f in "$dir"/logs/*.log \
-      "$WINEPREFIX/drive_c/Program/logs"/*.log \
-      "$WINEPREFIX/drive_c/Program Files"/*/logs/*.log \
-      "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
-      [ -f "$f" ] || continue
-      tr -d '\0' < "$f" 2>/dev/null | grep -haiE 'authorized on|authorization succeeded|logged in as' 2>/dev/null || true
-    done
-  } | { if [ -n "$login" ]; then grep -F "$login"; else cat; fi; } \
-    | { if [ -n "$server" ]; then grep -aiF "authorized on $server"; else cat; fi; } \
-    | tail -n 1
+  [ -n "$login" ] && [ -n "$server" ] || return 1
+  for f in "$dir"/logs/*.log; do
+    [ -f "$f" ] || continue
+    tr -d '\0' < "$f" 2>/dev/null \
+      | grep -haiE 'authorized on|authorization succeeded|logged in as' 2>/dev/null \
+      | grep -F "$login" \
+      | grep -aiF "authorized on $server" \
+      && return 0
+  done
+  return 1
 }
 broker_secret_field() {
   local file field
