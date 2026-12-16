@@ -25,10 +25,11 @@ ROOT="$(pwd)"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 
-# Flags: --broker FBS|EXNESS|HFM|DERIV   --mode DEMO|LIVE   --list-brokers
+# Flags: --broker FBS|EXNESS|HFM|DERIV|auto   --mode DEMO|LIVE   --list-brokers
 #        --skip-mt5           skip Wine/MT5 install (step 3/8); Bridge still starts
 #        --force-reinstall [BROKER]  delete that broker folder and install clean
 # Bare ./drive.sh starts everything for DERIV DEMO, as before.
+#   --broker auto  pick a broker with both an installed terminal and a matching login file
 BROKER_ARG=""
 MODE_ARG=""
 LIST_BROKERS=0
@@ -52,7 +53,7 @@ while [ $# -gt 0 ]; do
     --skip-mt5) SKIP_MT5_FLAG=1; export SKIP_MT5=1; shift ;;
     start|stop|status) ACTION="$1"; shift ;;
     "") shift ;;
-    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
+    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV|auto] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
   esac
 done
 case "$ACTION" in
@@ -86,18 +87,44 @@ export WINEBOOT_LOG="$LOGS/wineboot.log"
 wine_launch_path_fix
 export MT5_FORCE_REINSTALL="$FORCE_REINSTALL"
 
-# The one broker and mode this run works on. Never guessed beyond the default.
-BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
-if [ -z "$BROKER" ]; then
-  echo "ERROR: unknown broker '${BROKER_ARG:-${MT5_BROKER:-}}'. Use one of: $(mt5_broker_list | tr '\n' ' ')" >&2
-  exit 2
-fi
+# The one broker and mode this run works on. --broker auto picks a broker that
+# already has both an installed terminal and a matching login file.
 MODE_UP="$(printf '%s' "${MODE_ARG:-${MT5_MODE:-DEMO}}" | tr 'a-z' 'A-Z')"
 case "$MODE_UP" in
   DEMO|TRIAL) MODE_UP="DEMO" ;;
   LIVE|REAL) MODE_UP="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
+if [ "${BROKER_ARG:-}" = "auto" ]; then
+  BROKER=""
+  for _b in FBS EXNESS HFM DERIV; do
+    if mt5_broker_installed_dir "$_b" >/dev/null 2>&1 &&
+       mt5_secret_file_for "$_b" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
+      BROKER="$_b"
+      break
+    fi
+  done
+  if [ -z "$BROKER" ]; then
+    echo "ERROR: no installed MT5 terminal has a matching $MODE_UP login file." >&2
+    echo "Installed terminals:" >&2
+    for _b in FBS EXNESS HFM DERIV; do
+      _d="$(mt5_broker_installed_dir "$_b" 2>/dev/null || true)"
+      [ -n "$_d" ] && echo "  $_b: $_d" >&2
+    done
+    echo "Login files:" >&2
+    for _f in "$ROOT"/.data/secrets/*.ini "$ROOT"/.data/secrets/*.env; do
+      [ -f "$_f" ] && echo "  $(basename "$_f")" >&2
+    done
+    exit 2
+  fi
+  echo "AUTO BROKER=$BROKER MODE=$MODE_UP"
+else
+  BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
+  if [ -z "$BROKER" ]; then
+    echo "ERROR: unknown broker '${BROKER_ARG:-${MT5_BROKER:-}}'. Use one of: $(mt5_broker_list | tr '\n' ' ')" >&2
+    exit 2
+  fi
+fi
 # The mode of this run is the mode for every child (Bridge, login, worker).
 # --mode LIVE used to leave MT5_MODE=demo, so the demo login stayed exported
 # and the Live run tried the demo account with the demo server. Set the mode
