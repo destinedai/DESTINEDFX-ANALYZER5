@@ -379,9 +379,17 @@ echo "Login config (CRLF, no spaces): $CONFIG_WIN"
 # PIDs of THIS broker's terminal only. All brokers share one Wine prefix and
 # one terminal64.exe name, so a plain process match is not enough.
 broker_pids() {
-  local pid
+  local pid cmd win_dir
+  # Wine exposes two command lines: the start.exe wrapper uses the Linux path,
+  # the Windows child uses C:\...\terminal64.exe. Matching only the Linux
+  # path left the real child alive, so the next login attached to the old
+  # terminal and never applied the new config.
+  win_dir="$(printf '%s' "$TERMINAL_DIR" | sed "s#^${WINEPREFIX}/drive_c#C:#" | tr '/' '\\')"
   for pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null); do
-    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -qF "$TERMINAL_DIR" && printf '%s\n' "$pid"
+    cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+    case "$cmd" in
+      *"$TERMINAL_DIR"*|*"$win_dir"*) printf '%s\n' "$pid" ;;
+    esac
   done
 }
 
