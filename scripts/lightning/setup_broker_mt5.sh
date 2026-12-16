@@ -533,13 +533,17 @@ any_terminal() {
 # One install run, bounded. Prints the real stage, MB and the wine exit code.
 #   $1 = installer file   $2 = short label for the log
 run_installer_once() {
-  local exe="${1:-$BRANDED_EXE}" label="${2:-installer}" win_dir t_start progress now last stall stage ipid i rc=0 killed=0
+  local exe="${1:-$BRANDED_EXE}" label="${2:-installer}" win_dir install_path t_start progress now last stall stage ipid i rc=0 killed=0
   win_dir="$(mt5_broker_dir_name "$BROKER")"
-  say "Installing $BROKER MT5 with $label into C:\\Program Files\\$win_dir"
+  case "$BROKER" in
+    DERIV) install_path="C:\\Program Files\\$win_dir" ;;
+    *) install_path="C:\\${BROKER}MT5" ;;
+  esac
+  say "Installing $BROKER MT5 with $label into $install_path"
   say "  $WINE_BIN $(basename "$exe") /auto /path:... /norestart  (limit ${INSTALL_TIMEOUT}s, stall ${INSTALL_STALL}s)"
   : > "$INSTALL_LOG"
   DISPLAY="$DISPLAY_USE" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' TMPDIR=/tmp \
-    "$WINE_BIN" "$exe" /auto "/path:C:\\Program Files\\$win_dir" /norestart \
+    "$WINE_BIN" "$exe" /auto "/path:$install_path" /norestart \
     >> "$INSTALL_LOG" 2>&1 &
   ipid=$!
   t_start="$(date +%s)"; last=-1; stall=0
