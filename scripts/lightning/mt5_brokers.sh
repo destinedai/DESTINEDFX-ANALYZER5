@@ -159,7 +159,7 @@ _mt5_dat_has_label_for() {
 # that actually carries the requested broker's labels, so the old generic file
 # cannot shadow the real FBS/Exness/HFM list.
 mt5_servers_dat_in() {
-  local dir="$1" broker="${2:-}" f prefix="" fallback=""
+  local dir="$1" broker="${2:-}" f prefix="" fallback="" fallback_size=0 size
   [ -n "$dir" ] || return 1
   [ -n "$broker" ] && prefix="$(mt5_broker_server_prefix "$broker" 2>/dev/null || true)"
   for f in "$dir/Config/servers.dat" "$dir/config/servers.dat"; do
@@ -168,7 +168,11 @@ mt5_servers_dat_in() {
       printf '%s\n' "$f"
       return 0
     fi
-    [ -n "$fallback" ] || fallback="$f"
+    size="$(stat -c%s "$f" 2>/dev/null || echo 0)"
+    if [ -z "$fallback" ] || [ "$size" -gt "$fallback_size" ]; then
+      fallback="$f"
+      fallback_size="$size"
+    fi
   done
   [ -n "$fallback" ] && { printf '%s\n' "$fallback"; return 0; }
   f="$(find "$dir" -maxdepth 2 -type f -iname 'servers.dat' 2>/dev/null | head -n 1)"
