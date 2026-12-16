@@ -324,7 +324,12 @@ mt5_broker_installed_dir() {
     mt5_dir_has_any_broker_servers "$dir" && continue
     mt5_dir_name_is_broker_folder "$name" && continue
     case "$name" in
-      MetaTrader*|Program) [ -n "$generic" ] || generic="$dir" ;;
+      MetaTrader*|Program)
+        # C:\Program is the DERIV working folder on this Studio. Never reuse
+        # it for another broker: doing so made an EXNESS/HFM install adopt the
+        # DERIV terminal and overwrite the working demo account.
+        [ "$name" = "Program" ] && [ "$broker" != "DERIV" ] && continue
+        [ -n "$generic" ] || generic="$dir" ;;
     esac
     [ -n "$generic" ] || generic="$dir"
   done <<EOF
