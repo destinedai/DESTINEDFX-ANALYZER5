@@ -18,13 +18,25 @@ stop_pid() {
   rm -f "$file"
 }
 
+KEEP_MT5="${KEEP_MT5:-0}"
 stop_pid autowake
 stop_pid keepalive
 stop_pid bridge
-stop_pid mt5
+if [ "$KEEP_MT5" = "1" ]; then
+  echo "Keeping MT5/Wine untouched (KEEP_MT5=1)."
+else
+  stop_pid mt5
+fi
 stop_pid vnc
 
-rm -f "$RUN/vnc.started" "$RUN/mt5.started" "$RUN/health_fails"
+rm -f "$RUN/vnc.started" "$RUN/health_fails"
+if [ "$KEEP_MT5" = "1" ]; then
+  if ! pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+    rm -f "$RUN/mt5.started"
+  fi
+else
+  rm -f "$RUN/mt5.started"
+fi
 
 fuser -k "${NOVNC_PORT}/tcp" >/dev/null 2>&1 || true
 fuser -k "${BRIDGE_PORT}/tcp" >/dev/null 2>&1 || true
@@ -32,6 +44,8 @@ fuser -k "${BRIDGE_PORT}/tcp" >/dev/null 2>&1 || true
 if command -v vncserver >/dev/null 2>&1; then
   vncserver -kill :1 >/dev/null 2>&1 || true
 fi
-pkill -f 'terminal64.exe' >/dev/null 2>&1 || true
+if [ "$KEEP_MT5" != "1" ]; then
+  pkill -f 'terminal64.exe' >/dev/null 2>&1 || true
+fi
 
 echo "Stopped. The database, keys and pairing stay in $DATA."

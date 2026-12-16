@@ -79,7 +79,8 @@ fi
 echo
 echo "== login (file or env, password never shown) =="
 _PROOF_MODE="$(printf '%s' "${MT5_MODE:-demo}" | tr 'a-z' 'A-Z')"
-_PROOF_SECRET="$(mt5_secret_file_for DERIV "$_PROOF_MODE" "$ROOT" 2>/dev/null || true)"
+_PROOF_BROKER="$(printf '%s' "${MT5_BROKER:-DERIV}" | tr 'a-z' 'A-Z')"
+_PROOF_SECRET="$(mt5_secret_file_for "$_PROOF_BROKER" "$_PROOF_MODE" "$ROOT" 2>/dev/null || true)"
 if [ -f "$_PROOF_SECRET" ]; then
   _PROOF_LOGIN="$(mt5_secret_value_any "$_PROOF_SECRET" LOGIN MT5_LOGIN ACCOUNT USER 2>/dev/null || true)"
   _PROOF_SERVER="$(mt5_secret_value_any "$_PROOF_SECRET" SERVER MT5_SERVER 2>/dev/null || true)"
