@@ -158,7 +158,7 @@ broker_terminal_dir() {
 # login/server must never fall back to "any authorized line": that made an
 # EXNESS run with no secret file print READY using an old DERIV line.
 broker_login_proof() {
-  local dir login server f
+  local dir login server f id title
   dir="$(broker_terminal_dir)"
   [ -n "$dir" ] || return 1
   login="$(broker_secret_field LOGIN || echo '')"
@@ -172,6 +172,14 @@ broker_login_proof() {
       | grep -aiF "authorized on $server" \
       && return 0
   done
+  # MT5 title becomes "<login> - <server> - ..." once connected. The log can be
+  # buffered, so the live window is a second proof of the same account/server.
+  if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+    for id in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
+      title="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$id" WM_NAME 2>/dev/null || true)"
+      case "$title" in *"$login"*"$server"*) printf '%s\n' "$title"; return 0 ;; esac
+    done
+  fi
   return 1
 }
 broker_secret_field() {
@@ -542,7 +550,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     # window is still opening.
     _wid=""
     for _try in $(seq 1 18); do
-      _wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+      _wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
+      [ -z "$_wid" ] && _wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
       [ -n "$_wid" ] && break
       sleep 5
     done
@@ -589,7 +598,7 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   _proof="$(broker_login_proof)"
   if [ -n "$_proof" ]; then
     printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE_UP" "${_login:-?}" "${_server:-?}"
-    printf 'Proof (MT5 log): %s\n' "$(printf '%s' "$_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+    printf 'Proof (MT5): %s\n' "$(printf '%s' "$_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
     _MT5_LOGIN_OK=1
   elif [ -z "$(broker_terminal_dir)" ]; then
     printf 'FAILED BECAUSE no %s terminal is installed - log: %s\n' "$BROKER" "$LOGS/$LOWER_SUB-mt5-install.log"

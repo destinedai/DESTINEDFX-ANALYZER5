@@ -251,6 +251,19 @@ login_proof_line() {
   printf '%s\n' "$text" | grep -aiF "authorized on $SERVER" | grep -F "$LOGIN" | tail -n 1
 }
 
+# MT5 changes the window title to "<login> - <server> - ..." once connected.
+# The terminal log can be buffered or written to another folder, so this is
+# the second independent proof of the same login/server.
+login_window_proof() {
+  local id title
+  command -v xdotool >/dev/null 2>&1 || return 1
+  for id in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
+    title="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$id" WM_NAME 2>/dev/null || true)"
+    case "$title" in *"$LOGIN"*"$SERVER"*) printf '%s\n' "$title"; return 0 ;; esac
+  done
+  return 1
+}
+
 login_sync_line() {
   local text="${1:-}"
   printf '%s\n' "$text" | grep -aiF 'terminal synchronized' | grep -F "$LOGIN" | tail -n 1
@@ -269,11 +282,16 @@ terminal_alive() {
 # restart it, and do not wait 180s x2. The real MT5 log already proves it.
 _existing_text="$(login_log_text)"
 _existing_proof="$(login_proof_line "$_existing_text")"
+_existing_window="$(login_window_proof)"
 _existing_sync="$(login_sync_line "$_existing_text")"
 _existing_trade="$(login_trade_line "$_existing_text")"
-if [ -n "$_existing_proof" ] && terminal_alive; then
+if { [ -n "$_existing_proof" ] || [ -n "$_existing_window" ]; } && terminal_alive; then
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
-  echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+  if [ -n "$_existing_proof" ]; then
+    echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+  else
+    echo "Proof (MT5 window): $(printf '%s' "$_existing_window" | sed 's/^[[:space:]]*//' | cut -c1-200)"
+  fi
   [ -n "$_existing_sync" ] && echo "Sync (MT5 log): $(printf '%s' "$_existing_sync" | sed 's/^[[:space:]]*//' | cut -c1-200)"
   [ -n "$_existing_trade" ] && echo "Trading (MT5 log): $(printf '%s' "$_existing_trade" | sed 's/^[[:space:]]*//' | cut -c1-200)"
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
@@ -459,7 +477,8 @@ sleep 3
 if command -v xdotool >/dev/null 2>&1; then
   _wid=""
   for _ in $(seq 1 30); do
-    _wid="$(DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+    _wid="$(DISPLAY="$DISPLAY" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
+    [ -z "$_wid" ] && _wid="$(DISPLAY="$DISPLAY" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
     [ -n "$_wid" ] && break
     [ -n "$(broker_pids)" ] || break
     sleep 1
@@ -481,20 +500,22 @@ log_text() { login_log_text; }
 LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-60}"
 for _attempt in 1 2; do
   echo "Waiting for the $BROKER authorization (attempt $_attempt/2, up to ${LOGIN_WAIT}s)"
-  PROVEN=""; SYNC=""; TRADE=""
+  PROVEN=""; WINDOW_PROOF=""; SYNC=""; TRADE=""
   for _wait in $(seq 1 "$LOGIN_WAIT"); do
     _text="$(login_log_text)"
     PROVEN="$(login_proof_line "$_text")"
+    WINDOW_PROOF="$(login_window_proof)"
     SYNC="$(login_sync_line "$_text")"
     TRADE="$(login_trade_line "$_text")"
     [ -n "$PROVEN" ] && break
+    [ -n "$WINDOW_PROOF" ] && break
     if [ $((_wait % 5)) -eq 0 ] && [ -z "$(broker_pids)" ]; then
       echo "The $BROKER terminal exited before it wrote a login line."
       break
     fi
     sleep 1
   done
-  [ -n "$PROVEN" ] && break
+  { [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; } && break
   if [ "$_attempt" = "1" ]; then
     echo "No login line after ${LOGIN_WAIT}s; restarting the terminal once with the same config."
     kill_broker_terminal
@@ -504,9 +525,13 @@ for _attempt in 1 2; do
   fi
 done
 
-if [ -n "$PROVEN" ]; then
+if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
-  echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  if [ -n "$PROVEN" ]; then
+    echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  else
+    echo "Proof (MT5 window): $(printf '%s' "$WINDOW_PROOF" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  fi
   [ -n "$SYNC" ] && echo "Sync (MT5 log): $(printf '%s' "$SYNC" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
