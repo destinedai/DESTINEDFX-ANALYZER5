@@ -253,6 +253,16 @@ mt5_broker_installed_dir() {
   while IFS= read -r dir; do
     [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ] || continue
     [ "$dir" = "$want" ] && continue
+    name="$(basename "$dir")"
+    # A branded folder such as Program-FBS or FBS MT5 wins over the generic
+    # Program folder. The generic folder can hold another broker's terminal
+    # and its binary servers.dat is not readable, so the old order picked it.
+    case "$broker" in
+      FBS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *FBS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
+      EXNESS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *EXNESS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
+      HFM) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *HFM*|*HOTFOREX*) printf '%s\n' "$dir"; return 0 ;; esac ;;
+      DERIV) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *DERIV*) printf '%s\n' "$dir"; return 0 ;; esac ;;
+    esac
     if [ -n "$(mt5_server_labels_in "$dir" "$broker" 2>/dev/null)" ]; then
       printf '%s\n' "$dir"
       return 0
@@ -260,7 +270,6 @@ mt5_broker_installed_dir() {
     # A different broker's folder must never be reused for this one, even
     # when that folder has no server list yet.
     mt5_dir_has_any_broker_servers "$dir" && continue
-    name="$(basename "$dir")"
     mt5_dir_name_is_broker_folder "$name" && continue
     case "$name" in
       MetaTrader*|Program) [ -n "$generic" ] || generic="$dir" ;;

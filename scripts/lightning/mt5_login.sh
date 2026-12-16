@@ -448,13 +448,13 @@ LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-60}"
 for _attempt in 1 2; do
   echo "Waiting for the $BROKER authorization (attempt $_attempt/2, up to ${LOGIN_WAIT}s)"
   PROVEN=""; SYNC=""; TRADE=""
-  for _ in $(seq 1 "$LOGIN_WAIT"); do
+  for _wait in $(seq 1 "$LOGIN_WAIT"); do
     _text="$(login_log_text)"
     PROVEN="$(login_proof_line "$_text")"
     SYNC="$(login_sync_line "$_text")"
     TRADE="$(login_trade_line "$_text")"
     [ -n "$PROVEN" ] && break
-    if [ $((_ % 5)) -eq 0 ] && [ -z "$(broker_pids)" ]; then
+    if [ $((_wait % 5)) -eq 0 ] && [ -z "$(broker_pids)" ]; then
       echo "The $BROKER terminal exited before it wrote a login line."
       break
     fi
