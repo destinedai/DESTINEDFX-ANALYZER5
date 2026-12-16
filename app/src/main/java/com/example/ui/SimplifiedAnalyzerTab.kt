@@ -598,7 +598,7 @@ fun SimplifiedAnalyzerTab(
                 }
             }
             // Live public price
-            Text("CURRENT PRICE", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(tr("CURRENT PRICE", "PRIX ACTUEL", "PRECIO ACTUAL"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     displayedPrice?.let { formatQuotePrice(it, symbol) } ?: "—",
@@ -629,11 +629,11 @@ fun SimplifiedAnalyzerTab(
             if (analyzing) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = DarkBackground)
                 Spacer(Modifier.width(8.dp))
-                Text("ANALYZING...", fontWeight = FontWeight.Black)
+                Text(tr("ANALYZING...", "ANALYSE...", "ANALIZANDO..."), fontWeight = FontWeight.Black)
             } else {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("ANALYZE", fontWeight = FontWeight.Black, fontSize = 16.sp)
+                Text(tr("ANALYZE", "ANALYSER", "ANALIZAR"), fontWeight = FontWeight.Black, fontSize = 16.sp)
             }
         }
 
@@ -654,7 +654,7 @@ fun SimplifiedAnalyzerTab(
             ) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (result.signal == "WAIT") "NO TRADE" else result.signal,
+                        Text(if (result.signal == "WAIT") tr("NO TRADE", "PAS DE TRADE", "SIN OPERACIÓN") else result.signal,
                             color = signalColor, fontSize = 26.sp, fontWeight = FontWeight.Black,
                             modifier = Modifier.testTag("analyzer_signal"))
                         Spacer(Modifier.width(10.dp))
@@ -664,7 +664,7 @@ fun SimplifiedAnalyzerTab(
                         )
                         Spacer(Modifier.weight(1f))
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("CONFIDENCE", color = TextMuted, fontSize = 9.sp)
+                            Text(tr("CONFIDENCE", "CONFIANCE", "CONFIANZA"), color = TextMuted, fontSize = 9.sp)
                             Text("${result.confidence}%", color = TextPrimary, fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
                                 modifier = Modifier.testTag("analyzer_confidence"))
@@ -672,7 +672,7 @@ fun SimplifiedAnalyzerTab(
                     }
                     if (result.signal == "WAIT") {
                         Text(
-                            "REFERENCE LEVELS — NOT AN ORDER",
+                            tr("REFERENCE LEVELS — NOT AN ORDER", "NIVEAUX DE RÉFÉRENCE — PAS UN ORDRE", "NIVELES DE REFERENCIA — NO ES UNA ORDEN"),
                             color = WarningAmber,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
@@ -680,7 +680,7 @@ fun SimplifiedAnalyzerTab(
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AnalyzerLevel(if (result.signal == "WAIT") "ENTRY (REF)" else "ENTRY",
+                        AnalyzerLevel(if (result.signal == "WAIT") tr("ENTRY (REF)", "ENTRÉE (RÉF)", "ENTRADA (REF)") else tr("ENTRY", "ENTRÉE", "ENTRADA"),
                             analyzerFormat(result.entry, symbol), TextPrimary, Modifier.weight(1f))
                         AnalyzerLevel(if (result.signal == "WAIT") "SL (REF)" else "SL",
                             analyzerFormat(result.stopLoss, symbol), LossRed, Modifier.weight(1f))
@@ -696,9 +696,9 @@ fun SimplifiedAnalyzerTab(
                     if (result.signal == "WAIT") {
                         Text(result.planReason, color = LossRed, fontSize = 11.sp, lineHeight = 15.sp,
                             modifier = Modifier.testTag("analyzer_blocker_reason"))
-                        Text("Reference levels show the math from current price and ATR. They are not tradeable until the blocker above clears.", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+                        Text(tr("Reference levels show the math from current price and ATR. They are not tradeable until the blocker above clears.", "Les niveaux de référence viennent du prix actuel et de l'ATR. Ils ne sont pas négociables tant que le blocage reste actif.", "Los niveles de referencia usan el precio actual y el ATR. No son operables mientras el bloqueo siga activo."), color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
                     }
-                    Text("WHY", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text(tr("WHY", "POURQUOI", "POR QUÉ"), color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     result.lines.take(5).forEach { line ->
                         Text("• $line", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
                     }
@@ -728,9 +728,41 @@ fun SimplifiedAnalyzerTab(
                             colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = TextPrimary)
                         ) { Text("SELL", fontWeight = FontWeight.Black) }
                     }
+                    val referenceSide = if (result.entry != null && result.stopLoss != null &&
+                        result.stopLoss!! < result.entry!!
+                    ) "BUY" else "SELL"
+                    Button(
+                        onClick = {
+                            ticketSide = referenceSide
+                            ticketVolume = "0.01"
+                            ticketSl = analyzerFormat(result.stopLoss, symbol)
+                            ticketTp = analyzerFormat(result.takeProfit1, symbol)
+                            ticketError = null
+                        },
+                        enabled = result.entry != null && result.stopLoss != null &&
+                            result.takeProfit1 != null && !ticketSending,
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                            .testTag("analyzer_use_reference_ticket"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DarkSurfaceVariant,
+                            contentColor = ElectricCyan,
+                        ),
+                    ) {
+                        Text(
+                            tr("USE REFERENCE AS TRADE", "UTILISER LA RÉFÉRENCE", "USAR REFERENCIA"),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp,
+                        )
+                    }
                     if (!executionAvailable) {
-                        Text("Login to MT5 to enable the order ticket. No order is sent without a verified account.",
-                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
+                        Text(
+                            tr(
+                                "Login to MT5 to enable the order ticket. No order is sent without a verified account.",
+                                "Connectez-vous à MT5 pour activer le ticket. Aucun ordre sans compte vérifié.",
+                                "Inicia sesión en MT5 para activar la orden. Sin cuenta verificada no se envía nada.",
+                            ),
+                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp,
+                        )
                     }
                     Button(
                         onClick = {

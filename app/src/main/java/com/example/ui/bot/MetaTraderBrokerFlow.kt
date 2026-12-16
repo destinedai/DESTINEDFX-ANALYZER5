@@ -769,7 +769,7 @@ fun MetaTraderBrokerFlow(
                 Text("Forgot password? Use your broker app", color = ElectricCyan, modifier = Modifier.fillMaxWidth().height(40.dp).clickable { openUrl(spec.passwordRecoveryUrl) }.testTag("forgot_password"))
                 stage?.let {
                     Text(
-                        if (stillWaking && it == ConnectStage.WAKING_ENGINE) "Still waking, please wait..." else "${it.label}...",
+                        if (stillWaking && it == ConnectStage.WAKING_ENGINE) "Signing in..." else "${it.label}...",
                         color = ElectricCyan,
                         modifier = Modifier.testTag("connect_progress")
                     )

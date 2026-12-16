@@ -52,6 +52,23 @@ class MT5AnalyzerMathTest {
         assertNotEquals("—", plan.rewardRisk)
     }
 
+    @Test fun btcReferenceLevelsStayNearCurrentPrice() {
+        val insight = MT5AnalyzerInsight(
+            trend = "NEUTRAL",
+            confidence = 51,
+            reason = "NO TRADE - WAIT [BLOCKER: score below entry threshold]",
+            atr = 140.0,
+        )
+        val current = 14_000.00
+        val plan = buildAnalyzerPlan(insight, "BTCUSD", current)
+        assertEquals("WAIT", plan.signal)
+        assertEquals(current, plan.entry!!, 0.000001)
+        assertTrue(plan.stopLoss!! in 13_700.0..13_999.0)
+        assertTrue(plan.takeProfit1!! in 14_001.0..14_300.0)
+        assertTrue(plan.takeProfit2!! > plan.takeProfit1!!)
+        assertNotEquals("—", plan.rewardRisk)
+    }
+
     @Test fun insufficientMT5BarsRemainNeutral() {
         val result = MT5AnalyzerMath.analyze(
             livePrice, bars("M15", 0.001).take(10) + bars("H1", 0.001), "M15"

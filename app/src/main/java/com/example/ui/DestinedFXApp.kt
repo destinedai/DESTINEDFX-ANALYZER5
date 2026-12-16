@@ -145,12 +145,13 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                         )
                         if (!hasFreshQuote) {
                             Text(
-                                text = "Connecting...",
+                                text = tr("Connecting...", "Connexion...", "Conectando..."),
                                 fontSize = 11.sp, color = WarningAmber,
                                 modifier = Modifier.testTag("market_feed_status")
                             )
                         }
                     }
+                    LanguageButton()
                 }
             }
         },
@@ -193,12 +194,12 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                         ) {
                             Icon(
                                 screen.icon,
-                                contentDescription = screen.title,
+                                contentDescription = localizedScreenTitle(screen),
                                 tint = if (isSelected) ElectricCyan else TextSecondary,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
-                                text = screen.title,
+                                text = localizedScreenTitle(screen),
                                 maxLines = 1,
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium,

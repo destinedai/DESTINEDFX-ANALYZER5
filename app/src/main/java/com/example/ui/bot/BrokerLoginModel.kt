@@ -236,14 +236,14 @@ object ConnectFailures {
         "MANAGEMENT_SIGN_IN_REQUIRED" to "Sign in to your DestinedFX management account before connecting this managed MT5 broker. Secure account pairing requires that identity.",
         "MANAGEMENT_SERVICE_UNAVAILABLE" to "DestinedFX is not ready yet. Check your internet connection; your broker password has not been sent.",
         "EPHEMERAL_HOST_LIVE_BLOCKED" to "The EPHEMERAL host can disconnect during LIVE use. Start the host again and verify the MT5 account again.",
-        "HOST_WAKE_FAILED" to "MT5 host did not answer after 3 minutes of automatic wake checks. No broker password was sent. Tap HELP · HOW TO TRADE + RECONNECT, then tap WAKE BRIDGE / RECONNECT.",
+        "HOST_WAKE_FAILED" to "No connection — Check internet. No broker password was sent. Try again.",
         "WAITING_FOR_SPOTWARE_APPROVAL" to "WAITING FOR SPOTWARE APPROVAL",
         "PROVIDER_AUTH_FAILED" to "Provider authorization failed. Check the grant and try again.",
         "ACCOUNT_IDENTITY_MISMATCH" to "Provider account identity did not match the selected authorized account.",
         "PROVIDER_DATA_STALE" to "Provider session or account data is not fresh.",
         "SECURE_STORAGE_UNAVAILABLE" to "Secure device storage is unavailable; provider login is blocked.",
-        "CONNECT_TIMEOUT" to "The MT5 host has not answered yet. Your login form is ready to retry when the host is ready.",
-        "HOST_CAPACITY_TIMEOUT" to "The trading host is busy. Login was not confirmed; please retry when the host is ready.",
+        "CONNECT_TIMEOUT" to "No connection — Check internet. Try again.",
+        "HOST_CAPACITY_TIMEOUT" to "No connection — Check internet. Try again.",
         "PAIRING_TERMINAL_ALREADY_ACTIVE" to "This broker profile already has another account provisioning or connected. Revoke it and wait for verified cleanup before switching accounts.",
         "FORM_INCOMPLETE" to "Fill in every field first.",
         "LOGIN_FAILED_UNCLASSIFIED" to "Broker did not confirm the login. Check: account number (digits), MT5 trading password, exact server name. Then tap Login again.",
@@ -279,14 +279,14 @@ object ConnectFailures {
 }
 
 enum class ConnectStage(val label: String) {
-    WAKING_ENGINE("Connecting to MT5 host"),
-    ENGINE_READY("ENGINE READY"),
-    PAIRING("PAIRING"),
-    SENT("Sent"),
-    HOST_QUEUED("Waiting for an isolated MT5 slot"),
-    TERMINAL_LOGGING_IN("MT5 terminal logging in"),
-    HEARTBEAT("Authenticated terminal heartbeat"),
-    VERIFIED("Broker account verified")
+    WAKING_ENGINE("Signing in"),
+    ENGINE_READY("Signing in"),
+    PAIRING("Signing in"),
+    SENT("Signing in"),
+    HOST_QUEUED("Signing in"),
+    TERMINAL_LOGGING_IN("Signing in"),
+    HEARTBEAT("Checking account"),
+    VERIFIED("Account ready")
 }
 
 data class LoginAccountChoice(val id: String, val label: String, val mode: LoginMode)

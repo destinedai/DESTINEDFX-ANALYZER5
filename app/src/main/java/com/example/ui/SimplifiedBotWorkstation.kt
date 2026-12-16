@@ -779,7 +779,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     )
 
     if (broker.usesManagedMt5Terminal && !connected) {
-        Text("Disconnected", color = LossRed, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        Text("No connection — Check internet", color = LossRed, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
     }
 
     suspend fun wakeCodespacesHostForMt5(
@@ -1617,7 +1617,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text("HELP · HOW TO TRADE + RECONNECT", fontSize = 9.sp, fontWeight = FontWeight.Black)
+            Text("HELP · HOW TO TRADE", fontSize = 9.sp, fontWeight = FontWeight.Black)
         }
 
     if (showTradeHelp) {
@@ -1630,54 +1630,20 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(
-                        "1. LOGIN — type your MT5 account number, MT5 trading (master) password and the exact server name in the boxes below. Tap Login. Your password never leaves this phone except to your broker terminal.",
-                        "2. CONNECT — the app wakes MT5 for you. If it asks for GitHub sign-in, tap AUTHORIZE GITHUB.",
-                        "3. CHOOSE SYMBOL + LOT — pick the pair, lot size and risk on the account page. Balance, Equity and Margin appear only after the broker verifies the account.",
-                        "4. BUY or SELL — open Charts, run ANALYZE, then tap BUY or SELL to open the order ticket. The ticket sends one market order for the chosen lot.",
-                        "5. TP / SL — the ticket starts with the Analyzer levels; edit them before you send.",
-                        "6. CLOSE — tap the position's close button. The app checks the broker reply and shows the result.",
+                        "1. LOGIN — enter your MT5 account number, password and server, then tap SIGN IN.",
+                        "2. QUOTES — choose a symbol. Prices update automatically.",
+                        "3. CHART — open Charts, choose a timeframe, then run ANALYZE.",
+                        "4. TRADE — tap BUY or SELL to open the ticket. Check lot, SL and TP before sending.",
+                        "5. MANAGE — open Trade to see positions. Tap Close, Modify SL/TP or Partial Close.",
                         "Never send your password in chat or email. Login happens only inside this app."
                     ).forEach { step ->
                         Text(step, fontSize = 11.sp, color = TextPrimary, lineHeight = 16.sp)
                     }
                     HorizontalDivider(color = CardBorder)
-                    val hostClient = bridge
-                    if (hostClient != null) {
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    busy = true
-                                    message = "Connecting to MT5. This can take up to 3 minutes."
-                                    try {
-                                        wakeCodespacesHostForMt5(hostClient) { }
-                                        message = "Connected. Now tap Login with your MT5 login, master password and server."
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (failure: Exception) {
-                                        message = "NOT CONNECTED · " + (failure.message ?: "unknown error")
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().testTag("reconnect_bridge_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground)
-                        ) { Text("RECONNECT", fontWeight = FontWeight.Black) }
-                        Text(
-                            "If GitHub sign-in expired, tap AUTHORIZE GITHUB below.",
-                            fontSize = 10.sp, color = TextSecondary
-                        )
-                        com.example.ui.workstations.CodespacesHostControls(
-                            secrets = secrets,
-                            bridgeClient = hostClient
-                        )
-                    } else {
-                        Text(
-                            "MT5 is not configured for this broker. Pick FBS, Exness, HFM or Deriv MT5, then reopen this help.",
-                            fontSize = 10.sp, color = WarningAmber
-                        )
-                    }
+                    Text(
+                        "Connection runs automatically in the background. If it fails, check your internet and try again.",
+                        fontSize = 10.sp, color = TextSecondary, lineHeight = 14.sp,
+                    )
                 }
             },
             confirmButton = {
@@ -1743,6 +1709,7 @@ private fun ConnectedBotDashboard(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        MT5BoardPanel(viewModel)
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("ACCOUNT · $accountType", color = if (accountType == "Disconnected") LossRed else ElectricCyan,
