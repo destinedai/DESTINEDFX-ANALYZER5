@@ -637,10 +637,11 @@ seed_servers_dat() {
   term_dir="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
   [ -n "$term_dir" ] || term_dir="$DEST_DIR"
   mkdir -p "$term_dir/config" 2>/dev/null || true
-  for src_dir in "$ROOT/scripts/lightning/deriv-servers" "$ROOT/.data/deriv"; do
-    if mt5_seed_server_files_from_dir "$src_dir" "$term_dir"; then
-      say "Seeded the real $BROKER servers.dat and .srv files from $src_dir"
-      return 0
+  if [ "$BROKER" = "DERIV" ]; then
+    for src_dir in "$ROOT/scripts/lightning/deriv-servers" "$ROOT/.data/deriv"; do
+      if mt5_seed_server_files_from_dir "$src_dir" "$term_dir"; then
+        say "Seeded the real $BROKER servers.dat and .srv files from $src_dir"
+        return 0
     fi
   done
   for src in \
@@ -653,6 +654,7 @@ seed_servers_dat() {
       return 0
     fi
   done
+  fi
   # The branded installer is the authoritative server list. Extract it even
   # when the generic MetaQuotes terminal was installed first.
   if mt5_seed_servers_dat_from_installer "$BROKER" "$BRANDED_EXE" "$term_dir"; then
@@ -952,7 +954,7 @@ fi
 # Fast path: the existing terminal only needs the real server list. Seed the
 # bundled official file and finish before the Wine installer, which can stall
 # at 0.0 MB. The existing folder is never moved or deleted.
-if [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ] \
+if [ "$BROKER" = "DERIV" ] && [ "$FORCE_REINSTALL" != "1" ] && [ -n "$INSTALLED_DIR" ] && [ -f "$INSTALLED_DIR/terminal64.exe" ] \
   && [ -s "$ROOT/scripts/lightning/deriv-servers/servers.dat" ] \
   && ! mt5_broker_has_servers "$BROKER"; then
   say "The official $BROKER server list is bundled; seeding it into the existing terminal."

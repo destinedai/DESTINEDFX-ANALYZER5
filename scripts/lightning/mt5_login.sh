@@ -278,7 +278,7 @@ fi
 # The generic MetaQuotes terminal has no broker server list, so MT5 ignores
 # Server=Deriv-Demo and writes no login line. Pull the real list from the
 # official branded installer before starting. Nothing is fabricated.
-if ! mt5_broker_has_servers "$BROKER"; then
+if [ "$BROKER" = "DERIV" ] && ! mt5_broker_has_servers "$BROKER"; then
   for _src_dir in "$ROOT/scripts/lightning/deriv-servers" "$ROOT/.data/deriv"; do
     if mt5_seed_server_files_from_dir "$_src_dir" "$TERMINAL_DIR"; then
       echo "Seeded the real $BROKER servers.dat and .srv files from $_src_dir"
@@ -302,7 +302,7 @@ if ! mt5_broker_has_servers "$BROKER"; then
       fi
     fi
   fi
-  if [ -z "$_seed_exe" ]; then
+  if [ -z "$_seed_exe" ] && [ "$BROKER" = "DERIV" ]; then
     for _cand in \
       "$ROOT/.data/downloads/deriv5setup.exe" \
       "$ROOT/.data/cache/deriv5setup.exe" \

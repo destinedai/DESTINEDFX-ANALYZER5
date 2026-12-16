@@ -164,18 +164,26 @@ mt5_servers_dat_in() {
 # large installer-written file, or readable broker labels. The 47K Config
 # file on this Studio is real even when its labels are binary.
 mt5_dir_has_trusted_servers_dat() {
-  local dir="$1" dat size known
+  local dir="$1" broker="${2:-}" dat size known marker
   dat="$(mt5_servers_dat_in "$dir")" || return 1
   size="$(stat -c%s "$dat" 2>/dev/null || echo 0)"
   [ "$size" -ge 30000 ] && return 0
-  for known in \
-    "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
-    "${ROOT:-}/.data/deriv/servers.dat"; do
-    [ -s "$known" ] || continue
-    cmp -s "$known" "$dat" && return 0
-  done
-  strings -e l "$dat" 2>/dev/null | grep -qi 'Deriv' && return 0
-  strings -a "$dat" 2>/dev/null | grep -qi 'Deriv'
+  case "$broker" in
+    DERIV|"")
+      for known in \
+        "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+        "${ROOT:-}/.data/deriv/servers.dat"; do
+        [ -s "$known" ] || continue
+        cmp -s "$known" "$dat" && return 0
+      done
+      marker='Deriv' ;;
+    FBS) marker='FBS' ;;
+    EXNESS) marker='Exness' ;;
+    HFM) marker='HFM' ;;
+    *) return 1 ;;
+  esac
+  strings -e l "$dat" 2>/dev/null | grep -qi "$marker" && return 0
+  strings -a "$dat" 2>/dev/null | grep -qi "$marker"
 }
 
 # Readable server labels of one broker in one install folder, one per line.
@@ -206,19 +214,28 @@ mt5_broker_server_labels() {
 # so the readable-label check cannot see the names. A trusted real file
 # (the 47K Config one or the bundled official one) is accepted as well.
 mt5_broker_has_servers() {
-  local broker="$1" dir dat known
+  local broker="$1" dir dat known marker
   [ -n "$(mt5_broker_server_labels "$broker" 2>/dev/null)" ] && return 0
   dir="$(mt5_broker_installed_dir "$broker" 2>/dev/null || true)"
   [ -n "$dir" ] || return 1
   dat="$(mt5_servers_dat_in "$dir")" || return 1
   [ "$(stat -c%s "$dat" 2>/dev/null || echo 0)" -ge 30000 ] && return 0
-  for known in \
-    "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
-    "${ROOT:-}/.data/deriv/servers.dat"; do
-    [ -s "$known" ] || continue
-    cmp -s "$known" "$dat" && return 0
-  done
-  return 1
+  case "$broker" in
+    DERIV)
+      for known in \
+        "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+        "${ROOT:-}/.data/deriv/servers.dat"; do
+        [ -s "$known" ] || continue
+        cmp -s "$known" "$dat" && return 0
+      done
+      marker='Deriv' ;;
+    FBS) marker='FBS' ;;
+    EXNESS) marker='Exness' ;;
+    HFM) marker='HFM' ;;
+    *) return 1 ;;
+  esac
+  strings -e l "$dat" 2>/dev/null | grep -qi "$marker" && return 0
+  strings -a "$dat" 2>/dev/null | grep -qi "$marker"
 }
 
 # True when this folder carries a server list of any of the four brokers.
