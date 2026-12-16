@@ -145,19 +145,50 @@ mt5_installed_dir_names() {
   mt5_installed_dirs | while IFS= read -r dir; do basename "$dir"; done
 }
 
+# True when a servers.dat contains a readable label for one broker.
+_mt5_dat_has_label_for() {
+  local dat="$1" prefix="$2"
+  [ -n "$prefix" ] || return 1
+  { strings -e l "$dat" 2>/dev/null; strings -a "$dat" 2>/dev/null; } \
+    | grep -qiE "^${prefix}[A-Za-z0-9._-]*$"
+}
+
 # Return the real servers.dat path for a terminal. The official installer
-# writes "Config" with a capital C; older builds read "config". The old
-# lowercase-only check reported "Servers on disk: none" for the real 47K
-# Config file. Check both, then any case variant.
+# writes "Config" with a capital C; older builds read "config". Both can exist:
+# an old generic Config file and the broker's new config file. Prefer the file
+# that actually carries the requested broker's labels, so the old generic file
+# cannot shadow the real FBS/Exness/HFM list.
 mt5_servers_dat_in() {
-  local dir="$1" f
+  local dir="$1" broker="${2:-}" f prefix="" fallback=""
   [ -n "$dir" ] || return 1
+  [ -n "$broker" ] && prefix="$(mt5_broker_server_prefix "$broker" 2>/dev/null || true)"
   for f in "$dir/Config/servers.dat" "$dir/config/servers.dat"; do
-    [ -s "$f" ] && { printf '%s\n' "$f"; return 0; }
+    [ -s "$f" ] || continue
+    if [ -n "$prefix" ] && _mt5_dat_has_label_for "$f" "$prefix"; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+    [ -n "$fallback" ] || fallback="$f"
   done
+  [ -n "$fallback" ] && { printf '%s\n' "$fallback"; return 0; }
   f="$(find "$dir" -maxdepth 2 -type f -iname 'servers.dat' 2>/dev/null | head -n 1)"
   [ -n "$f" ] && { printf '%s\n' "$f"; return 0; }
   return 1
+}
+
+# Copy the broker's real servers.dat into both Config and config. The branded
+# installer can write one case while an older generic file sits in the other;
+# MT5 reads Config, so the real list must exist there too.
+mt5_sync_servers_dat() {
+  local dir="$1" broker="$2" dat cfg
+  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
+  [ -s "$dat" ] || return 1
+  for cfg in "$dir/Config" "$dir/config"; do
+    mkdir -p "$cfg" || return 1
+    [ "$dat" = "$cfg/servers.dat" ] && continue
+    cp -f "$dat" "$cfg/servers.dat" || return 1
+  done
+  return 0
 }
 
 # True when a folder has a real server list: the bundled official file, a
@@ -165,7 +196,7 @@ mt5_servers_dat_in() {
 # file on this Studio is real even when its labels are binary.
 mt5_dir_has_trusted_servers_dat() {
   local dir="$1" broker="${2:-}" dat size known marker
-  dat="$(mt5_servers_dat_in "$dir")" || return 1
+  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
   size="$(stat -c%s "$dat" 2>/dev/null || echo 0)"
   [ "$size" -ge 30000 ] && return 0
   case "$broker" in
@@ -190,7 +221,7 @@ mt5_dir_has_trusted_servers_dat() {
 mt5_server_labels_in() {
   local dir="$1" broker="$2" prefix dat
   prefix="$(mt5_broker_server_prefix "$broker")" || return 1
-  dat="$(mt5_servers_dat_in "$dir")" || return 1
+  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
   # servers.dat is normally UTF-16LE (strings -e l). Some builds and some
   # known-good copies hold plain ASCII, so both are read. Reading only one
   # encoding is the proven reason a good install was reported as
@@ -218,7 +249,7 @@ mt5_broker_has_servers() {
   [ -n "$(mt5_broker_server_labels "$broker" 2>/dev/null)" ] && return 0
   dir="$(mt5_broker_installed_dir "$broker" 2>/dev/null || true)"
   [ -n "$dir" ] || return 1
-  dat="$(mt5_servers_dat_in "$dir")" || return 1
+  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
   [ "$(stat -c%s "$dat" 2>/dev/null || echo 0)" -ge 30000 ] && return 0
   case "$broker" in
     DERIV)

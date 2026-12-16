@@ -212,6 +212,12 @@ if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   exit 1
 fi
 
+# The branded installer may write its server list to config while an old
+# generic Config file is present. MT5 reads Config, so sync the broker list
+# to both cases before the terminal starts.
+if mt5_broker_has_servers "$BROKER"; then
+  mt5_sync_servers_dat "$TERMINAL_DIR" "$BROKER" || true
+fi
 # The real MT5 log is the proof. This Studio's working terminal is
 # C:\Program, so read Program/logs as well as the resolved folder and
 # AppData. The old code read only $TERMINAL_DIR/logs and missed the proof.
