@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.ui.AnalyzerBar
+import com.example.ui.MT5AnalyzerInsight
 import com.example.ui.MT5AnalyzerMath
+import com.example.ui.buildAnalyzerPlan
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -32,6 +34,22 @@ class MT5AnalyzerMathTest {
         assertEquals("NEUTRAL", result.trend)
         assertNull(result.stopLoss)
         assertNull(result.takeProfit)
+    }
+
+    @Test fun neutralWaitStillShowsReferenceLevelsFromAtr() {
+        val insight = MT5AnalyzerInsight(
+            trend = "NEUTRAL",
+            confidence = 51,
+            reason = "NO TRADE - WAIT [BLOCKER: score below entry threshold]",
+            atr = 0.0010,
+        )
+        val plan = buildAnalyzerPlan(insight, "EURUSD", 1.06739)
+        assertEquals("WAIT", plan.signal)
+        assertEquals(1.06739, plan.entry!!, 0.000001)
+        assertTrue(plan.stopLoss!! < plan.entry!!)
+        assertTrue(plan.takeProfit1!! > plan.entry!!)
+        assertTrue(plan.takeProfit2!! > plan.takeProfit1!!)
+        assertNotEquals("—", plan.rewardRisk)
     }
 
     @Test fun insufficientMT5BarsRemainNeutral() {

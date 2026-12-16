@@ -201,9 +201,9 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithText("MT5 account sign-in").assertIsDisplayed()
         composeRule.onNodeWithTag("mt5_mode_hint_notice").assertIsDisplayed()
         composeRule.onNodeWithTag("mt5_server_field_help").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Search MT5 Server").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Server").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("mt5_login_verification_path").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("LOGIN").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("SIGN IN").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("123456")
         composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
         composeRule.onNodeWithTag("server_field").performTextReplacement("no-match-server")
@@ -213,7 +213,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("login_button").assertIsEnabled()
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo")
-        composeRule.onNodeWithTag("server_field").assertTextEquals("Search MT5 Server", "FBS-Demo")
+        composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Demo")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
         composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
@@ -282,7 +282,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo") 
-        composeRule.onNodeWithTag("server_field").assertTextEquals("Search MT5 Server", "FBS-Demo")
+        composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Demo")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
         composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
@@ -294,7 +294,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("field_password").assertIsEnabled()
         composeRule.onNodeWithTag("server_field").assertIsEnabled()
         composeRule.onNodeWithTag("server_field")
-            .assertTextEquals("Search MT5 Server", "Type your broker server", "")
+            .assertTextEquals("Server", "Select or type the broker server", "")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_server_save_status").assertIsDisplayed()
         assertTrue(
@@ -308,10 +308,10 @@ class MetaTraderBrokerFlowTest {
 
         // Returning to DEMO restores the previously saved server.
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
-        composeRule.onNodeWithTag("server_field").assertTextEquals("Search MT5 Server", "FBS-Demo")
+        composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Demo")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("login_mode_real").performScrollTo().performClick()
-        composeRule.onNodeWithTag("server_field").assertTextEquals("Search MT5 Server", "FBS-Real")
+        composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Real")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
     }
 

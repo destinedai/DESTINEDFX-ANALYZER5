@@ -24,6 +24,7 @@ data class MT5AnalyzerInsight(
     val rsi: Double? = null,
     val macd: Double? = null,
     val macdSignal: Double? = null,
+    val atr: Double? = null,
     val session: String = SessionEngine.state(System.currentTimeMillis()).label
 )
 
@@ -239,7 +240,8 @@ object MT5AnalyzerMath {
             ema50 = ema50,
             rsi = rsi,
             macd = macd,
-            macdSignal = macdSignal
+            macdSignal = macdSignal,
+            atr = atr
         )
     }
 

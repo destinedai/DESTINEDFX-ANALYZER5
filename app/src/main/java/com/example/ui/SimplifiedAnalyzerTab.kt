@@ -209,14 +209,19 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         insight.trend == "BUY" || insight.trend == "SELL" -> insight.trend
         else -> "WAIT"
     }
+    // A WAIT still gets reference levels so the screen is not just a confidence number.
+    // They are labelled REFERENCE and cannot be traded until the signal is actionable.
+    val referenceLong = insight.trend != "SELL"
+    val atr = insight.atr?.takeIf { it.isFinite() && it > 0.0 }
     val stop = insight.stopLoss?.takeIf { it.isFinite() && it > 0.0 }
+        ?: entry?.let { px -> atr?.let { a -> if (referenceLong) px - a * 1.5 else px + a * 1.5 } }
     val risk = if (entry != null && stop != null) kotlin.math.abs(entry - stop) else null
     val validRisk = risk?.takeIf { it.isFinite() && it > 0.0 }
     val tp1 = if (entry != null && validRisk != null) {
-        if (signal == "SELL") entry - validRisk else entry + validRisk
+        if (!referenceLong) entry - validRisk else entry + validRisk
     } else null
     val tp2 = if (entry != null && validRisk != null) {
-        if (signal == "SELL") entry - validRisk * 2.0 else entry + validRisk * 2.0
+        if (!referenceLong) entry - validRisk * 2.0 else entry + validRisk * 2.0
     } else null
     val rr = if (validRisk != null && tp2 != null && entry != null) {
         String.format(Locale.US, "1 : %.1f", kotlin.math.abs(tp2 - entry) / validRisk)
@@ -293,11 +298,11 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
     }
     return AnalyzerPlan(
         signal = signal,
-        entry = entry.takeIf { signal != "WAIT" },
-        stopLoss = stop.takeIf { signal != "WAIT" },
-        takeProfit1 = tp1.takeIf { signal != "WAIT" },
-        takeProfit2 = tp2.takeIf { signal != "WAIT" },
-        rewardRisk = if (signal == "WAIT") "—" else rr,
+        entry = entry,
+        stopLoss = stop,
+        takeProfit1 = tp1,
+        takeProfit2 = tp2,
+        rewardRisk = rr,
         // The score is real for a rejected setup too, so a WAIT never shows a blind 0%.
         confidence = insight.confidence,
         lines = lines,
@@ -665,19 +670,33 @@ fun SimplifiedAnalyzerTab(
                                 modifier = Modifier.testTag("analyzer_confidence"))
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AnalyzerLevel("ENTRY", analyzerFormat(result.entry, symbol), TextPrimary, Modifier.weight(1f))
-                        AnalyzerLevel("SL", analyzerFormat(result.stopLoss, symbol), LossRed, Modifier.weight(1f))
+                    if (result.signal == "WAIT") {
+                        Text(
+                            "REFERENCE LEVELS — NOT AN ORDER",
+                            color = WarningAmber,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AnalyzerLevel("TP1", analyzerFormat(result.takeProfit1, symbol), ProfitGreen, Modifier.weight(1f))
-                        AnalyzerLevel("TP2", analyzerFormat(result.takeProfit2, symbol), ProfitGreen, Modifier.weight(1f))
-                        AnalyzerLevel("R:R", result.rewardRisk, ElectricCyan, Modifier.weight(1f))
+                        AnalyzerLevel(if (result.signal == "WAIT") "ENTRY (REF)" else "ENTRY",
+                            analyzerFormat(result.entry, symbol), TextPrimary, Modifier.weight(1f))
+                        AnalyzerLevel(if (result.signal == "WAIT") "SL (REF)" else "SL",
+                            analyzerFormat(result.stopLoss, symbol), LossRed, Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AnalyzerLevel(if (result.signal == "WAIT") "TP1 (REF)" else "TP1",
+                            analyzerFormat(result.takeProfit1, symbol), ProfitGreen, Modifier.weight(1f))
+                        AnalyzerLevel(if (result.signal == "WAIT") "TP2 (REF)" else "TP2",
+                            analyzerFormat(result.takeProfit2, symbol), ProfitGreen, Modifier.weight(1f))
+                        AnalyzerLevel(if (result.signal == "WAIT") "R:R (REF)" else "R:R",
+                            result.rewardRisk, ElectricCyan, Modifier.weight(1f))
                     }
                     if (result.signal == "WAIT") {
                         Text(result.planReason, color = LossRed, fontSize = 11.sp, lineHeight = 15.sp,
                             modifier = Modifier.testTag("analyzer_blocker_reason"))
-                        Text("Levels below are dashes on purpose: no trade is allowed until the blocker above clears. Reference math is in the WHY lines.", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+                        Text("Reference levels show the math from current price and ATR. They are not tradeable until the blocker above clears.", color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
                     }
                     Text("WHY", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     result.lines.take(5).forEach { line ->

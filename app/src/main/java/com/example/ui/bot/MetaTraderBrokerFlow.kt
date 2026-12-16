@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -445,46 +447,52 @@ fun MetaTraderBrokerFlow(
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Black,
                     letterSpacing = 1.4.sp
                 )
-                Text(
-                    if (spec.connector == LoginConnector.MT5_TERMINAL) "MT5 account sign-in" else "Broker account sign-in",
-                    color = TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                )
-                // An app cannot open an MT5 account. These open the broker's own page, which can.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { openUrl(spec.demoSignupUrl) },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
-                        modifier = Modifier.weight(1f).height(44.dp).testTag("open_demo_account")
-                    ) { Text("OPEN DEMO ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
-                    Button(
-                        onClick = { openUrl(spec.realAccountUrl) },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
-                        modifier = Modifier.weight(1f).height(44.dp).testTag("open_real_account")
-                    ) { Text("OPEN REAL ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
-                }
-                Text(
-                    "These open ${spec.displayName} in your browser. Only the broker can open an account and issue the login.",
-                    color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp
-                )
                 if (spec.connector == LoginConnector.MT5_TERMINAL) {
                     Text(
-                        "Choose the account type. The terminal verifies DEMO or REAL after login.",
-                        color = WarningAmber,
-                        fontSize = 12.sp,
-                        modifier = Modifier.testTag("mt5_mode_hint_notice"),
+                        "MetaTrader 5",
+                        color = TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                     )
+                }
+                Text(
+                    if (spec.connector == LoginConnector.MT5_TERMINAL) "MT5 account sign-in" else "Broker account sign-in",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+                    modifier = if (spec.connector == LoginConnector.MT5_TERMINAL)
+                        Modifier.testTag("mt5_login_fields_help") else Modifier,
+                )
+                if (spec.connector != LoginConnector.MT5_TERMINAL) {
+                    // Only non-MT5 providers need an account-opening hand-off.
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { openUrl(spec.demoSignupUrl) },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("open_demo_account")
+                        ) { Text("OPEN DEMO ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
+                        Button(
+                            onClick = { openUrl(spec.realAccountUrl) },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("open_real_account")
+                        ) { Text("OPEN REAL ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
+                    }
                     Text(
-                        "Enter your MT5 account number, master password and exact broker server.",
+                        "These open ${spec.displayName} in your browser. Only the broker can open an account and issue the login.",
+                        color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp
+                    )
+                }
+                if (spec.connector == LoginConnector.MT5_TERMINAL) {
+                    Text(
+                        "Account type",
                         color = TextSecondary,
                         fontSize = 11.sp,
-                        modifier = Modifier.testTag("mt5_login_fields_help"),
+                        modifier = Modifier.testTag("mt5_mode_hint_notice"),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         LoginMode.values().forEach { mode ->
                             val isReal = mode == LoginMode.LIVE
-                            val label = if (isReal) "REAL" else "DEMO"
+                            val label = if (isReal) "Real" else "Demo"
                             val selectedMode = modeHintChosen && form.mode == mode
                             Text(
                                 label,
@@ -514,10 +522,15 @@ fun MetaTraderBrokerFlow(
                             )
                         }
                     }
-                    Text("Type: Trade account", color = TextPrimary, modifier = Modifier.fillMaxWidth().height(48.dp).padding(12.dp).testTag("mt5_type_trade_only"))
-                    LoginInput("Login (account number)", form.login, { form = form.copy(login = it.filter(Char::isDigit)) },
+                    Text(
+                        "Trade account",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        modifier = Modifier.testTag("mt5_type_trade_only"),
+                    )
+                    LoginInput("Login", form.login, { form = form.copy(login = it.filter(Char::isDigit)) },
                         KeyboardType.Number, enabled = mt5CredentialFieldsEnabled)
-                    LoginInput("Master Password", form.password, { form = form.copy(password = it) },
+                    LoginInput("Password", form.password, { form = form.copy(password = it) },
                         KeyboardType.Password, true, ImeAction.Next, enabled = mt5CredentialFieldsEnabled)
                     var serverMenu by remember { mutableStateOf(false) }
                     OutlinedTextField(
@@ -537,10 +550,10 @@ fun MetaTraderBrokerFlow(
                             TextButton(enabled = mt5CredentialFieldsEnabled, onClick = {
                                 if (serverSearch.isBlank()) serverSearch = spec.id.removeSuffix("_MT5")
                                 serverMenu = true
-                            }) { Text("SEARCH") }
+                            }) { Text("SELECT") }
                         },
-                        label = { Text("Search MT5 Server") },
-                        placeholder = { Text("Type your broker server") },
+                        label = { Text("Server") },
+                        placeholder = { Text("Select or type the broker server") },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 16.sp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search),
@@ -775,7 +788,7 @@ fun MetaTraderBrokerFlow(
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_button"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) {
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
-                    else Text("LOGIN")
+                    else Text("SIGN IN")
                 }
 
                 }
@@ -994,12 +1007,26 @@ private fun AccountSummary(
                 )
             }
             // Never keep a last-known balance looking current after the verified heartbeat ages out.
-            MetricLine("Balance", details.balance.takeIf { !stale }, details.currency.takeIf { !stale })
-            MetricLine("Equity", details.equity.takeIf { !stale }, details.currency.takeIf { !stale })
-            MetricLine("Margin", details.margin.takeIf { !stale }, details.currency.takeIf { !stale })
-            MetricLine("Free margin", details.freeMargin.takeIf { !stale }, details.currency.takeIf { !stale })
-            MetricLine("Leverage", details.leverage?.toDouble().takeIf { !stale }, "x")
-            MetricLine("Margin level", details.marginLevel.takeIf { !stale }, "%")
+            Text("Balance", color = TextSecondary, fontSize = 11.sp)
+            Text(
+                accountMoney(details.balance.takeIf { !stale }, details.currency.takeIf { !stale }),
+                color = TextPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.testTag("account_balance"),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    MetricLine("Equity", details.equity.takeIf { !stale }, details.currency.takeIf { !stale })
+                    MetricLine("Margin", details.margin.takeIf { !stale }, details.currency.takeIf { !stale })
+                    MetricLine("Free margin", details.freeMargin.takeIf { !stale }, details.currency.takeIf { !stale })
+                }
+                Column(Modifier.weight(1f)) {
+                    MetricLine("Leverage", details.leverage?.toDouble().takeIf { !stale }, "x")
+                    MetricLine("Margin level", details.marginLevel.takeIf { !stale }, "%")
+                }
+            }
             if (details.hostProfile == HostProfile.EPHEMERAL) {
                 Text("MT5 may disconnect after a while. The app reconnects automatically.",
                     color = WarningAmber, fontSize = 10.sp, modifier = Modifier.testTag("ephemeral_host_notice"))
@@ -1007,6 +1034,11 @@ private fun AccountSummary(
         }
     }
 }
+
+private fun accountMoney(value: Double?, currency: String?): String =
+    value?.takeIf { it.isFinite() }?.let {
+        String.format(java.util.Locale.US, "%.2f", it) + (currency?.takeIf(String::isNotBlank)?.let { c -> " $c" } ?: "")
+    } ?: "UNAVAILABLE"
 
 @Composable
 private fun MetricLine(label: String, value: Double?, unit: String?) {
@@ -1253,7 +1285,7 @@ private fun LoginInput(
         modifier = Modifier.fillMaxWidth().height(56.dp)
             .testTag(
                 when {
-                    label == "Master Password" -> "field_password"
+                    label == "Password" || label == "Master Password" -> "field_password"
                     label.startsWith("Login") -> "field_login"
                     else -> "field_${label.replace(" ", "_").lowercase()}"
                 }
