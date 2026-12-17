@@ -540,7 +540,7 @@ double SignalConfidence(string sym,ENUM_TIMEFRAMES tf,bool bull,double entry,dou
       double risk=MathAbs(entry-sl),reward=MathAbs(tp-entry);
       if(risk>0&&reward>=2.0*risk)score+=10.0; else if(risk>0&&reward>=1.5*risk)score+=5.0;
    }
-   long ticks[];long got=CopyTicks(sym,ticks,COPY_TICKS_ALL,0,200);
+   MqlTick ticks[];long got=CopyTicks(sym,ticks,COPY_TICKS_ALL,0,200);
    if(got>0)score+=5.0;
    return MathMax(0.0,MathMin(100.0,score));
 }
