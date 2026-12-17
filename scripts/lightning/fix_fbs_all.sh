@@ -85,7 +85,8 @@ if [ "$DEMO_DIR" != "$LIVE_DIR" ]; then
 else
   echo
   echo "NOTE: only one FBS terminal folder exists. LIVE and DEMO cannot run at the same time"
-  echo "      in one terminal folder; this run proves LIVE and uses the same EA for DEMO."
+  echo "      in one terminal folder; this run can prove LIVE but NOT DEMO."
+  echo "      Add a separate FBS DEMO terminal folder to prove both."
 fi
 
 echo

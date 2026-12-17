@@ -54,7 +54,9 @@ if [ -z "$LIVE_DIR" ] || [ ! -f "$LIVE_DIR/terminal64.exe" ]; then
   echo "VERIFY ANALYZER: FAIL - no FBS terminal64.exe found under $WINEPREFIX/drive_c." >&2
   exit 1
 fi
+SHARED_TERMINAL=0
 if [ "$DEMO_DIR" = "$LIVE_DIR" ]; then
+  SHARED_TERMINAL=1
   echo "VERIFY ANALYZER: NOTE - only one FBS terminal folder exists; LIVE and DEMO share $LIVE_DIR."
 fi
 
@@ -140,10 +142,13 @@ LIVE_EXPECT_MODE="LIVE"
 LIVE_EXPECT_LOGIN="${FBS_LIVE_EXPECTED_LOGIN:-111637858}"
 LIVE_EXPECT_SERVER="${FBS_LIVE_EXPECTED_SERVER:-FBS-Real}"
 DEMO_EXPECT_MODE="DEMO"
-if [ "$DEMO_DIR" = "$LIVE_DIR" ]; then
-  DEMO_EXPECT_MODE=""
-fi
 verify_one LIVE "$LIVE_DIR" "$LIVE_EXPECT_MODE" "$LIVE_EXPECT_LOGIN" "$LIVE_EXPECT_SERVER" && LIVE_OK=1
+if [ "$SHARED_TERMINAL" -eq 1 ]; then
+  echo
+  echo "DEMO_RESULT=SHARED_NOT_PROVEN"
+  echo "RESULT LIVE=$([ "$LIVE_OK" -eq 1 ] && echo PASS || echo FAIL) DEMO=SHARED_NOT_PROVEN"
+  exit 1
+fi
 verify_one DEMO "$DEMO_DIR" "$DEMO_EXPECT_MODE" "" "" && DEMO_OK=1
 echo
 if [ "$LIVE_OK" -eq 1 ] && [ "$DEMO_OK" -eq 1 ]; then
