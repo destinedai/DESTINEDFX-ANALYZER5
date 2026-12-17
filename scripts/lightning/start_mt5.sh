@@ -16,8 +16,12 @@ export DISPLAY="${DISPLAY:-:1}"
 . "$ROOT/scripts/lightning/mt5_terminal.sh"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
-BROKER="$(mt5_broker_norm "${MT5_BROKER:-DERIV}" || true)"
+BROKER="$(mt5_broker_norm "${MT5_BROKER:-$(cat "$ROOT/.data/run/active_broker" 2>/dev/null || echo DERIV)}" || true)"
 [ -n "$BROKER" ] || BROKER="DERIV"
+MODE_UP="$(printf '%s' "${MT5_MODE:-$(cat "$ROOT/.data/run/active_mode" 2>/dev/null || echo DEMO)}" | tr 'a-z' 'A-Z')"
+mkdir -p "$ROOT/.data/run"
+printf '%s\n' "$BROKER" > "$ROOT/.data/run/active_broker"
+printf '%s\n' "$MODE_UP" > "$ROOT/.data/run/active_mode"
 # The folder the terminal really lives in: the broker installer may have
 # ignored /path: and written "MetaTrader 5" instead.
 TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"

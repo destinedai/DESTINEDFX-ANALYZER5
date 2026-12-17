@@ -6,6 +6,10 @@ set -uo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "$0")")/common.sh"
 
+# Resume supervision for the terminal that was actually logged in.
+if [ -z "${MT5_BROKER:-}" ] && [ -s "$RUN/active_broker" ]; then
+  export MT5_BROKER="$(tr -d ' \r\n' < "$RUN/active_broker")"
+fi
 ONCE=0
 FORCE=0
 case "${1:-}" in

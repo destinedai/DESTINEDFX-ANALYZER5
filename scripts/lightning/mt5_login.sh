@@ -82,6 +82,10 @@ case "$MODE" in
   LIVE|REAL) MODE="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
+# This is the last real login; proof.sh and on_studio_start.sh read it back.
+mkdir -p "$ROOT/.data/run"
+printf '%s\n' "$BROKER" > "$ROOT/.data/run/active_broker"
+printf '%s\n' "$MODE" > "$ROOT/.data/run/active_mode"
 
 # 1) Env for this broker and mode, 2) the broker's secret file.
 VAR="MT5_${BROKER}_${MODE}"

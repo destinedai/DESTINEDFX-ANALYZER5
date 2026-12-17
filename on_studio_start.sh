@@ -37,5 +37,11 @@ if bridge_ok; then
   exit 0
 fi
 
-nohup "$ROOT/drive.sh" >> "$LOGS/studio-start.log" 2>&1 &
-log "Started drive.sh in the background; see $LOGS/studio-start.log"
+# Resume the broker/mode of the last real login, not the DERIV default.
+SAVED_BROKER="$(tr -d ' \r\n' < "$RUN/active_broker" 2>/dev/null || true)"
+SAVED_MODE="$(tr -d ' \r\n' < "$RUN/active_mode" 2>/dev/null || true)"
+ARGS=()
+[ -n "$SAVED_BROKER" ] && ARGS+=(--broker "$SAVED_BROKER")
+[ -n "$SAVED_MODE" ] && ARGS+=(--mode "$SAVED_MODE")
+nohup "$ROOT/drive.sh" "${ARGS[@]}" >> "$LOGS/studio-start.log" 2>&1 &
+log "Started drive.sh ${ARGS[*]:-} in the background; see $LOGS/studio-start.log"

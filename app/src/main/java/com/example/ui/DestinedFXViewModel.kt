@@ -44,6 +44,7 @@ import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -56,6 +57,9 @@ import com.destinedfx.core.risk.SizingResult
 import com.destinedfx.core.instrument.SpecRegistry
 import com.destinedfx.core.bot.BotStatusSummary
 import com.destinedfx.core.bot.BotLifecycleState
+import com.destinedfx.core.autobot.NotificationCategory
+import com.destinedfx.core.autobot.NotificationTarget
+import com.destinedfx.core.autobot.NotificationTone
 import com.example.ui.DestinedFXScreen
 import com.example.ui.export.RealAnalysisExporter
 import com.example.security.AppSecurityGuard
@@ -2348,6 +2352,13 @@ open class DestinedFXViewModel(
                 "Optimal Value: ${String.format("%.5f", entryPrice)}\n" +
                 "Safety Check: Pass ✅"
         
+        com.example.autobot.AutoBotRuntime.post(
+            NotificationCategory.SIGNALS,
+            NotificationTone.INFO,
+            "Analyzer signal: $symbol $positionType",
+            "Entry ${String.format(Locale.US, "%.5f", entryPrice)} · Strategy $strategyName",
+            NotificationTarget.ANALYZER,
+        )
         viewModelScope.launch {
             if (telegramNotificationsEnabled.value) {
                 Log.d("DestinedFX_Notification", "[TELEGRAM GATEWAY] Routing message safely.")

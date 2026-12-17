@@ -78,8 +78,31 @@ if [ -n "$REAL_LOG" ]; then
 fi
 echo
 echo "== login (file or env, password never shown) =="
-_PROOF_MODE="$(printf '%s' "${MT5_MODE:-demo}" | tr 'a-z' 'A-Z')"
-_PROOF_BROKER="$(printf '%s' "${MT5_BROKER:-DERIV}" | tr 'a-z' 'A-Z')"
+# The last drive/mt5_login run records the real broker and mode. Without this,
+# proof.sh read the DERIV defaults while EXNESS was the running terminal.
+_PROOF_BROKER="${PROOF_BROKER:-}"
+if [ -z "$_PROOF_BROKER" ] && [ -s "$RUN/active_broker" ]; then
+  _PROOF_BROKER="$(tr -d ' \r\n' < "$RUN/active_broker")"
+fi
+if [ -z "$_PROOF_BROKER" ] && [ -n "${MT5_BROKER:-}" ]; then
+  _PROOF_BROKER="$MT5_BROKER"
+fi
+if [ -z "$_PROOF_BROKER" ]; then
+  for _b in FBS EXNESS HFM DERIV; do
+    _d="$(mt5_broker_installed_dir "$_b" 2>/dev/null || true)"
+    [ -n "$_d" ] || continue
+    if pgrep -af 'terminal64\.exe' 2>/dev/null | grep -qF "$_d"; then
+      _PROOF_BROKER="$_b"
+      break
+    fi
+  done
+fi
+_PROOF_BROKER="$(printf '%s' "${_PROOF_BROKER:-DERIV}" | tr 'a-z' 'A-Z')"
+_PROOF_MODE="${PROOF_MODE:-}"
+if [ -z "$_PROOF_MODE" ] && [ -s "$RUN/active_mode" ]; then
+  _PROOF_MODE="$(tr -d ' \r\n' < "$RUN/active_mode")"
+fi
+_PROOF_MODE="$(printf '%s' "${_PROOF_MODE:-${MT5_MODE:-demo}}" | tr 'a-z' 'A-Z')"
 _PROOF_SECRET="$(mt5_secret_file_for "$_PROOF_BROKER" "$_PROOF_MODE" "$ROOT" 2>/dev/null || true)"
 if [ -f "$_PROOF_SECRET" ]; then
   _PROOF_LOGIN="$(mt5_secret_value_any "$_PROOF_SECRET" LOGIN MT5_LOGIN ACCOUNT USER 2>/dev/null || true)"

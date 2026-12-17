@@ -144,6 +144,11 @@ if [ -n "$MODE_ARG" ]; then
   export MT5_LOGIN MT5_SERVER MT5_PASSWORD
 fi
 export MT5_BROKER="$BROKER"
+# Remember the real broker/mode so proof.sh and the studio-start hook do not
+# fall back to DERIV while EXNESS is the terminal that is actually running.
+mkdir -p "$RUN"
+printf '%s\n' "$BROKER" > "$RUN/active_broker"
+printf '%s\n' "$MODE_UP" > "$RUN/active_mode"
 # Lower-case broker name for the one install-log path below.
 LOWER_SUB="$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')"
 
