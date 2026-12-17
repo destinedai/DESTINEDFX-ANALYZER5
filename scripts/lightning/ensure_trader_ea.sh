@@ -70,9 +70,10 @@ if [ "$EDITOR_SIZE" -lt 100000 ]; then
 fi
 WINE_BIN="$(wine_owned_bin || true)"
 if [ -z "$WINE_BIN" ]; then
-  echo "BOT EA: FAIL [$BROKER] no wine-staging binary owns this prefix." >&2
+  echo "BOT EA: FAIL [$LABEL] no wine-staging binary owns this prefix." >&2
   exit 1
 fi
+echo "BOT EA: Wine=$WINE_BIN"
 win_path() {
   local p="$1"
   case "$p" in
@@ -94,7 +95,7 @@ run_editor() {
   # be quoted INSIDE /compile: and /log:, otherwise "Program Files" is split
   # into two arguments and MetaEditor exits without compiling.
   timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
-    "$WINE_BIN" "$EDITOR" "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
+    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
 }
 if [ -n "${DISPLAY:-}" ] && { ! command -v xdpyinfo >/dev/null 2>&1 || xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; }; then
   run_editor
@@ -102,20 +103,39 @@ if [ -n "${DISPLAY:-}" ] && { ! command -v xdpyinfo >/dev/null 2>&1 || xdpyinfo 
 elif command -v xvfb-run >/dev/null 2>&1; then
   xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
     timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
-    "$WINE_BIN" "$EDITOR" "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
+    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
   rc=$?
 else
   run_editor
   rc=$?
 fi
-sleep 2
-# MetaEditor on Wine often exits 1 after writing a valid EX5, and its log is
-# UTF-16LE. Strip NULs before matching; the binary and the log are the proof.
-LOG_TEXT="$(tr -d '\0' < "$COMPILE_LOG" 2>/dev/null || true)"
-if [ ! -s "$BINARY" ] || ! printf '%s\n' "$LOG_TEXT" | grep -Eiq '0 errors|0 error\(s\)'; then
+# Wine can return from the launcher before MetaEditor finishes writing the
+# EX5. Poll the real artifacts instead of checking once after two seconds.
+refresh_log() {
+  LOG_TEXT="$(tr -d '\0' < "$COMPILE_LOG" 2>/dev/null || true)"
+}
+compile_ready() {
+  [ -s "$BINARY" ] || return 1
+  printf '%s\n' "$LOG_TEXT" | grep -Fq 'DestinedFXTraderEA' || return 1
+  printf '%s\n' "$LOG_TEXT" | grep -Eiq '0 errors|0 error\(s\)' || return 1
+  return 0
+}
+LOG_TEXT=""
+WAIT_SECONDS="${MT5_EA_COMPILE_WAIT_SECONDS:-120}"
+i=0
+while [ "$i" -lt "$WAIT_SECONDS" ]; do
+  refresh_log
+  compile_ready && break
+  sleep 2
+  i=$((i + 2))
+done
+refresh_log
+if ! compile_ready; then
   echo "BOT EA: FAIL [$LABEL] MetaEditor did not produce a verified DestinedFXTraderEA.ex5." >&2
   echo "BOT EA: MetaEditor exit=$rc log=$COMPILE_LOG" >&2
   ls -l "$EDITOR" >&2 2>/dev/null || true
+  echo "BOT EA: MetaEditor processes:" >&2
+  pgrep -af 'MetaEditor64\.exe|metaeditor64\.exe' >&2 2>/dev/null || true
   printf '%s\n' "$LOG_TEXT" | tail -n 30 >&2
   exit 1
 fi
