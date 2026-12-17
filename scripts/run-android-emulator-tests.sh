@@ -31,6 +31,32 @@ collect_ui_screenshots() {
   fi
 }
 
+collect_bot_ui_screenshots() {
+  local destination="app/build/reports/ui-screenshots"
+  local source="/sdcard/Pictures/DESTINEDFX-Bot-UI-Review"
+  local valid=0
+  mkdir -p "$destination"
+  for name in bot_trade_390dp.png bot_history_390dp.png bot_ticket_390dp.png bot_account_390dp.png; do
+    local output="$destination/$name"
+    if adb pull "$source/$name" "$output" >/dev/null 2>&1; then
+      local magic
+      magic="$(od -An -tx1 -N8 "$output" | tr -d ' \n')"
+      if [ "$magic" = "89504e470d0a1a0a" ] && [ "$(wc -c < "$output")" -gt 2000 ]; then
+        valid=$((valid + 1))
+      else
+        rm -f "$output"
+      fi
+    else
+      rm -f "$output"
+    fi
+  done
+  find "$destination" -type f -name 'bot_*.png' -printf '%f %s bytes\n' || true
+  if [ "$valid" -ne 4 ]; then
+    echo "Expected 4 valid Bot screenshots from the emulator, found $valid." >&2
+    return 1
+  fi
+}
+
 collect_lifecycle_evidence() {
   local remote="/sdcard/Download/DestinedFX/bot-lifecycle-evidence.json"
   local destination="app/build/reports/bot-lifecycle/bot-lifecycle-evidence.json"
@@ -49,6 +75,7 @@ capture_failure() {
   local rc=$?
   collect_lifecycle_evidence || true
   collect_ui_screenshots || true
+  collect_bot_ui_screenshots || true
   if [ "$rc" -ne 0 ]; then
     mkdir -p "$RUNNER_TEMP/emulator-diagnostics"
     adb devices -l > "$RUNNER_TEMP/emulator-diagnostics/adb-devices.txt" 2>&1 || true
@@ -106,6 +133,7 @@ python scripts/validate-bot-lifecycle-evidence.py \
   --evidence app/build/reports/bot-lifecycle/bot-lifecycle-evidence.json \
   --test-results app/build/outputs/androidTest-results/connected
 collect_ui_screenshots
+collect_bot_ui_screenshots
 
 run_in_place_upgrade_test() {
   local previous="$RUNNER_TEMP/upgrade/previous.apk"

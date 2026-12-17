@@ -215,9 +215,6 @@ def test_ticket_operation_safety_contracts():
     stop_start = source.index("string StopCloseoutKey()")
     stop_end = source.index("void ProcessCommands()", stop_start)
     stop_logic = source[stop_start:stop_end]
-    ui_stop_start = workstation.index("onStop = {")
-    ui_stop_end = workstation.index("onVerify = {", ui_stop_start)
-    ui_stop = workstation[ui_stop_start:ui_stop_end]
     checks = {
         "bridge operation actions": all(
             action in source

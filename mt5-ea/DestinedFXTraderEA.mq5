@@ -1206,8 +1206,8 @@ string DealsJson()
          else costFields=StringFormat("\"commission\":null,\"swap\":%.2f,\"fees\":null",closeSwap);
          if(!first)output+=",";
          first=false;emitted++;
-         output+=StringFormat("{\"ticket\":\"%I64u\",\"position_id\":\"%I64u\",\"symbol\":\"%s\",\"direction\":\"%s\",\"entry_price\":%.10f,\"opened_at\":\"%s\",\"closed_at\":\"%s\",\"volume\":%.4f,\"price\":%.10f,\"profit\":%.2f,%s}",
-                              d,pid,Esc(sym),openDirection,entryPrice,openedAt,BrokerTime((datetime)HistoryDealGetInteger(d,DEAL_TIME)),closeVolume,HistoryDealGetDouble(d,DEAL_PRICE),HistoryDealGetDouble(d,DEAL_PROFIT),costFields);
+         output+=StringFormat("{\"ticket\":\"%I64u\",\"position_id\":\"%I64u\",\"symbol\":\"%s\",\"direction\":\"%s\",\"entry_price\":%.10f,\"opened_at\":\"%s\",\"closed_at\":\"%s\",\"volume\":%.4f,\"price\":%.10f,\"profit\":%.2f,\"comment\":\"%s\",%s}",
+                              d,pid,Esc(sym),openDirection,entryPrice,openedAt,BrokerTime((datetime)HistoryDealGetInteger(d,DEAL_TIME)),closeVolume,HistoryDealGetDouble(d,DEAL_PRICE),HistoryDealGetDouble(d,DEAL_PROFIT),Esc(HistoryDealGetString(d,DEAL_COMMENT)),costFields);
       }
    }
    return output+"]";

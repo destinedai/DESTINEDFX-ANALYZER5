@@ -101,6 +101,9 @@ import com.example.ui.bot.ConnectOutcome
 import com.example.ui.bot.ConnectUseCase
 import com.example.ui.bot.MT5BridgeConnectBackend
 import com.example.ui.bot.MetaTraderBrokerFlow
+import com.example.ui.bot.BotTradingDashboard
+import com.example.ui.bot.botTradingUi
+import com.example.ui.bot.loadBotHistory
 import com.example.ui.bot.ProviderConnectBackend
 import com.example.ui.bot.DerivOptionsLoginVerifier
 import com.example.ui.bot.CTraderLoginVerifier
@@ -1438,177 +1441,75 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
         if (connected || broker.usesManagedMt5Terminal) {
-            ConnectedBotDashboard(
-                viewModel = viewModel,
-                broker = broker,
-                mt5Snapshot = mt5Snapshot,
-                derivAccount = derivAccount,
-                accountMetrics = accountMetrics,
-                botSymbol = botSymbol,
-                botTimeframe = botTimeframe,
-                botStrategyId = botStrategyId,
-                botRiskPercent = botRiskPercent,
-                botLot = botLot,
-                running = running,
-                commandPending = commandPending,
-                verifyMessage = verifyMessage,
-                statusMessage = message,
-                onStart = {
-                    scope.launch {
-                        busy = true; commandPending = true; message = "Starting Auto Trade..."
-                        try {
-                            if (broker.usesManagedMt5Terminal) {
-                                val client = requireNotNull(bridge)
-                                require(mt5Mode != "LIVE" || mt5Snapshot?.liveAuthorized == true) {
-                                    "Turn on LIVE for this account first."
-                                }
-                                // Step 2-4 of Start: a fresh login and real balance data
-                                // must pass before one byte is sent to the EA.
-                                val preflight = mt5Snapshot
-                                require(
-                                    preflight != null && preflight.connected && preflight.terminalConnected &&
-                                        preflight.snapshotsValid
-                                ) { "Cannot start: MT5 is not connected. Login first." }
-                                val balanceNow = preflight.balance ?: 0.0
-                                val freeMarginNow = preflight.freeMargin ?: 0.0
-                                val riskPercentNow = viewModel.botRiskPercent.value
-                                val riskAmountNow = balanceNow * riskPercentNow / 100.0
-                                require(balanceNow > 0.0) {
-                                    "Cannot start: Balance $balanceNow ${preflight.currency}. A positive balance is required."
-                                }
-                                require(freeMarginNow > 0.0 && riskAmountNow <= freeMarginNow) {
-                                    "Cannot start: Balance $balanceNow ${preflight.currency}, Free Margin $freeMarginNow ${preflight.currency}, Risk $riskAmountNow ${preflight.currency} - not enough free margin."
-                                }
-                                require(viewModel.botLot.value > 0.0) {
-                                    "Cannot start: lot size must be greater than 0."
-                                }
-                                message = "Balance $balanceNow ${preflight.currency} · Free Margin $freeMarginNow ${preflight.currency} · connecting to MT5 and starting Auto Trade..."
-                                val symbols = botStartSymbols(
-                                    viewModel.botSelectedTicker.value,
-                                    mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol },
-                                )
-                                val config = JSONObject()
-                                    .put("strategy", viewModel.botSelectedStrategyId.value)
-                                    .put("symbols", symbols)
-                                    .put("timeframes", botStartTimeframes(viewModel.botSelectedTimeframe.value))
-                                    .put("risk_percent", viewModel.botRiskPercent.value)
-                                    .put("initial_volume", viewModel.botLot.value)
-                                    .put("max_volume", viewModel.botLot.value)
-                                    .put("scaling_enabled", false)
-                                    .put("max_daily_loss_percent", 5.0)
-                                    .put("max_concurrent_positions", 2)
-                                val result = client.command(UUID.randomUUID().toString(), "START", config)
-                                if (!result.queued) {
-                                    message = UiErrorMessages.safeDetail(
-                                        result.detail,
-                                        "Auto Trade start was not accepted by MT5."
-                                    )
-                                } else {
-                                    var confirmed = false
-                                    var latest: MT5RemoteBridgeClient.Snapshot? = null
-                                    for (attempt in 0 until 12) {
-                                        delay(1_000L)
-                                        val fresh = client.state()
-                                        latest = fresh
-                                        mt5Snapshot = fresh
-                                        if (fresh.connected && fresh.workerStatus == "READY" &&
-                                            fresh.terminalOnline && fresh.terminalConnected &&
-                                            fresh.heartbeatFresh && fresh.state == "RUNNING") {
-                                            confirmed = true
-                                            break
-                                        }
-                                    }
-                                    message = if (confirmed) {
-                                        if (symbols.optString(0) == "AUTO") {
-                                            "Auto Trade is running · scanning up to 32 symbols in Market Watch."
-                                        } else {
-                                            "Auto Trade is running · ${symbols.optString(0)} on ${viewModel.botSelectedTimeframe.value}."
-                                        }
-                                    } else {
-                                        "Start sent. Waiting for MT5 to confirm."
-                                    }
-                                }
-                            } else {
-                                val botConfig = viewModel.findBestBotOpportunity()
-                                val account = requireNotNull(derivAccount) { "Deriv account is not authenticated." }
-                                require(derivMode.equals("demo", true) && account.mode.equals("demo", true) && account.accountType.equals("demo", true)) {
-                                    "NOT RUNNING — this service accepts DEMO accounts only. REAL is blocked here."
-                                }
-                                require(derivDemoAccepted) { "NOT RUNNING — verify the DEMO account and accept it before START." }
-                                val unresolved = viewModel.app.db.derivExecutionDao().unresolved(account.loginId, "DEMO").size
-                                require(viewModel.app.derivBrokerGateway.isAccountReadyForTrading(account, unresolved)) { "NOT RUNNING — Deriv DEMO needs a fresh balance and account match." }
-                                if (!DerivDemoBotService.hasNotificationPermission(context)) {
-                                    val reason = "NOT RUNNING — allow notifications for the status service."
-                                    DerivDemoBotService.recordStartBlocked(context, reason)
-                                    message = reason
-                                    if (android.os.Build.VERSION.SDK_INT >= 33) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    return@launch
-                                }
-                                DerivDemoBotService.start(context, botConfig.symbol, botConfig.strategyId, botConfig.timeframe, botConfig.riskPercent)
-                                message = "DEMO start requested for " + botConfig.symbol + " " + botConfig.timeframe + "."
-                            }
-                        } catch (e: Exception) {
-                            val detail = listOf(derivToken, cTraderClientSecret).filter { it.isNotBlank() }
-                                .fold("Start is blocked until account, connection and safety checks pass.") { safe, secret -> safe.replace(secret, "[redacted]") }
-                                .take(240)
-                            if (broker == BrokerType.DERIV) DerivDemoBotService.recordStartBlocked(context, detail)
-                            message = detail
-                        } finally { busy = false; commandPending = false }
+            val tradingUi = botTradingUi(mt5Snapshot)
+            BotTradingDashboard(
+                ui = tradingUi,
+                busy = busy,
+                message = message,
+                onPoll = {
+                    val client = bridge
+                    if (client != null) {
+                        runCatching { client.state() }.getOrNull()?.let {
+                            mt5Snapshot = it
+                            mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                        }
                     }
                 },
-                onStop = {
-                    scope.launch {
-                        busy = true; commandPending = true
-                        try {
-                            if (broker.usesManagedMt5Terminal) {
-                                val client = requireNotNull(bridge)
-                                message = stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
-                                if (message == "STOPPED - All trades closed") {
-                                    val finalState = mt5Snapshot
-                                    verifyMessage = "Verified MT5 balance: ${finalState?.balance} ${finalState?.currency}; open trades: 0."
-                                }
-                            } else {
-                                DerivDemoBotService.stop(context)
-                                viewModel.setBotStatus(false)
-                                message = "STOP REQUESTED — Deriv is stopping new entries and closing trades. Waiting for broker confirmation."
-                            }
-                        } catch (e: Exception) {
-                            message = "STOP not confirmed. Keep MT5 connected and check open trades."
-                        } finally { busy = false; commandPending = false }
+                onRefreshHistory = { loadBotHistory(bridge, mt5Snapshot) },
+                onClosePosition = { ticket -> viewModel.closeAnalyzerPosition(ticket) },
+                onPlaceOrder = { side, volume, sl, tp ->
+                    val symbol = tradingUi.primarySymbol
+                    if (symbol.isBlank()) {
+                        "Order rejected: no EA-configured symbol."
+                    } else {
+                        runCatching {
+                            viewModel.placeAnalyzerMarketOrder(symbol, side, volume, sl, tp)
+                        }.getOrElse { "Order rejected: ${it.message ?: "unknown error"}" }
                     }
                 },
-                onVerify = {
+                onLogout = {
                     scope.launch {
-                        commandPending = true
+                        busy = true
                         try {
-                            if (broker.usesManagedMt5Terminal) {
-                                val fresh = requireNotNull(bridge).state()
-                                mt5Snapshot = fresh
-                                val botPositions = fresh.positions.orEmpty().filter { it.optBoolean("managed_by_ea", false) }
-                                val lastClosed = fresh.closedDeals.orEmpty().firstOrNull()
-                                val lastOpen = botPositions.firstOrNull()
-                                val lastTicket = lastOpen?.optString("ticket")?.takeIf { it.isNotBlank() }
-                                    ?: lastClosed?.optString("ticket")?.takeIf { it.isNotBlank() } ?: "—"
-                                val lastProfit = lastOpen?.optDouble("floating_profit", Double.NaN)
-                                    ?.takeIf { it.isFinite() } ?: lastClosed?.optDouble("profit", Double.NaN)
-                                    ?.takeIf { it.isFinite() }
-                                verifyMessage = if (fresh.connected && fresh.snapshotsValid && fresh.balance != null) {
-                                    "MT5 VERIFIED · Balance ${fresh.balance} ${fresh.currency} · Open trades ${botPositions.size} · Last ticket $lastTicket · Last trade profit ${lastProfit?.toString() ?: "—"}"
-                                } else {
-                                    "Disconnected. Waiting for MT5."
-                                }
+                            val client = bridge
+                            if (client != null) {
+                                client.revoke()
+                                viewModel.clearManagedMt5BridgeMonitor()
+                                mt5Snapshot = null
+                                message = "Logged out. MT5 terminal shut down; open positions remain at the broker."
                             } else {
-                                verifyMessage = "Verify is available for the selected MT5 terminal account."
+                                message = "No MT5 session to log out."
                             }
                         } catch (e: Exception) {
-                            verifyMessage = "Disconnected. DestinedFX will retry."
-                        } finally { commandPending = false }
+                            message = "Logout did not complete: ${e.message?.take(160) ?: "unknown error"}"
+                        } finally {
+                            busy = false
+                        }
                     }
-                }
+                },
+                onSwitchAccount = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val client = bridge
+                            if (client != null) {
+                                client.revoke()
+                                viewModel.clearManagedMt5BridgeMonitor()
+                                mt5Snapshot = null
+                                message = "Account switched. Log in with the account you want to use."
+                            } else {
+                                message = "No MT5 session to switch."
+                            }
+                        } catch (e: Exception) {
+                            message = "Switch did not complete: ${e.message?.take(160) ?: "unknown error"}"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
             )
         }
         // REAL MT5 authorization is handled only by the Bot START -> CONFIRM REAL TRADE flow.
-        message?.let { Text(it, color = if (it.contains("failed", true) || it.contains("blocked", true)) LossRed else WarningAmber, fontSize = 11.sp, lineHeight = 16.sp) }
         OutlinedButton(
             onClick = { showTradeHelp = true },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).height(34.dp)
@@ -1631,10 +1532,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 ) {
                     listOf(
                         "1. LOGIN — enter your MT5 account number, password and server, then tap SIGN IN.",
-                        "2. QUOTES — choose a symbol. Prices update automatically.",
-                        "3. CHART — open Charts, choose a timeframe, then run ANALYZE.",
-                        "4. TRADE — tap BUY or SELL to open the ticket. Check lot, SL and TP before sending.",
-                        "5. MANAGE — open Trade to see positions. Tap Close, Modify SL/TP or Partial Close.",
+                        "2. TRADE — live balance, equity, margin and open positions update from MT5 every second.",
+                        "3. CLOSE — tap CLOSE on one position to send the close request through the Bridge.",
+                        "4. NEW ORDER — choose volume, SL and TP, then BUY BY MARKET or SELL BY MARKET.",
+                        "5. HISTORY — closed trades come from MT5 history. Tap a row for full details.",
+                        "6. ACCOUNT — live metrics, LOGOUT and SWITCH ACCOUNT are on this tab.",
                         "Never send your password in chat or email. Login happens only inside this app."
                     ).forEach { step ->
                         Text(step, fontSize = 11.sp, color = TextPrimary, lineHeight = 16.sp)
@@ -1656,316 +1558,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
 @Composable
 private fun LoginField(label: String, value: String, onChange: (String) -> Unit, keyboardType: KeyboardType, password: Boolean = false) {
     OutlinedTextField(value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = keyboardType), visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
-}
-
-@Composable
-private fun ConnectedBotDashboard(
-    viewModel: DestinedFXViewModel,
-    broker: BrokerType,
-    mt5Snapshot: MT5RemoteBridgeClient.Snapshot?,
-    derivAccount: com.example.data.deriv.DerivAccountInfo?,
-    accountMetrics: com.example.domain.repository.AccountMetrics?,
-    botSymbol: String,
-    botTimeframe: String,
-    botStrategyId: String,
-    botRiskPercent: Double,
-    botLot: Double,
-    running: Boolean,
-    commandPending: Boolean,
-    verifyMessage: String,
-    statusMessage: String?,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    onVerify: () -> Unit
-) {
-    val mt5Ready = broker.usesManagedMt5Terminal && mt5Snapshot?.let {
-        it.connected && it.terminalConnected && it.heartbeatFresh && it.snapshotsValid &&
-            it.actualLogin.isNotBlank() && it.actualServer.isNotBlank() &&
-            it.balance != null && it.equity != null && it.margin != null && it.freeMargin != null
-    } == true
-    val displayPositions = if (mt5Ready) mt5Snapshot?.positions.orEmpty() else emptyList()
-    val botPositions = displayPositions.filter { it.optBoolean("managed_by_ea", false) }
-    val botOrders = if (mt5Ready) mt5Snapshot?.activeOrders.orEmpty().filter { it.optBoolean("managed_by_ea", false) } else emptyList()
-    val closedDeals = if (mt5Ready) mt5Snapshot?.closedDeals.orEmpty().take(10) else emptyList()
-    val accountType = if (broker.usesManagedMt5Terminal) {
-        mt5Snapshot?.actualAccountMode?.takeIf { mt5Ready } ?: "Disconnected"
-    } else derivAccount?.mode?.uppercase() ?: "NOT CONNECTED"
-    val displayBalance = if (broker.usesManagedMt5Terminal) {
-        if (mt5Ready) "${mt5Snapshot?.balance} ${mt5Snapshot?.currency}" else "—"
-    } else derivAccount?.balance?.toString() ?: "—"
-    val displayEquity = if (broker.usesManagedMt5Terminal) {
-        if (mt5Ready) "${mt5Snapshot?.equity} ${mt5Snapshot?.currency}" else "—"
-    } else accountMetrics?.equity?.toString() ?: "—"
-    val displayProfit = if (broker.usesManagedMt5Terminal && mt5Ready) {
-        mt5Snapshot?.profitToday?.let { "$it ${mt5Snapshot?.currency.orEmpty()}" } ?: "—"
-    } else "—"
-    val canStart = if (broker.usesManagedMt5Terminal) mt5Ready else derivAccount != null
-    val scope = rememberCoroutineScope()
-    var closingTicket by remember { mutableStateOf<String?>(null) }
-    var closeMessage by remember { mutableStateOf<String?>(null) }
-    val strategyName = com.destinedfx.core.strategy.StrategyRegistry.allStrategies
-        .firstOrNull { it.id == botStrategyId }?.name ?: botStrategyId
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        MT5BoardPanel(viewModel)
-        Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr("ACCOUNT", "COMPTE", "CUENTA") + " · $accountType", color = if (accountType == "Disconnected") LossRed else ElectricCyan,
-                    fontSize = 12.sp, fontWeight = FontWeight.Black)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("BALANCE", "SOLDE", "SALDO"), color = TextSecondary, fontSize = 9.sp)
-                        Text(displayBalance, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("EQUITY", "ÉQUITÉ", "EQUIDAD"), color = TextSecondary, fontSize = 9.sp)
-                        Text(displayEquity, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("MARGIN", "MARGE", "MARGEN"), color = TextSecondary, fontSize = 9.sp)
-                        Text(
-                            if (broker.usesManagedMt5Terminal) {
-                                if (mt5Ready) "${mt5Snapshot?.margin} ${mt5Snapshot?.currency}" else "—"
-                            } else "—",
-                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("FREE MARGIN", "MARGE LIBRE", "MARGEN LIBRE"), color = TextSecondary, fontSize = 9.sp)
-                        Text(
-                            if (mt5Ready) "${mt5Snapshot?.freeMargin} ${mt5Snapshot?.currency}" else "—",
-                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
-                        )
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("MARGIN LEVEL", "NIVEAU DE MARGE", "NIVEL DE MARGEN"), color = TextSecondary, fontSize = 9.sp)
-                        Text(
-                            if (mt5Ready) mt5Snapshot?.marginLevel?.let { String.format(Locale.US, "%.2f%%", it) } ?: "—" else "—",
-                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("LEVERAGE", "LEVIER", "APALANCAMIENTO"), color = TextSecondary, fontSize = 9.sp)
-                        Text(
-                            if (mt5Ready) mt5Snapshot?.leverage?.let { "1:$it" } ?: "—" else "—",
-                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("OPEN TRADES", "TRADES OUVERTS", "OPERACIONES ABIERTAS"), color = TextSecondary, fontSize = 9.sp)
-                        Text(
-                            if (mt5Ready) displayPositions.size.toString() else "—",
-                            color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                            modifier = Modifier.testTag("bot_open_trades")
-                        )
-                    }
-                }
-                if (broker.usesManagedMt5Terminal) {
-                    if (mt5Ready) {
-                        Text("Account: ${mt5Snapshot?.actualLogin} · Server: ${mt5Snapshot?.actualServer} · Currency: ${mt5Snapshot?.currency}",
-                            color = TextSecondary, fontSize = 10.sp)
-                        Text("Margin: ${mt5Snapshot?.margin} · Free margin: ${mt5Snapshot?.freeMargin}",
-                            color = TextSecondary, fontSize = 10.sp)
-                    } else {
-                        Text(tr("Disconnected", "Déconnecté", "Desconectado"), color = LossRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                } else {
-                    Text("Account: ${derivAccount?.loginId ?: "—"} · Currency: ${derivAccount?.currency ?: "—"}",
-                        color = TextSecondary, fontSize = 10.sp)
-                }
-            }
-        }
-        Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(tr("AUTO TRADE", "TRADING AUTO", "OPERACIÓN AUTO"), color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                Text(tr("Symbol", "Symbole", "Símbolo") + ": $botSymbol · $botTimeframe", color = TextPrimary, fontSize = 13.sp)
-                Text(tr("Strategy", "Stratégie", "Estrategia") + ": $strategyName", color = TextPrimary, fontSize = 12.sp)
-                Text(if (broker.usesManagedMt5Terminal) tr("Lot", "Lot", "Lote") + ": ${botLot} · " + tr("Risk", "Risque", "Riesgo") + ": ${botRiskPercent}%" else tr("Deriv cash stake", "Mise Deriv", "Apuesta Deriv") + " · " + tr("Risk", "Risque", "Riesgo") + ": ${botRiskPercent}%", color = TextPrimary, fontSize = 12.sp)
-                val statusText = if (broker.usesManagedMt5Terminal && !mt5Ready) "Disconnected" else if (running) "Running" else "Stopped"
-                Text("● $statusText", color = when (statusText) { "Running" -> ProfitGreen; "Disconnected" -> LossRed; else -> TextSecondary },
-                    fontSize = 15.sp, fontWeight = FontWeight.Black)
-                Text(displayProfit.let { tr("Profit today", "Profit du jour", "Beneficio de hoy") + ": " + it }, color = TextSecondary, fontSize = 11.sp)
-            }
-        }
-        if (broker.usesManagedMt5Terminal) {
-            val brokerSymbols = mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol }.distinct().sorted()
-            val effectiveSymbol = brokerSymbols.firstOrNull { it.equals(botSymbol, true) } ?: "AUTO"
-            val lastSignal = mt5Snapshot?.lastSignal
-            val lastSl = lastSignal?.optDouble("stop_loss", 0.0)?.takeIf { it.isFinite() && it > 0.0 }
-            val lastTp = lastSignal?.optDouble("take_profit", 0.0)?.takeIf { it.isFinite() && it > 0.0 }
-            Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("TRADE SETUP", "CONFIGURATION", "CONFIGURACIÓN"), color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                    Text(tr("SYMBOL", "SYMBOLE", "SÍMBOLO"), color = TextSecondary, fontSize = 9.sp)
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        (listOf("AUTO") + brokerSymbols).distinct().forEach { symbol ->
-                            FilterChip(
-                                selected = effectiveSymbol.equals(symbol, true),
-                                onClick = { viewModel.selectBotTicker(symbol) },
-                                label = { Text(symbol, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) },
-                                modifier = Modifier.testTag("bot_pair_$symbol"),
-                            )
-                        }
-                    }
-                    if (brokerSymbols.isEmpty()) {
-                        Text(tr("No live quotes yet. START scans Market Watch.", "Pas de cotation. START analyse le marché.", "Sin cotizaciones. START analiza el mercado."),
-                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
-                    } else if (effectiveSymbol == "AUTO") {
-                        Text(tr("Symbol not in Market Watch. START scans all symbols.", "Symbole absent. START analyse tout.", "Símbolo ausente. START analiza todo."),
-                            color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(tr("LOT", "LOT", "LOTE"), color = TextSecondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
-                        OutlinedButton(
-                            onClick = { viewModel.setBotLot((botLot - 0.01).coerceAtLeast(0.01)) },
-                            enabled = !commandPending,
-                            modifier = Modifier.testTag("bot_lot_minus"),
-                        ) { Text("−", fontSize = 16.sp) }
-                        Text(
-                            String.format(Locale.US, "%.2f", botLot),
-                            color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("bot_lot_value")
-                        )
-                        OutlinedButton(
-                            onClick = { viewModel.setBotLot((botLot + 0.01).coerceAtMost(100.0)) },
-                            enabled = !commandPending,
-                            modifier = Modifier.testTag("bot_lot_plus"),
-                        ) { Text("+", fontSize = 16.sp) }
-                    }
-                    Text(tr("TIMEFRAME", "UNITÉ DE TEMPS", "MARCO TEMPORAL"), color = TextSecondary, fontSize = 9.sp)
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1").forEach { tf ->
-                            FilterChip(
-                                selected = botTimeframe.equals(tf, true),
-                                onClick = { viewModel.selectBotTimeframe(tf) },
-                                label = { Text(tf, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) },
-                                modifier = Modifier.testTag("bot_tf_$tf"),
-                            )
-                        }
-                    }
-                    Text(tr("STRATEGY", "STRATÉGIE", "ESTRATEGIA"), color = TextSecondary, fontSize = 9.sp)
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        com.destinedfx.core.strategy.StrategyRegistry.allStrategies
-                            .filter { it.botExecutionEligible }
-                            .forEach { strategy ->
-                                FilterChip(
-                                    selected = strategy.id == botStrategyId,
-                                    onClick = { viewModel.selectBotStrategy(strategy.id) },
-                                    label = { Text(strategy.name, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.testTag("bot_strategy_${strategy.id}"),
-                                )
-                            }
-                    }
-                    Text(
-                        "SL " + (lastSl?.let { String.format(Locale.US, "%.5f", it) } ?: "auto") +
-                            " · TP " + (lastTp?.let { String.format(Locale.US, "%.5f", it) } ?: "auto"),
-                        color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.testTag("bot_sl_tp")
-                    )
-                    Text("SL/TP are set automatically for each trade.",
-                        color = TextMuted, fontSize = 8.5.sp, lineHeight = 12.sp)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (running) {
-                Button(onClick = onStop, enabled = !commandPending,
-                    modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_stop_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White)) {
-                    Icon(Icons.Default.Stop, contentDescription = null)
-                    Text("STOP", fontWeight = FontWeight.Black)
-                }
-            } else {
-                Button(onClick = onStart, enabled = canStart && !commandPending,
-                    modifier = Modifier.weight(2.4f).height(60.dp).testTag("auto_bot_start_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground)) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Text("START", fontWeight = FontWeight.Black)
-                }
-            }
-            OutlinedButton(onClick = onVerify, enabled = !commandPending,
-                modifier = Modifier.weight(1f).height(54.dp).testTag("bot_refresh_button")) {
-                Text("REFRESH", fontWeight = FontWeight.Black, fontSize = 11.sp)
-            }
-        }
-        statusMessage?.takeIf { it.isNotBlank() }?.let { Text(it, color = if (it.contains("NOT CONNECTED") || it.contains("not confirmed")) LossRed else TextSecondary, fontSize = 11.sp, lineHeight = 15.sp) }
-        Text(verifyMessage, color = if (verifyMessage.contains("NOT CONNECTED")) LossRed else TextSecondary,
-            fontSize = 10.sp, lineHeight = 14.sp)
-        Text("OPEN TRADES (${displayPositions.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
-        if (displayPositions.isEmpty()) {
-            Text("No open trades.", color = TextSecondary, fontSize = 11.sp)
-        } else {
-            displayPositions.forEach { position ->
-                val ticket = position.optString("ticket")
-                val managed = position.optBoolean("managed_by_ea", false)
-                val openPrice = position.optDouble("open_price", 0.0)
-                val currentPrice = position.optDouble("current_price", position.optDouble("price", 0.0))
-                val sl = position.optDouble("stop_loss", 0.0)
-                val tp = position.optDouble("take_profit", 0.0)
-                val swap = position.optDouble("swap", 0.0)
-                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${position.optString("symbol")} · ${position.optString("direction")} · ${if (managed) "BOT" else "MANUAL"}",
-                            color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                if (ticket.isBlank() || closingTicket != null) return@OutlinedButton
-                                scope.launch {
-                                    closingTicket = ticket
-                                    closeMessage = runCatching { viewModel.closeAnalyzerPosition(ticket) }
-                                        .getOrElse { "Close failed: ${it.message ?: "unknown error"}" }
-                                    closingTicket = null
-                                }
-                            },
-                            enabled = closingTicket == null && ticket.isNotBlank(),
-                            modifier = Modifier.testTag("bot_close_$ticket")
-                        ) {
-                            Text(if (closingTicket == ticket) "CLOSING" else "CLOSE", fontSize = 10.sp, fontWeight = FontWeight.Black)
-                        }
-                    }
-                    Text(
-                        "Lot ${position.optDouble("volume", 0.0)} · Open ${if (openPrice > 0.0) String.format(Locale.US, "%.5f", openPrice) else "—"} · " +
-                            "Now ${if (currentPrice > 0.0) String.format(Locale.US, "%.5f", currentPrice) else "—"} · " +
-                            "SL ${if (sl > 0.0) String.format(Locale.US, "%.5f", sl) else "—"} · " +
-                            "TP ${if (tp > 0.0) String.format(Locale.US, "%.5f", tp) else "—"} · " +
-                            "Swap ${String.format(Locale.US, "%.2f", swap)} · " +
-                            "P/L ${String.format(Locale.US, "%.2f", position.optDouble("floating_profit", 0.0))}",
-                        color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
-                    )
-                }
-            }
-        }
-        closeMessage?.let {
-            Text(it, color = if (it.startsWith("Close failed")) LossRed else ProfitGreen, fontSize = 11.sp)
-        }
-        Text("CLOSED TRADES", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
-        if (closedDeals.isEmpty()) {
-            Text("No closed trades.", color = TextSecondary, fontSize = 11.sp)
-        } else {
-            closedDeals.forEach { deal ->
-                Text(
-                    "${deal.optString("symbol")} · ${deal.optString("direction")} · Profit ${deal.optDouble("profit", 0.0)} · Ticket ${deal.optString("ticket")}",
-                    color = TextPrimary, fontSize = 11.sp
-                )
-            }
-        }
-    }
 }
 
 private fun maskAccountId(value: String?): String {

@@ -1,0 +1,827 @@
+package com.example.ui.bot
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.data.trade.MT5RemoteBridgeClient
+import com.example.ui.theme.CardBorder
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.LossRed
+import com.example.ui.theme.MT5Blue
+import com.example.ui.theme.ProfitGreen
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.pow
+
+enum class BotTab(val label: String) {
+    TRADE("TRADE"),
+    HISTORY("HISTORY"),
+    ACCOUNT("ACCOUNT"),
+}
+
+data class BotAccountUi(
+    val broker: String = "MT5",
+    val login: String = "",
+    val server: String = "",
+    val mode: String = "",
+    val currency: String = "",
+    val balance: Double? = null,
+    val equity: Double? = null,
+    val margin: Double? = null,
+    val freeMargin: Double? = null,
+    val marginLevel: Double? = null,
+    val leverage: Int? = null,
+    val connected: Boolean = false,
+    val profitToday: Double? = null,
+)
+
+data class BotQuoteUi(
+    val symbol: String,
+    val bid: Double,
+    val ask: Double,
+    val digits: Int,
+    val timestampMs: Long,
+)
+
+data class BotPositionUi(
+    val ticket: String,
+    val symbol: String,
+    val side: String,
+    val volume: Double,
+    val openPrice: Double,
+    val currentPrice: Double?,
+    val profit: Double,
+    val stopLoss: Double,
+    val takeProfit: Double,
+    val swap: Double,
+    val managedByBot: Boolean,
+)
+
+data class BotHistoryUi(
+    val ticket: String,
+    val positionId: String,
+    val symbol: String,
+    val side: String,
+    val volume: Double,
+    val openPrice: Double,
+    val closePrice: Double,
+    val profit: Double,
+    val openedAt: String,
+    val closedAt: String,
+    val comment: String,
+    val commission: Double? = null,
+    val swap: Double? = null,
+    val fees: Double? = null,
+)
+
+data class BotTradingUi(
+    val account: BotAccountUi,
+    val positions: List<BotPositionUi>,
+    val history: List<BotHistoryUi>,
+    val primarySymbol: String,
+    val quote: BotQuoteUi?,
+    val secondarySymbols: List<String> = emptyList(),
+)
+
+internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTradingUi {
+    if (snapshot == null) return BotTradingUi(BotAccountUi(), emptyList(), emptyList(), "", null)
+    val quotes = snapshot.brokerQuotes.orEmpty().associateBy { it.symbol.uppercase() }
+    val configured = snapshot.raw.optJSONObject("configuration")?.optJSONArray("symbols")
+    val symbols = configured?.let { array ->
+        (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+    }.orEmpty()
+    val primary = symbols.firstOrNull().orEmpty()
+    val quote = snapshot.brokerQuotes.orEmpty().firstOrNull { it.symbol.equals(primary, true) }
+    val positions = snapshot.positions.orEmpty().map { position ->
+        val symbol = position.optString("symbol")
+        val side = position.optString("direction").uppercase()
+        val q = quotes[symbol.uppercase()]
+        val current = position.optDouble("current_price", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            ?: q?.let { if (side == "BUY") it.bid else it.ask }
+        BotPositionUi(
+            ticket = position.optString("ticket"),
+            symbol = symbol,
+            side = side,
+            volume = position.optDouble("volume", 0.0),
+            openPrice = position.optDouble("open_price", 0.0),
+            currentPrice = current,
+            profit = position.optDouble("floating_profit", 0.0),
+            stopLoss = position.optDouble("stop_loss", 0.0),
+            takeProfit = position.optDouble("take_profit", 0.0),
+            swap = position.optDouble("swap", 0.0),
+            managedByBot = position.optBoolean("managed_by_ea", false),
+        )
+    }
+    return BotTradingUi(
+        account = BotAccountUi(
+            broker = snapshot.actualCompany.ifBlank { snapshot.actualServer.substringBefore("-") },
+            login = snapshot.actualLogin,
+            server = snapshot.actualServer,
+            mode = snapshot.actualAccountMode,
+            currency = snapshot.currency,
+            balance = snapshot.balance,
+            equity = snapshot.equity,
+            margin = snapshot.margin,
+            freeMargin = snapshot.freeMargin,
+            marginLevel = snapshot.marginLevel,
+            leverage = snapshot.leverage,
+            connected = snapshot.connected && snapshot.terminalConnected && snapshot.heartbeatFresh,
+            profitToday = snapshot.profitToday,
+        ),
+        positions = positions,
+        history = botHistoryFromSnapshot(snapshot),
+        primarySymbol = primary,
+        quote = quote?.let { BotQuoteUi(it.symbol, it.bid, it.ask, it.digits, it.timestampMs) },
+        secondarySymbols = symbols.drop(1),
+    )
+}
+
+internal fun botHistoryFromSnapshot(snapshot: MT5RemoteBridgeClient.Snapshot?): List<BotHistoryUi> {
+    val rows = linkedMapOf<String, BotHistoryUi>()
+    snapshot?.closedDeals.orEmpty().forEach { deal ->
+        historyRow(deal)?.let { rows[it.ticket] = it }
+    }
+    return rows.values.sortedByDescending { it.closedAt }
+}
+
+internal suspend fun loadBotHistory(
+    client: MT5RemoteBridgeClient?,
+    snapshot: MT5RemoteBridgeClient.Snapshot?,
+): List<BotHistoryUi> {
+    val rows = linkedMapOf<String, BotHistoryUi>()
+    botHistoryFromSnapshot(snapshot).forEach { rows[it.ticket] = it }
+    if (client != null) {
+        val page = runCatching { client.tradeHistory() }.getOrNull()
+        page?.trades.orEmpty().forEach { event ->
+            val payload = event.optJSONObject("payload") ?: return@forEach
+            val deals = payload.optJSONArray("deals") ?: return@forEach
+            for (index in 0 until deals.length()) {
+                val deal = deals.optJSONObject(index) ?: continue
+                historyRow(
+                    deal,
+                    fallbackSymbol = event.optString("symbol"),
+                    fallbackSide = event.optString("direction"),
+                )?.let { rows[it.ticket] = it }
+            }
+        }
+    }
+    return rows.values.sortedByDescending { it.closedAt }
+}
+
+private fun historyRow(
+    deal: JSONObject,
+    fallbackSymbol: String = "",
+    fallbackSide: String = "",
+): BotHistoryUi? {
+    val ticket = deal.optString("ticket").takeIf(String::isNotBlank) ?: return null
+    return BotHistoryUi(
+        ticket = ticket,
+        positionId = deal.optString("position_id"),
+        symbol = deal.optString("symbol").ifBlank { fallbackSymbol },
+        side = deal.optString("direction").ifBlank { fallbackSide }.uppercase(),
+        volume = deal.optDouble("volume", 0.0),
+        openPrice = deal.optDouble("entry_price", deal.optDouble("open_price", 0.0)),
+        closePrice = deal.optDouble("price", deal.optDouble("close_price", 0.0)),
+        profit = deal.optDouble("profit", 0.0),
+        openedAt = deal.optString("opened_at").takeUnless { it == "UNAVAILABLE" }.orEmpty(),
+        closedAt = deal.optString("closed_at"),
+        comment = deal.optString("comment").ifBlank { "—" },
+        commission = deal.optDouble("commission", Double.NaN).takeIf { it.isFinite() },
+        swap = deal.optDouble("swap", Double.NaN).takeIf { it.isFinite() },
+        fees = deal.optDouble("fees", Double.NaN).takeIf { it.isFinite() },
+    )
+}
+
+@Composable
+fun BotTradingDashboard(
+    ui: BotTradingUi,
+    busy: Boolean = false,
+    message: String? = null,
+    initialTab: BotTab = BotTab.TRADE,
+    initialShowTicket: Boolean = false,
+    previewBanner: String? = null,
+    onPoll: suspend () -> Unit = {},
+    onRefreshHistory: suspend () -> List<BotHistoryUi> = { ui.history },
+    onClosePosition: suspend (String) -> String = { "Close is unavailable." },
+    onPlaceOrder: suspend (side: String, volume: Double, stopLoss: Double, takeProfit: Double) -> String =
+        { _, _, _, _ -> "Order is unavailable." },
+    onLogout: () -> Unit = {},
+    onSwitchAccount: () -> Unit = {},
+) {
+    val scope = rememberCoroutineScope()
+    var tab by remember(initialTab) { mutableStateOf(initialTab) }
+    var showTicket by remember(initialShowTicket) { mutableStateOf(initialShowTicket) }
+    var historyRows by remember(ui.account.login) { mutableStateOf(ui.history) }
+    var historyLoading by remember { mutableStateOf(false) }
+    var actionMessage by remember { mutableStateOf<String?>(null) }
+    var closingTicket by remember { mutableStateOf<String?>(null) }
+    var selectedHistory by remember { mutableStateOf<BotHistoryUi?>(null) }
+    var confirmLogout by remember { mutableStateOf(false) }
+    var confirmSwitch by remember { mutableStateOf(false) }
+
+    LaunchedEffect(ui.account.login, ui.account.connected) {
+        if (!ui.account.connected) return@LaunchedEffect
+        while (true) {
+            onPoll()
+            delay(1_000L)
+        }
+    }
+    LaunchedEffect(tab) {
+        if (tab != BotTab.HISTORY) return@LaunchedEffect
+        historyLoading = true
+        try {
+            historyRows = onRefreshHistory()
+        } finally {
+            historyLoading = false
+        }
+    }
+    LaunchedEffect(ui.history.firstOrNull()?.ticket) {
+        if (historyRows.isEmpty()) historyRows = ui.history
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(DarkBackground).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        previewBanner?.takeIf { it.isNotBlank() }?.let {
+            Text(it, color = WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("BOT · LIVE TRADING", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                Text(
+                    "${ui.account.mode.ifBlank { "—" }} · ${ui.account.server.ifBlank { "Not connected" }}",
+                    color = if (ui.account.connected) ProfitGreen else LossRed,
+                    fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                )
+            }
+            Text(
+                if (ui.account.connected) "● LIVE" else "● OFFLINE",
+                color = if (ui.account.connected) ProfitGreen else LossRed,
+                fontSize = 10.sp, fontWeight = FontWeight.Black,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            BotTab.entries.forEach { item ->
+                FilterChip(
+                    selected = tab == item,
+                    onClick = { tab = item },
+                    label = { Text(item.label, fontSize = 10.sp, fontWeight = FontWeight.Black) },
+                    modifier = Modifier.testTag("bot_tab_${item.name.lowercase()}"),
+                )
+            }
+        }
+        HorizontalDivider(color = CardBorder)
+        when (tab) {
+            BotTab.TRADE -> TradeTab(
+                ui = ui,
+                closingTicket = closingTicket,
+                onNewOrder = { showTicket = true },
+                onClose = { ticket ->
+                    if (closingTicket == null) {
+                        scope.launch {
+                            closingTicket = ticket
+                            actionMessage = onClosePosition(ticket)
+                            closingTicket = null
+                            onPoll()
+                        }
+                    }
+                },
+            )
+            BotTab.HISTORY -> HistoryTab(
+                rows = historyRows,
+                loading = historyLoading,
+                onSelect = { selectedHistory = it },
+            )
+            BotTab.ACCOUNT -> AccountTab(
+                account = ui.account,
+                onLogout = { confirmLogout = true },
+                onSwitchAccount = { confirmSwitch = true },
+            )
+        }
+        message?.takeIf { it.isNotBlank() }?.let {
+            Text(it, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+        }
+        actionMessage?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it,
+                color = if (it.startsWith("Close failed") || it.contains("failed", true) || it.contains("rejected", true)) LossRed else ProfitGreen,
+                fontSize = 11.sp, lineHeight = 15.sp,
+            )
+        }
+        if (busy) Text("Working…", color = WarningAmber, fontSize = 10.sp)
+    }
+
+    if (showTicket) {
+        NewOrderTicket(
+            ui = ui,
+            placingEnabled = !busy && ui.primarySymbol.isNotBlank() && ui.quote != null,
+            onDismiss = { showTicket = false },
+            onSubmit = { side, volume, sl, tp ->
+                val result = onPlaceOrder(side, volume, sl, tp)
+                actionMessage = result
+                onPoll()
+                result
+            },
+        )
+    }
+
+    selectedHistory?.let { row ->
+        AlertDialog(
+            onDismissRequest = { selectedHistory = null },
+            title = { Text("Trade ${row.ticket}", fontWeight = FontWeight.Black) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DetailLine("Symbol", row.symbol)
+                    DetailLine("Side", row.side)
+                    DetailLine("Volume", String.format(Locale.US, "%.2f", row.volume))
+                    DetailLine("Open", price(row.openPrice))
+                    DetailLine("Close", price(row.closePrice))
+                    DetailLine("Profit / Loss", money(row.profit, ui.account.currency))
+                    DetailLine("Opened", row.openedAt.ifBlank { "—" })
+                    DetailLine("Closed", row.closedAt.ifBlank { "—" })
+                    DetailLine("Comment", row.comment)
+                    row.commission?.let { DetailLine("Commission", money(it, ui.account.currency)) }
+                    row.swap?.let { DetailLine("Swap", money(it, ui.account.currency)) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedHistory = null }) { Text("CLOSE") } },
+        )
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Log out of MT5?", fontWeight = FontWeight.Black) },
+            text = { Text("The terminal will shut down. Open broker positions remain at your broker.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLogout = false
+                    onLogout()
+                }) { Text("LOG OUT", color = LossRed) }
+            },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("CANCEL") } },
+        )
+    }
+    if (confirmSwitch) {
+        AlertDialog(
+            onDismissRequest = { confirmSwitch = false },
+            title = { Text("Switch account?", fontWeight = FontWeight.Black) },
+            text = { Text("This logs out the current MT5 terminal and returns to the login screen.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSwitch = false
+                    onSwitchAccount()
+                }) { Text("SWITCH", color = ElectricCyan) }
+            },
+            dismissButton = { TextButton(onClick = { confirmSwitch = false }) { Text("CANCEL") } },
+        )
+    }
+}
+
+@Composable
+private fun TradeTab(
+    ui: BotTradingUi,
+    closingTicket: String?,
+    onNewOrder: () -> Unit,
+    onClose: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AccountMetricsCard(ui.account, title = "LIVE TRADING BALANCE")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("OPEN POSITIONS (${ui.positions.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("Prices tick every second", color = TextMuted, fontSize = 9.sp)
+        }
+        if (ui.positions.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    "No open positions",
+                    color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp).testTag("bot_no_positions"),
+                )
+            }
+        } else {
+            ui.positions.forEach { position -> PositionCard(position, closingTicket, onClose) }
+        }
+        Button(
+            onClick = onNewOrder,
+            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("bot_new_order"),
+            colors = ButtonDefaults.buttonColors(containerColor = MT5Blue, contentColor = Color.White),
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Text("NEW ORDER", fontWeight = FontWeight.Black, fontSize = 14.sp)
+        }
+        Text(
+            "Balance and P/L come from the connected MT5 terminal. No simulated trades are shown.",
+            color = TextMuted, fontSize = 9.sp, lineHeight = 13.sp,
+        )
+    }
+}
+
+@Composable
+private fun PositionCard(position: BotPositionUi, closingTicket: String?, onClose: (String) -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${position.symbol} · ${position.side}",
+                        color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 13.sp,
+                    )
+                    Text(
+                        "${String.format(Locale.US, "%.2f", position.volume)} lots · ${if (position.managedByBot) "BOT" else "MANUAL"}",
+                        color = TextSecondary, fontSize = 9.sp,
+                    )
+                }
+                Text(
+                    money(position.profit, ""),
+                    color = if (position.profit >= 0.0) ProfitGreen else LossRed,
+                    fontWeight = FontWeight.Black, fontSize = 14.sp,
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Metric("OPEN", price(position.openPrice), modifier = Modifier.weight(1f))
+                Metric("CURRENT", position.currentPrice?.let(::price) ?: "—", modifier = Modifier.weight(1f))
+                Metric("SL", if (position.stopLoss > 0.0) price(position.stopLoss) else "—", modifier = Modifier.weight(1f))
+                Metric("TP", if (position.takeProfit > 0.0) price(position.takeProfit) else "—", modifier = Modifier.weight(1f))
+            }
+            OutlinedButton(
+                onClick = { onClose(position.ticket) },
+                enabled = closingTicket == null && position.ticket.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(38.dp).testTag("bot_close_${position.ticket}"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = LossRed),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    if (closingTicket == position.ticket) "CLOSING…" else "CLOSE #${position.ticket}",
+                    fontWeight = FontWeight.Black, fontSize = 11.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountMetricsCard(account: BotAccountUi, title: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(title, color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("BALANCE", money(account.balance, account.currency), "bot_balance", Modifier.weight(1f))
+                Metric("EQUITY", money(account.equity, account.currency), "bot_equity", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("MARGIN", money(account.margin, account.currency), "bot_margin", Modifier.weight(1f))
+                Metric("FREE MARGIN", money(account.freeMargin, account.currency), "bot_free_margin", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric(
+                    "MARGIN LEVEL",
+                    account.marginLevel?.let { String.format(Locale.US, "%.2f%%", it) } ?: "—",
+                    "bot_margin_level",
+                    Modifier.weight(1f),
+                )
+                Metric("LEVERAGE", account.leverage?.let { "1:$it" } ?: "—", modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryTab(rows: List<BotHistoryUi>, loading: Boolean, onSelect: (BotHistoryUi) -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("CLOSED TRADES (${rows.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            if (loading) Text("LOADING…", color = WarningAmber, fontSize = 9.sp)
+        }
+        if (rows.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    "No history yet",
+                    color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("bot_no_history"),
+                )
+            }
+        } else {
+            rows.forEach { row ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { onSelect(row) }.testTag("bot_history_${row.ticket}"),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${row.symbol} · ${row.side} · ${String.format(Locale.US, "%.2f", row.volume)}",
+                                color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                money(row.profit, ""),
+                                color = if (row.profit >= 0.0) ProfitGreen else LossRed,
+                                fontWeight = FontWeight.Black, fontSize = 12.sp,
+                            )
+                        }
+                        Text(
+                            "Open ${price(row.openPrice)} · Close ${price(row.closePrice)} · ${row.closedAt}",
+                            color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            "Ticket ${row.ticket} · Comment ${row.comment}",
+                            color = TextMuted, fontSize = 8.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountTab(account: BotAccountUi, onLogout: () -> Unit, onSwitchAccount: () -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("ACCOUNT", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                DetailLine("Login", account.login.ifBlank { "—" })
+                DetailLine("Server", account.server.ifBlank { "—" })
+                DetailLine("Account mode", account.mode.ifBlank { "—" })
+                DetailLine("Broker", account.broker.ifBlank { "—" })
+                DetailLine("Currency", account.currency.ifBlank { "—" })
+                DetailLine("Leverage", account.leverage?.let { "1:$it" } ?: "—")
+            }
+        }
+        AccountMetricsCard(account, title = "LIVE ACCOUNT METRICS")
+        Button(
+            onClick = onSwitchAccount,
+            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("bot_switch_account"),
+            colors = ButtonDefaults.buttonColors(containerColor = MT5Blue, contentColor = Color.White),
+            shape = RoundedCornerShape(9.dp),
+        ) { Text("SWITCH ACCOUNT", fontWeight = FontWeight.Black) }
+        OutlinedButton(
+            onClick = onLogout,
+            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("bot_logout"),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = LossRed),
+            shape = RoundedCornerShape(9.dp),
+        ) { Text("LOGOUT", fontWeight = FontWeight.Black) }
+        Text(
+            "Logout shuts down the MT5 terminal. Open positions stay at the broker.",
+            color = TextMuted, fontSize = 9.sp, lineHeight = 13.sp,
+        )
+    }
+}
+
+@Composable
+private fun NewOrderTicket(
+    ui: BotTradingUi,
+    placingEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: suspend (side: String, volume: Double, stopLoss: Double, takeProfit: Double) -> String,
+) {
+    val scope = rememberCoroutineScope()
+    val quote = ui.quote
+    var volume by remember { mutableDoubleStateOf(0.01) }
+    var slText by remember { mutableStateOf(defaultStop(quote, "BUY")) }
+    var tpText by remember { mutableStateOf(defaultTarget(quote, "BUY")) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var placing by remember { mutableStateOf(false) }
+    var edited by remember { mutableStateOf(false) }
+
+    fun resetFor(side: String) {
+        slText = defaultStop(quote, side)
+        tpText = defaultTarget(quote, side)
+        edited = false
+        error = null
+    }
+
+    Dialog(onDismissRequest = { if (!placing) onDismiss() }) {
+        Surface(color = DarkSurface, shape = RoundedCornerShape(16.dp), tonalElevation = 8.dp) {
+            Column(
+                Modifier.fillMaxWidth().padding(16.dp).heightIn(max = 640.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Text("NEW ORDER", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 16.sp)
+                Text("Symbol", color = TextSecondary, fontSize = 9.sp)
+                Surface(color = DarkSurfaceVariant, shape = RoundedCornerShape(8.dp)) {
+                    Text(
+                        ui.primarySymbol.ifBlank { "No EA symbol" },
+                        color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                        modifier = Modifier.fillMaxWidth().padding(10.dp).testTag("bot_ticket_symbol"),
+                    )
+                }
+                if (ui.secondarySymbols.isNotEmpty()) {
+                    Text(
+                        "Bridge manual orders use the EA primary symbol. Other configured symbols stay on the EA scan.",
+                        color = TextMuted, fontSize = 8.5.sp, lineHeight = 12.sp,
+                    )
+                }
+                quote?.let {
+                    Text(
+                        "Bid ${price(it.bid)} · Ask ${price(it.ask)}",
+                        color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                    )
+                } ?: Text("No fresh MT5 quote. Wait for LIVE.", color = LossRed, fontSize = 10.sp)
+                Text("Volume (lots)", color = TextSecondary, fontSize = 9.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { volume = (volume - 0.01).coerceAtLeast(0.01) }, enabled = !placing) { Text("−") }
+                    Text(
+                        String.format(Locale.US, "%.2f", volume),
+                        color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 15.sp,
+                        fontFamily = FontFamily.Monospace, modifier = Modifier.testTag("bot_ticket_volume"),
+                    )
+                    OutlinedButton(onClick = { volume = (volume + 0.01).coerceAtMost(100.0) }, enabled = !placing) { Text("+") }
+                }
+                OutlinedTextField(
+                    value = slText, onValueChange = { slText = it; edited = true; error = null },
+                    label = { Text("Stop Loss") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("bot_ticket_sl"),
+                )
+                OutlinedTextField(
+                    value = tpText, onValueChange = { tpText = it; edited = true; error = null },
+                    label = { Text("Take Profit") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("bot_ticket_tp"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { resetFor("BUY") }, enabled = !placing) { Text("RESET SL/TP") }
+                    TextButton(onClick = onDismiss, enabled = !placing) { Text("CANCEL") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val sl = (if (edited) slText else defaultStop(quote, "BUY")).toDoubleOrNull()
+                            val tp = (if (edited) tpText else defaultTarget(quote, "BUY")).toDoubleOrNull()
+                            val invalid = validateOrder("BUY", quote, sl, tp)
+                            if (invalid != null) error = invalid else {
+                                placing = true
+                                scope.launch {
+                                    val result = onSubmit("BUY", volume, sl!!, tp!!)
+                                    placing = false
+                                    if (result.startsWith("Order placed") || result.startsWith("Order sent")) onDismiss() else error = result
+                                }
+                            }
+                        },
+                        enabled = placingEnabled && !placing,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("bot_ticket_buy"),
+                        colors = ButtonDefaults.buttonColors(containerColor = MT5Blue, contentColor = Color.White),
+                        shape = RoundedCornerShape(9.dp),
+                    ) { Text("BUY BY MARKET", fontWeight = FontWeight.Black, fontSize = 11.sp) }
+                    Button(
+                        onClick = {
+                            val sl = (if (edited) slText else defaultStop(quote, "SELL")).toDoubleOrNull()
+                            val tp = (if (edited) tpText else defaultTarget(quote, "SELL")).toDoubleOrNull()
+                            val invalid = validateOrder("SELL", quote, sl, tp)
+                            if (invalid != null) error = invalid else {
+                                placing = true
+                                scope.launch {
+                                    val result = onSubmit("SELL", volume, sl!!, tp!!)
+                                    placing = false
+                                    if (result.startsWith("Order placed") || result.startsWith("Order sent")) onDismiss() else error = result
+                                }
+                            }
+                        },
+                        enabled = placingEnabled && !placing,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("bot_ticket_sell"),
+                        colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White),
+                        shape = RoundedCornerShape(9.dp),
+                    ) { Text("SELL BY MARKET", fontWeight = FontWeight.Black, fontSize = 11.sp) }
+                }
+                error?.let { Text(it, color = LossRed, fontSize = 10.sp, lineHeight = 14.sp) }
+                Text(
+                    "SL and TP must be on the correct side of the live quote. The EA still applies its risk, cost and news checks.",
+                    color = TextMuted, fontSize = 8.5.sp, lineHeight = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+private fun validateOrder(side: String, quote: BotQuoteUi?, sl: Double?, tp: Double?): String? {
+    if (quote == null) return "No fresh MT5 quote."
+    if (sl == null || !sl.isFinite() || sl <= 0.0) return "Enter a valid Stop Loss."
+    if (tp == null || !tp.isFinite() || tp <= 0.0) return "Enter a valid Take Profit."
+    return if (side == "BUY") {
+        if (!(sl < quote.ask && tp > quote.ask)) "BUY needs SL below ask and TP above ask." else null
+    } else {
+        if (!(sl > quote.bid && tp < quote.bid)) "SELL needs SL above bid and TP below bid." else null
+    }
+}
+
+private fun defaultStop(quote: BotQuoteUi?, side: String): String {
+    if (quote == null) return ""
+    val price = if (side == "BUY") quote.ask else quote.bid
+    val distance = max(abs(price) * 0.005, 10.0 / 10.0.pow(quote.digits))
+    val stop = if (side == "BUY") price - distance else price + distance
+    return formatInput(stop, quote.digits)
+}
+
+private fun defaultTarget(quote: BotQuoteUi?, side: String): String {
+    if (quote == null) return ""
+    val price = if (side == "BUY") quote.ask else quote.bid
+    val distance = max(abs(price) * 0.0125, 25.0 / 10.0.pow(quote.digits))
+    val target = if (side == "BUY") price + distance else price - distance
+    return formatInput(target, quote.digits)
+}
+
+private fun formatInput(value: Double, digits: Int): String =
+    String.format(Locale.US, "%.${digits.coerceIn(2, 8)}f", value)
+
+@Composable
+private fun Metric(label: String, value: String, tag: String? = null, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, color = TextSecondary, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(
+            value,
+            color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            modifier = if (tag == null) Modifier else Modifier.testTag(tag),
+        )
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = TextSecondary, fontSize = 10.sp)
+        Text(value, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+    }
+}
+
+private fun price(value: Double): String {
+    if (!value.isFinite() || value <= 0.0) return "—"
+    val digits = when {
+        value >= 1000.0 -> 2
+        value >= 100.0 -> 2
+        value >= 10.0 -> 3
+        else -> 5
+    }
+    return String.format(Locale.US, "%.${digits}f", value)
+}
+
+private fun money(value: Double?, currency: String): String {
+    if (value == null || !value.isFinite()) return "—"
+    val text = String.format(Locale.US, "%,.2f", value)
+    return if (currency.isBlank()) text else "$text $currency"
+}
