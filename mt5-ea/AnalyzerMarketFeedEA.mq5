@@ -387,6 +387,9 @@ int OnInit()
    g_selectedTimeframe = ChartTimeframeLabel();
    int publishSeconds = (int)MathMax(2, MathMin(5, InpPublishSeconds));
    EventSetTimer(publishSeconds);
+   // Publish once immediately. If the chart has no ticks and Wine throttles the
+   // timer, this still proves whether the EA can see the logged-in account.
+   PublishIfDue();
    PrintFormat("DestinedFX Analyzer market feed initialized; timer=%ds symbol=%s tf=%s terminal_flag=%s auto_trading=%s login=%I64d server=%s",
                publishSeconds, g_selectedSymbol, g_selectedTimeframe,
                TerminalInfoInteger(TERMINAL_CONNECTED) ? "true" : "false",
