@@ -94,16 +94,16 @@ run_editor() {
   # Windows parses the MetaEditor command line itself. A path with spaces must
   # be quoted INSIDE /compile: and /log:, otherwise "Program Files" is split
   # into two arguments and MetaEditor exits without compiling.
-  timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
-    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
+  ( cd "$TERMINAL_DIR" && timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
+    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" ) >> "$COMPILE_LOG" 2>&1
 }
 if [ -n "${DISPLAY:-}" ] && { ! command -v xdpyinfo >/dev/null 2>&1 || xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; }; then
   run_editor
   rc=$?
 elif command -v xvfb-run >/dev/null 2>&1; then
-  xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
+  ( cd "$TERMINAL_DIR" && xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
     timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
-    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
+    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" ) >> "$COMPILE_LOG" 2>&1
   rc=$?
 else
   run_editor

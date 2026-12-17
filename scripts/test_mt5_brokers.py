@@ -758,7 +758,8 @@ def test_analyzer_compile_accepts_a_utf16_metaeditor_log(tmp_path):
         "#!/usr/bin/env bash\n"
         'if [ "${1:-}" = "--version" ]; then echo "wine-11.21 (Staging)"; exit 0; fi\n'
         'if [ "${1:-}" = "winepath" ]; then exit 1; fi\n'
-        'printf "%s\\n" "$@" > "$FAKE_ARGS"\n'
+        'printf "PWD=%s\\n" "$PWD" > "$FAKE_ARGS"\n'
+        'printf "%s\\n" "$@" >> "$FAKE_ARGS"\n'
         'src=""; for a in "$@"; do case "$a" in /compile:*) src="${a#/compile:}";; esac; done\n'
         'src="${src#\\"}"; src="${src%\\"}"\n'
         'if [ -n "$src" ]; then\n'
@@ -788,5 +789,6 @@ def test_analyzer_compile_accepts_a_utf16_metaeditor_log(tmp_path):
     assert "ANALYZER EA: compiled [FBS-LIVE]" in out.stdout
     assert (term / "MQL5/Experts/AnalyzerMarketFeedEA.ex5").is_file()
     args = (tmp_path / "args.txt").read_text()
+    assert f"PWD={term}" in args
     assert '/compile:"C:\\Program Files\\FBS MT5\\' in args
     assert '/log:"Z:' in args
