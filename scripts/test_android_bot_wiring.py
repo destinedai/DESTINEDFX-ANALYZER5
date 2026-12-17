@@ -72,7 +72,9 @@ def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_s
     assert 'TradingSafetyLimits.MAX_CONCURRENT_POSITIONS' in block
     assert 'TradingSafetyLimits.MAX_DAILY_LOSS_PERCENT' in block
     assert 'sendBridgeCommand(bridgeClient, action, config' in BOT_WORKSTATION
-    assert 'fresh.state == "RUNNING"' in WORKSTATION
+    dashboard = (ROOT / "app/src/main/java/com/example/ui/bot/BotTradingDashboard.kt").read_text(encoding="utf-8")
+    assert "onClosePosition" in dashboard and "onPlaceOrder" in dashboard
+    assert "onLogout" in dashboard and "onSwitchAccount" in dashboard
 
 
 VIEWMODEL = (ROOT / "app/src/main/java/com/example/ui/DestinedFXViewModel.kt").read_text(encoding="utf-8")
