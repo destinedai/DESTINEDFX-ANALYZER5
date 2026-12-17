@@ -752,13 +752,15 @@ def test_analyzer_compile_accepts_a_utf16_metaeditor_log(tmp_path):
     (term / "MQL5/Experts").mkdir(parents=True)
     (term / "MQL5/Files").mkdir()
     (term / "terminal64.exe").write_bytes(b"MZ")
-    (term / "MetaEditor64.exe").write_bytes(b"MZ")
+    (term / "MetaEditor64.exe").write_bytes(b"MZ" + b"\0" * 200000)
     fake_wine = tmp_path / "wine"
     fake_wine.write_text(
         "#!/usr/bin/env bash\n"
         'if [ "${1:-}" = "--version" ]; then echo "wine-11.21 (Staging)"; exit 0; fi\n'
         'if [ "${1:-}" = "winepath" ]; then exit 1; fi\n'
+        'printf "%s\\n" "$@" > "$FAKE_ARGS"\n'
         'src=""; for a in "$@"; do case "$a" in /compile:*) src="${a#/compile:}";; esac; done\n'
+        'src="${src#\\"}"; src="${src%\\"}"\n'
         'if [ -n "$src" ]; then\n'
         '  rel="${src#C:}"; rel="${rel#\\\\}"; rel="$(printf \'%s\' "$rel" | tr \'\\\\\' \'/\')"\n'
         '  out="$WINEPREFIX/drive_c/$rel"; out="${out%.mq5}.ex5"\n'
@@ -780,7 +782,11 @@ def test_analyzer_compile_accepts_a_utf16_metaeditor_log(tmp_path):
         "DISPLAY": "",
         "MT5_EA_FORCE_COMPILE": "1",
         "FAKE_LOG": str(compile_log),
+        "FAKE_ARGS": str(tmp_path / "args.txt"),
     }, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "ANALYZER EA: compiled [FBS-LIVE]" in out.stdout
     assert (term / "MQL5/Experts/AnalyzerMarketFeedEA.ex5").is_file()
+    args = (tmp_path / "args.txt").read_text()
+    assert '/compile:"C:\\Program Files\\FBS MT5\\' in args
+    assert '/log:"Z:' in args

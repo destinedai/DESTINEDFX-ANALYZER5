@@ -68,7 +68,12 @@ if [ -z "$EDITOR" ]; then
   echo "  searched prefix:   $WINEPREFIX/drive_c/Program/MetaEditor64.exe" >&2
   exit 1
 fi
-echo "ANALYZER EA: MetaEditor=$EDITOR"
+EDITOR_SIZE="$(stat -c%s "$EDITOR" 2>/dev/null || echo 0)"
+echo "ANALYZER EA: MetaEditor=$EDITOR size=$EDITOR_SIZE"
+if [ "$EDITOR_SIZE" -lt 100000 ]; then
+  echo "ANALYZER EA: FAIL [$LABEL] MetaEditor64.exe is only ${EDITOR_SIZE} bytes; it is not a usable compiler." >&2
+  exit 1
+fi
 WINE_BIN="$(wine_owned_bin || true)"
 if [ -z "$WINE_BIN" ]; then
   echo "ANALYZER EA: FAIL [$LABEL] no wine-staging binary owns this prefix." >&2
@@ -92,16 +97,23 @@ WIN_LOG="$(WINEPREFIX="$WINEPREFIX" "$WINE_BIN" winepath -w "$COMPILE_LOG" 2>/de
 rm -f "$BINARY"
 echo "ANALYZER EA: compiling [$LABEL] with $(basename "$EDITOR")"
 echo "ANALYZER EA: source=$MQ5"
+echo "ANALYZER EA: compile=$WIN_SRC"
+echo "ANALYZER EA: log=$WIN_LOG"
 : > "$COMPILE_LOG"
 run_editor() {
-  env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all "$WINE_BIN" "$EDITOR" "/compile:$WIN_SRC" "/log:$WIN_LOG" >> "$COMPILE_LOG" 2>&1
+  # Windows parses the MetaEditor command line itself. A path with spaces must
+  # be quoted INSIDE /compile: and /log:, otherwise "Program Files" is split
+  # into two arguments and MetaEditor exits without compiling.
+  timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
+    "$WINE_BIN" "$EDITOR" "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
 }
 if [ -n "${DISPLAY:-}" ] && { ! command -v xdpyinfo >/dev/null 2>&1 || xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; }; then
   run_editor
   rc=$?
 elif command -v xvfb-run >/dev/null 2>&1; then
   xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
-    env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all "$WINE_BIN" "$EDITOR" "/compile:$WIN_SRC" "/log:$WIN_LOG" >> "$COMPILE_LOG" 2>&1
+    timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
+    "$WINE_BIN" "$EDITOR" "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" >> "$COMPILE_LOG" 2>&1
   rc=$?
 else
   run_editor
@@ -115,6 +127,7 @@ LOG_TEXT="$(tr -d '\0' < "$COMPILE_LOG" 2>/dev/null || true)"
 compile_fail() {
   echo "ANALYZER EA: FAIL [$LABEL] $1" >&2
   echo "ANALYZER EA: MetaEditor exit=$rc log=$COMPILE_LOG" >&2
+  ls -l "$EDITOR" >&2 2>/dev/null || true
   printf '%s\n' "$LOG_TEXT" | tail -n 30 >&2
   exit 1
 }
