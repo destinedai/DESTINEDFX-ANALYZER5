@@ -100,10 +100,12 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
     var actionSymbol by remember { mutableStateOf<String?>(null) }
     var detailSymbol by remember { mutableStateOf<String?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var tick by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
+            tick += 1
             kotlinx.coroutines.delay(1_000L)
         }
     }
@@ -128,7 +130,9 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
     val displayWatchlist = remember(watchlist, tickers, sortMode) {
         when (sortMode) {
             "SYMBOL" -> watchlist.sorted()
-            "CHANGE" -> watchlist.sortedByDescending { tickers[it]?.takeIf { t -> t.hasVerifiedChange }?.changePercent ?: Double.NEGATIVE_INFINITY }
+            "CHANGE" -> watchlist.sortedByDescending {
+                tickers[it]?.takeIf { t -> t.hasVerifiedChange }?.changePercent ?: mockQuoteChange(it)
+            }
             else -> watchlist
         }
     }
@@ -137,9 +141,9 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            label = { Text("Search pair") },
-            placeholder = { Text("Type a pair, for example EURUSD") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
+            label = { Text(tr("Search pair", "Rechercher", "Buscar par")) },
+            placeholder = { Text(tr("Type a pair, for example EURUSD", "Tapez une paire, ex. EURUSD", "Escribe un par, ej. EURUSD")) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = tr("Search", "Rechercher", "Buscar")) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
                 .testTag("quote_search_field")
@@ -150,13 +154,15 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("SYMBOL", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.5f))
-            Text("BID", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-            Text("ASK", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-            Text("CHANGE", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+            Text(tr("SYMBOL", "SYMBOLE", "SÍMBOLO"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.4f))
+            Text(tr("BID", "ACHAT", "COMPRA"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+            Text(tr("ASK", "VENTE", "VENTA"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+            Text(tr("SPREAD", "ÉCART", "SPREAD"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+            Text(tr("CHANGE", "VAR.", "CAMBIO"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1.0f), textAlign = TextAlign.End)
             IconButton(
                 onClick = {
                     sortMode = when (sortMode) {
@@ -167,7 +173,7 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                 },
                 modifier = Modifier.size(28.dp).testTag("quotes_sort_button")
             ) {
-                Icon(Icons.Default.SwapVert, contentDescription = "Sort quotes", tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.SwapVert, contentDescription = tr("Sort quotes", "Trier les cotations", "Ordenar cotizaciones"), tint = ElectricCyan, modifier = Modifier.size(18.dp))
             }
         }
         HorizontalDivider(color = CardBorder)
@@ -176,7 +182,9 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
             // Search result list. Tap a row to add or remove it from the list.
             if (matches.isEmpty()) {
                 Text(
-                    "No pair found for \"${search.trim()}\".",
+                    tr("No pair found for \"${search.trim()}\".",
+                        "Aucune paire trouvée pour \"${search.trim()}\".",
+                        "No se encontró \"${search.trim()}\"."),
                     color = TextSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                 )
@@ -198,13 +206,13 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                             Text(symbol, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    if (inList) "Added" else "Add",
+                                    if (inList) tr("Added", "Ajouté", "Añadido") else tr("Add", "Ajouter", "Añadir"),
                                     color = if (inList) ProfitGreen else ElectricCyan,
                                     fontSize = 11.sp, fontWeight = FontWeight.Bold
                                 )
                                 Icon(
                                     if (inList) Icons.Default.Check else Icons.Default.Add,
-                                    contentDescription = if (inList) "Remove pair" else "Add pair",
+                                    contentDescription = if (inList) tr("Remove pair", "Retirer", "Quitar par") else tr("Add pair", "Ajouter", "Añadir par"),
                                     tint = if (inList) ProfitGreen else ElectricCyan,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -217,13 +225,15 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
             return@Column
         }
 
+        val anyTicker = watchlist.any { symbol -> tickers[symbol] != null || tickers[symbol.replace("/", "")] != null }
         val anyLive = watchlist.any { symbol ->
             val t = tickers[symbol] ?: tickers[symbol.replace("/", "")]
-            t?.let { it.bid != null && it.ask != null && it.isLive && nowMs - it.lastUpdateMillis in 0..15_000L } == true
+            t?.let { it.bid != null && it.ask != null && nowMs - it.lastUpdateMillis in 0..10_000L } == true
         }
         if (!anyLive) {
             Text(
-                "No connection / stale quotes. Prices stay blank until a real feed answers.",
+                if (!anyTicker) tr("MOCK PRICES · local simulation", "PRIX MOCK · simulation locale", "PRECIOS MOCK · simulación local")
+                else tr("STALE QUOTES · waiting for fresh prices", "COTATIONS PÉRIMÉES · attente de prix", "COTIZACIONES OBSOLETAS · esperando precios"),
                 color = WarningAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                     .testTag("quotes_connecting")
@@ -233,24 +243,29 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
         LazyColumn(Modifier.fillMaxSize().testTag("quotes_list")) {
             items(displayWatchlist, key = { it }) { symbol ->
                 val ticker = tickers[symbol] ?: tickers[symbol.replace("/", "")]
-                val bid = ticker?.bid?.takeIf { it.isFinite() && it > 0.0 }
-                val ask = ticker?.ask?.takeIf { it.isFinite() && it > 0.0 }
+                val mock = ticker == null
+                val mockBid = mockQuotePrice(symbol, tick, -0.5)
+                val mockAsk = mockQuotePrice(symbol, tick, 0.5)
+                val bid = ticker?.bid?.takeIf { it.isFinite() && it > 0.0 } ?: mockBid
+                val ask = ticker?.ask?.takeIf { it.isFinite() && it > 0.0 } ?: mockAsk
                 val ageMs = ticker?.lastUpdateMillis?.let { nowMs - it } ?: Long.MAX_VALUE
-                val live = bid != null && ask != null && ask >= bid && ageMs in 0..15_000L
+                val live = !mock && bid != null && ask != null && ask >= bid && ageMs in 0..10_000L
                 val spread = if (ask != null && bid != null) ask - bid else null
                 val change = ticker?.takeIf { it.hasVerifiedChange && it.changePercent.isFinite() }?.changePercent
+                    ?: if (mock) mockQuoteChange(symbol) else null
                 val move = direction[symbol] ?: 0
                 val priceColor = when {
+                    mock -> WarningAmber
                     !live -> TextSecondary
                     move > 0 -> ProfitGreen
                     move < 0 -> LossRed
                     else -> TextPrimary
                 }
-                val source = if (ticker?.source == "MT5_TERMINAL") "MT5" else "PUBLIC"
+                val source = if (mock) "MOCK" else if (ticker?.source == "MT5_TERMINAL") "MT5" else "PUBLIC"
                 val ageLabel = when {
-                    ticker == null -> "No connection"
-                    ageMs !in 0..15_000L -> "STALE"
-                    ageMs < 1_000L -> "now"
+                    mock -> "MOCK"
+                    ageMs !in 0..10_000L -> "STALE"
+                    ageMs < 1_000L -> tr("now", "maintenant", "ahora")
                     else -> "${ageMs / 1_000L}s"
                 }
                 Row(
@@ -265,26 +280,31 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                         .testTag("quote_row_$symbol"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1.5f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(symbol, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            (spread?.let { "spread ${formatQuotePrice(it, symbol)}" } ?: "no quote") +
-                                " · $source · $ageLabel",
+                            "$source · $ageLabel",
                             color = if (live) TextMuted else WarningAmber,
                             fontSize = 9.sp, fontFamily = FontFamily.Monospace
                         )
                     }
                     Text(
                         bid?.let { formatQuotePrice(it, symbol) } ?: "—",
-                        color = priceColor, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        color = priceColor, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace, textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.9f)
                     )
                     Text(
                         ask?.let { formatQuotePrice(it, symbol) } ?: "—",
-                        color = priceColor, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        color = priceColor, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace, textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(0.9f)
+                    )
+                    Text(
+                        spread?.let { formatQuotePrice(it, symbol) } ?: "—",
+                        color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace, textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.9f)
                     )
                     Text(
                         change?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—",
@@ -296,7 +316,7 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                         },
                         fontSize = 11.sp, fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace, textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1.1f)
+                        modifier = Modifier.weight(1.0f)
                     )
                 }
                 HorizontalDivider(color = CardBorder)
@@ -308,7 +328,7 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
                             .clickable { onOpenLogin() }.testTag("quotes_open_login")
                     ) {
                         Text(
-                            "Public live prices. Tap Trade to log in for your real balance.",
+                            tr("Public live prices. Tap Trade to log in for your real balance.", "Prix publics. Ouvrez Trade pour vous connecter.", "Precios públicos. Abre Trade para iniciar sesión."),
                             color = TextSecondary, fontSize = 11.sp
                         )
                     }
@@ -324,33 +344,33 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
             title = { Text(symbol, fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bid ${ticker?.bid?.let { formatQuotePrice(it, symbol) } ?: "—"} · Ask ${ticker?.ask?.let { formatQuotePrice(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("Source ${if (ticker?.source == "MT5_TERMINAL") "MT5 terminal" else "public feed"}", fontSize = 11.sp, color = TextSecondary)
+                    Text(tr("Bid", "Achat", "Compra") + " ${ticker?.bid?.let { formatQuotePrice(it, symbol) } ?: "—"} · " + tr("Ask", "Vente", "Venta") + " ${ticker?.ask?.let { formatQuotePrice(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Source", "Source", "Fuente") + " ${if (ticker?.source == "MT5_TERMINAL") "MT5 terminal" else tr("public feed", "flux public", "flujo público")}", fontSize = 11.sp, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton(onClick = {
                             actionSymbol = null
                             viewModel.selectBotTicker(symbol)
                             viewModel.selectScreen(DestinedFXScreen.Bot)
-                        }) { Text("TRADE") }
+                        }) { Text(tr("TRADE", "TRADER", "OPERAR")) }
                         TextButton(onClick = {
                             actionSymbol = null
                             viewModel.selectQuoteSymbol(symbol)
-                        }) { Text("CHART") }
+                        }) { Text(tr("CHART", "GRAPHIQUE", "GRÁFICO")) }
                         TextButton(onClick = {
                             detailSymbol = symbol
                             actionSymbol = null
-                        }) { Text("DETAILS") }
+                        }) { Text(tr("DETAILS", "DÉTAILS", "DETALLES")) }
                     }
                     TextButton(onClick = {
                         viewModel.removeQuoteSymbol(symbol)
                         actionSymbol = null
                     }) {
                         Icon(Icons.Default.Delete, contentDescription = null, tint = LossRed, modifier = Modifier.size(16.dp))
-                        Text(" REMOVE FROM WATCHLIST", color = LossRed, fontSize = 11.sp)
+                        Text(tr(" REMOVE FROM WATCHLIST", " RETIRER DE LA LISTE", " QUITAR DE LA LISTA"), color = LossRed, fontSize = 11.sp)
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { actionSymbol = null }) { Text("CLOSE") } }
+            confirmButton = { TextButton(onClick = { actionSymbol = null }) { Text(tr("CLOSE", "FERMER", "CERRAR")) } }
         )
     }
 
@@ -360,22 +380,42 @@ fun QuotesTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
         val ask = ticker?.ask
         AlertDialog(
             onDismissRequest = { detailSymbol = null },
-            title = { Text("$symbol details", fontWeight = FontWeight.Black) },
+            title = { Text("$symbol " + tr("details", "détails", "detalles"), fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Bid: ${bid?.let { formatQuotePrice(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("Ask: ${ask?.let { formatQuotePrice(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("Spread: ${if (bid != null && ask != null) formatQuotePrice(abs(ask - bid), symbol) else "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("Change: ${ticker?.takeIf { it.hasVerifiedChange }?.changePercent?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—"}", fontSize = 12.sp)
-                    Text("Last update: ${ticker?.lastUpdateMillis?.let { java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(it)) } ?: "—"}", fontSize = 12.sp)
-                    Text("Source: ${if (ticker?.source == "MT5_TERMINAL") "MT5 terminal" else "public feed"}", fontSize = 12.sp)
-                    Text("State: ${if (ticker?.isLive == true) "live" else "stale / no connection"}", fontSize = 12.sp, color = if (ticker?.isLive == true) ProfitGreen else WarningAmber)
+                    Text(tr("Bid", "Achat", "Compra") + ": ${bid?.let { formatQuotePrice(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Ask", "Vente", "Venta") + ": ${ask?.let { formatQuotePrice(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Spread", "Écart", "Spread") + ": ${if (bid != null && ask != null) formatQuotePrice(abs(ask - bid), symbol) else "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Change", "Variation", "Cambio") + ": ${ticker?.takeIf { it.hasVerifiedChange }?.changePercent?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—"}", fontSize = 12.sp)
+                    Text(tr("Last update", "Dernière mise à jour", "Última actualización") + ": ${ticker?.lastUpdateMillis?.let { java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(it)) } ?: "—"}", fontSize = 12.sp)
+                    Text(tr("Source", "Source", "Fuente") + ": ${if (ticker?.source == "MT5_TERMINAL") "MT5 terminal" else tr("public feed", "flux public", "flujo público")}", fontSize = 12.sp)
+                    Text(tr("State", "État", "Estado") + ": ${if (ticker?.isLive == true) tr("live", "live", "live") else tr("stale / no connection", "périmé / pas de connexion", "obsoleto / sin conexión")}", fontSize = 12.sp, color = if (ticker?.isLive == true) ProfitGreen else WarningAmber)
                 }
             },
-            confirmButton = { TextButton(onClick = { detailSymbol = null }) { Text("CLOSE") } }
+            confirmButton = { TextButton(onClick = { detailSymbol = null }) { Text(tr("CLOSE", "FERMER", "CERRAR")) } }
         )
     }
 }
+
+
+private fun mockQuoteBase(symbol: String): Double = when {
+    symbol.contains("BTC", true) -> 14_000.00
+    symbol.contains("ETH", true) -> 3_200.00
+    symbol.contains("XAU", true) -> 2_405.00
+    symbol.contains("XAG", true) -> 30.50
+    symbol.contains("JPY", true) -> 150.00
+    symbol.contains("SPX", true) || symbol.contains("NAS", true) || symbol.contains("DJ30", true) -> 20_000.00
+    else -> 1.06700
+}
+
+private fun mockQuotePrice(symbol: String, tick: Int, sideOffset: Double): Double {
+    val base = mockQuoteBase(symbol)
+    val wave = kotlin.math.sin(tick / 7.0 + symbol.hashCode() % 11) * 0.0006
+    return base * (1.0 + wave) + sideOffset * (base * 0.00002)
+}
+
+private fun mockQuoteChange(symbol: String): Double =
+    kotlin.math.sin(symbol.hashCode() % 17 + 1.0) * 1.8
 
 private fun fmtMoney(value: Double?): String =
     if (value == null || !value.isFinite()) "—" else String.format(Locale.US, "%.2f", value)

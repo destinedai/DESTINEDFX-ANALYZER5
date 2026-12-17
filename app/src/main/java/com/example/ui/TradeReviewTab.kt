@@ -429,7 +429,7 @@ private fun TodayPnlCard(title: String, state: ModeState, modifier: Modifier) {
         Text(title, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         when (state) {
             ModeState.Loading -> Text("...", color = TextMuted, fontSize = 20.sp)
-            ModeState.NotLoggedIn -> Text("Not logged in", color = TextMuted, fontSize = 14.sp)
+            ModeState.NotLoggedIn -> Text(tr("Not logged in", "Non connecté", "Sin sesión"), color = TextMuted, fontSize = 14.sp)
             is ModeState.Ready -> Text(
                 money(state.summary.totalProfit, state.snapshot.currency),
                 color = pnlColor(state.summary.totalProfit),
@@ -448,12 +448,12 @@ private fun LoginPrompt(onOpenLogin: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Login to MT5 to see live Trade Review", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(tr("Login to MT5 to see live Trade Review", "Connectez-vous à MT5 pour voir l'historique", "Inicia sesión en MT5 para ver el historial"), color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Button(
             onClick = onOpenLogin,
             colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
             modifier = Modifier.testTag("trade_review_login_button")
-        ) { Text("Login to MT5", fontWeight = FontWeight.Bold) }
+        ) { Text(tr("Login to MT5", "Connexion MT5", "Iniciar sesión MT5"), fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -503,13 +503,13 @@ private fun ReadyContent(state: ModeState.Ready) {
                 modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp)).padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("PAIR", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(tr("PAIR", "PAIRE", "PAR"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(listOf("ALL") + symbols) { option ->
                         FilterChip(
                             selected = symbolFilter == option,
                             onClick = { symbolFilter = option },
-                            label = { Text(option, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "WIN" -> "WINS"; "LOSS" -> "LOSSES"; else -> "OPEN" }, when (option) { "ALL" -> "TOUT"; "WIN" -> "GAINS"; "LOSS" -> "PERTES"; else -> "OUVERTS" }, when (option) { "ALL" -> "TODO"; "WIN" -> "GANANCIAS"; "LOSS" -> "PÉRDIDAS"; else -> "ABIERTAS" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GoldPrimary,
                                 selectedLabelColor = DarkBackground,
@@ -520,13 +520,13 @@ private fun ReadyContent(state: ModeState.Ready) {
                         )
                     }
                 }
-                Text("RESULT", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(tr("RESULT", "RÉSULTAT", "RESULTADO"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("ALL", "WIN", "LOSS", "OPEN").forEach { option ->
                         FilterChip(
                             selected = resultFilter == option,
                             onClick = { resultFilter = option },
-                            label = { Text(option, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "WIN" -> "WINS"; "LOSS" -> "LOSSES"; else -> "OPEN" }, when (option) { "ALL" -> "TOUT"; "WIN" -> "GAINS"; "LOSS" -> "PERTES"; else -> "OUVERTS" }, when (option) { "ALL" -> "TODO"; "WIN" -> "GANANCIAS"; "LOSS" -> "PÉRDIDAS"; else -> "ABIERTAS" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GoldPrimary,
                                 selectedLabelColor = DarkBackground,
@@ -537,9 +537,9 @@ private fun ReadyContent(state: ModeState.Ready) {
                         )
                     }
                 }
-                Text("DATE", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(tr("DATE", "DATE", "FECHA"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("TODAY" to "TODAY", "7D" to "7 DAYS", "ALL" to "ALL LOADED").forEach { (value, label) ->
+                    listOf("TODAY" to tr("TODAY", "AUJOURD'HUI", "HOY"), "7D" to tr("7 DAYS", "7 JOURS", "7 DÍAS"), "ALL" to tr("ALL LOADED", "TOUT", "TODO")).forEach { (value, label) ->
                         FilterChip(
                             selected = dateFilter == value,
                             onClick = { dateFilter = value },
@@ -562,44 +562,44 @@ private fun ReadyContent(state: ModeState.Ready) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    "Source: Live MT5 - ${state.broker} ${state.mode} · ${state.snapshot.actualServer.ifBlank { "server unknown" }}",
+                    tr("Source", "Source", "Fuente") + ": Live MT5 - ${state.broker} ${state.mode} · ${state.snapshot.actualServer.ifBlank { tr("server unknown", "serveur inconnu", "servidor desconocido") }}",
                     color = TextMuted,
                     fontSize = 10.sp,
                 )
                 Text(
-                    "Last updated: ${java.time.LocalTime.now().withNano(0)}",
+                    tr("Last updated", "Dernière mise à jour", "Última actualización") + ": ${java.time.LocalTime.now().withNano(0)}",
                     color = TextMuted,
                     fontSize = 10.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("REAL BROKER TRADES ONLY", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(tr("REAL BROKER TRADES ONLY", "TRADES RÉELS DU BROKER UNIQUEMENT", "SOLO OPERACIONES REALES DEL BRÓKER"), color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(
                         onClick = {
                             csvToSave = tradeCsv(rows, state.broker, state.mode, state.snapshot.actualServer)
                             exportLauncher.launch("destinedfx-${state.broker.lowercase(Locale.US)}-${state.mode.lowercase(Locale.US)}-trades.csv")
                         },
                         modifier = Modifier.testTag("trade_review_export_csv")
-                    ) { Text("EXPORT CSV", color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text(tr("EXPORT CSV", "EXPORTER CSV", "EXPORTAR CSV"), color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                 }
-                StatRow("Total P/L (filter)", money(s.totalProfit, cur), pnlColor(s.totalProfit))
-                StatRow("Trades shown", s.totalTrades.toString(), TextPrimary)
-                StatRow("Wins / Losses", "${s.wins} / ${s.losses}", TextPrimary)
-                StatRow("Win Rate", s.winRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-", TextPrimary)
-                StatRow("Biggest Win", s.biggestWin?.let { money(it, cur) } ?: "-", s.biggestWin?.let { ProfitGreen } ?: TextPrimary)
-                StatRow("Biggest Loss", s.biggestLoss?.let { money(it, cur) } ?: "-", s.biggestLoss?.let { LossRed } ?: TextPrimary)
-                StatRow("Avg Win / Avg Loss", (s.avgWin?.let { money(it, cur) } ?: "-") + " / " + (s.avgLoss?.let { money(it, cur) } ?: "-"), TextPrimary)
-                StatRow("Profit Factor", s.profitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
-                StatRow("Max Drawdown", money(s.maxDrawdown, cur), if (s.maxDrawdown > 0) LossRed else TextPrimary)
-                StatRow("Commission + Swap + Fees", money(s.commission + s.swap + s.fees, cur), pnlColor(s.commission + s.swap + s.fees))
-                StatRow("Net P/L (after costs)", money(s.netProfit, cur), pnlColor(s.netProfit))
-                StatRow("Open Positions P/L", money(s.openProfit, cur), pnlColor(s.openProfit))
+                StatRow(tr("Total P/L (filter)", "P/L total (filtre)", "P/L total (filtro)"), money(s.totalProfit, cur), pnlColor(s.totalProfit))
+                StatRow(tr("Trades shown", "Trades affichés", "Operaciones mostradas"), s.totalTrades.toString(), TextPrimary)
+                StatRow(tr("Wins / Losses", "Gains / Pertes", "Ganancias / Pérdidas"), "${s.wins} / ${s.losses}", TextPrimary)
+                StatRow(tr("Win Rate", "Taux de réussite", "Tasa de acierto"), s.winRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-", TextPrimary)
+                StatRow(tr("Biggest Win", "Meilleur gain", "Mayor ganancia"), s.biggestWin?.let { money(it, cur) } ?: "-", s.biggestWin?.let { ProfitGreen } ?: TextPrimary)
+                StatRow(tr("Biggest Loss", "Plus grosse perte", "Mayor pérdida"), s.biggestLoss?.let { money(it, cur) } ?: "-", s.biggestLoss?.let { LossRed } ?: TextPrimary)
+                StatRow(tr("Avg Win / Avg Loss", "Gain moyen / Perte moyenne", "Ganancia media / Pérdida media"), (s.avgWin?.let { money(it, cur) } ?: "-") + " / " + (s.avgLoss?.let { money(it, cur) } ?: "-"), TextPrimary)
+                StatRow(tr("Profit Factor", "Facteur de profit", "Factor de beneficio"), s.profitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
+                StatRow(tr("Max Drawdown", "Perte maximale", "Drawdown máximo"), money(s.maxDrawdown, cur), if (s.maxDrawdown > 0) LossRed else TextPrimary)
+                StatRow(tr("Commission + Swap + Fees", "Commission + Swap + Frais", "Comisión + Swap + Cargos"), money(s.commission + s.swap + s.fees, cur), pnlColor(s.commission + s.swap + s.fees))
+                StatRow(tr("Net P/L (after costs)", "P/L net (après frais)", "P/L neto (tras costes)"), money(s.netProfit, cur), pnlColor(s.netProfit))
+                StatRow(tr("Open Positions P/L", "P/L positions ouvertes", "P/L posiciones abiertas"), money(s.openProfit, cur), pnlColor(s.openProfit))
             }
         }
         item { EquityCurve(s.equityPoints) }
         if (s.rows.isEmpty()) {
             item {
                 Text(
-                    "No trades match these filters",
+                    tr("No trades match these filters", "Aucun trade pour ces filtres", "Ninguna operación con estos filtros"),
                     color = TextSecondary,
                     fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("trade_review_no_trades")
@@ -618,24 +618,24 @@ private fun ReadyContent(state: ModeState.Ready) {
             title = { Text("${row.symbol} · ${row.direction}", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatRow("Ticket", row.ticket, TextPrimary)
-                    StatRow("State", if (row.open) "OPEN" else "CLOSED", if (row.open) GoldPrimary else TextPrimary)
-                    StatRow("Time", row.time, TextPrimary)
-                    StatRow("Duration", durationText(row.durationSeconds), TextPrimary)
-                    StatRow("Volume (lots)", row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
-                    StatRow("Entry", price(row.entry), TextPrimary)
-                    StatRow(if (row.open) "Current" else "Exit", price(row.exitOrCurrent), TextPrimary)
-                    StatRow("Stop Loss", price(row.stopLoss), TextPrimary)
-                    StatRow("Take Profit", price(row.takeProfit), TextPrimary)
-                    StatRow("Commission", row.commission?.let { money(it, cur) } ?: "-", TextPrimary)
-                    StatRow("Swap", row.swap?.let { money(it, cur) } ?: "-", TextPrimary)
-                    StatRow("Fees", row.fees?.let { money(it, cur) } ?: "-", TextPrimary)
-                    StatRow("Profit", money(row.profit, cur), pnlColor(row.profit))
-                    StatRow("Net P/L", money(row.netProfit, cur), pnlColor(row.netProfit))
+                    StatRow(tr("Ticket", "Ticket", "Ticket"), row.ticket, TextPrimary)
+                    StatRow(tr("State", "État", "Estado"), if (row.open) tr("OPEN", "OUVERT", "ABIERTA") else tr("CLOSED", "FERMÉ", "CERRADA"), if (row.open) GoldPrimary else TextPrimary)
+                    StatRow(tr("Time", "Heure", "Hora"), row.time, TextPrimary)
+                    StatRow(tr("Duration", "Durée", "Duración"), durationText(row.durationSeconds), TextPrimary)
+                    StatRow(tr("Volume (lots)", "Volume (lots)", "Volumen (lotes)"), row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
+                    StatRow(tr("Entry", "Entrée", "Entrada"), price(row.entry), TextPrimary)
+                    StatRow(if (row.open) tr("Current", "Actuel", "Actual") else tr("Exit", "Sortie", "Salida"), price(row.exitOrCurrent), TextPrimary)
+                    StatRow(tr("Stop Loss", "Stop Loss", "Stop Loss"), price(row.stopLoss), TextPrimary)
+                    StatRow(tr("Take Profit", "Take Profit", "Take Profit"), price(row.takeProfit), TextPrimary)
+                    StatRow(tr("Commission", "Commission", "Comisión"), row.commission?.let { money(it, cur) } ?: "-", TextPrimary)
+                    StatRow(tr("Swap", "Swap", "Swap"), row.swap?.let { money(it, cur) } ?: "-", TextPrimary)
+                    StatRow(tr("Fees", "Frais", "Cargos"), row.fees?.let { money(it, cur) } ?: "-", TextPrimary)
+                    StatRow(tr("Profit", "Profit", "Beneficio"), money(row.profit, cur), pnlColor(row.profit))
+                    StatRow(tr("Net P/L", "P/L net", "P/L neto"), money(row.netProfit, cur), pnlColor(row.netProfit))
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedRow = null }) { Text("CLOSE") }
+                TextButton(onClick = { selectedRow = null }) { Text(tr("CLOSE", "FERMER", "CERRAR")) }
             },
             containerColor = DarkSurface,
         )
@@ -657,7 +657,7 @@ private fun EquityCurve(points: List<Double>) {
         contentAlignment = Alignment.Center
     ) {
         if (points.size < 2) {
-            Text("No trades yet today", color = TextMuted, fontSize = 12.sp)
+            Text(tr("No trades yet today", "Aucun trade aujourd'hui", "Sin operaciones hoy"), color = TextMuted, fontSize = 12.sp)
         } else {
             val lineColor = if (points.last() >= 0) ProfitGreen else LossRed
             Canvas(modifier = Modifier.fillMaxSize()) {

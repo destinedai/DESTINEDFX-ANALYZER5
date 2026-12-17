@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,31 @@ private data class DemoPosition(
     val swap: Double = 0.0,
 )
 
+private val pendingOrderTypes = listOf(
+    "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT",
+)
+
+private data class DemoPendingOrder(
+    val id: String,
+    val symbol: String,
+    val type: String,
+    val lot: Double,
+    val price: Double,
+    val sl: Double,
+    val tp: Double,
+    val expiry: String,
+)
+
+internal fun pendingOrderTriggers(type: String, current: Double, price: Double): Boolean = when (type) {
+    "BUY_LIMIT" -> current <= price
+    "SELL_LIMIT" -> current >= price
+    "BUY_STOP" -> current >= price
+    "SELL_STOP" -> current <= price
+    "BUY_STOP_LIMIT" -> current >= price
+    "SELL_STOP_LIMIT" -> current <= price
+    else -> false
+}
+
 private fun initialDemoPositions(): List<DemoPosition> = listOf(
     DemoPosition("D-1001", "EURUSD", "BUY", 0.10, 1.06700, 1.06400, 1.07300),
     DemoPosition("D-1002", "XAUUSD", "SELL", 0.05, 2405.00, 2420.00, 2375.00),
@@ -92,6 +118,16 @@ fun MT5BoardPanel(viewModel: DestinedFXViewModel, modifier: Modifier = Modifier)
     var menuPosition by remember { mutableStateOf<DemoPosition?>(null) }
     var modifyPosition by remember { mutableStateOf<DemoPosition?>(null) }
     var partialPosition by remember { mutableStateOf<DemoPosition?>(null) }
+    var pendingOrders by remember { mutableStateOf(listOf<DemoPendingOrder>()) }
+    var showPendingTicket by remember { mutableStateOf(false) }
+    var pendingMenu by remember { mutableStateOf<DemoPendingOrder?>(null) }
+    var pendingModify by remember { mutableStateOf<DemoPendingOrder?>(null) }
+    var pendingType by remember { mutableStateOf("BUY_LIMIT") }
+    var pendingPriceText by remember { mutableStateOf("") }
+    var pendingExpiryText by remember { mutableStateOf("GTC") }
+    var pendingLotText by remember { mutableStateOf("0.10") }
+    var pendingSlText by remember { mutableStateOf("") }
+    var pendingTpText by remember { mutableStateOf("") }
     var logLines by remember { mutableStateOf(listOf("BOARD READY · local demo simulation")) }
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -195,6 +231,89 @@ fun MT5BoardPanel(viewModel: DestinedFXViewModel, modifier: Modifier = Modifier)
         partialPosition = null
     }
 
+    fun openPendingTicket() {
+        val price = priceFor(selectedSymbol)
+        pendingType = "BUY_LIMIT"
+        pendingPriceText = fmt(price)
+        pendingExpiryText = "GTC"
+        pendingLotText = String.format(Locale.US, "%.2f", tradeLot)
+        pendingSlText = ""
+        pendingTpText = ""
+        showPendingTicket = true
+    }
+
+    fun addPendingOrder() {
+        val price = pendingPriceText.trim().toDoubleOrNull() ?: return
+        val lot = pendingLotText.trim().toDoubleOrNull() ?: return
+        if (price <= 0.0 || lot <= 0.0) return
+        val sl = pendingSlText.trim().toDoubleOrNull() ?: 0.0
+        val tp = pendingTpText.trim().toDoubleOrNull() ?: 0.0
+        val id = "P-${System.currentTimeMillis().toString().takeLast(6)}"
+        pendingOrders = pendingOrders + DemoPendingOrder(
+            id = id, symbol = selectedSymbol, type = pendingType, lot = lot,
+            price = price, sl = sl, tp = tp, expiry = pendingExpiryText.trim().ifBlank { "GTC" },
+        )
+        showPendingTicket = false
+        notice = "$pendingType $selectedSymbol placed at ${fmt(price)}"
+        appendLog("PENDING $pendingType $selectedSymbol ${String.format(Locale.US, "%.2f", lot)} @ ${fmt(price)}")
+    }
+
+    fun deletePending(order: DemoPendingOrder) {
+        pendingOrders = pendingOrders.filterNot { it.id == order.id }
+        notice = "Deleted pending ${order.type} ${order.symbol}"
+        appendLog("DELETE PENDING ${order.type} ${order.symbol} ${order.id}")
+        pendingMenu = null
+    }
+
+    fun updatePending(order: DemoPendingOrder, newPrice: Double, newLot: Double, newSl: Double, newTp: Double, newExpiry: String) {
+        pendingOrders = pendingOrders.map {
+            if (it.id == order.id) it.copy(price = newPrice, lot = newLot, sl = newSl, tp = newTp, expiry = newExpiry)
+            else it
+        }
+        notice = "Modified pending ${order.type} ${order.symbol} @ ${fmt(newPrice)}"
+        appendLog("MODIFY PENDING ${order.type} ${order.symbol} ${order.id} @ ${fmt(newPrice)}")
+        pendingModify = null
+    }
+
+    fun pendingTriggered(order: DemoPendingOrder, current: Double): Boolean {
+        if (order.expiry != "GTC") {
+            val expiryMs = runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(order.expiry)?.time
+            }.getOrNull()
+            if (expiryMs != null && expiryMs < nowMs) return false
+        }
+        return pendingOrderTriggers(order.type, current, order.price)
+    }
+
+    LaunchedEffect(tick, pendingOrders, positions) {
+        if (pendingOrders.isEmpty()) return@LaunchedEffect
+        val remaining = mutableListOf<DemoPendingOrder>()
+        pendingOrders.forEach { order ->
+            val current = priceFor(order.symbol)
+            val expired = order.expiry != "GTC" && runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(order.expiry)?.time
+            }.getOrNull()?.let { it < nowMs } == true
+            when {
+                expired -> {
+                    notice = "Expired pending ${order.type} ${order.symbol}"
+                    appendLog("EXPIRED PENDING ${order.type} ${order.symbol} ${order.id}")
+                }
+                pendingTriggered(order, current) -> {
+                    val side = if (order.type.startsWith("BUY")) "BUY" else "SELL"
+                    positions = positions + DemoPosition(
+                        id = "D-${System.currentTimeMillis().toString().takeLast(6)}",
+                        symbol = order.symbol, side = side, lot = order.lot,
+                        open = order.price, sl = order.sl, tp = order.tp,
+                    )
+                    notice = "Pending ${order.type} ${order.symbol} triggered → ${side} position"
+                    appendLog("TRIGGER ${order.type} ${order.symbol} ${order.id} → ${side} @ ${fmt(order.price)}")
+                }
+                else -> remaining += order
+            }
+        }
+        if (remaining.size != pendingOrders.size) pendingOrders = remaining
+    }
+
     val totalProfit = positions.sumOf { profitOf(it) }
     val equity = balance + totalProfit
     val margin = positions.sumOf { marginOf(it) }
@@ -266,6 +385,11 @@ fun MT5BoardPanel(viewModel: DestinedFXViewModel, modifier: Modifier = Modifier)
                     colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White),
                 ) { Text(tr("SELL", "VENDRE", "VENDER"), fontWeight = FontWeight.Black) }
             }
+            Button(
+                onClick = { openPendingTicket() },
+                modifier = Modifier.fillMaxWidth().height(40.dp).testTag("board_pending"),
+                colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = ElectricCyan),
+            ) { Text(tr("PENDING ORDER", "ORDRE EN ATTENTE", "ORDEN PENDIENTE"), fontWeight = FontWeight.Black, fontSize = 11.sp) }
 
             Text(
                 tr("POSITIONS", "POSITIONS", "POSICIONES") + " (${positions.size}) · " +
@@ -314,6 +438,47 @@ fun MT5BoardPanel(viewModel: DestinedFXViewModel, modifier: Modifier = Modifier)
                 }
             }
 
+            Text(
+                tr("ORDERS", "ORDRES", "ÓRDENES") + " (${pendingOrders.size}) · " +
+                    tr("long-press for Delete / Modify", "appui long pour Supprimer / Modifier", "mantén pulsado para Borrar / Modificar"),
+                color = TextSecondary, fontSize = 9.sp,
+            )
+            if (pendingOrders.isEmpty()) {
+                Text(tr("No pending orders.", "Aucun ordre en attente.", "Sin órdenes pendientes."), color = TextMuted, fontSize = 10.sp)
+            } else {
+                Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    Row(Modifier.width(850.dp).background(DarkSurfaceVariant).padding(vertical = 5.dp)) {
+                        BoardCell(tr("TYPE", "TYPE", "TIPO"), 130)
+                        BoardCell(tr("SYMBOL", "SYMBOLE", "SÍMBOLO"), 82)
+                        BoardCell(tr("PRICE", "PRIX", "PRECIO"), 92)
+                        BoardCell(tr("LOT", "LOT", "LOTE"), 52)
+                        BoardCell("SL", 88)
+                        BoardCell("TP", 88)
+                        BoardCell(tr("EXPIRY", "EXPIRATION", "VENCE"), 130)
+                        BoardCell(tr("CURRENT", "ACTUEL", "ACTUAL"), 88)
+                    }
+                    pendingOrders.forEachIndexed { index, order ->
+                        Row(
+                            Modifier.width(850.dp)
+                                .background(if (index % 2 == 0) DarkSurface else DarkSurfaceVariant.copy(alpha = 0.55f))
+                                .pointerInput(order.id) { detectTapGestures(onLongPress = { pendingMenu = order }) }
+                                .padding(vertical = 7.dp)
+                                .testTag("board_pending_${order.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BoardCell(order.type, 130, ElectricCyan, FontWeight.Bold)
+                            BoardCell(order.symbol, 82, TextPrimary)
+                            BoardCell(fmt(order.price), 92)
+                            BoardCell(String.format(Locale.US, "%.2f", order.lot), 52)
+                            BoardCell(if (order.sl > 0.0) fmt(order.sl) else "—", 88, LossRed)
+                            BoardCell(if (order.tp > 0.0) fmt(order.tp) else "—", 88, ProfitGreen)
+                            BoardCell(order.expiry, 130)
+                            BoardCell(fmt(priceFor(order.symbol)), 88, if (isLive(order.symbol)) ProfitGreen else WarningAmber)
+                        }
+                    }
+                }
+            }
+
             notice?.let { Text(it, color = ProfitGreen, fontSize = 10.sp, modifier = Modifier.testTag("board_notice")) }
 
             Card(colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant), shape = RoundedCornerShape(6.dp)) {
@@ -331,7 +496,7 @@ fun MT5BoardPanel(viewModel: DestinedFXViewModel, modifier: Modifier = Modifier)
             title = { Text("${position.symbol} · ${position.side} · ${String.format(Locale.US, "%.2f", position.lot)}", fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Open ${fmt(position.open)} · Current ${fmt(priceFor(position.symbol))}", color = TextSecondary, fontSize = 11.sp)
+                    Text(tr("Open", "Ouverture", "Apertura") + " ${fmt(position.open)} · " + tr("Current", "Actuel", "Actual") + " ${fmt(priceFor(position.symbol))}", color = TextSecondary, fontSize = 11.sp)
                     Text("P/L ${money(profitOf(position))}", color = if (profitOf(position) >= 0.0) ProfitGreen else LossRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Button(onClick = { closePosition(position) }, modifier = Modifier.fillMaxWidth().testTag("board_menu_close"), colors = ButtonDefaults.buttonColors(containerColor = LossRed)) { Text(tr("CLOSE", "FERMER", "CERRAR")) }
                     Button(onClick = { modifyPosition = position; menuPosition = null }, modifier = Modifier.fillMaxWidth().testTag("board_menu_modify"), colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color.Black)) { Text(tr("MODIFY SL/TP", "MODIFIER SL/TP", "MODIFICAR SL/TP")) }
@@ -383,6 +548,80 @@ fun MT5BoardPanel(viewModel: DestinedFXViewModel, modifier: Modifier = Modifier)
             },
             confirmButton = { TextButton(enabled = valid, onClick = { if (lot != null) partialClose(position, lot) }, modifier = Modifier.testTag("board_partial_confirm")) { Text(tr("CLOSE", "FERMER", "CERRAR")) } },
             dismissButton = { TextButton(onClick = { partialPosition = null }) { Text(tr("CANCEL", "ANNULER", "CANCELAR")) } },
+        )
+    }
+
+    if (showPendingTicket) {
+        val price = pendingPriceText.toDoubleOrNull()
+        val lot = pendingLotText.toDoubleOrNull()
+        val valid = price != null && price > 0.0 && lot != null && lot > 0.0
+        AlertDialog(
+            onDismissRequest = { showPendingTicket = false },
+            title = { Text(tr("PENDING ORDER", "ORDRE EN ATTENTE", "ORDEN PENDIENTE"), fontWeight = FontWeight.Black) },
+            text = {
+                Column(Modifier.height(420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("$selectedSymbol · ${fmt(priceFor(selectedSymbol))}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        pendingOrderTypes.forEach { type ->
+                            FilterChip(
+                                selected = pendingType == type,
+                                onClick = { pendingType = type },
+                                label = { Text(type.replace("_", " "), fontSize = 8.sp, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier.testTag("pending_type_$type"),
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = pendingPriceText, onValueChange = { pendingPriceText = it }, label = { Text(tr("PRICE", "PRIX", "PRECIO")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().testTag("pending_price"))
+                    OutlinedTextField(value = pendingExpiryText, onValueChange = { pendingExpiryText = it }, label = { Text(tr("EXPIRY (GTC or yyyy-MM-dd HH:mm)", "EXPIRATION (GTC ou aaaa-MM-jj HH:mm)", "VENCE (GTC o aaaa-MM-dd HH:mm)")) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("pending_expiry"))
+                    OutlinedTextField(value = pendingLotText, onValueChange = { pendingLotText = it }, label = { Text(tr("VOLUME / LOT", "VOLUME / LOT", "VOLUMEN / LOTE")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().testTag("pending_lot"))
+                    OutlinedTextField(value = pendingSlText, onValueChange = { pendingSlText = it }, label = { Text("SL") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().testTag("pending_sl"))
+                    OutlinedTextField(value = pendingTpText, onValueChange = { pendingTpText = it }, label = { Text("TP") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().testTag("pending_tp"))
+                }
+            },
+            confirmButton = { TextButton(enabled = valid, onClick = { addPendingOrder() }, modifier = Modifier.testTag("pending_place")) { Text(tr("PLACE ORDER", "PLACER L'ORDRE", "COLOCAR ORDEN")) } },
+            dismissButton = { TextButton(onClick = { showPendingTicket = false }) { Text(tr("CANCEL", "ANNULER", "CANCELAR")) } },
+        )
+    }
+
+    pendingMenu?.let { order ->
+        AlertDialog(
+            onDismissRequest = { pendingMenu = null },
+            title = { Text("${order.type.replace("_", " ")} · ${order.symbol}", fontWeight = FontWeight.Black) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${tr("Price", "Prix", "Precio")} ${fmt(order.price)} · ${tr("Lot", "Lot", "Lote")} ${String.format(Locale.US, "%.2f", order.lot)}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text("${tr("Current", "Actuel", "Actual")} ${fmt(priceFor(order.symbol))} · ${tr("Expiry", "Expiration", "Vence")} ${order.expiry}", color = TextSecondary, fontSize = 10.sp)
+                    Button(onClick = { deletePending(order) }, modifier = Modifier.fillMaxWidth().testTag("pending_menu_delete"), colors = ButtonDefaults.buttonColors(containerColor = LossRed)) { Text(tr("DELETE", "SUPPRIMER", "BORRAR")) }
+                    Button(onClick = { pendingModify = order; pendingMenu = null }, modifier = Modifier.fillMaxWidth().testTag("pending_menu_modify"), colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color.Black)) { Text(tr("MODIFY", "MODIFIER", "MODIFICAR")) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pendingMenu = null }) { Text(tr("CANCEL", "ANNULER", "CANCELAR")) } },
+        )
+    }
+
+    pendingModify?.let { order ->
+        var priceText by remember(order.id) { mutableStateOf(fmt(order.price)) }
+        var lotText by remember(order.id) { mutableStateOf(String.format(Locale.US, "%.2f", order.lot)) }
+        var slText by remember(order.id) { mutableStateOf(if (order.sl > 0.0) fmt(order.sl) else "") }
+        var tpText by remember(order.id) { mutableStateOf(if (order.tp > 0.0) fmt(order.tp) else "") }
+        var expiryText by remember(order.id) { mutableStateOf(order.expiry) }
+        val price = priceText.toDoubleOrNull()
+        val lot = lotText.toDoubleOrNull()
+        val valid = price != null && price > 0.0 && lot != null && lot > 0.0
+        AlertDialog(
+            onDismissRequest = { pendingModify = null },
+            title = { Text("${tr("MODIFY", "MODIFIER", "MODIFICAR")} ${order.type.replace("_", " ")}", fontWeight = FontWeight.Black) },
+            text = {
+                Column(Modifier.height(360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = priceText, onValueChange = { priceText = it }, label = { Text(tr("PRICE", "PRIX", "PRECIO")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().testTag("pending_modify_price"))
+                    OutlinedTextField(value = lotText, onValueChange = { lotText = it }, label = { Text(tr("VOLUME / LOT", "VOLUME / LOT", "VOLUMEN / LOTE")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().testTag("pending_modify_lot"))
+                    OutlinedTextField(value = slText, onValueChange = { slText = it }, label = { Text("SL") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tpText, onValueChange = { tpText = it }, label = { Text("TP") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = expiryText, onValueChange = { expiryText = it }, label = { Text(tr("EXPIRY", "EXPIRATION", "VENCE")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton(enabled = valid, onClick = { if (price != null && lot != null) updatePending(order, price, lot, slText.toDoubleOrNull() ?: 0.0, tpText.toDoubleOrNull() ?: 0.0, expiryText.ifBlank { "GTC" }) }, modifier = Modifier.testTag("pending_modify_confirm")) { Text(tr("SAVE", "ENREGISTRER", "GUARDAR")) } },
+            dismissButton = { TextButton(onClick = { pendingModify = null }) { Text(tr("CANCEL", "ANNULER", "CANCELAR")) } },
         )
     }
 }

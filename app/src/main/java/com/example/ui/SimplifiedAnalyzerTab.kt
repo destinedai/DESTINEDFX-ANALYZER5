@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -54,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -97,6 +100,12 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN")
+
+private data class ChartDrawing(
+    val type: String,
+    val start: Offset,
+    val end: Offset,
+)
 
 private val analyzerPairs = listOf(
     "EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD", "ETHUSD", "AUDUSD", "US30", "US100"
@@ -533,15 +542,15 @@ fun SimplifiedAnalyzerTab(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("PAIR", color = TextMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                Text(tr("PAIR", "PAIRE", "PAR"), color = TextMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
                 Box(Modifier.size(6.dp).background(if (live) ProfitGreen else WarningAmber, CircleShape))
                 Spacer(Modifier.width(5.dp))
                 Text(
                     when {
-                        marketClosed -> "Market Closed"
-                        live -> "LIVE"
-                        displayedPrice != null -> "Waiting for tick"
-                        else -> "Waiting for live feed..."
+                        marketClosed -> tr("Market Closed", "Marché fermé", "Mercado cerrado")
+                        live -> tr("LIVE", "LIVE", "LIVE")
+                        displayedPrice != null -> tr("Waiting for tick", "Attente d'un tick", "Esperando tick")
+                        else -> tr("Waiting for live feed...", "Attente du flux...", "Esperando datos...")
                     },
                     color = when {
                         marketClosed -> TextMuted
@@ -608,8 +617,8 @@ fun SimplifiedAnalyzerTab(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text("Bid ${bid?.let { formatQuotePrice(it, symbol) } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                    Text("Ask ${ask?.let { formatQuotePrice(it, symbol) } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Bid", "Achat", "Compra") + " ${bid?.let { formatQuotePrice(it, symbol) } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Ask", "Vente", "Venta") + " ${ask?.let { formatQuotePrice(it, symbol) } ?: "—"}", color = TextSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
@@ -714,7 +723,7 @@ fun SimplifiedAnalyzerTab(
                             enabled = result.signal != "WAIT" && executionAvailable && !ticketSending,
                             modifier = Modifier.weight(1f).height(48.dp).testTag("analyzer_buy_ticket"),
                             colors = ButtonDefaults.buttonColors(containerColor = MT5Blue, contentColor = TextPrimary)
-                        ) { Text("BUY", fontWeight = FontWeight.Black) }
+                        ) { Text(tr("BUY", "ACHETER", "COMPRAR"), fontWeight = FontWeight.Black) }
                         Button(
                             onClick = {
                                 ticketSide = "SELL"
@@ -726,7 +735,7 @@ fun SimplifiedAnalyzerTab(
                             enabled = result.signal != "WAIT" && executionAvailable && !ticketSending,
                             modifier = Modifier.weight(1f).height(48.dp).testTag("analyzer_sell_ticket"),
                             colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = TextPrimary)
-                        ) { Text("SELL", fontWeight = FontWeight.Black) }
+                        ) { Text(tr("SELL", "VENDRE", "VENDER"), fontWeight = FontWeight.Black) }
                     }
                     val referenceSide = if (result.entry != null && result.stopLoss != null &&
                         result.stopLoss!! < result.entry!!
@@ -789,7 +798,7 @@ fun SimplifiedAnalyzerTab(
                     ) {
                         Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("SAVE ANALYSIS", fontWeight = FontWeight.Black)
+                        Text(tr("SAVE ANALYSIS", "ENREGISTRER L'ANALYSE", "GUARDAR ANÁLISIS"), fontWeight = FontWeight.Black)
                     }
                 }
             }
@@ -804,7 +813,7 @@ fun SimplifiedAnalyzerTab(
                 FilterChip(
                     selected = chartStyle == style,
                     onClick = { chartStyle = style },
-                    label = { Text(style, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                    label = { Text(tr(when (style) { "CANDLE" -> "CANDLES"; "BARS" -> "BARS"; else -> "LINE" }, when (style) { "CANDLE" -> "BOUGIES"; "BARS" -> "BARRES"; else -> "LIGNE" }, when (style) { "CANDLE" -> "VELAS"; "BARS" -> "BARRAS"; else -> "LÍNEA" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
                     modifier = Modifier.testTag("chart_style_$style")
                 )
             }
@@ -838,8 +847,9 @@ fun SimplifiedAnalyzerTab(
                 modifier = Modifier.fillMaxSize()
             )
             Text(
-                "$symbol, $timeframe · $chartStyle", color = TextSecondary, fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace, modifier = Modifier.padding(8.dp)
+                "$symbol, $timeframe · " + tr(when (chartStyle) { "CANDLE" -> "CANDLES"; "BARS" -> "BARS"; else -> "LINE" }, when (chartStyle) { "CANDLE" -> "BOUGIES"; "BARS" -> "BARRES"; else -> "LIGNE" }, when (chartStyle) { "CANDLE" -> "VELAS"; "BARS" -> "BARRAS"; else -> "LÍNEA" }), color = TextSecondary, fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
             )
         }
         if (indicators.isNotEmpty()) {
@@ -853,9 +863,9 @@ fun SimplifiedAnalyzerTab(
             modifier = Modifier.fillMaxWidth().testTag("analyzer_saved_list")
         ) {
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("SAVED ANALYSIS (${savedItems.size})", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                Text(tr("SAVED ANALYSIS", "ANALYSES ENREGISTRÉES", "ANÁLISIS GUARDADOS") + " (${savedItems.size})", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
                 if (savedItems.isEmpty()) {
-                    Text("No saved analysis yet. Press ANALYZE, then SAVE ANALYSIS.", color = TextSecondary, fontSize = 11.sp)
+                    Text(tr("No saved analysis yet. Press ANALYZE, then SAVE ANALYSIS.", "Aucune analyse. Appuyez sur ANALYSER puis ENREGISTRER.", "Sin análisis. Pulsa ANALIZAR y GUARDAR."), color = TextSecondary, fontSize = 11.sp)
                 } else {
                     savedItems.forEach { item ->
                         Row(
@@ -895,15 +905,15 @@ fun SimplifiedAnalyzerTab(
     openSaved?.let { item ->
         AlertDialog(
             onDismissRequest = { openSaved = null },
-            confirmButton = { TextButton(onClick = { openSaved = null }) { Text("CLOSE") } },
+            confirmButton = { TextButton(onClick = { openSaved = null }) { Text(tr("CLOSE", "FERMER", "CERRAR")) } },
             title = { Text("${item.symbol} · ${item.timeframe} · ${item.signal}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Entry ${analyzerFormat(item.entry, item.symbol)}", fontSize = 12.sp)
+                    Text(tr("Entry", "Entrée", "Entrada") + " ${analyzerFormat(item.entry, item.symbol)}", fontSize = 12.sp)
                     Text("SL ${analyzerFormat(item.stopLoss, item.symbol)}", fontSize = 12.sp)
                     Text("TP1 ${analyzerFormat(item.takeProfit1, item.symbol)}", fontSize = 12.sp)
                     Text("TP2 ${analyzerFormat(item.takeProfit2, item.symbol)}", fontSize = 12.sp)
-                    Text("R:R ${item.rewardRisk} · Confidence ${item.confidence}%", fontSize = 12.sp)
+                    Text("R:R ${item.rewardRisk} · " + tr("Confidence", "Confiance", "Confianza") + " ${item.confidence}%", fontSize = 12.sp)
                     Text(savedAnalysisTime(item.createdAtMs), fontSize = 11.sp)
                     Text(item.reason.replace(" | ", "\n"), fontSize = 11.sp)
                 }
@@ -927,13 +937,13 @@ fun SimplifiedAnalyzerTab(
             title = { Text("${ticketSide} $symbol · $timeframe", fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Market execution. The Bridge checks the exact MT5 quote, SL/TP, margin and risk before sending.",
+                    Text(tr("Market execution. The Bridge checks the exact MT5 quote, SL/TP, margin and risk before sending.", "Exécution au marché. Le Bridge vérifie la cotation MT5, le SL/TP, la marge et le risque.", "Ejecución a mercado. El Bridge verifica la cotización MT5, SL/TP, margen y riesgo."),
                         fontSize = 10.sp, color = TextSecondary, lineHeight = 14.sp)
                     Text("Entry: ${entry?.let { analyzerFormat(it, symbol) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     OutlinedTextField(
                         value = ticketVolume,
                         onValueChange = { ticketVolume = it },
-                        label = { Text("Volume / lot") },
+                        label = { Text(tr("Volume / lot", "Volume / lot", "Volumen / lote")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth().testTag("ticket_volume")
@@ -941,7 +951,7 @@ fun SimplifiedAnalyzerTab(
                     OutlinedTextField(
                         value = ticketSl,
                         onValueChange = { ticketSl = it },
-                        label = { Text("Stop Loss") },
+                        label = { Text(tr("Stop Loss", "Stop Loss", "Stop Loss")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth().testTag("ticket_sl")
@@ -949,17 +959,17 @@ fun SimplifiedAnalyzerTab(
                     OutlinedTextField(
                         value = ticketTp,
                         onValueChange = { ticketTp = it },
-                        label = { Text("Take Profit") },
+                        label = { Text(tr("Take Profit", "Take Profit", "Take Profit")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth().testTag("ticket_tp")
                     )
-                    Text("Risk / reward: ${rr?.let { String.format(Locale.US, "%.2f", it) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Text("Pending Buy Limit / Sell Limit / Buy Stop / Sell Stop / Stop Limit: not available in this build. The ticket sends market orders only.",
+                    Text(tr("Risk / reward", "Risque / rendement", "Riesgo / beneficio") + ": ${rr?.let { String.format(Locale.US, "%.2f", it) } ?: "—"}", fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    Text(tr("Pending orders (Buy Limit, Sell Limit, Buy Stop, Sell Stop, Stop Limit) are on the Trade tab board.", "Les ordres en attente sont dans l'onglet Trade.", "Las órdenes pendientes están en la pestaña Trade."),
                         fontSize = 9.sp, color = WarningAmber, lineHeight = 13.sp)
                     ticketError?.let { Text(it, color = LossRed, fontSize = 10.sp, lineHeight = 14.sp) }
                     if (!valid) {
-                        Text("Enter a positive lot and put SL/TP on the correct side of the current price.",
+                        Text(tr("Enter a positive lot and put SL/TP on the correct side of the current price.", "Entrez un lot positif et placez SL/TP du bon côté du prix.", "Introduce un lote positivo y coloca SL/TP del lado correcto."),
                             color = WarningAmber, fontSize = 9.sp)
                     }
                 }
@@ -986,7 +996,7 @@ fun SimplifiedAnalyzerTab(
                 ) { Text(if (ticketSending) "SENDING..." else "CONFIRM & SEND") }
             },
             dismissButton = {
-                TextButton(enabled = !ticketSending, onClick = { ticketSide = "" }) { Text("CANCEL") }
+                TextButton(enabled = !ticketSending, onClick = { ticketSide = "" }) { Text(tr("CANCEL", "ANNULER", "CANCELAR")) }
             }
         )
     }
@@ -1042,6 +1052,51 @@ private fun rsiLast(values: List<Double>, period: Int = 14): Double? {
     return if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
 }
 
+private fun rsiSeries(values: List<Double>, period: Int = 14): List<Double?> {
+    if (values.size <= period) return values.map { null }
+    val result = MutableList<Double?>(values.size) { null }
+    var gain = 0.0
+    var loss = 0.0
+    for (index in 1..period) {
+        val delta = values[index] - values[index - 1]
+        if (delta >= 0.0) gain += delta else loss -= delta
+    }
+    var averageGain = gain / period
+    var averageLoss = loss / period
+    result[period] = if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
+    for (index in period + 1 until values.size) {
+        val delta = values[index] - values[index - 1]
+        averageGain = (averageGain * (period - 1) + maxOf(delta, 0.0)) / period
+        averageLoss = (averageLoss * (period - 1) + maxOf(-delta, 0.0)) / period
+        result[index] = if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
+    }
+    return result
+}
+
+private fun macdSeries(values: List<Double>): List<Double?> {
+    if (values.size < 26) return values.map { null }
+    val fast = emaSeries(values, 12)
+    val slow = emaSeries(values, 26)
+    return fast.indices.map { index ->
+        val f = fast[index]
+        val s = slow[index]
+        if (f != null && s != null) f - s else null
+    }
+}
+
+private fun stochasticSeries(bars: List<AnalyzerBar>, period: Int = 14): List<Double?> {
+    if (bars.size < period) return bars.map { null }
+    return bars.indices.map { index ->
+        if (index < period - 1) null else {
+            val slice = bars.subList(index - period + 1, index + 1)
+            val high = slice.maxOf { it.high }
+            val low = slice.minOf { it.low }
+            if (!high.isFinite() || !low.isFinite() || high <= low) null
+            else (slice.last().close - low) / (high - low) * 100.0
+        }
+    }
+}
+
 private fun emaSeries(values: List<Double>, period: Int): List<Double?> {
     if (values.isEmpty()) return emptyList()
     val multiplier = 2.0 / (period + 1.0)
@@ -1095,20 +1150,61 @@ private fun AnalyzerIndicatorPanel(bars: List<AnalyzerBar>, selected: Set<String
             "STOCH" to stochasticLast(bars)?.let { String.format(Locale.US, "%.1f", it) },
         )
     }
+    val series = remember(bars) {
+        val closes = bars.filter { it.complete }.map { it.close }
+        mapOf(
+            "RSI14" to rsiSeries(closes, 14),
+            "MACD" to macdSeries(closes),
+            "STOCH" to stochasticSeries(bars, 14),
+        )
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         shape = RoundedCornerShape(6.dp),
         modifier = Modifier.fillMaxWidth().testTag("analyzer_indicators")
     ) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("INDICATORS", color = ElectricCyan, fontSize = 9.sp, fontWeight = FontWeight.Black)
+            Text(tr("INDICATORS", "INDICATEURS", "INDICADORES"), color = ElectricCyan, fontSize = 9.sp, fontWeight = FontWeight.Black)
             selected.forEach { name ->
                 Text(
-                    "$name: ${values[name] ?: "not enough bars"}",
+                    "$name: ${values[name] ?: tr("not enough bars", "pas assez de bougies", "velas insuficientes")}",
                     color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
                 )
+                series[name]?.let { points ->
+                    if (points.any { it != null }) {
+                        IndicatorSparkline(
+                            points = points,
+                            color = when (name) {
+                                "RSI14" -> ElectricCyan
+                                "MACD" -> WarningAmber
+                                else -> ProfitGreen
+                            },
+                            modifier = Modifier.fillMaxWidth().height(28.dp).padding(top = 2.dp),
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun IndicatorSparkline(points: List<Double?>, color: Color, modifier: Modifier = Modifier) {
+    val values = points.filterNotNull()
+    if (values.size < 2) return
+    val min = values.min()
+    val max = values.max()
+    val range = (max - min).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+    Canvas(modifier) {
+        val path = Path()
+        var started = false
+        points.forEachIndexed { index, value ->
+            if (value == null || !value.isFinite()) return@forEachIndexed
+            val x = size.width * index / (points.size - 1).coerceAtLeast(1)
+            val y = size.height - ((value - min) / range * size.height).toFloat()
+            if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+        }
+        drawPath(path, color, style = Stroke(width = 1.4.dp.toPx()))
     }
 }
 
@@ -1122,34 +1218,66 @@ private fun AnalyzerCandlestickChart(
     overlays: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
-    val visible = remember(candles, symbol, timeframe) {
+    val allBars = remember(candles, symbol, timeframe) {
         candles.filter { it.timeframe.equals(timeframe, true) && it.complete }
             .sortedBy { it.timestampMs }
-            .takeLast(70)
     }
     var crosshair by remember(symbol, timeframe) { mutableStateOf<Offset?>(null) }
+    var zoom by remember(symbol, timeframe) { mutableFloatStateOf(1f) }
+    var panBars by remember(symbol, timeframe) { mutableFloatStateOf(0f) }
+    var drawingMode by remember(symbol, timeframe) { mutableStateOf("") }
+    var drawings by remember(symbol, timeframe) { mutableStateOf(listOf<ChartDrawing>()) }
+    var draftStart by remember(symbol, timeframe) { mutableStateOf<Offset?>(null) }
+    var draftEnd by remember(symbol, timeframe) { mutableStateOf<Offset?>(null) }
     val digits = analyzerDigits(symbol)
     val labelPaint = remember {
         android.graphics.Paint().apply {
             isAntiAlias = true
-            textSize = 26f
+            textSize = 24f
             typeface = android.graphics.Typeface.MONOSPACE
         }
     }
+    val windowSize = (70 / zoom).toInt().coerceIn(8, 140)
+    val maxStart = (allBars.size - windowSize).coerceAtLeast(0)
+    val start = (maxStart + panBars.toInt()).coerceIn(0, maxStart)
+    val visible = if (allBars.isEmpty()) emptyList() else allBars.subList(start, (start + windowSize).coerceAtMost(allBars.size))
+
     Box(modifier, contentAlignment = Alignment.Center) {
         if (visible.size < 2) {
-            Text("Waiting for chart bars...", color = TextSecondary, fontSize = 12.sp)
+            Text(tr("Waiting for chart bars...", "Attente des bougies...", "Esperando velas..."), color = TextSecondary, fontSize = 12.sp)
         } else {
             Canvas(
                 Modifier.fillMaxSize()
                     .pointerInput(symbol, timeframe) {
-                        detectTapGestures(onTap = { crosshair = if (crosshair == null) it else null })
+                        detectTapGestures(onTap = { point ->
+                            if (drawingMode == "ERASE") {
+                                drawings = drawings.dropLast(1)
+                            } else {
+                                crosshair = if (crosshair == null) point else null
+                            }
+                        })
                     }
-                    .pointerInput(symbol, timeframe) {
-                        detectDragGestures(
-                            onDragStart = { crosshair = it },
-                            onDrag = { change, _ -> crosshair = change.position }
-                        )
+                    .pointerInput(symbol, timeframe, drawingMode, allBars.size) {
+                        if (drawingMode.isNotBlank() && drawingMode != "ERASE") {
+                            detectDragGestures(
+                                onDragStart = { point -> draftStart = point; draftEnd = point },
+                                onDrag = { change, _ -> draftEnd = change.position },
+                                onDragEnd = {
+                                    val a = draftStart
+                                    val b = draftEnd
+                                    if (a != null && b != null && drawingMode.isNotBlank()) {
+                                        drawings = drawings + ChartDrawing(drawingMode, a, b)
+                                    }
+                                    draftStart = null
+                                    draftEnd = null
+                                },
+                            )
+                        } else {
+                            detectTransformGestures { _, pan, zoomChange, _ ->
+                                zoom = (zoom * zoomChange).coerceIn(0.5f, 5f)
+                                panBars = (panBars + pan.x / 18f).coerceIn(-maxStart.toFloat(), maxStart.toFloat())
+                            }
+                        }
                     }
             ) {
                 val axisWidth = 64.dp.toPx()
@@ -1246,6 +1374,20 @@ private fun AnalyzerCandlestickChart(
                     native.drawText(formatAnalyzerTerminalPrice(price, digits), plotWidth + 6.dp.toPx(), py + 9f, labelPaint)
                 }
 
+                fun drawOne(drawing: ChartDrawing) {
+                    val a = drawing.start
+                    val b = drawing.end
+                    when (drawing.type) {
+                        "HORIZ" -> drawLine(ElectricCyan, Offset(0f, a.y), Offset(plotWidth, a.y), strokeWidth = 1.4.dp.toPx())
+                        "VERT" -> drawLine(ElectricCyan, Offset(a.x, top), Offset(a.x, bottom), strokeWidth = 1.4.dp.toPx())
+                        else -> drawLine(ElectricCyan, a, b, strokeWidth = 1.4.dp.toPx())
+                    }
+                }
+                drawings.forEach { drawOne(it) }
+                val draftA = draftStart
+                val draftB = draftEnd
+                if (draftA != null && draftB != null) drawOne(ChartDrawing(drawingMode, draftA, draftB))
+
                 crosshair?.let { point ->
                     val cx = point.x.coerceIn(0f, plotWidth)
                     val cy = point.y.coerceIn(top, bottom)
@@ -1254,7 +1396,60 @@ private fun AnalyzerCandlestickChart(
                     drawRect(DarkSurfaceVariant, Offset(plotWidth, cy - 11.dp.toPx()), Size(axisWidth, 22.dp.toPx()))
                     labelPaint.color = TextPrimary.toArgb()
                     native.drawText(formatAnalyzerTerminalPrice(priceAt(cy), digits), plotWidth + 6.dp.toPx(), cy + 9f, labelPaint)
+                    val index = ((cx / slot).toInt()).coerceIn(0, visible.lastIndex)
+                    val bar = visible[index]
+                    val time = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date(bar.timestampMs))
+                    labelPaint.color = TextPrimary.toArgb()
+                    native.drawText(
+                        "O ${formatAnalyzerTerminalPrice(bar.open, digits)}  H ${formatAnalyzerTerminalPrice(bar.high, digits)}  " +
+                            "L ${formatAnalyzerTerminalPrice(bar.low, digits)}  C ${formatAnalyzerTerminalPrice(bar.close, digits)}  $time",
+                        8.dp.toPx(), 16.dp.toPx(), labelPaint,
+                    )
                 }
+            }
+            Row(
+                Modifier.align(Alignment.TopStart).padding(4.dp)
+                    .background(DarkSurfaceVariant.copy(alpha = 0.88f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(
+                    "TREND" to tr("TREND", "TENDANCE", "TENDENCIA"),
+                    "HORIZ" to tr("HORIZ", "HORIZ.", "HORIZ."),
+                    "VERT" to tr("VERT", "VERT.", "VERT."),
+                    "ERASE" to tr("ERASE", "EFFACER", "BORRAR"),
+                ).forEach { (mode, label) ->
+                    Text(
+                        label,
+                        color = if (drawingMode == mode) DarkBackground else ElectricCyan,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.background(
+                            if (drawingMode == mode) ElectricCyan else Color.Transparent,
+                            RoundedCornerShape(3.dp),
+                        ).clickable { drawingMode = if (drawingMode == mode) "" else mode }
+                            .padding(horizontal = 4.dp, vertical = 3.dp)
+                            .testTag("chart_draw_$mode"),
+                    )
+                }
+                Text(
+                    tr("CLEAR", "EFFACER TOUT", "LIMPIAR"),
+                    color = WarningAmber, fontSize = 8.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clickable { drawings = emptyList() }
+                        .padding(horizontal = 4.dp, vertical = 3.dp)
+                        .testTag("chart_draw_clear"),
+                )
+                Text(
+                    "+", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clickable { zoom = (zoom * 1.25f).coerceAtMost(5f) }
+                        .padding(horizontal = 4.dp).testTag("chart_zoom_in"),
+                )
+                Text(
+                    "−", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.clickable { zoom = (zoom / 1.25f).coerceAtLeast(0.5f) }
+                        .padding(horizontal = 4.dp).testTag("chart_zoom_out"),
+                )
             }
         }
     }

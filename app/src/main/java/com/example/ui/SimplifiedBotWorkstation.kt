@@ -1712,19 +1712,19 @@ private fun ConnectedBotDashboard(
         MT5BoardPanel(viewModel)
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ACCOUNT · $accountType", color = if (accountType == "Disconnected") LossRed else ElectricCyan,
+                Text(tr("ACCOUNT", "COMPTE", "CUENTA") + " · $accountType", color = if (accountType == "Disconnected") LossRed else ElectricCyan,
                     fontSize = 12.sp, fontWeight = FontWeight.Black)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text("BALANCE", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("BALANCE", "SOLDE", "SALDO"), color = TextSecondary, fontSize = 9.sp)
                         Text(displayBalance, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("EQUITY", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("EQUITY", "ÉQUITÉ", "EQUIDAD"), color = TextSecondary, fontSize = 9.sp)
                         Text(displayEquity, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("MARGIN", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("MARGIN", "MARGE", "MARGEN"), color = TextSecondary, fontSize = 9.sp)
                         Text(
                             if (broker.usesManagedMt5Terminal) {
                                 if (mt5Ready) "${mt5Snapshot?.margin} ${mt5Snapshot?.currency}" else "—"
@@ -1733,7 +1733,7 @@ private fun ConnectedBotDashboard(
                         )
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("FREE MARGIN", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("FREE MARGIN", "MARGE LIBRE", "MARGEN LIBRE"), color = TextSecondary, fontSize = 9.sp)
                         Text(
                             if (mt5Ready) "${mt5Snapshot?.freeMargin} ${mt5Snapshot?.currency}" else "—",
                             color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
@@ -1742,21 +1742,21 @@ private fun ConnectedBotDashboard(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text("MARGIN LEVEL", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("MARGIN LEVEL", "NIVEAU DE MARGE", "NIVEL DE MARGEN"), color = TextSecondary, fontSize = 9.sp)
                         Text(
                             if (mt5Ready) mt5Snapshot?.marginLevel?.let { String.format(Locale.US, "%.2f%%", it) } ?: "—" else "—",
                             color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
                         )
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("LEVERAGE", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("LEVERAGE", "LEVIER", "APALANCAMIENTO"), color = TextSecondary, fontSize = 9.sp)
                         Text(
                             if (mt5Ready) mt5Snapshot?.leverage?.let { "1:$it" } ?: "—" else "—",
                             color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp
                         )
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("OPEN TRADES", color = TextSecondary, fontSize = 9.sp)
+                        Text(tr("OPEN TRADES", "TRADES OUVERTS", "OPERACIONES ABIERTAS"), color = TextSecondary, fontSize = 9.sp)
                         Text(
                             if (mt5Ready) displayPositions.size.toString() else "—",
                             color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
@@ -1771,7 +1771,7 @@ private fun ConnectedBotDashboard(
                         Text("Margin: ${mt5Snapshot?.margin} · Free margin: ${mt5Snapshot?.freeMargin}",
                             color = TextSecondary, fontSize = 10.sp)
                     } else {
-                        Text("Disconnected", color = LossRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(tr("Disconnected", "Déconnecté", "Desconectado"), color = LossRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 } else {
                     Text("Account: ${derivAccount?.loginId ?: "—"} · Currency: ${derivAccount?.currency ?: "—"}",
@@ -1781,14 +1781,14 @@ private fun ConnectedBotDashboard(
         }
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("AUTO TRADE", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                Text("Symbol: $botSymbol · $botTimeframe", color = TextPrimary, fontSize = 13.sp)
-                Text("Strategy: $strategyName", color = TextPrimary, fontSize = 12.sp)
-                Text(if (broker.usesManagedMt5Terminal) "Lot: ${botLot} · Risk: ${botRiskPercent}%" else "Deriv cash stake · Risk: ${botRiskPercent}%", color = TextPrimary, fontSize = 12.sp)
+                Text(tr("AUTO TRADE", "TRADING AUTO", "OPERACIÓN AUTO"), color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text(tr("Symbol", "Symbole", "Símbolo") + ": $botSymbol · $botTimeframe", color = TextPrimary, fontSize = 13.sp)
+                Text(tr("Strategy", "Stratégie", "Estrategia") + ": $strategyName", color = TextPrimary, fontSize = 12.sp)
+                Text(if (broker.usesManagedMt5Terminal) tr("Lot", "Lot", "Lote") + ": ${botLot} · " + tr("Risk", "Risque", "Riesgo") + ": ${botRiskPercent}%" else tr("Deriv cash stake", "Mise Deriv", "Apuesta Deriv") + " · " + tr("Risk", "Risque", "Riesgo") + ": ${botRiskPercent}%", color = TextPrimary, fontSize = 12.sp)
                 val statusText = if (broker.usesManagedMt5Terminal && !mt5Ready) "Disconnected" else if (running) "Running" else "Stopped"
                 Text("● $statusText", color = when (statusText) { "Running" -> ProfitGreen; "Disconnected" -> LossRed; else -> TextSecondary },
                     fontSize = 15.sp, fontWeight = FontWeight.Black)
-                Text(displayProfit.let { "Profit today: " + it }, color = TextSecondary, fontSize = 11.sp)
+                Text(displayProfit.let { tr("Profit today", "Profit du jour", "Beneficio de hoy") + ": " + it }, color = TextSecondary, fontSize = 11.sp)
             }
         }
         if (broker.usesManagedMt5Terminal) {
@@ -1799,8 +1799,8 @@ private fun ConnectedBotDashboard(
             val lastTp = lastSignal?.optDouble("take_profit", 0.0)?.takeIf { it.isFinite() && it > 0.0 }
             Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TRADE SETUP", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                    Text("SYMBOL", color = TextSecondary, fontSize = 9.sp)
+                    Text(tr("TRADE SETUP", "CONFIGURATION", "CONFIGURACIÓN"), color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    Text(tr("SYMBOL", "SYMBOLE", "SÍMBOLO"), color = TextSecondary, fontSize = 9.sp)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1815,14 +1815,14 @@ private fun ConnectedBotDashboard(
                         }
                     }
                     if (brokerSymbols.isEmpty()) {
-                        Text("No live quotes yet. START scans Market Watch.",
+                        Text(tr("No live quotes yet. START scans Market Watch.", "Pas de cotation. START analyse le marché.", "Sin cotizaciones. START analiza el mercado."),
                             color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
                     } else if (effectiveSymbol == "AUTO") {
-                        Text("Symbol not in Market Watch. START scans all symbols.",
+                        Text(tr("Symbol not in Market Watch. START scans all symbols.", "Symbole absent. START analyse tout.", "Símbolo ausente. START analiza todo."),
                             color = WarningAmber, fontSize = 9.sp, lineHeight = 13.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("LOT", color = TextSecondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                        Text(tr("LOT", "LOT", "LOTE"), color = TextSecondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
                         OutlinedButton(
                             onClick = { viewModel.setBotLot((botLot - 0.01).coerceAtLeast(0.01)) },
                             enabled = !commandPending,
@@ -1839,7 +1839,7 @@ private fun ConnectedBotDashboard(
                             modifier = Modifier.testTag("bot_lot_plus"),
                         ) { Text("+", fontSize = 16.sp) }
                     }
-                    Text("TIMEFRAME", color = TextSecondary, fontSize = 9.sp)
+                    Text(tr("TIMEFRAME", "UNITÉ DE TEMPS", "MARCO TEMPORAL"), color = TextSecondary, fontSize = 9.sp)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1853,7 +1853,7 @@ private fun ConnectedBotDashboard(
                             )
                         }
                     }
-                    Text("STRATEGY", color = TextSecondary, fontSize = 9.sp)
+                    Text(tr("STRATEGY", "STRATÉGIE", "ESTRATEGIA"), color = TextSecondary, fontSize = 9.sp)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)

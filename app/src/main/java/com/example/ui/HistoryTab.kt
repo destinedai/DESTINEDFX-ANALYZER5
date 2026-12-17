@@ -56,10 +56,10 @@ fun HistoryTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit = {}) {
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            HistorySwitch("Closed trades", !showSaved, Modifier.weight(1f).testTag("history_toggle_trades")) {
+            HistorySwitch(tr("Closed trades", "Trades fermés", "Operaciones cerradas"), !showSaved, Modifier.weight(1f).testTag("history_toggle_trades")) {
                 showSaved = false
             }
-            HistorySwitch("Saved analysis", showSaved, Modifier.weight(1f).testTag("history_toggle_saved")) {
+            HistorySwitch(tr("Saved analysis", "Analyses enregistrées", "Análisis guardados"), showSaved, Modifier.weight(1f).testTag("history_toggle_saved")) {
                 showSaved = true
             }
         }
@@ -92,7 +92,7 @@ private fun SavedAnalysisHistory() {
     Column(Modifier.fillMaxSize()) {
         if (items.isEmpty()) {
             Text(
-                "No saved analysis yet. Open Charts, tap ANALYZE, then SAVE.",
+                tr("No saved analysis yet. Open Charts, tap ANALYZE, then SAVE.", "Aucune analyse. Ouvrez Graphiques, ANALYSER puis ENREGISTRER.", "Sin análisis. Abre Gráficos, ANALIZAR y GUARDAR."),
                 color = TextSecondary, fontSize = 12.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
             )
@@ -136,13 +136,13 @@ private fun SavedAnalysisHistory() {
             title = { Text("${item.symbol} · ${item.timeframe} · ${item.signal}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AnalysisLine("Entry", item.entry, item)
-                    AnalysisLine("Stop loss", item.stopLoss, item)
+                    AnalysisLine(tr("Entry", "Entrée", "Entrada"), item.entry, item)
+                    AnalysisLine(tr("Stop loss", "Stop loss", "Stop loss"), item.stopLoss, item)
                     AnalysisLine("TP1", item.takeProfit1, item)
                     AnalysisLine("TP2", item.takeProfit2, item)
-                    Text("Reward / risk: ${item.rewardRisk}", color = TextPrimary, fontSize = 12.sp)
+                    Text(tr("Reward / risk", "Rendement / risque", "Beneficio / riesgo") + ": ${item.rewardRisk}", color = TextPrimary, fontSize = 12.sp)
                     if (item.confidence > 0) {
-                        Text("Confluence: ${item.confidence}/100", color = TextPrimary, fontSize = 12.sp)
+                        Text(tr("Confluence", "Confluence", "Confluencia") + ": ${item.confidence}/100", color = TextPrimary, fontSize = 12.sp)
                     }
                     if (item.reason.isNotBlank()) {
                         Text(item.reason, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
@@ -150,14 +150,14 @@ private fun SavedAnalysisHistory() {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { openItem = null }) { Text("Close") }
+                TextButton(onClick = { openItem = null }) { Text(tr("Close", "Fermer", "Cerrar")) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     items = items.filterNot { it.id == item.id }
                     persistSavedAnalyses(context, items)
                     openItem = null
-                }) { Text("Delete", color = LossRed) }
+                }) { Text(tr("Delete", "Supprimer", "Borrar"), color = LossRed) }
             },
         )
     }
