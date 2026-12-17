@@ -34,7 +34,11 @@ if bridge_ok; then
   log "Bridge already up; making sure registrar + autowake run"
   start_registrar_bg || true
   start_autowake_bg || true
-  exit 0
+  if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
+    log "MT5 already running; boot resume is complete"
+    exit 0
+  fi
+  log "Bridge is up but MT5 is not; resuming the terminal and EA"
 fi
 
 # Resume the broker/mode of the last real login, not the DERIV default.

@@ -144,6 +144,12 @@ if [ -n "$MODE_ARG" ]; then
   export MT5_LOGIN MT5_SERVER MT5_PASSWORD
 fi
 export MT5_BROKER="$BROKER"
+# A zero-balance LIVE account must never place an order. The EA still scans
+# every Market Watch symbol; set MT5_SCAN_ONLY=0 only after the account is
+# funded and the owner explicitly wants live execution.
+if [ "$MODE_UP" = "LIVE" ]; then
+  export MT5_SCAN_ONLY="${MT5_SCAN_ONLY:-1}"
+fi
 # Remember the real broker/mode so proof.sh and the studio-start hook do not
 # fall back to DERIV while EXNESS is the terminal that is actually running.
 mkdir -p "$RUN"
@@ -216,6 +222,24 @@ if [ "$LIST_BROKERS" = "1" ]; then
   done
   printf '\nOnly the four brands above are accepted. Nothing was started.\n'
   exit 0
+fi
+
+# FBS LIVE must come from the owner's file, never from a hard-coded account.
+# Reject the two known stranger logins before any Bridge or MT5 process starts.
+if [ "$BROKER" = "FBS" ] && [ "$MODE_UP" = "LIVE" ]; then
+  _fbs_login="$(broker_secret_field LOGIN || true)"
+  _fbs_server="$(broker_secret_field SERVER || true)"
+  if [ -z "$_fbs_login" ] || [ -z "$_fbs_server" ]; then
+    echo "ERROR: .data/secrets/fbs-live.ini must contain LOGIN and SERVER for FBS LIVE." >&2
+    exit 2
+  fi
+  case "$_fbs_login" in
+    492018695|202933884)
+      echo "ERROR: refusing blocked login $_fbs_login. Use the owner's FBS-Real login from .data/secrets/fbs-live.ini." >&2
+      exit 2 ;;
+  esac
+  echo "FBS LIVE source: .data/secrets/fbs-live.ini login=$_fbs_login server=$_fbs_server (password not printed)"
+  unset _fbs_login _fbs_server
 fi
 
 # If anything exits before the final READY/FAILED line, print one plain

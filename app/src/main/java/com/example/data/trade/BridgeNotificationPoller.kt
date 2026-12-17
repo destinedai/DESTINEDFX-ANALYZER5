@@ -68,6 +68,7 @@ object BridgeNotificationChannels {
 
     fun channelFor(event: String): String = when {
         event.startsWith("trade.") -> TRADES
+        event.startsWith("analysis.") -> TRADES
         event.startsWith("terminal.") -> TERMINAL
         event.startsWith("risk.") -> RISK
         event.startsWith("job.") || event.startsWith("pairing.revoked") -> ERRORS
@@ -85,6 +86,7 @@ object BridgeNotificationChannels {
         "terminal.heartbeat_stale" -> "Terminal heartbeat stale"
         "trade.opened" -> "Trade opened"
         "trade.closed" -> "Trade closed"
+        "analysis.signal" -> "New analyzer signal"
         "pairing.revoked" -> "Pairing revoked"
         "live.authorized" -> "LIVE authorized"
         "risk.daily_loss_breach" -> "Risk limit reached"
@@ -166,6 +168,11 @@ class BridgeNotificationPoller(
         add("Symbol", "symbol")
         add("Direction", "direction")
         add("Volume", "volume")
+        add("Entry", "entry")
+        add("Stop", "stop_loss")
+        add("Target", "take_profit")
+        add("R:R", "reward_to_risk")
+        add("Confidence", "confidence")
         add("Profit", "profit")
         add("Server", "server")
         add("Status", "status")

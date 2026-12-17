@@ -119,10 +119,13 @@ _EA_TERMINAL="$(mt5_broker_installed_dir "$_PROOF_BROKER" 2>/dev/null || true)"
 if [ -n "$_EA_TERMINAL" ]; then
   _EA_EX5="$_EA_TERMINAL/MQL5/Experts/AnalyzerMarketFeedEA.ex5"
   _EA_SRC="$_EA_TERMINAL/MQL5/Experts/AnalyzerMarketFeedEA.mq5"
+  _BOT_EX5="$_EA_TERMINAL/MQL5/Experts/DestinedFXTraderEA.ex5"
+  _BOT_SRC="$_EA_TERMINAL/MQL5/Experts/DestinedFXTraderEA.mq5"
   _EA_FEED="$_EA_TERMINAL/MQL5/Files/destinedfx_analyzer_feed.json"
   _EA_CFG="$WINEPREFIX/drive_c/destinedfx-$(printf '%s' "$_PROOF_BROKER" | tr 'A-Z' 'a-z').ini"
   echo "terminal=$_EA_TERMINAL"
   echo "ea_source=$([ -s "$_EA_SRC" ] && echo yes || echo no) ea_binary=$([ -s "$_EA_EX5" ] && echo yes || echo no)"
+  echo "bot_ea_source=$([ -s "$_BOT_SRC" ] && echo yes || echo no) bot_ea_binary=$([ -s "$_BOT_EX5" ] && echo yes || echo no)"
   if [ -f "$_EA_CFG" ]; then
     echo "ea_startup_attach=$(grep -aiE '^Expert=' "$_EA_CFG" | tail -n 1 | tr -d '\r' || true)"
     echo "ea_startup_period=$(grep -aiE '^Period=' "$_EA_CFG" | tail -n 1 | tr -d '\r' || true)"
@@ -139,6 +142,31 @@ if [ -n "$_EA_TERMINAL" ]; then
   fi
 else
   echo "terminal=not found for $_PROOF_BROKER"
+fi
+echo
+echo "== Bot EA host state =="
+_HOST_TOKEN_FILE="$ROOT/.data/secrets/WORKER_BOOTSTRAP_TOKEN"
+if [ -s "$_HOST_TOKEN_FILE" ]; then
+  _HOST_TOKEN="$(tr -d ' \r\n' < "$_HOST_TOKEN_FILE")"
+  curl -s -m 5 -H "X-DestinedFX-Host-Token: $_HOST_TOKEN" \
+    "http://127.0.0.1:$BRIDGE_PORT/v1/host/state?profile=${_PROOF_BROKER}_${_PROOF_MODE}" \
+    > "$LOGS/proof-host-state.json" 2>/dev/null || true
+  "$PYTHON_BIN" - "$LOGS/proof-host-state.json" <<'PY' 2>/dev/null || echo "host state: no authenticated EA heartbeat yet"
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("host state: unreadable"); raise SystemExit
+print("connected=%s ea_state=%s trade_allowed=%s heartbeat_age_s=%s" % (
+    d.get("connected"), d.get("ea_state"), d.get("trade_allowed"), d.get("heartbeat_age_seconds")))
+print("login=%s server=%s mode=%s balance=%s equity=%s" % (
+    d.get("login"), d.get("server"), d.get("account_mode"), d.get("balance"), d.get("equity")))
+print("scan_symbols=%s scan_only=%s open_positions=%s last_error=%s" % (
+    d.get("scan_symbols"), d.get("scan_only"), d.get("open_positions"), d.get("last_error")))
+PY
+  unset _HOST_TOKEN
+else
+  echo "host state: WORKER_BOOTSTRAP_TOKEN missing"
 fi
 echo
 echo "== host =="

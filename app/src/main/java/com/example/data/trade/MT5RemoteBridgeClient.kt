@@ -1094,6 +1094,14 @@ class MT5RemoteBridgeClient(
         request("POST", "/v1/app/host/activity", JSONObject())
     }
 
+    /**
+     * Ask the Lightning host to boot MT5, auto-login the saved account and
+     * attach the EA. No order is submitted; START is a separate command.
+     */
+    suspend fun startManagedMt5Host(brokerBrand: String, accountMode: String): JSONObject =
+        request("POST", "/v1/app/host/mt5/start",
+            JSONObject().put("broker", brokerBrand).put("mode", accountMode))
+
     data class TradePage(val cursor: Int, val watermark: Double, val trades: List<JSONObject>)
 
     suspend fun tradeHistory(cursor: Int = 0, updatedAfter: Double = 0.0): TradePage {
@@ -1144,13 +1152,14 @@ class MT5RemoteBridgeClient(
                 return CommandResult(requestId, false, safeMessage(e), rejected = (e as? BridgeHttpException)?.status?.let { it in 400..499 } == true)
             }
             val startOrResume = action == "START" || action == "RESUME"
+            val scanOnly = config.optBoolean("scan_only", false)
             var reason = gateFailure(
                 fresh,
                 requireLiveAuthorization = action != "PAUSE" && !(accountMode == "LIVE" && startOrResume)
             )
             if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
             if (startOrResume) {
-                if (accountMode == "LIVE" && !fresh.liveAuthorized) {
+                if (accountMode == "LIVE" && !fresh.liveAuthorized && !scanOnly) {
                     return CommandResult(
                         requestId,
                         false,
@@ -1161,7 +1170,7 @@ class MT5RemoteBridgeClient(
                 val latest = try { state() } catch (e: Exception) {
                     return CommandResult(requestId, false, safeMessage(e), rejected = true)
                 }
-                reason = gateFailure(latest, requireLiveAuthorization = true)
+                reason = gateFailure(latest, requireLiveAuthorization = !scanOnly)
                 if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
                 val identity = modeIdentity(fresh)
                 if (!identity.isValid() || identity.mode.name != accountMode || identity.broker != brokerBrand ||
@@ -1189,7 +1198,7 @@ class MT5RemoteBridgeClient(
                     if (!decision.allowed) {
                         return CommandResult(requestId, false, "MODE_ARMING_BLOCKED: " + decision.reason, rejected = true)
                     }
-                } else if (!latest.liveAuthorized) {
+                } else if (!latest.liveAuthorized && !scanOnly) {
                     return CommandResult(requestId, false, "LIVE_CONFIRMATION_REQUIRED", rejected = true)
                 }
             }

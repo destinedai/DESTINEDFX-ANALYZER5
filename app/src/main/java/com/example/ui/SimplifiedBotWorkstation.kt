@@ -220,9 +220,10 @@ fun canSelectMt5Mode(mode: String, broker: String, acceptedDemoPassDigests: Map<
  * Market Watch AUTO scan.
  */
 internal fun botStartSymbols(selected: String, brokerSymbols: List<String>): JSONArray {
-    val clean = selected.trim()
-    val exact = brokerSymbols.firstOrNull { it.equals(clean, ignoreCase = true) }
-    return JSONArray().put(exact ?: "AUTO")
+    // AUTO makes the EA scan every selected Market Watch instrument. Sending
+    // one exact symbol bound the Bot to one chart and defeated the all-pairs
+    // requirement; the EA still validates every symbol before scanning it.
+    return JSONArray().put("AUTO")
 }
 
 /** Selected timeframe first, then the standard confirmation set. */
@@ -1024,9 +1025,31 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             "${decision.status}: ${decision.reason}"
                         }
                         "START" -> {
+                            val boot = runCatching { client.startManagedMt5Host(brand, mode) }.getOrElse {
+                                return@MetaTraderBrokerFlow "START_BLOCKED: host did not accept the MT5 boot request (${it.message ?: "unknown error"})."
+                            }
+                            if (!boot.optBoolean("accepted", false)) {
+                                return@MetaTraderBrokerFlow "START_BLOCKED: host did not accept the MT5 boot request (${boot.optString("status", "unknown")})."
+                            }
+                            // Wait for the host to start MT5, auto-login, attach
+                            // the EA and publish a fresh authenticated heartbeat.
+                            for (attempt in 0 until 120) {
+                                val latest = runCatching { client.state() }.getOrNull()
+                                if (latest != null) {
+                                    mt5Snapshot = latest
+                                    mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                                    if (latest.connected && latest.terminalOnline && latest.heartbeatFresh) break
+                                }
+                                delay(2_000L)
+                            }
+                            val ready = mt5Snapshot
+                            if (ready == null || !ready.connected || !ready.terminalOnline || !ready.heartbeatFresh) {
+                                return@MetaTraderBrokerFlow "START_BLOCKED: FBS LIVE terminal is still starting or the EA has not sent a fresh heartbeat. Check .data/logs/app-start-mt5.log."
+                            }
                             val botConfig = viewModel.findBestBotOpportunity()
-                            val brokerSymbols = mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol }
+                            val brokerSymbols = ready.brokerQuotes.orEmpty().map { it.symbol }
                             val symbols = botStartSymbols(botConfig.symbol, brokerSymbols)
+                            val scanOnly = mode == "LIVE"
                             val config = JSONObject()
                                 .put("strategy", botConfig.strategyId)
                                 .put("symbols", symbols)
@@ -1037,8 +1060,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 .put("scaling_enabled", false)
                                 .put("max_daily_loss_percent", 5.0)
                                 .put("max_concurrent_positions", 2)
+                                .put("scan_only", scanOnly)
                             val result = client.command(UUID.randomUUID().toString(), "START", config)
-                            if (result.queued) "Start requested for ${symbols.optString(0)} on ${botConfig.timeframe}." else "MT5 did not accept the start request."
+                            if (result.queued) {
+                                if (scanOnly) "Scan-only START requested for all Market Watch pairs on ${botConfig.timeframe}; no live order will be placed."
+                                else "Start requested for all Market Watch pairs on ${botConfig.timeframe}."
+                            } else "MT5 did not accept the start request."
                         }
                         "STOP" -> stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
                         "CLOSE_POSITION_SELECTED", "CANCEL_PENDING_SELECTED" -> {

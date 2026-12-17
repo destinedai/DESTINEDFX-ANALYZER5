@@ -138,7 +138,7 @@ def test_bot_auto_market_watch_scan_expands_real_broker_symbols():
     assert 'input string InpSymbols="AUTO";' in source
     assert "bool ExpandMarketWatchSymbols(string &symbols[],string &why)" in source
     assert "SymbolsTotal(true)" in source and "SymbolName(i,true)" in source
-    assert "ArraySize(symbols)<32" in source
+    assert "ArraySize(symbols)<128" in source
     assert "ExpandMarketWatchSymbols(syms,why)" in source
     assert "ExpandMarketWatchSymbols(g_symbols,autoWhy)" in source
     assert "Requested symbols/timeframes lack fresh quotes or sufficient history" in source
@@ -399,7 +399,7 @@ def test_daily_risk_guard_is_account_equity_wide_persistent_and_closes_only_mana
 
 def test_daily_limit_blocks_start_resume_and_timer_keeps_exit_retrying():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    assert 'if(!RiskDayOK()){g_state="STOPPED";outcome="REJECTED";msg="DAILY RISK GUARD' in source
+    assert 'if(!g_scanOnly&&!RiskDayOK()){g_state="STOPPED";outcome="REJECTED";msg="DAILY RISK GUARD' in source
     assert 'else if((InpExpectedAccountMode!="LIVE"||MainExecutionLeaseReady())&&RiskDayOK()&&AccountIdentityMatches()' in source
     timer = source[source.index("void OnTimer()") : source.index("void OnTick()")]
     assert 'if(!RiskDayOK()){' in timer

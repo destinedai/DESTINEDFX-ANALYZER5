@@ -29,7 +29,10 @@ else
 fi
 stop_pid vnc
 
-rm -f "$RUN/vnc.started" "$RUN/health_fails"
+rm -f "$RUN/vnc.started" "$RUN/health_fails" "$RUN/app-start-mt5.pid"
+# Stale advisory-lock files are safe to remove: the kernel lock dies with the
+# old process. Never touch .data/bridge.sqlite3, .data/secrets or the Wine prefix.
+rm -f "$RUN"/*.lock "$RUN/mt5.started" "$DATA/runtime/mt5.started" 2>/dev/null || true
 if [ "$KEEP_MT5" = "1" ]; then
   if ! pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
     rm -f "$RUN/mt5.started"

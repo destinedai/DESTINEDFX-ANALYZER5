@@ -198,6 +198,7 @@ private fun analyzerPublicQuote(map: Map<String, MarketTicker>, symbol: String):
 
 internal data class AnalyzerPlan(
     val signal: String,
+    val currentPrice: Double?,
     val entry: Double?,
     val stopLoss: Double?,
     val takeProfit1: Double?,
@@ -307,6 +308,7 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
     }
     return AnalyzerPlan(
         signal = signal,
+        currentPrice = entry,
         entry = entry,
         stopLoss = stop,
         takeProfit1 = tp1,
@@ -687,6 +689,10 @@ fun SimplifiedAnalyzerTab(
                             fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace,
                         )
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        AnalyzerLevel(tr("CURRENT PRICE", "PRIX ACTUEL", "PRECIO ACTUAL"),
+                            analyzerFormat(result.currentPrice, symbol), TextPrimary, Modifier.weight(1f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AnalyzerLevel(if (result.signal == "WAIT") tr("ENTRY (REF)", "ENTRÉE (RÉF)", "ENTRADA (REF)") else tr("ENTRY", "ENTRÉE", "ENTRADA"),

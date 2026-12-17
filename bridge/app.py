@@ -137,7 +137,7 @@ def host_lifecycle_state(now_epoch=None):
         'host_shutdown_pending':pending,
     }
 ALLOW_LOOPBACK=os.getenv('ALLOW_LOOPBACK_HTTP',os.getenv('ALLOW_LOCAL_HTTP','false')).lower()=='true'
-MAX_BODY=int(os.getenv('MAX_BODY_BYTES','524288'))
+MAX_BODY=int(os.getenv('MAX_BODY_BYTES','2097152'))
 PAIR_RATE=int(os.getenv('PAIR_RATE_LIMIT','10'))
 OWNER_BOOTSTRAP_RATE=int(os.getenv('OWNER_BOOTSTRAP_RATE_LIMIT','10'))
 TOKEN_RATE=int(os.getenv('TOKEN_RATE_LIMIT','180'))
@@ -1459,7 +1459,7 @@ class AnalyzerMarketHeartbeat(BaseModel):
     account_mode:StrictStr=Field(default='',max_length=8)
     symbols:list[StrictStr]=Field(default_factory=list,max_length=128)
     broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=128)
-    broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=3000)
+    broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=8000)
 
     @model_validator(mode='after')
     def validate_market_identity_and_symbols(self):
@@ -1484,7 +1484,7 @@ class AnalyzerMarketHeartbeat(BaseModel):
 
 class Heartbeat(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    state:str; timestamp:str; terminal_connected:bool; trade_allowed:bool; account:Account; configuration:dict[str,Any]=Field(default_factory=dict); last_signal:Any=None; last_error:str=Field(default='',max_length=1000); open_positions:list[Position]; active_orders:list[ActiveOrder]=Field(default_factory=list); closed_deals:list[ClosedDeal]; news_verdict:dict[str,Any]=Field(default_factory=dict); cancelled_order_tickets:list[str]=Field(default_factory=list); broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=32); broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=1000); active_chart_symbol:str=Field(default='',max_length=32); active_chart_timeframe:str=Field(default='M15',min_length=2,max_length=3)
+    state:str; timestamp:str; terminal_connected:bool; trade_allowed:bool; account:Account; configuration:dict[str,Any]=Field(default_factory=dict); last_signal:Any=None; last_error:str=Field(default='',max_length=1000); open_positions:list[Position]; active_orders:list[ActiveOrder]=Field(default_factory=list); closed_deals:list[ClosedDeal]; news_verdict:dict[str,Any]=Field(default_factory=dict); cancelled_order_tickets:list[str]=Field(default_factory=list);     broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=128); broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=8000); active_chart_symbol:str=Field(default='',max_length=32); active_chart_timeframe:str=Field(default='M15',min_length=2,max_length=3)
 
 def relevant_news_currencies(symbol):
     s=''.join(ch for ch in (symbol or '').upper() if ch.isalnum())
@@ -4338,6 +4338,182 @@ def app_host_status(authorization:str|None=Header(default=None)):
             'slot_isolation':isolation,**host_lifecycle_state(),**read_status(HOST_CONTROL_DIR)}
 
 
+def _host_token_ok(request: Request, supplied: str | None) -> bool:
+    expected = secret_value('WORKER_BOOTSTRAP_TOKEN') or secret_value('WORKER_TOKEN')
+    if not expected or len(expected) < 32 or not supplied:
+        return False
+    return hmac.compare_digest(expected, supplied.strip())
+
+
+def _host_profile_parts(profile: str) -> tuple[str, str] | None:
+    match = re.fullmatch(r'(FBS|EXNESS|HFM|DERIV)_(DEMO|LIVE)', str(profile or '').strip().upper())
+    return (match.group(1), match.group(2)) if match else None
+
+
+def _host_pairing_code(profile: str, pairing_id: str | None = None) -> dict:
+    """Return a fresh one-use claim code for this app pairing.
+
+    Host-local only: the caller must present WORKER_BOOTSTRAP_TOKEN. The app
+    keeps its existing app token; this only lets the local EA claim the same
+    pairing without copying a code from the phone. When the app calls the
+    START endpoint, its exact pairing_id is used, so manual pairings work too.
+    """
+    parts = _host_profile_parts(profile)
+    if parts is None:
+        raise HTTPException(422, detail={'code': 'PROFILE_INVALID', 'message': 'A supported broker and mode are required'})
+    now_epoch = time.time()
+    with tx(True) as c:
+        if pairing_id:
+            row = c.execute('SELECT id AS pairing_id FROM pairings WHERE id=? AND revocation_pending=0',
+                            (pairing_id,)).fetchone()
+        else:
+            row = c.execute(
+                """SELECT a.pairing_id, p.terminal_hash
+                   FROM auto_pairings a JOIN pairings p ON p.id = a.pairing_id
+                   WHERE a.profile_key = ? AND p.revocation_pending = 0
+                   ORDER BY a.updated DESC LIMIT 1""",
+                (parts[0] + '_' + parts[1],),
+            ).fetchone()
+            if row and row['terminal_hash']:
+                raise HTTPException(409, detail={'code': 'TERMINAL_ALREADY_CLAIMED',
+                    'message': 'This pairing already has a terminal token; use the app START button to force a fresh claim'})
+        if not row:
+            raise HTTPException(404, detail={'code': 'AUTO_PAIRING_NOT_FOUND',
+                'message': 'Open the app, connect this broker/mode once, then retry'})
+        code = secrets.token_urlsafe(12)
+        expires = now_epoch + 600.0
+        c.execute('UPDATE pairings SET code_hash=?,expires=?,consumed=0,terminal_hash=NULL,terminal_id=NULL,instance_id=NULL,account=NULL,heartbeat=NULL WHERE id=?',
+                  (digest(code), expires, row['pairing_id']))
+        return {'pairing_id': str(row['pairing_id']), 'pairing_code': code, 'profile': parts[0] + '_' + parts[1]}
+
+
+@app.post('/v1/host/ea-pairing')
+def host_ea_pairing(body: dict, request: Request,
+                    x_destinedfx_host_token: str | None = Header(default=None)):
+    if (request.client.host if request.client else '') not in ('127.0.0.1', '::1', 'localhost'):
+        raise HTTPException(403, detail={'code': 'HOST_LOCAL_ONLY', 'message': 'Host provisioning is loopback only'})
+    if not _host_token_ok(request, x_destinedfx_host_token):
+        raise HTTPException(401, detail={'code': 'HOST_TOKEN_REQUIRED', 'message': 'A valid host token is required'})
+    return _host_pairing_code(str(body.get('profile', '')))
+
+
+@app.get('/v1/host/state')
+def host_state(request: Request, profile: str = Query(default='FBS_LIVE'),
+               x_destinedfx_host_token: str | None = Header(default=None)):
+    if (request.client.host if request.client else '') not in ('127.0.0.1', '::1', 'localhost'):
+        raise HTTPException(403, detail={'code': 'HOST_LOCAL_ONLY', 'message': 'Host state is loopback only'})
+    if not _host_token_ok(request, x_destinedfx_host_token):
+        raise HTTPException(401, detail={'code': 'HOST_TOKEN_REQUIRED', 'message': 'A valid host token is required'})
+    parts = _host_profile_parts(profile)
+    if parts is None:
+        raise HTTPException(422, detail={'code': 'PROFILE_INVALID', 'message': 'A supported broker and mode are required'})
+    with tx() as c:
+        row = c.execute(
+            """SELECT p.heartbeat, p.heartbeat_seq, m.broker_brand, m.account_mode
+               FROM auto_pairings a JOIN pairings p ON p.id = a.pairing_id
+               LEFT JOIN managed_accounts m ON m.pairing_id = p.id
+               WHERE a.profile_key = ? ORDER BY a.updated DESC LIMIT 1""",
+            (parts[0] + '_' + parts[1],),
+        ).fetchone()
+        if not row:
+            row = c.execute(
+                """SELECT p.heartbeat, p.heartbeat_seq, m.broker_brand, m.account_mode
+                   FROM managed_accounts m JOIN pairings p ON p.id = m.pairing_id
+                   WHERE m.broker_brand = ? AND m.account_mode = ? AND m.revoked = 0
+                   ORDER BY p.created DESC LIMIT 1""",
+                (parts[0], parts[1]),
+            ).fetchone()
+    if not row or not row['heartbeat']:
+        return {'profile': profile, 'connected': False, 'ea_state': 'OFFLINE', 'error': 'No authenticated EA heartbeat yet'}
+    try:
+        beat = json.loads(row['heartbeat'])
+    except (TypeError, ValueError):
+        beat = None
+    if not isinstance(beat, dict):
+        return {'profile': profile, 'connected': False, 'ea_state': 'OFFLINE', 'error': 'Stored EA heartbeat is unreadable'}
+    account = beat.get('account') if isinstance(beat.get('account'), dict) else {}
+    config = beat.get('configuration') if isinstance(beat.get('configuration'), dict) else {}
+    try:
+        age = max(0, int(time.time() - datetime.fromisoformat(str(beat.get('timestamp')).replace('Z', '+00:00')).timestamp()))
+    except (TypeError, ValueError):
+        age = -1
+    return {
+        'profile': profile,
+        'connected': bool(beat.get('terminal_connected')),
+        'ea_state': str(beat.get('state', 'UNKNOWN')),
+        'trade_allowed': bool(beat.get('trade_allowed')),
+        'heartbeat_age_seconds': age,
+        'login': str(account.get('login', '')),
+        'server': str(account.get('server', '')),
+        'account_mode': str(account.get('account_mode', '')),
+        'balance': account.get('balance'),
+        'equity': account.get('equity'),
+        'open_positions': len(beat.get('open_positions') or []),
+        'scan_symbols': len(config.get('symbols') or []),
+        'scan_only': bool(config.get('scan_only')),
+        'last_error': str(beat.get('last_error', ''))[:240],
+    }
+
+
+@app.post('/v1/app/host/mt5/start')
+def app_start_mt5_host(body: dict, authorization: str | None = Header(default=None)):
+    """Boot this host's MT5 terminal, auto-login the saved account, and attach the EA.
+
+    The terminal is started by the repository's existing mt5_login.sh. No order
+    is submitted here. The app sends START separately; the EA is scan-only when
+    the account balance is zero.
+    """
+    p = auth(authorization, 'app')
+    brand = str(body.get('broker', '')).strip().upper()
+    mode = str(body.get('mode', '')).strip().upper()
+    if brand not in ('FBS', 'EXNESS', 'HFM', 'DERIV') or mode not in ('DEMO', 'LIVE'):
+        raise HTTPException(422, detail={'code': 'PROFILE_INVALID', 'message': 'A supported broker and mode are required'})
+    with tx() as c:
+        managed = c.execute(
+            'SELECT broker_brand,account_mode,login_enc,server_enc FROM managed_accounts WHERE pairing_id=? AND revoked=0',
+            (p['id'],),
+        ).fetchone()
+    if not managed:
+        raise HTTPException(409, detail={'code': 'MANAGED_ACCOUNT_REQUIRED', 'message': 'Connect this broker/mode in the app first'})
+    if str(managed['broker_brand']).upper() != brand or str(managed['account_mode']).upper() != mode:
+        raise HTTPException(409, detail={'code': 'PROFILE_MISMATCH', 'message': 'The saved account does not match the requested broker/mode'})
+    root = str(Path(__file__).resolve().parent.parent)
+    log_path = Path(os.getenv('DESTINEDFX_HOST_CONTROL_DIR', os.path.join(root, '.data', 'runtime'))).parent / 'logs' / 'app-start-mt5.log'
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    marker = Path(root) / '.data' / 'run' / 'app-start-mt5.pid'
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        old = int(marker.read_text().strip())
+        if old > 1 and Path(f'/proc/{old}').exists():
+            return {'accepted': True, 'status': 'ALREADY_STARTING', 'pid': old, 'profile': brand + '_' + mode}
+    except (OSError, ValueError):
+        pass
+    pairing = _host_pairing_code(brand + '_' + mode, p['id'])
+    fernet, _ = managed_config()
+    try:
+        expected_login = fernet.decrypt(str(managed['login_enc']).encode('ascii')).decode('ascii')
+        expected_server = fernet.decrypt(str(managed['server_enc']).encode('ascii')).decode('ascii')
+    except Exception:
+        raise HTTPException(409, detail={'code': 'MANAGED_CREDENTIALS_MISSING',
+            'message': 'The saved account has no readable login; reconnect this broker/mode in the app'})
+    env = os.environ.copy()
+    env['MT5_EA_PAIRING_CODE'] = pairing['pairing_code']
+    env['MT5_EA_EXPECTED_LOGIN'] = expected_login
+    env['MT5_EA_EXPECTED_SERVER'] = expected_server
+    env['MT5_EA_EXPECTED_MODE'] = mode
+    env['MT5_SCAN_ONLY'] = '1' if mode == 'LIVE' else '0'
+    env['MT5_RESTART'] = '1'
+    env['MT5_BROKER'] = brand
+    env['MT5_MODE'] = mode.lower()
+    with log_path.open('ab') as log:
+        proc = subprocess.Popen(
+            ['bash', str(Path(root) / 'scripts' / 'lightning' / 'mt5_login.sh'), '--broker', brand, '--mode', mode],
+            cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+    marker.write_text(str(proc.pid))
+    return {'accepted': True, 'status': 'STARTING', 'pid': proc.pid, 'profile': brand + '_' + mode}
+
+
 @app.post('/host/shutdown-safe')
 @app.post('/v1/app/host/shutdown-safe')
 @app.post('/v1/app/host/prepare-stop')
@@ -4458,6 +4634,14 @@ def app_analysis(x:AnalysisRequest,authorization:str|None=Header(default=None)):
             if not prior or not hmac.compare_digest(prior['payload_hash'],payload_hash):
                 raise HTTPException(409,'request_id was already used for a different analysis payload')
             serialized=prior['response']
+        if validated.state=='CANDIDATE' and notifications is not None:
+            dedupe=f"analysis:{p['id']}:{symbol}:{timeframe}:{validated.direction}:{validated.candle_timestamp_ms}"
+            notifications.enqueue(c,p['id'],'analysis.signal',{
+                'symbol':symbol,'timeframe':timeframe,'direction':validated.direction,
+                'entry':validated.entry,'stop_loss':validated.stop_loss,
+                'take_profit':validated.take_profit,'reward_to_risk':validated.reward_to_risk,
+                'confidence':validated.confidence_score,'status':validated.state,
+            },dedupe)
     return json.loads(serialized)
 
 @app.get('/v1/terminal/news-verdict')
@@ -5226,13 +5410,22 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         m=c.execute('SELECT access_type,revoked,account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
     if x.action in ('START','RESUME'):
         if not m: raise HTTPException(409,'Managed account provisioning is required before trading can be enabled')
-        if m['account_mode']=='LIVE': require_main_live_execution()
+        # Scan-only is the zero-balance LIVE mode: the EA may scan every
+        # Market Watch symbol but Place() refuses every order. It needs no
+        # LIVE confirmation and no worker job because no execution is allowed.
+        scan_only = x.config.get('scan_only') is True
+        if m['account_mode']=='LIVE' and not scan_only: require_main_live_execution()
         beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()
         account=beat.get('account',{}) if beat else {}
-        live_ok=(m['account_mode']!='LIVE' or live_authorization_valid(p,m,beat))
+        live_ok=(m['account_mode']!='LIVE' or scan_only or live_authorization_valid(p,m,beat))
         symbols=resolve_start_news_symbols(x.config,beat)
-        if m['revoked'] or m['access_type']!='MASTER' or m['account_mode'] not in ('DEMO','LIVE') or not execution_state_eligible(beat) or symbols is None or not beat.get('terminal_connected') or not beat.get('trade_allowed') or not terminal_identity_matches(p,m['account_mode'],beat) or not job or job['status']!='READY' or not live_ok: raise HTTPException(409,'Managed execution is not authorized to start or resume: account profile, MASTER access, eligible EA state, verified identity/mode, fresh heartbeat, worker readiness, trade permission and explicit LIVE confirmation are required')
+        job_ok = bool(job and job['status']=='READY')
+        if (m['revoked'] or m['access_type']!='MASTER' or m['account_mode'] not in ('DEMO','LIVE') or
+                not execution_state_eligible(beat) or symbols is None or not beat.get('terminal_connected') or
+                not beat.get('trade_allowed') or not terminal_identity_matches(p,m['account_mode'],beat) or
+                (not scan_only and (not job_ok or not live_ok))):
+            raise HTTPException(409,'Managed execution is not authorized to start or resume: account profile, MASTER access, eligible EA state, verified identity/mode, fresh heartbeat, worker readiness, trade permission and explicit LIVE confirmation are required')
     serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
         _require_host_accepting_commands(c)
@@ -5345,6 +5538,21 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
             c.execute("UPDATE worker_jobs SET status='FAILED',error_code='TERMINAL_IDENTITY_MISMATCH',error_message='Terminal identity or account mode changed' WHERE pairing_id=? AND kind='PROVISION' AND status='READY'",(p['id'],))
         raise HTTPException(409,'Terminal account identity or mode mismatch')
     payload=x.model_dump(); payload['account']=x.account.model_dump(); payload['open_positions']=[v.model_dump() for v in x.open_positions]; payload['closed_deals']=[v.model_dump() for v in x.closed_deals]; payload['timestamp']=iso(dt.astimezone(timezone.utc))
+    # The Bot EA heartbeat already carries the same verified Market Watch
+    # quotes/candles. Mirror them into the read-only Analyzer feed so the
+    # Analyzer works when only DestinedFXTraderEA is attached.
+    try:
+        _apply_analyzer_market_heartbeat(AnalyzerMarketHeartbeat(
+            terminal_connected=bool(x.terminal_connected),
+            account_login=str(x.account.login), account_server=str(x.account.server),
+            account_mode=str(x.account.account_mode),
+            symbols=[str(q.symbol) for q in x.broker_quotes],
+            broker_quotes=[q.model_dump() for q in x.broker_quotes],
+            broker_candles=[c.model_dump() for c in x.broker_candles],
+        ), int(time.time()*1000))
+    except Exception:
+        # A malformed optional market payload must not reject a valid trade heartbeat.
+        pass
     for cancelled_ticket in x.cancelled_order_tickets: canonical_ticket(cancelled_ticket)
     with tx(True) as c:
         c.execute('UPDATE pairings SET heartbeat=?,heartbeat_seq=heartbeat_seq+1 WHERE id=?',(json.dumps(payload,separators=(',',':'),allow_nan=False),p['id']))

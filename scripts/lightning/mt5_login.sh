@@ -94,6 +94,21 @@ SERVER="$(eval "printf '%s' \"\${${VAR}_SERVER:-}\"")"
 PASSWORD="$(eval "printf '%s' \"\${${VAR}_PASSWORD:-}\"")"
 CERT_PASSWORD="$(eval "printf '%s' \"\${${VAR}_CERT_PASSWORD:-}\"")"
 SECRET_FILE="$(mt5_secret_file_for "$BROKER" "$MODE" "$ROOT" || true)"
+# The EA needs a one-use claim code for this same app pairing. The app
+# normally owns that code; the local Bridge can hand a fresh one to the host
+# without printing it. A code supplied by the Bridge START endpoint wins.
+EA_PAIRING_CODE="${MT5_EA_PAIRING_CODE:-}"
+_ea_token_file="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)/MQL5/Files/DestinedFX_terminal_token.txt"
+if [ -z "$EA_PAIRING_CODE" ] && [ ! -s "$_ea_token_file" ] && [ -s "$SECRETS/WORKER_BOOTSTRAP_TOKEN" ]; then
+  _host_token="$(tr -d ' \r\n' < "$SECRETS/WORKER_BOOTSTRAP_TOKEN")"
+  _pair_json="$(curl -s -m 5 -X POST "http://127.0.0.1:${BRIDGE_PORT:-8000}/v1/host/ea-pairing" \
+    -H "X-DestinedFX-Host-Token: $_host_token" -H 'Content-Type: application/json' \
+    -d "{\"profile\":\"${BROKER}_${MODE}\"}" 2>/dev/null || true)"
+  if [ -n "$_pair_json" ]; then
+    EA_PAIRING_CODE="$(printf '%s' "$_pair_json" | "${PYTHON_BIN:-python3}" -c 'import json,sys; print(json.load(sys.stdin).get("pairing_code",""))' 2>/dev/null || true)"
+  fi
+  unset _host_token _pair_json
+fi
 if [ -f "$SECRET_FILE" ]; then
   [ -n "$LOGIN" ] || LOGIN="$(mt5_secret_value_any "$SECRET_FILE" LOGIN MT5_LOGIN ACCOUNT USER || true)"
   [ -n "$SERVER" ] || SERVER="$(mt5_secret_value_any "$SECRET_FILE" SERVER MT5_SERVER || true)"
@@ -294,7 +309,7 @@ _existing_proof="$(login_proof_line "$_existing_text")"
 _existing_window="$(login_window_proof)"
 _existing_sync="$(login_sync_line "$_existing_text")"
 _existing_trade="$(login_trade_line "$_existing_text")"
-if { [ -n "$_existing_proof" ] || [ -n "$_existing_window" ]; } && terminal_alive; then
+if [ "${MT5_RESTART:-0}" != "1" ] && { [ -n "$_existing_proof" ] || [ -n "$_existing_window" ]; } && terminal_alive; then
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
   if [ -n "$_existing_proof" ]; then
     echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
@@ -376,6 +391,34 @@ CONFIG_NAME="destinedfx-$LOWER.ini"
 CONFIG_LINUX="$WINEPREFIX/drive_c/$CONFIG_NAME"
 CONFIG_WIN="C:\\$CONFIG_NAME"
 mkdir -p "$WINEPREFIX/drive_c"
+# Compile/install the trading EA before MT5 reads the startup config.
+if [ -x "$ROOT/scripts/lightning/ensure_trader_ea.sh" ]; then
+  "$ROOT/scripts/lightning/ensure_trader_ea.sh" --broker "$BROKER" || \
+    echo "WARNING: DestinedFXTraderEA compile/install failed; see the log above." >&2
+fi
+EA_LOGIN="${MT5_EA_EXPECTED_LOGIN:-$LOGIN}"
+EA_SERVER="${MT5_EA_EXPECTED_SERVER:-$SERVER}"
+EA_MODE="${MT5_EA_EXPECTED_MODE:-$MODE}"
+EA_SCAN_ONLY="${MT5_SCAN_ONLY:-0}"
+SET_NAME="destinedfx-$LOWER-$MODE.set"
+SET_DIR="$TERMINAL_DIR/MQL5/Profiles/Tester"
+mkdir -p "$SET_DIR"
+{
+  printf 'InpExpectedLogin=%s\r\n' "$EA_LOGIN"
+  printf 'InpExpectedServer=%s\r\n' "$EA_SERVER"
+  printf 'InpExpectedAccountMode=%s\r\n' "$EA_MODE"
+  printf 'InpSymbols=AUTO\r\n'
+  printf 'InpTimeframes=M5,M15,M30,H1,H4,D1\r\n'
+  printf 'InpPairingCode=%s\r\n' "$EA_PAIRING_CODE"
+  printf 'InpScanOnly=%s\r\n' "$([ "$EA_SCAN_ONLY" = "1" ] && echo true || echo false)"
+  printf 'InpTickScanSeconds=5\r\n'
+  printf 'InpStrategy=ict-silver-bullet\r\n'
+} > "$SET_DIR/$SET_NAME"
+cp "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
+chmod 600 "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
+if [ -z "$EA_PAIRING_CODE" ] && [ ! -s "$_ea_token_file" ]; then
+  echo "WARNING: no EA pairing code. Open the app, connect $BROKER $MODE once, then rerun." >&2
+fi
 umask 077
 # MT5 reads this file as Windows text: every line ends in CRLF (\r\n).
 # LF-only was the second reason a correct login was ignored.
@@ -390,13 +433,17 @@ umask 077
   printf 'NewsEnable=0\r\n'
   printf '\r\n[StartUp]\r\n'
   printf 'NewsEnable=0\r\n'
-  # Attach the read-only Analyzer feed EA to the first existing chart. If the
-  # profile has no chart yet, let MT5 open EURUSD so the EA has a host chart.
+  # Attach the trading/scanning EA to the first existing chart. If the profile
+  # has no chart yet, let MT5 open EURUSD so the EA has a host chart. The EA
+  # itself scans every selected Market Watch symbol (AUTO), not just EURUSD.
   if ! find "$TERMINAL_DIR/MQL5/Profiles/Charts" -type f -name '*.chr' 2>/dev/null | grep -q .; then
     printf 'Symbol=EURUSD\r\n'
   fi
   printf 'Period=M15\r\n'
-  if [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
+  if [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]; then
+    printf 'Expert=DestinedFXTraderEA\r\n'
+    printf 'ExpertParameters=%s\r\n' "$SET_NAME"
+  elif [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
     printf 'Expert=AnalyzerMarketFeedEA\r\n'
   fi
   printf '\r\n[Experts]\r\n'
