@@ -91,11 +91,23 @@ WIN_LOG="$(WINEPREFIX="$WINEPREFIX" "$WINE_BIN" winepath -w "$COMPILE_LOG" 2>/de
 echo "BOT EA: compiling [$LABEL] with $(basename "$EDITOR")"
 : > "$COMPILE_LOG"
 run_editor() {
-  # Windows parses the MetaEditor command line itself. A path with spaces must
-  # be quoted INSIDE /compile: and /log:, otherwise "Program Files" is split
-  # into two arguments and MetaEditor exits without compiling.
+  # Build the Windows command line in a .bat file. This avoids Wine splitting
+  # "Program Files" in /compile: and runs MetaEditor from its own terminal
+  # folder, where its portable MQL5 tree lives.
+  local bat="$TERMINAL_DIR/__destinedfx_compile.bat"
+  {
+    printf '@echo off\r\n'
+    printf 'cd /d "%%~dp0"\r\n'
+    printf '"%s" /portable /compile:"MQL5\\Experts\\DestinedFXTraderEA.mq5" /log:"%s"\r\n' "$(basename "$EDITOR")" "$WIN_LOG"
+    printf 'exit /b %%ERRORLEVEL%%\r\n'
+  } > "$bat"
   ( cd "$TERMINAL_DIR" && timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
-    "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" ) >> "$COMPILE_LOG" 2>&1
+    "$WINE_BIN" cmd /c "$(basename "$bat")" ) >> "$COMPILE_LOG" 2>&1
+  rm -f "$bat"
+  if [ ! -s "$BINARY" ]; then
+    ( cd "$TERMINAL_DIR" && timeout "${MT5_EA_COMPILE_TIMEOUT:-120}" env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all \
+      "$WINE_BIN" "$EDITOR" /portable "/compile:\"$WIN_SRC\"" "/log:\"$WIN_LOG\"" ) >> "$COMPILE_LOG" 2>&1
+  fi
 }
 if [ -n "${DISPLAY:-}" ] && { ! command -v xdpyinfo >/dev/null 2>&1 || xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; }; then
   run_editor
