@@ -5,7 +5,7 @@
 input string InpAnalyzerFeedBaseURL = "http://127.0.0.1:8000";
 input string InpFeedFileName = "destinedfx_analyzer_feed.json";
 input int    InpPublishSeconds = 2;
-input int    InpMaxMarketWatchSymbols = 128;
+input int    InpMaxMarketWatchSymbols = 64;
 input int    InpBarsPerTimeframe = 80;
 
 string g_selectedSymbol = "";
@@ -254,8 +254,12 @@ string BuildCandlesJson(const string &symbols[], const int count, const bool ter
    int budget = 7200;
    int perExtra = (int)MathMax(1, MathMin(requested, budget / (count * 8)));
    int emitted = 0;
+   // CopyRates is the expensive call on Wine. Quotes cover the whole watch
+   // list, but candles are built for the selected symbol plus the first few
+   // pairs so the feed is not stuck for minutes before its first write.
+   int candleSymbols = (int)MathMin(count, 8);
 
-   for(int si = 0; si < count; si++)
+   for(int si = 0; si < candleSymbols; si++)
    {
       string sym = symbols[si];
       int barsForSymbol = (StringCompare(sym, g_selectedSymbol, false) == 0) ? requested : perExtra;
@@ -387,14 +391,15 @@ int OnInit()
    g_selectedTimeframe = ChartTimeframeLabel();
    int publishSeconds = (int)MathMax(2, MathMin(5, InpPublishSeconds));
    EventSetTimer(publishSeconds);
-   // Publish once immediately. If the chart has no ticks and Wine throttles the
-   // timer, this still proves whether the EA can see the logged-in account.
-   PublishIfDue();
    PrintFormat("DestinedFX Analyzer market feed initialized; timer=%ds symbol=%s tf=%s terminal_flag=%s auto_trading=%s login=%I64d server=%s",
                publishSeconds, g_selectedSymbol, g_selectedTimeframe,
                TerminalInfoInteger(TERMINAL_CONNECTED) ? "true" : "false",
                TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ? "true" : "false",
                (long)AccountInfoInteger(ACCOUNT_LOGIN), AccountInfoString(ACCOUNT_SERVER));
+   // Publish once immediately after the init line is in the log. If the chart
+   // has no ticks and Wine throttles the timer, this still writes the account
+   // identity and a first market snapshot.
+   PublishIfDue();
    return INIT_SUCCEEDED;
 }
 
