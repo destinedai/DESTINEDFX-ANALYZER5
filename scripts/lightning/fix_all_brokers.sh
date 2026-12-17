@@ -15,13 +15,32 @@ export MT5_SCAN_ONLY=1
 . "$ROOT/scripts/lightning/common.sh"
 PYTHON_BIN="$(bridge_python 2>/dev/null || command -v python3 || true)"
 
-BROKERS=(FBS EXNESS HFM DERIV XS)
+if [ -n "${MT5_BROKERS:-}" ]; then
+  IFS=', ' read -r -a BROKERS <<< "$MT5_BROKERS"
+else
+  BROKERS=(FBS EXNESS HFM DERIV XS)
+fi
 ROWS=()
 FINAL_BROKER=""
 FINAL_MODE=""
 
 say() { printf '%s\n' "$*"; }
 row() { ROWS+=("$1|$2|$3|$4|$5"); }
+secret_template() {
+  local broker="$1" mode="$2" file="$3"
+  say "MISSING SECRET - create this file:"
+  say "  $file"
+  say ""
+  say "  [$broker $mode]"
+  say "  Broker=$broker"
+  say "  Mode=$mode"
+  say "  Login=YOUR_ACCOUNT_NUMBER"
+  say "  Server=YOUR_EXACT_SERVER_FROM_${broker}"
+  say "  Password=YOUR_PASSWORD"
+  say ""
+  say "  Then run: chmod 600 $file"
+  say "  This is a missing owner input, not a code failure."
+}
 
 echo "Commit: $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "WINEPREFIX=$WINEPREFIX"
@@ -45,6 +64,19 @@ for _pid in $(pgrep -f 'terminal64\.exe' 2>/dev/null || true); do
   _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
   case "$_cmd" in *"$WINEPREFIX"*) kill "$_pid" 2>/dev/null || true ;; esac
 done
+# Clear stale Wine locks in every prefix that holds a terminal. This does not
+# touch the prefix contents, the MT5 login files, the DB, or .data/secrets.
+_wineserver="$(dirname "$(wine_launch_bin 2>/dev/null || echo wine)")/wineserver"
+[ -x "$_wineserver" ] || _wineserver="$(command -v wineserver 2>/dev/null || true)"
+if [ -n "$_wineserver" ] && [ -x "$_wineserver" ]; then
+  while IFS= read -r _prefix; do
+    [ -n "$_prefix" ] || continue
+    WINEPREFIX="$_prefix" "$_wineserver" -k >/dev/null 2>&1 || true
+  done <<EOF
+$(mt5_wine_prefixes)
+EOF
+fi
+unset _wineserver _prefix
 sleep 2
 
 if [ -n "$(bridge_pid_on_port 2>/dev/null || true)" ]; then
@@ -54,16 +86,20 @@ fi
 
 # 3. Start the current Bridge from this checkout. Keys and DB are reused.
 mkdir -p "$LOGS"
-nohup "$ROOT/start_bridge_lightning.sh" > "$LOGS/bridge-all-brokers.log" 2>&1 &
-bridge_boot_pid=$!
-say "Bridge boot PID=$bridge_boot_pid log=$LOGS/bridge-all-brokers.log"
-for _ in $(seq 1 60); do bridge_ok && break; sleep 1; done
-if ! bridge_ok; then
-  say "FAIL: Bridge health did not become ok. Last log lines:"
-  tail -n 30 "$LOGS/bridge-all-brokers.log" 2>/dev/null || true
-  exit 1
+if [ "${FIX_ALL_BROKERS_SKIP_BRIDGE:-0}" != "1" ]; then
+  nohup "$ROOT/start_bridge_lightning.sh" > "$LOGS/bridge-all-brokers.log" 2>&1 &
+  bridge_boot_pid=$!
+  say "Bridge boot PID=$bridge_boot_pid log=$LOGS/bridge-all-brokers.log"
+  for _ in $(seq 1 60); do bridge_ok && break; sleep 1; done
+  if ! bridge_ok; then
+    say "FAIL: Bridge health did not become ok. Last log lines:"
+    tail -n 30 "$LOGS/bridge-all-brokers.log" 2>/dev/null || true
+    exit 1
+  fi
+  say "Bridge health: OK"
+else
+  say "Bridge: skipped by test mode"
 fi
-say "Bridge health: OK"
 
 broker_dir() {
   local broker="$1"
@@ -110,12 +146,27 @@ PY
 
 # 4. Compile once per terminal folder, then prove each saved profile.
 declare -A COMPILED=()
+LOGIN_CMD="${FIX_ALL_BROKERS_LOGIN_CMD:-$ROOT/scripts/lightning/mt5_login.sh}"
 for broker in "${BROKERS[@]}"; do
   dir="$(broker_dir "$broker")"
   if [ -z "$dir" ] || [ ! -f "$dir/terminal64.exe" ]; then
-    for mode in DEMO LIVE; do row "$broker" "$mode" "NO_TERMINAL" "-" "-"; done
+    for mode in DEMO LIVE; do row "$broker" "$mode" "MISSING_TERMINAL" "-" "-"; done
+    say ""
+    say "MISSING TERMINAL [$broker] - no terminal64.exe was found in any Wine prefix."
+    if [ "$broker" = "XS" ]; then
+      say "  XS is not installed. Download the official XS MT5 Windows installer from your XS client area, then run:"
+      say "    XS_MT5_SETUP=/path/to/xs5setup.exe ./drivesh --broker XS"
+      say "  Do not use an FBS/Exness/Deriv terminal for XS; it cannot log in to XS servers."
+    else
+      say "  Install it once with: ./drivesh --broker $broker"
+    fi
     continue
   fi
+  _prefix="$(mt5_prefix_of_dir "$dir" 2>/dev/null || true)"
+  if [ -n "$_prefix" ] && [ -d "$_prefix/drive_c" ]; then
+    export WINEPREFIX="$_prefix"
+  fi
+  unset _prefix
   if [ -z "${COMPILED[$dir]:-}" ]; then
     say
     say "Compiling Analyzer EA: $broker -> $dir"
@@ -132,7 +183,18 @@ for broker in "${BROKERS[@]}"; do
   for mode in DEMO LIVE; do
     secret="$(mt5_secret_file_for "$broker" "$mode" 2>/dev/null || true)"
     if [ -z "$secret" ]; then
-      row "$broker" "$mode" "NO_SECRET" "-" "-"
+      expected="$SECRETS/${broker,,}-${mode,,}.ini"
+      row "$broker" "$mode" "MISSING_SECRET" "-" "create $(basename "$expected")"
+      say ""
+      say "== $broker $mode =="
+      found_for_broker=""
+      for _f in $(mt5_secret_files "$ROOT" 2>/dev/null || true); do
+        [ "$(mt5_secret_broker "$_f" 2>/dev/null || true)" = "$broker" ] && found_for_broker="$found_for_broker $(basename "$_f")"
+      done
+      if [ -n "$found_for_broker" ]; then
+        say "Found secret file(s) for $broker but no $mode mode marker:$found_for_broker"
+      fi
+      secret_template "$broker" "$mode" "$expected"
       continue
     fi
     login="$(mt5_secret_value_any "$secret" LOGIN MT5_LOGIN ACCOUNT USER 2>/dev/null || true)"
@@ -146,7 +208,7 @@ for broker in "${BROKERS[@]}"; do
     fi
     log="$LOGS/login-${broker}-${mode}.log"
     MT5_SCAN_ONLY=1 MT5_KEEP_OTHER_BROKERS=1 MT5_TERMINAL_DIR="$dir" MT5_RESTART=1 \
-      timeout 240 "$ROOT/scripts/lightning/mt5_login.sh" --broker "$broker" --mode "$mode" > "$log" 2>&1
+      timeout 240 "$LOGIN_CMD" --broker "$broker" --mode "$mode" > "$log" 2>&1
     login_rc=$?
     proof="$(wait_feed "$dir" "$mode" "$login" "$server" || true)"
     if [ "$login_rc" -eq 0 ] && printf '%s' "$proof" | grep -q 'ok=YES'; then
@@ -168,7 +230,7 @@ done
 
 # 5. Start the supervisors and Render registration for the first proven profile.
 #    drive.sh is the official Lightning launcher; it prints the READY line.
-if [ -n "$FINAL_BROKER" ]; then
+if [ -n "$FINAL_BROKER" ] && [ "${FIX_ALL_BROKERS_SKIP_DRIVE:-0}" != "1" ]; then
   echo
   echo "Starting supervisors for $FINAL_BROKER $FINAL_MODE ..."
   "$ROOT/drive.sh" --broker "$FINAL_BROKER" --mode "$FINAL_MODE" > "$LOGS/drive-final.log" 2>&1

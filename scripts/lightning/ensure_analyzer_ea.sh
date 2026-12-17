@@ -42,6 +42,13 @@ if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   echo "ANALYZER EA: SKIP [$LABEL] - terminal64.exe is not installed in ${TERMINAL_DIR:-<none>}." >&2
   exit 1
 fi
+# The terminal may live in .wine-exness / .wine-deriv, not the caller's
+# WINEPREFIX. Use the prefix that owns the terminal for MetaEditor and Wine.
+_TERM_PREFIX="$(mt5_prefix_of_dir "$TERMINAL_DIR" 2>/dev/null || true)"
+if [ -n "$_TERM_PREFIX" ] && [ -d "$_TERM_PREFIX/drive_c" ]; then
+  export WINEPREFIX="$_TERM_PREFIX"
+fi
+unset _TERM_PREFIX
 
 SOURCE="$ROOT/mt5-ea/AnalyzerMarketFeedEA.mq5"
 EXPERTS="$TERMINAL_DIR/MQL5/Experts"
@@ -60,12 +67,26 @@ if [ -s "$BINARY" ] && [ "$BINARY" -nt "$MQ5" ] && [ "${MT5_EA_FORCE_COMPILE:-0}
   exit 0
 fi
 
-EDITOR="$(find_metaeditor_exe "$TERMINAL_DIR" || true)"
-if [ -z "$EDITOR" ]; then
-  echo "ANALYZER EA: FAIL [$LABEL] MetaEditor64.exe was not found." >&2
+# MetaEditor /portable compiles the MQL5 tree beside its own EXE. A terminal
+# installed by a broker web installer often has terminal64.exe but no
+# MetaEditor64.exe. The old code found FBS's editor in another folder, then
+# ran it from this terminal folder by basename, so the batch failed and the
+# .ex5 landed in the wrong tree. Put a real editor beside this terminal first.
+LOCAL_EDITOR="$TERMINAL_DIR/MetaEditor64.exe"
+if [ ! -f "$LOCAL_EDITOR" ]; then
+  ANY_EDITOR="$(find_metaeditor_exe "$TERMINAL_DIR" || true)"
+  if [ -n "$ANY_EDITOR" ] && [ -f "$ANY_EDITOR" ]; then
+    cp -f "$ANY_EDITOR" "$LOCAL_EDITOR" 2>/dev/null || true
+    chmod +x "$LOCAL_EDITOR" 2>/dev/null || true
+    echo "ANALYZER EA: copied MetaEditor from $ANY_EDITOR"
+  fi
+  unset ANY_EDITOR
+fi
+EDITOR="$LOCAL_EDITOR"
+if [ ! -f "$EDITOR" ]; then
+  echo "ANALYZER EA: FAIL [$LABEL] MetaEditor64.exe was not found in this terminal or any Wine prefix." >&2
   echo "  searched terminal: $TERMINAL_DIR" >&2
-  echo "  searched prefix:   $WINEPREFIX/drive_c/Program Files/*/MetaEditor64.exe" >&2
-  echo "  searched prefix:   $WINEPREFIX/drive_c/Program/MetaEditor64.exe" >&2
+  echo "  searched prefixes: $(mt5_wine_prefixes 2>/dev/null | tr '\n' ' ')" >&2
   exit 1
 fi
 EDITOR_SIZE="$(stat -c%s "$EDITOR" 2>/dev/null || echo 0)"
@@ -161,6 +182,8 @@ compile_fail() {
   pgrep -af 'MetaEditor64\.exe|metaeditor64\.exe' >&2 2>/dev/null || true
   echo "ANALYZER EA: EX5 files under terminal:" >&2
   find "$TERMINAL_DIR" -type f -iname 'AnalyzerMarketFeedEA.ex5' -printf '%TY-%Tm-%Td %TH:%TM %p\n' >&2 2>/dev/null || true
+  echo "ANALYZER EA: MetaEditor error lines:" >&2
+  printf '%s\n' "$LOG_TEXT" | grep -Eai 'error|failed|cannot|not found|fatal' | tail -n 20 >&2 || true
   printf '%s\n' "$LOG_TEXT" | tail -n 30 >&2
   exit 1
 }

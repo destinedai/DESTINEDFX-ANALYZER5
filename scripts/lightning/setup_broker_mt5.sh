@@ -96,6 +96,16 @@ file_for_url() {
 }
 BRANDED_EXE="$(file_for_url "$BRANDED_URL")"
 FULL_EXE="$(file_for_url "$FULL_URL")"
+BRANDED_LOCAL=0
+if [ "$BROKER" = "XS" ] && [ -n "${XS_MT5_SETUP:-}" ]; then
+  if [ ! -f "$XS_MT5_SETUP" ]; then
+    err "ERROR: XS_MT5_SETUP does not point to a file: $XS_MT5_SETUP"
+    exit 2
+  fi
+  cp -f "$XS_MT5_SETUP" "$DOWNLOADS/xs5setup.exe"
+  BRANDED_EXE="$DOWNLOADS/xs5setup.exe"
+  BRANDED_LOCAL=1
+fi
 WINE_RC="not run"
 FULL_RC="not run"
 BRANDED_RC="not run"
@@ -897,7 +907,9 @@ method_branded_installer() {
     say "METHOD 2 skipped: MT5_SKIP_DERIV_WEB_INSTALLER=1 and a known-good servers.dat is expected."
     return 1
   fi
-  if ! fetch_file "$BRANDED_URL" "$BRANDED_EXE" 1; then
+  if [ "$BRANDED_LOCAL" = "1" ]; then
+    say "METHOD 2 using the local $BROKER installer: $BRANDED_EXE"
+  elif ! fetch_file "$BRANDED_URL" "$BRANDED_EXE" 1; then
     say "METHOD 2 stopped: the $BROKER installer could not be downloaded."
     return 1
   fi
@@ -913,6 +925,24 @@ method_branded_installer() {
 say "== $BROKER MT5 install (one audit, three methods, one try each, no delete) =="
 say "Prefix: $WINEPREFIX"
 say "Log: $LOG_FILE"
+
+if [ "$BROKER" = "XS" ]; then
+  XS_INSTALLED_DIR="$(mt5_broker_installed_dir XS 2>/dev/null || true)"
+  if [ -z "$XS_INSTALLED_DIR" ] && [ "$BRANDED_LOCAL" != "1" ]; then
+    err "XS MT5 has no public direct installer link."
+    err "Download the official XS MT5 Windows installer from your XS client area, then run:"
+    err "  XS_MT5_SETUP=/path/to/xs5setup.exe ./drivesh --broker XS"
+    err "Do not reuse an FBS/Exness/Deriv terminal for XS."
+    exit 2
+  fi
+  if [ -n "$XS_INSTALLED_DIR" ] && [ "$BRANDED_LOCAL" != "1" ] && ! mt5_broker_has_servers XS; then
+    err "XS terminal exists but its servers.dat has no XS server list."
+    err "Run the official XS installer once so it writes the XS servers:"
+    err "  XS_MT5_SETUP=/path/to/xs5setup.exe ./drivesh --broker XS"
+    exit 2
+  fi
+  unset XS_INSTALLED_DIR
+fi
 
 stop_old_mt5 || exit 1
 disk_check || exit 1

@@ -113,8 +113,8 @@ android {
     applicationId = "com.aistudio.destinedfx.qwvzxp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 31
-    versionName = "1.0.31"
+    versionCode = 32
+    versionName = "1.0.32"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\"$mt5ManagedServiceUrlBuildValue\"")
@@ -126,13 +126,20 @@ android {
     ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
   }
 
+  val releaseKeystorePath = System.getenv("KEYSTORE_PATH")?.trim().orEmpty()
+  val releaseStorePassword = System.getenv("STORE_PASSWORD")?.trim().orEmpty()
+  val releaseKeyPassword = System.getenv("KEY_PASSWORD")?.trim().orEmpty()
+  val releaseSigningReady = releaseKeystorePath.isNotBlank() && file(releaseKeystorePath).isFile &&
+    releaseStorePassword.isNotBlank() && releaseKeyPassword.isNotBlank()
+  val allowUnsignedRelease = System.getenv("DESTINEDFX_ALLOW_UNSIGNED_RELEASE") == "1"
+
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/upload-keystore.jks"
+      val keystorePath = releaseKeystorePath.ifBlank { "${rootDir}/upload-keystore.jks" }
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
+      storePassword = releaseStorePassword.takeIf { it.isNotBlank() }
       keyAlias = "destinedfx-upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      keyPassword = releaseKeyPassword.takeIf { it.isNotBlank() }
     }
     if (destinedFxDebugKeystorePath.isNotBlank()) {
       create("destinedfxCiDebug") {
@@ -153,7 +160,9 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      if (releaseSigningReady) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
     debug {
       buildConfigField("String", "APK_BUILD_LABEL", "\"DEBUG APK - DEMO DEFAULT - REAL MT5 AVAILABLE AFTER CONFIRMATION\"")
@@ -167,12 +176,10 @@ android {
   }
 
   gradle.taskGraph.whenReady {
-    if (allTasks.any { it.name.contains("Release", ignoreCase = true) }) {
-      // Release signing is gated by the owner's upload key; emulator instrumentation
-      // remains a separate CI result and does not gate APK assembly.
-      val uploadKeystorePath = System.getenv("KEYSTORE_PATH")?.trim().orEmpty()
-      require(uploadKeystorePath.isNotBlank() && file(uploadKeystorePath).isFile &&
-        !System.getenv("STORE_PASSWORD").isNullOrBlank() && !System.getenv("KEY_PASSWORD").isNullOrBlank()) {
+    if (allTasks.any { it.name.contains("Release", ignoreCase = true) } && !allowUnsignedRelease) {
+      // Production release signing is gated by the owner's upload key. The
+      // tagged release workflow may explicitly allow an unsigned release APK.
+      require(releaseSigningReady) {
         "Production release signing requires the owner's upload keystore and passwords."
       }
     }

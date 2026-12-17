@@ -792,3 +792,30 @@ def test_analyzer_compile_accepts_a_utf16_metaeditor_log(tmp_path):
     assert f"PWD={term}" in args
     assert '/compile:"C:\\Program Files\\FBS MT5\\' in args
     assert '/log:"Z:' in args
+
+
+def test_broker_discovery_searches_every_wine_prefix(tmp_path):
+    home = tmp_path / "home"
+    exness = home / ".wine-exness/drive_c/Program Files/Exness MT5"
+    exness.mkdir(parents=True)
+    (exness / "terminal64.exe").write_bytes(b"MZ")
+    out = subprocess.check_output([
+        "bash", "-c",
+        f'. "{LIGHTNING}/mt5_brokers.sh"; HOME="{home}"; WINEPREFIX="{home}/.wine"; '
+        'mt5_broker_installed_dir EXNESS',
+    ], text=True).strip()
+    assert out == str(exness)
+
+
+def test_xs_never_uses_a_generic_terminal_it_cannot_log_in_to(tmp_path):
+    home = tmp_path / "home"
+    generic = home / ".wine/drive_c/Program Files/MetaTrader 5"
+    generic.mkdir(parents=True)
+    (generic / "terminal64.exe").write_bytes(b"MZ")
+    out = subprocess.run([
+        "bash", "-c",
+        f'. "{LIGHTNING}/mt5_brokers.sh"; HOME="{home}"; WINEPREFIX="{home}/.wine"; '
+        'mt5_broker_installed_dir XS',
+    ], text=True, capture_output=True)
+    assert out.returncode != 0
+    assert out.stdout.strip() == ""

@@ -49,7 +49,7 @@ mt5_broker_installer_url() {
     EXNESS) printf 'https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe\n' ;;
     HFM) printf 'https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe\n' ;;
     DERIV) printf 'https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe\n' ;;
-    XS) printf 'https://www.xs.com/\n' ;;
+    XS) return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -124,6 +124,35 @@ mt5_program_files() {
   printf '%s/drive_c/Program Files\n' "${WINEPREFIX:-$HOME/.wine}"
 }
 
+# Every Wine prefix that may hold an MT5 terminal. The Studio owner can keep
+# one prefix per broker (.wine, .wine-exness, .wine-hfm, ...), so discovery
+# must never look only at the current WINEPREFIX.
+mt5_wine_prefixes() {
+  local p studio="${LIGHTNING_STUDIO_ROOT:-/teamspace/studios}"
+  {
+    [ -n "${WINEPREFIX:-}" ] && printf '%s\n' "$WINEPREFIX"
+    if [ -n "${MT5_WINE_PREFIXES:-}" ]; then
+      printf '%s\n' $MT5_WINE_PREFIXES
+    fi
+    [ -d "$HOME/.wine" ] && printf '%s\n' "$HOME/.wine"
+    find "$HOME" -maxdepth 1 -type d -name '.wine*' -print 2>/dev/null || true
+    [ -d "${ROOT:-$PWD}/.wine" ] && printf '%s\n' "${ROOT:-$PWD}/.wine"
+    if [ -d "$studio" ]; then
+      find "$studio" -maxdepth 2 -type d -name '.wine*' -print 2>/dev/null || true
+    fi
+  } | while IFS= read -r p; do
+    [ -n "$p" ] && [ -d "$p/drive_c" ] && printf '%s\n' "${p%/}"
+  done | awk '!seen[$0]++'
+  return 0
+}
+
+# Prefix that owns an absolute terminal folder.
+mt5_prefix_of_dir() {
+  case "${1:-}" in
+    */drive_c/*) printf '%s\n' "${1%%/drive_c/*}" ;;
+  esac
+}
+
 # Every folder that holds a terminal64.exe, as an absolute path, one per line.
 # All the places Wine installers really write to are scanned, not only
 # "Program Files": this studio's working terminal sits in
@@ -131,16 +160,22 @@ mt5_program_files() {
 # so ./drive.sh tried to install MT5 again and the login never started.
 mt5_installed_dirs() {
   local prefix root dir
-  prefix="${WINEPREFIX:-$HOME/.wine}"
-  for root in "$prefix/drive_c/Program Files" "$prefix/drive_c/Program" "$prefix/drive_c"; do
-    [ -d "$root" ] || continue
-    for dir in "$root"/*; do
-      [ -d "$dir" ] || continue
-      [ -f "$dir/terminal64.exe" ] && printf '%s\n' "$dir"
-    done
-    # A terminal directly in this root (for example C:\Program\terminal64.exe).
-    [ -f "$root/terminal64.exe" ] && printf '%s\n' "$root"
-  done | awk '!seen[$0]++'
+  {
+    while IFS= read -r prefix; do
+      [ -n "$prefix" ] || continue
+      for root in "$prefix/drive_c/Program Files" "$prefix/drive_c/Program" "$prefix/drive_c"; do
+        [ -d "$root" ] || continue
+        for dir in "$root"/*; do
+          [ -d "$dir" ] || continue
+          [ -f "$dir/terminal64.exe" ] && printf '%s\n' "$dir"
+        done
+        # A terminal directly in this root (for example C:\Program\terminal64.exe).
+        [ -f "$root/terminal64.exe" ] && printf '%s\n' "$root"
+      done
+    done <<EOF
+$(mt5_wine_prefixes)
+EOF
+  } | awk '!seen[$0]++'
   return 0
 }
 
@@ -299,12 +334,16 @@ mt5_dir_has_any_broker_servers() {
 # servers, then a generic folder that carries no broker servers at all.
 # A folder that belongs to another broker is never returned.
 mt5_broker_installed_dir() {
-  local broker="$1" want dir name generic=""
-  want="$(mt5_broker_dir "$broker")" || return 1
-  if [ -f "$want/terminal64.exe" ]; then
-    printf '%s\n' "$want"
-    return 0
-  fi
+  local broker="$1" want dir name generic="" prefix
+  while IFS= read -r prefix; do
+    want="$prefix/drive_c/Program Files/$(mt5_broker_dir_name "$broker")"
+    if [ -f "$want/terminal64.exe" ]; then
+      printf '%s\n' "$want"
+      return 0
+    fi
+  done <<EOF
+$(mt5_wine_prefixes)
+EOF
   while IFS= read -r dir; do
     [ -n "$dir" ] && [ -f "$dir/terminal64.exe" ] || continue
     [ "$dir" = "$want" ] && continue
@@ -327,6 +366,9 @@ mt5_broker_installed_dir() {
     # when that folder has no server list yet.
     mt5_dir_has_any_broker_servers "$dir" && continue
     mt5_dir_name_is_broker_folder "$name" && continue
+    # XS has no generic-terminal fallback: a generic MT5 terminal cannot log
+    # in to XS, so report MISSING_TERMINAL instead of pretending it is usable.
+    [ "$broker" = "XS" ] && continue
     case "$name" in
       MetaTrader*|Program)
         # C:\Program is the DERIV working folder on this Studio. Never reuse

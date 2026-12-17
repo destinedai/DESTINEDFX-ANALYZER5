@@ -1,0 +1,176 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-apk:
+    name: Build release APK and publish GitHub Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DESTINEDFX_UPLOAD_KEYSTORE_B64: ${{ secrets.DESTINEDFX_UPLOAD_KEYSTORE_B64 }}
+      DESTINEDFX_UPLOAD_STORE_PASSWORD: ${{ secrets.DESTINEDFX_UPLOAD_STORE_PASSWORD }}
+      DESTINEDFX_UPLOAD_KEY_PASSWORD: ${{ secrets.DESTINEDFX_UPLOAD_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate tag against app version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          tag_version="${tag_version%%-*}"
+          gradle_version="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
+          test -n "$gradle_version"
+          if [[ "$tag_version" != "$gradle_version" ]]; then
+            echo "::error::Tag version $tag_version does not match app versionName $gradle_version."
+            exit 1
+          fi
+          echo "VERSION=$gradle_version" >> "$GITHUB_ENV"
+          echo "Tag $GITHUB_REF_NAME matches versionName $gradle_version." >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare build inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+      - name: Decode owner release key when configured
+        id: owner-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$DESTINEDFX_UPLOAD_KEYSTORE_B64" && -n "$DESTINEDFX_UPLOAD_STORE_PASSWORD" && -n "$DESTINEDFX_UPLOAD_KEY_PASSWORD" ]]; then
+            keystore="$RUNNER_TEMP/destinedfx-owner-upload.jks"
+            printf '%s' "$DESTINEDFX_UPLOAD_KEYSTORE_B64" | base64 --decode > "$keystore"
+            chmod 600 "$keystore"
+            keytool -list -keystore "$keystore" -storetype JKS -storepass "$DESTINEDFX_UPLOAD_STORE_PASSWORD" -alias destinedfx-upload >/dev/null
+            {
+              echo "KEYSTORE_PATH=$keystore"
+              echo "STORE_PASSWORD=$DESTINEDFX_UPLOAD_STORE_PASSWORD"
+              echo "KEY_PASSWORD=$DESTINEDFX_UPLOAD_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "owner=true" >> "$GITHUB_OUTPUT"
+            echo "Owner upload key found. Building owner-signed release APK." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "owner=false" >> "$GITHUB_OUTPUT"
+            echo "Owner upload key not configured. Building an unsigned release APK and a CI-signed installable copy." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build release APK
+        shell: bash
+        env:
+          DESTINEDFX_ALLOW_UNSIGNED_RELEASE: "1"
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --stacktrace \
+            -PdestinedfxEndpointsLocked=false \
+            -PdestinedfxCodespacesHostDiscovery=false \
+            -PdestinedfxEmulatorAccepted=false
+      - name: Verify, sign fallback copy, and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          aapt2="$ANDROID_HOME/build-tools/$tools/aapt2"
+          apksigner="$ANDROID_HOME/build-tools/$tools/apksigner"
+          out="dist/release"
+          mkdir -p "$out"
+          version="$VERSION"
+          if [[ "${{ steps.owner-key.outputs.owner }}" == "true" ]]; then
+            apk="app/build/outputs/apk/release/app-release.apk"
+            test -s "$apk"
+            cp "$apk" "$out/DestinedFX-$version-release-owner-signed.apk"
+            "$apksigner" verify --verbose --print-certs "$out/DestinedFX-$version-release-owner-signed.apk" > "$out/owner-signature.txt"
+            signing="owner-upload-key"
+            release_asset="DestinedFX-$version-release-owner-signed.apk"
+          else
+            apk="app/build/outputs/apk/release/app-release-unsigned.apk"
+            test -s "$apk"
+            cp "$apk" "$out/DestinedFX-$version-release-unsigned.apk"
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/destinedfx-ci-release.jks" \
+              -storetype JKS -alias destinedfx-upload \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass 'destinedfx-ci-release' -keypass 'destinedfx-ci-release' \
+              -dname 'CN=DestinedFX CI Release, OU=CI, O=DestinedFX, L=CI, ST=CI, C=US' >/dev/null 2>&1
+            "$apksigner" sign \
+              --ks "$RUNNER_TEMP/destinedfx-ci-release.jks" \
+              --ks-key-alias destinedfx-upload \
+              --ks-pass pass:destinedfx-ci-release \
+              --key-pass pass:destinedfx-ci-release \
+              --out "$out/DestinedFX-$version-release-ci-signed.apk" \
+              "$apk"
+            "$apksigner" verify --verbose --print-certs "$out/DestinedFX-$version-release-ci-signed.apk" > "$out/ci-signature.txt"
+            signing="ci-release-key"
+            release_asset="DestinedFX-$version-release-ci-signed.apk"
+          fi
+          echo "SIGNING=$signing" >> "$GITHUB_ENV"
+          echo "RELEASE_ASSET=$release_asset" >> "$GITHUB_ENV"
+          badging="$("$aapt2" dump badging "$out/$release_asset")"
+          grep -Fq "versionName='$version'" <<<"$badging"
+          grep -Fq "versionCode='32'" <<<"$badging"
+          sha256sum "$out"/*.apk | tee "$out/SHA256SUMS.txt"
+          {
+            echo "## DestinedFX $version release APK"
+            echo ""
+            echo "Signing: $signing"
+            echo "Version: $version"
+            echo "Version code: 32"
+            echo "Tag: $GITHUB_REF_NAME"
+            echo "Commit: $GITHUB_SHA"
+            echo ""
+            echo '```'
+            cat "$out/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="dist/release"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "DestinedFX $VERSION release APK built from $GITHUB_SHA."
+            echo ""
+            echo "Signing: $SIGNING"
+            echo ""
+            if [[ "$SIGNING" == "ci-release-key" ]]; then
+              echo "No owner upload key was configured, so this release contains the unsigned release APK and a CI-signed installable copy. The CI key is not the owner production key. It is a release build, not a debug build."
+            else
+              echo "Signed with the owner upload key."
+            fi
+            echo ""
+            echo "Assets:"
+            echo '```'
+            cat "$out/SHA256SUMS.txt"
+            echo '```'
+          } > "$notes"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$out"/*.apk "$out/SHA256SUMS.txt" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "DestinedFX $VERSION release" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" "$out"/*.apk "$out/SHA256SUMS.txt" \
+              --title "DestinedFX $VERSION release" --notes-file "$notes"
+          fi
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DestinedFX-${{ env.VERSION }}-release-apk
+          path: dist/release/
+          if-no-files-found: error

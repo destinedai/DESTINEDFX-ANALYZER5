@@ -198,6 +198,29 @@ export WINEARCH="${WINEARCH:-win64}"
 . "$ROOT/scripts/lightning/wine_prefix.sh"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_terminal.sh"
+
+# The folder that really holds this broker's terminal. The branded installer
+# often ignores /path: and writes "MetaTrader 5"; the folder name must not
+# decide whether a good install is usable. Discovery searches every Wine
+# prefix, then the prefix that owns this terminal becomes the one Wine uses.
+if [ -n "${MT5_TERMINAL_DIR:-}" ]; then
+  TERMINAL_DIR="$MT5_TERMINAL_DIR"
+else
+  TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"
+fi
+if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
+  echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
+  echo "No $BROKER terminal is installed. Run:"
+  echo "  ./drivesh --broker $BROKER"
+  echo "It installs the official $BROKER terminal first."
+  exit 1
+fi
+_TERM_PREFIX="$(mt5_prefix_of_dir "$TERMINAL_DIR" 2>/dev/null || true)"
+if [ -n "$_TERM_PREFIX" ] && [ -d "$_TERM_PREFIX/drive_c" ]; then
+  export WINEPREFIX="$_TERM_PREFIX"
+fi
+unset _TERM_PREFIX
+
 wine_launch_path_fix
 # The Wine that owns the prefix. A plain wine on PATH next to staging starts
 # the terminal as a ghost process with no window and no log line.
@@ -218,22 +241,6 @@ fi
 # No live display means no window, no authorization and a 45 s wait for
 # nothing. Start Xvfb on :1 when the desktop display is dead.
 ensure_display "$DISPLAY" "$LOGS/xvfb.log" || exit 1
-
-# The folder that really holds this broker's terminal. The branded installer
-# often ignores /path: and writes "MetaTrader 5"; the folder name must not
-# decide whether a good install is usable.
-if [ -n "${MT5_TERMINAL_DIR:-}" ]; then
-  TERMINAL_DIR="$MT5_TERMINAL_DIR"
-else
-  TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"
-fi
-if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
-  echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
-  echo "No $BROKER terminal is installed. Run:"
-  echo "  ./drivesh --broker $BROKER"
-  echo "It installs the official $BROKER terminal first."
-  exit 1
-fi
 
 # The branded installer may write its server list to config while an old
 # generic Config file is present. MT5 reads Config, so sync the broker list
