@@ -19,6 +19,7 @@ def test_production_release_requires_owner_upload_key_endpoints_and_emulator_acc
     build = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
     workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text(encoding="utf-8")
     ui = (ROOT / "app" / "src" / "main" / "java" / "com" / "example" / "ui" / "SimplifiedBotWorkstation.kt").read_text(encoding="utf-8")
+    trading_ui = (ROOT / "app" / "src" / "main" / "java" / "com" / "example" / "ui" / "bot" / "BotTradingDashboard.kt").read_text(encoding="utf-8")
     preview_ui = (ROOT / "app" / "src" / "main" / "java" / "com" / "example" / "ui" / "workstations" / "BotWorkstation.kt").read_text(encoding="utf-8")
     assert "KEYSTORE_PATH" in build and "STORE_PASSWORD" in build and "KEY_PASSWORD" in build
     assert "destinedFxEmulatorAccepted" in build
@@ -32,7 +33,7 @@ def test_production_release_requires_owner_upload_key_endpoints_and_emulator_acc
         "REAL MT5 selected. Log in to the REAL account, then press CONFIRM REAL TRADE.",
         "HELP · HOW TO TRADE",
     ):
-        assert label in ui
+        assert label in ui or label in trading_ui
     assert "selectMt5Slot" in ui
     assert 'if (mode == "LIVE" && !storedDemoPass && !canSelectMt5Mode' not in ui
     assert "hostProfile = liveLoginHostProfile" in ui

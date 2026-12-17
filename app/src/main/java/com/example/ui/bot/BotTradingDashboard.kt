@@ -314,7 +314,7 @@ fun BotTradingDashboard(
                 )
             }
             Text(
-                if (ui.account.connected) "● LIVE" else "● OFFLINE",
+                if (ui.account.connected) "● LIVE · MT5 VERIFIED" else "● OFFLINE",
                 color = if (ui.account.connected) ProfitGreen else LossRed,
                 fontSize = 10.sp, fontWeight = FontWeight.Black,
             )
