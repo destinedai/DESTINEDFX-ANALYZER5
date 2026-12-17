@@ -68,7 +68,7 @@ def _manager_with_fake_host(monkeypatch, tmp_path):
 
 def test_every_supported_mt5_broker_gets_a_distinct_demo_os_identity_and_terminal_tree(monkeypatch, tmp_path):
     manager = _manager_with_fake_host(monkeypatch, tmp_path)
-    brands = ("FBS", "EXNESS", "HFM", "DERIV")
+    brands = ("FBS", "EXNESS", "HFM", "DERIV", "XS")
     reservations = [
         manager.prepare(f"pair-{brand.lower()}-demo", f"job-{index}", "acceptance-worker")
         for index, brand in enumerate(brands, start=1)

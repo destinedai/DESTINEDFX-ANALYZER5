@@ -25,6 +25,7 @@ class UniversalConnectorDispatcherTest {
         ConnectorKind.EXNESS_MT5 -> ModePath.EXNESS_MT5
         ConnectorKind.HFM_MT5 -> ModePath.HFM_MT5
         ConnectorKind.DERIV_MT5 -> ModePath.DERIV_MT5
+        ConnectorKind.XS_MT5 -> ModePath.XS_MT5
     }
 
     private fun fixture(kind: ConnectorKind): ConnectorVerification {
@@ -33,6 +34,7 @@ class UniversalConnectorDispatcherTest {
             ConnectorKind.EXNESS_MT5 -> "EXNESS"
             ConnectorKind.HFM_MT5 -> "HFM"
             ConnectorKind.DERIV_MT5, ConnectorKind.DERIV_OPTIONS -> "DERIV"
+            ConnectorKind.XS_MT5 -> "XS"
             ConnectorKind.CTRADER_ACCOUNT -> "FixtureBroker"
         }
         val identity = ModeAccountIdentity(
@@ -151,7 +153,7 @@ class UniversalConnectorDispatcherTest {
     @Test
     fun capabilityRowsAreExplicitAndManualOnlyForMt5Fallbacks() {
         val rows = UniversalConnectorCapabilities.rows
-        assertEquals(6, rows.size)
+        assertEquals(7, rows.size)
         assertFalse(rows.first { it.kind == ConnectorKind.CTRADER_ACCOUNT }.manualSignalsAvailable)
         assertTrue(rows.filter { it.kind.name.endsWith("MT5") }.all { it.manualSignalsAvailable && it.automatedOnOwnerHost })
     }

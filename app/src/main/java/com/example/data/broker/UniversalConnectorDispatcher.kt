@@ -8,6 +8,7 @@ enum class ConnectorKind {
     EXNESS_MT5,
     HFM_MT5,
     DERIV_MT5,
+    XS_MT5,
 }
 
 private fun BrokerLoginSpec.connectorKind(): ConnectorKind = when (id) {
@@ -17,6 +18,7 @@ private fun BrokerLoginSpec.connectorKind(): ConnectorKind = when (id) {
     "EXNESS_MT5" -> ConnectorKind.EXNESS_MT5
     "HFM_MT5" -> ConnectorKind.HFM_MT5
     "DERIV_MT5" -> ConnectorKind.DERIV_MT5
+    "XS_MT5" -> ConnectorKind.XS_MT5
     else -> error("Unknown BrokerLoginSpec id: $id")
 }
 
@@ -34,7 +36,7 @@ data class ConnectorEvidence(
     fun permitsConnected(kind: ConnectorKind): Boolean = when (kind) {
         ConnectorKind.DERIV_OPTIONS -> authenticatedSession && freshAccountData && accountIdentityMatched
         ConnectorKind.CTRADER_ACCOUNT -> authenticatedSession && freshAccountData && accountIdentityMatched && freshQuote
-        ConnectorKind.FBS_MT5, ConnectorKind.EXNESS_MT5, ConnectorKind.HFM_MT5, ConnectorKind.DERIV_MT5 ->
+        ConnectorKind.FBS_MT5, ConnectorKind.EXNESS_MT5, ConnectorKind.HFM_MT5, ConnectorKind.DERIV_MT5, ConnectorKind.XS_MT5 ->
             authenticatedSession && freshAccountData && terminalIdentityMatched && exactLogin && exactServer && exactCompany && exactAccountMode && freshQuote
     }
 }
@@ -68,6 +70,7 @@ object UniversalConnectorCapabilities {
             ConnectorKind.EXNESS_MT5 -> "EXNESS_MT5"
             ConnectorKind.HFM_MT5 -> "HFM_MT5"
             ConnectorKind.DERIV_MT5 -> "DERIV_MT5"
+            ConnectorKind.XS_MT5 -> "XS_MT5"
         }
         val spec = requireNotNull(BrokerLoginSpecs.byId(specId))
         ConnectorCapabilityRow(
@@ -123,6 +126,7 @@ class UniversalConnectorDispatcher(
             ConnectorKind.EXNESS_MT5 -> ModePath.EXNESS_MT5
             ConnectorKind.HFM_MT5 -> ModePath.HFM_MT5
             ConnectorKind.DERIV_MT5 -> ModePath.DERIV_MT5
+            ConnectorKind.XS_MT5 -> ModePath.XS_MT5
         }
         if (identity.path != expectedPath) return Result.failure(IllegalStateException("BLOCKED: connector returned another path identity"))
         val expectedBroker = when (kind) {
@@ -130,6 +134,7 @@ class UniversalConnectorDispatcher(
             ConnectorKind.EXNESS_MT5 -> "EXNESS"
             ConnectorKind.HFM_MT5 -> "HFM"
             ConnectorKind.DERIV_MT5 -> "DERIV"
+            ConnectorKind.XS_MT5 -> "XS"
             else -> null
         }
         if (!identity.isValid() || (expectedBroker != null && !identity.broker.equals(expectedBroker, true))) {

@@ -302,7 +302,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         "Linux configuration health must use actual root host-agent isolation evidence, not a hard-coded BLOCKED response.",
     )
 
-    required_mt5 = {"FBS", "EXNESS", "HFM", "DERIV"}
+    required_mt5 = {"FBS", "EXNESS", "HFM", "DERIV", "XS"}
     mt5_routes_ok = all(
         token in broker_directory and token in broker_specs and token in arming
         for token in required_mt5

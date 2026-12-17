@@ -113,6 +113,13 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         hasFreshQuote -> "Live"
         else -> "Waiting for live feed"
     }
+    val cdaHeader = when (selectedScreen) {
+        DestinedFXScreen.Home -> "CDA CONTROL"
+        DestinedFXScreen.Brokers -> "BROKERS"
+        DestinedFXScreen.Settings -> "SETTINGS"
+        DestinedFXScreen.Bot -> "TRADE"
+        else -> ""
+    }
 
     Scaffold(
         containerColor = DarkBackground,
@@ -134,15 +141,17 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                         )
                         // MT5-style header: pair name and timeframe only.
                         Text(
-                            text = activeSymbol,
+                            text = cdaHeader.ifBlank { activeSymbol },
                             fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary,
                             modifier = Modifier.testTag("workspace_header_title")
                         )
-                        Text(
-                            text = selectedTimeframe,
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ElectricCyan,
-                            fontFamily = FontFamily.Monospace
-                        )
+                        if (cdaHeader.isBlank()) {
+                            Text(
+                                text = selectedTimeframe,
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ElectricCyan,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                         if (!hasFreshQuote) {
                             Text(
                                 text = tr("Connecting...", "Connexion...", "Conectando..."),
@@ -164,7 +173,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     .navigationBarsPadding()
                     .border(BorderStroke(1.dp, CardBorder.copy(alpha = 0.8f)))
             ) {
-                // Keep the five owner-priority workspaces visible without opening another menu.
+                // Keep the four CDA workspaces visible without opening another menu.
                 val bottomSelectedScreen = selectedScreen.takeIf { it in DestinedFXScreen.primaryScreens }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
@@ -226,6 +235,16 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     }
                 }
                 when (selectedScreen) {
+                    DestinedFXScreen.Home -> CdaHomeTab(
+                        viewModel,
+                        onOpenBrokers = { viewModel.selectScreen(DestinedFXScreen.Brokers) },
+                        onOpenTrade = { viewModel.selectScreen(DestinedFXScreen.Bot) },
+                    )
+                    DestinedFXScreen.Brokers -> CdaBrokersTab(
+                        viewModel,
+                        onOpenTrade = { viewModel.selectScreen(DestinedFXScreen.Bot) },
+                    )
+                    DestinedFXScreen.Settings -> CdaSettingsTab(viewModel)
                     DestinedFXScreen.Quotes -> QuotesTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.Charts -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })

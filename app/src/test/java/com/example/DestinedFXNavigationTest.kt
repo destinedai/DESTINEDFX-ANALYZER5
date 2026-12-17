@@ -15,7 +15,7 @@ class DestinedFXNavigationTest {
     @Test
     fun primaryNavigationExposesTheFourMt5TabsInOrder() {
         assertEquals(
-            listOf("Quotes", "Charts", "Trade", "History"),
+            listOf("Home", "Brokers", "Trade", "Settings"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
         assertEquals(4, DestinedFXScreen.primaryScreens.size)
@@ -27,7 +27,7 @@ class DestinedFXNavigationTest {
         assertFalse(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.Calendar))
         assertFalse(DestinedFXScreen.moreScreens.contains(DestinedFXScreen.More))
         assertTrue(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.Bot))
-        assertTrue(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.TradeReview))
+        assertTrue(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.Settings))
         assertFalse(DestinedFXScreen.moreScreens.any { it in DestinedFXScreen.primaryScreens })
         assertTrue(DestinedFXScreen.allScreens.containsAll(DestinedFXScreen.primaryScreens))
         assertEquals(DestinedFXScreen.allScreens.size, DestinedFXScreen.allScreens.distinctBy { it.tag }.size)

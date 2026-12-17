@@ -320,7 +320,7 @@ open class DestinedFXViewModel(
     val botLot = MutableStateFlow(if (isPreview) 0.01 else app.secretsManager.getBotLot())
     val scanProgressStage = MutableStateFlow("")
     val riskPercent = MutableStateFlow(0.25)
-    val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Quotes)
+    val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Home)
     val selectedMt5Mode = MutableStateFlow(if (isPreview) "DEMO" else app.secretsManager.getSelectedMT5Mode())
     val selectedMt5BrokerBrand = MutableStateFlow(if (isPreview) "FBS" else app.secretsManager.getSelectedMT5BrokerBrand())
     // Analyzer follows the most recently identity-verified MT5 login without changing the Bot's
@@ -331,7 +331,7 @@ open class DestinedFXViewModel(
     fun selectMt5AccountProfile(brand: String, mode: String): Boolean {
         val b = brand.trim().uppercase()
         val m = mode.trim().uppercase()
-        if (b !in setOf("FBS", "EXNESS", "HFM", "DERIV") || m !in setOf("DEMO", "LIVE")) return false
+        if (b !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") || m !in setOf("DEMO", "LIVE")) return false
         val currentProfile = "${selectedMt5BrokerBrand.value}_${selectedMt5Mode.value}"
         val requestedProfile = "${b}_${m}"
         if (!isPreview && requestedProfile != currentProfile &&
@@ -358,7 +358,7 @@ open class DestinedFXViewModel(
     fun selectAnalyzerMt5AccountProfile(brand: String, mode: String): Boolean {
         val b = brand.trim().uppercase()
         val m = mode.trim().uppercase()
-        if (b !in setOf("FBS", "EXNESS", "HFM", "DERIV") || m !in setOf("DEMO", "LIVE")) return false
+        if (b !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") || m !in setOf("DEMO", "LIVE")) return false
         selectedAnalyzerMt5BrokerBrand.value = b
         selectedAnalyzerMt5Mode.value = m
         return true
@@ -1379,7 +1379,7 @@ open class DestinedFXViewModel(
             quickHostError.value = "Host start and /health verification are in progress."
             try {
                 val brand = app.secretsManager.getSelectedMT5BrokerBrand().uppercase()
-                    .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV") } ?: "FBS"
+                    .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") } ?: "FBS"
                 val profile = "${brand}_DEMO"
                 val bridge = MT5RemoteBridgeClient(
                     secrets = app.secretsManager,

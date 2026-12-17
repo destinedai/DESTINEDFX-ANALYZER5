@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-BROKERS = ("FBS", "EXNESS", "HFM", "DERIV")
+BROKERS = ("FBS", "EXNESS", "HFM", "DERIV", "XS")
 MAX_BYTES = 65536
 CONFIRMATION = "CONFIRM REAL TRADE"
 

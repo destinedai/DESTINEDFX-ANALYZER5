@@ -16,11 +16,11 @@ class BrokerLoginSpecTest {
     fun c1ContainsExactlyTheRequestedLoginPaths() {
         assertEquals(
             setOf(
-                "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER",
+                "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "XS_MT5", "CTRADER",
             ),
             BrokerLoginSpecs.all.map { it.id }.toSet(),
         )
-        assertEquals(7, BrokerLoginSpecs.all.size)
+        assertEquals(8, BrokerLoginSpecs.all.size)
     }
 
     @Test
@@ -47,7 +47,7 @@ class BrokerLoginSpecTest {
     @Test
     fun realAccountLinksDoNotReuseTheDemoSignupUrl() {
         val verifiedAccountRoutes = setOf(
-            "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "CTRADER",
+            "DERIV_OPTIONS", "DERIV_CTRADER", "DERIV_MT5", "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "XS_MT5", "CTRADER",
         )
         BrokerLoginSpecs.all.filter { it.id in verifiedAccountRoutes }.forEach { spec ->
             assertTrue(spec.id, spec.realAccountUrl != spec.demoSignupUrl)
@@ -72,7 +72,7 @@ class BrokerLoginSpecTest {
         BrokerLoginSpecs.all.forEach { spec ->
             assertEquals(1, BrokerLoginSpecs.forConnector(spec.connector).count { it.id == spec.id })
         }
-        assertEquals(4, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
+        assertEquals(5, BrokerLoginSpecs.forConnector(LoginConnector.MT5_TERMINAL).size)
         assertEquals(2, BrokerLoginSpecs.forConnector(LoginConnector.CTRADER).size)
     }
 
@@ -102,6 +102,7 @@ class BrokerLoginSpecTest {
             "EXNESS_MT5" to com.example.data.broker.ModePath.EXNESS_MT5,
             "HFM_MT5" to com.example.data.broker.ModePath.HFM_MT5,
             "DERIV_MT5" to com.example.data.broker.ModePath.DERIV_MT5,
+            "XS_MT5" to com.example.data.broker.ModePath.XS_MT5,
         )
         val now = 1_800_000_000_000L
         val policy = com.example.data.broker.ModeArmingPolicy(nowMs = { now })

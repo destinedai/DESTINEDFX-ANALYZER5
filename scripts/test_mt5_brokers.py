@@ -99,7 +99,7 @@ exit 0
 
 def make_repo(tmp: Path, *, installed=None, secrets=None, server_override=None) -> tuple[Path, Path]:
     repo = tmp / "repo"
-    for name in ("common.sh", "wine_prefix.sh", "mt5_terminal.sh", "mt5_brokers.sh",
+    for name in ("common.sh", "wine_prefix.sh", "wine_net.sh", "mt5_terminal.sh", "mt5_brokers.sh",
                  "mt5_login.sh", "setup_broker_mt5.sh"):
         dest = repo / "scripts" / "lightning" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -202,7 +202,7 @@ def test_unknown_broker_is_rejected(tmp_path):
 
 def test_only_four_brokers_are_accepted():
     text = (LIGHTNING / "mt5_brokers.sh").read_text()
-    assert "FBS|EXNESS|HFM|DERIV" in text
+    assert "FBS|EXNESS|HFM|DERIV|XS" in text
     for extra in ("ICMARKETS", "PEPPERSTONE", "XM", "OANDA"):
         assert extra not in text
 
@@ -357,7 +357,7 @@ def make_install_repo(tmp_path: Path, *, mode: str = "ok", xvfb: bool = False,
                       wineserver_lock: bool = False):
     """Fake Wine prefix + fake wine that installs, or hangs on purpose."""
     repo = tmp_path / "repo"
-    for name in ("wine_prefix.sh", "mt5_terminal.sh", "mt5_brokers.sh", "setup_broker_mt5.sh"):
+    for name in ("wine_prefix.sh", "wine_net.sh", "mt5_terminal.sh", "mt5_brokers.sh", "setup_broker_mt5.sh"):
         dest = repo / "scripts" / "lightning" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text((LIGHTNING / name).read_text())
@@ -423,7 +423,7 @@ def run_setup(repo: Path, home: Path, bin_dir: Path, broker: str, **extra):
     return out, time.monotonic() - started
 
 
-def test_install_works_for_all_four_brokers(tmp_path):
+def test_install_works_for_all_five_brokers(tmp_path):
     for broker, (folder, label, _other, _login, _server) in BROKERS.items():
         work = tmp_path / broker
         work.mkdir()

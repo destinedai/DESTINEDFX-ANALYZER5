@@ -88,7 +88,7 @@ if [ -z "$_PROOF_BROKER" ] && [ -n "${MT5_BROKER:-}" ]; then
   _PROOF_BROKER="$MT5_BROKER"
 fi
 if [ -z "$_PROOF_BROKER" ]; then
-  for _b in FBS EXNESS HFM DERIV; do
+  for _b in FBS EXNESS HFM DERIV XS; do
     _d="$(mt5_broker_installed_dir "$_b" 2>/dev/null || true)"
     [ -n "$_d" ] || continue
     if pgrep -af 'terminal64\.exe' 2>/dev/null | grep -qF "$_d"; then

@@ -51,7 +51,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
     val secrets = viewModel.app.secretsManager
     val brand = remember {
         secrets.getSelectedMT5BrokerBrand().uppercase()
-            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV") } ?: "FBS"
+            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") } ?: "FBS"
     }
     val profile = remember(brand) { "${brand}_DEMO" }
     val client = remember(brand) {

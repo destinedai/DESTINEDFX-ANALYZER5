@@ -1082,11 +1082,11 @@ class SecretsManager internal constructor(
 
     fun getSelectedMT5BrokerBrand(): String =
         (prefs.getString("mt5_selected_broker_brand", "FBS") ?: "FBS").uppercase()
-            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV") } ?: "FBS"
+            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") } ?: "FBS"
 
     fun saveSelectedMT5BrokerBrand(brand: String): Boolean {
         val normalized = brand.trim().uppercase()
-        if (!isSecureStorageAvailable || normalized !in setOf("FBS", "EXNESS", "HFM", "DERIV")) return false
+        if (!isSecureStorageAvailable || normalized !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) return false
         return prefs.edit().putString("mt5_selected_broker_brand", normalized).commit()
     }
 
@@ -1237,7 +1237,7 @@ class SecretsManager internal constructor(
     /** Configured profile namespaces that have a saved opaque app token; no token values are returned. */
     fun getConfiguredMT5AccountProfileKeys(): List<String> {
         if (!isSecureStorageAvailable) return emptyList()
-        val knownBrands = setOf("FBS", "EXNESS", "HFM", "DERIV")
+        val knownBrands = setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")
         return prefs.all.keys.asSequence()
             .filter { it.startsWith("mt5_account_") && it.endsWith("_bridge_token") }
             .map { it.removePrefix("mt5_account_").removeSuffix("_bridge_token").uppercase() }
@@ -1305,7 +1305,7 @@ class SecretsManager internal constructor(
 
     /** Stable account slots. Each slot is an independent encrypted namespace; no DEMO/LIVE values are shared. */
     fun getManagedMT5AccountRegistry(): List<com.example.data.mt5.MT5AccountSlot> {
-        val slots = listOf("FBS", "EXNESS", "HFM", "DERIV").flatMap { brand ->
+        val slots = listOf("FBS", "EXNESS", "HFM", "DERIV", "XS").flatMap { brand ->
             listOf("DEMO", "LIVE").map { mode ->
                 val key = "${brand}_${mode}"
                 com.example.data.mt5.MT5AccountSlot(

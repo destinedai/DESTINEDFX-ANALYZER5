@@ -99,6 +99,27 @@
         "https://deriv.com/help-centre-question/how-to-log-in-to-deriv-mt5-account",
         "https://experts.deriv.com/insights/your-guide-to-deriv-mt5-the-world-famous-cfd-trading-platform"
       ]
+    },
+    {
+      "spec_id": "XS_MT5",
+      "brand_id": "XS",
+      "demo": {
+        "server_names": [
+          "ACCOUNT-SPECIFIC XS MT5 DEMO server"
+        ],
+        "network_endpoints": [],
+        "network_note": "Needs the exact server shown in this XS account's MT5 login details."
+      },
+      "real": {
+        "server_names": [
+          "ACCOUNT-SPECIFIC XS MT5 LIVE server"
+        ],
+        "network_endpoints": [],
+        "network_note": "Needs the exact server shown in this XS account's MT5 login details."
+      },
+      "source_urls": [
+        "https://www.xs.com/"
+      ]
     }
   ]
 }

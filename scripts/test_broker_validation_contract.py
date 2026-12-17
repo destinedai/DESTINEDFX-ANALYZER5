@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "scripts/broker_validation_config.json"
 SCRIPT = ROOT / "scripts/test_broker_validation.py"
-EXPECTED = {"FBS_MT5", "EXNESS_MT5", "HFM_MT5", "DERIV_MT5"}
+EXPECTED = {"FBS_MT5", "EXNESS_MT5", "HFM_MT5", "DERIV_MT5", "XS_MT5"}
 EXPECTED_HFM_HOST = "mt5-europe1.dcglobalfarm.com"
 
 SPEC = importlib.util.spec_from_file_location("broker_validator", SCRIPT)
@@ -20,11 +20,11 @@ class BrokerValidationContractTests(unittest.TestCase):
         cls.data = json.loads(CONFIG.read_text(encoding="utf-8"))
         cls.by_id = {item["spec_id"]: item for item in cls.data["brokers"]}
 
-    def test_exactly_four_configured_mt5_brokers(self):
-        self.assertEqual(4, len(self.data["brokers"]))
+    def test_exactly_five_configured_mt5_brokers(self):
+        self.assertEqual(5, len(self.data["brokers"]))
         self.assertEqual(EXPECTED, set(self.by_id))
 
-    def test_kotlin_parser_finds_the_four_actual_mt5_login_specs(self):
+    def test_kotlin_parser_finds_the_five_actual_mt5_login_specs(self):
         self.assertEqual(EXPECTED, VALIDATOR.read_mt5_specs())
 
     def test_every_broker_has_demo_and_real_server_identity_labels(self):
@@ -48,7 +48,7 @@ class BrokerValidationContractTests(unittest.TestCase):
         )
 
     def test_account_assigned_brokers_are_skipped_without_failing_gate(self):
-        for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5"):
+        for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5", "XS_MT5"):
             for mode in ("demo", "real"):
                 with self.subTest(broker=spec_id, mode=mode):
                     entry = self.by_id[spec_id][mode]
@@ -70,7 +70,7 @@ class BrokerValidationContractTests(unittest.TestCase):
         self.assertNotIn("443", source)
 
     def test_missing_owner_servers_are_not_network_failures(self):
-        for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5"):
+        for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5", "XS_MT5"):
             for mode in ("demo", "real"):
                 result = VALIDATOR.probe_mode(self.by_id[spec_id][mode], 1.0)
                 self.assertNotEqual("FAIL", result["result"])

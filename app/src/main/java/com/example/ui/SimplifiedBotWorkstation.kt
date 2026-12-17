@@ -459,7 +459,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         while (true) {
             val now = System.currentTimeMillis()
             val activeLeases = buildList {
-                listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
+                listOf("FBS", "EXNESS", "HFM", "DERIV", "XS").forEach { brand ->
                     val generation = secrets.getManagedMT5CredentialGeneration("${brand}_LIVE")
                     val identity = com.example.data.broker.ModeAccountIdentity(
                         com.example.data.broker.ModePath.valueOf("${brand}_MT5"), brand,
@@ -509,7 +509,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     val autoPairStartupStatus by viewModel.bridgePairingStartupStatus.collectAsStateWithLifecycle()
     val bridge = remember(mt5Profile, selectedMt5Broker, mt5Mode) {
-        if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
+        if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) {
             mt5Client(mt5Profile, mt5Mode, selectedMt5Broker)
         } else null
     }
@@ -725,7 +725,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
     LaunchedEffect(broker, mt5Profile, mt5Mode, autoPairStartupStatus) {
-        if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV")) {
+        if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) {
             login = secrets.getManagedMT5AccountLogin(mt5Profile)
             server = secrets.getManagedMT5AccountServer(mt5Profile)
             accessType = "MASTER"

@@ -68,6 +68,8 @@ object BrokerLoginSpecs {
     private const val HFM_HOME = "https://www.hfm.com/"
     private const val HFM_SIGNUP = "https://register.hfm.com/int/en/new-demo-account"
     private const val HFM_LOGIN = "https://my.hfm.com/int/en/login"
+    private const val XS_REAL_ACCOUNT = "https://www.xs.com/en/trading-accounts/"
+const val XS_HOME = "https://www.xs.com/"
     private const val CTRADER_AUTH = "https://help.ctrader.com/open-api/account-authentication/"
     private const val CTRADER_HOME = "https://www.ctrader.com/"
     private const val CTRADER_BROKERS = "https://ctrader.com/brokers/"
@@ -90,6 +92,7 @@ object BrokerLoginSpecs {
         "FBS" to listOf("FBS", "FBS Markets Inc.", "FBS Markets Ltd"),
         "EXNESS" to listOf("Exness", "Exness Technologies Ltd", "Exness (SC) Ltd"),
         "HFM" to listOf("HFM", "HF Markets", "HF Markets (SV) Ltd", "HF Markets (Seychelles) Ltd"),
+        "XS" to listOf("XS", "XS.com", "XS Markets"),
     )
     private fun mt5Servers(): List<ServerSuggestion> {
         // MT5 server names are account-issued values. Never prefill or suggest guessed names.
@@ -154,6 +157,14 @@ object BrokerLoginSpecs {
             capabilityRow = "Owner-hosted genuine MT5 terminal; exact broker-issued server and company identity are required.",
         ),
         BrokerLoginSpec(
+            id = "XS_MT5", displayName = "XS MT5", connector = LoginConnector.MT5_TERMINAL,
+            fields = mt5Fields, fieldLabels = mt5Labels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
+            connectedEvidence = setOf("fresh EA heartbeat", "exact login", "exact server", "company alias match", "terminal mode match"),
+            demoSignupUrl = XS_HOME, realAccountUrl = XS_REAL_ACCOUNT, passwordRecoveryUrl = XS_HOME, sourceUrls = listOf(XS_HOME, XS_REAL_ACCOUNT, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
+            serverSuggestions = mt5Servers(), companyAliases = mt5Aliases("XS"),
+            capabilityRow = "Owner-hosted genuine XS MT5 terminal; exact broker-issued server is required and never guessed.",
+        ),
+        BrokerLoginSpec(
             id = "CTRADER", displayName = "Generic cTrader", connector = LoginConnector.CTRADER,
             fields = ctraderFields, fieldLabels = ctraderLabels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
             connectedEvidence = setOf("Spotware-approved app", "owner grant", "fresh account data", "fresh quote", "account identity match"),
@@ -163,8 +174,8 @@ object BrokerLoginSpecs {
         ),
     )
 
-    /** Broker selector rows: exactly Deriv, Exness, FBS, HFM (MT5) in this order. */
-    val SELECTOR_IDS = listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5")
+    /** Broker selector rows: Deriv, Exness, FBS, HFM and XS (MT5). */
+    val SELECTOR_IDS = listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5", "XS_MT5")
     val selector: List<BrokerLoginSpec> = SELECTOR_IDS.map { id -> all.first { it.id == id } }
 
     fun byId(id: String): BrokerLoginSpec? = all.firstOrNull { it.id == id.trim().uppercase() }

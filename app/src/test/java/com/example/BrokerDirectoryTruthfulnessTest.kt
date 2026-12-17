@@ -16,13 +16,13 @@ class BrokerDirectoryTruthfulnessTest {
 
     @Test
     fun brokerSelectorIsExactlyDerivExnessFbsHfmInOrder() {
-        assertEquals(4, BrokerDirectory.allBrokers.size)
-        assertEquals(listOf("DERIV", "EXNESS", "FBS", "HFM"), BrokerDirectory.allBrokers.map { it.brandId })
+        assertEquals(5, BrokerDirectory.allBrokers.size)
+        assertEquals(listOf("DERIV", "EXNESS", "FBS", "HFM", "XS"), BrokerDirectory.allBrokers.map { it.brandId })
 
         val rows = BrokerCatalog.rows()
-        assertEquals(4, rows.size)
-        assertEquals(listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5"), rows.map { it.specId })
-        assertEquals(listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5"), BrokerLoginSpecs.selector.map { it.id })
+        assertEquals(5, rows.size)
+        assertEquals(listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5", "XS_MT5"), rows.map { it.specId })
+        assertEquals(listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5", "XS_MT5"), BrokerLoginSpecs.selector.map { it.id })
     }
 
     @Test
@@ -45,7 +45,7 @@ class BrokerDirectoryTruthfulnessTest {
             assertTrue(q, BrokerCatalog.search(BrokerCatalog.rows(), q).isEmpty())
         }
         assertEquals(
-            "Not supported - Use Deriv / Exness / FBS / HFM or Manual Custom Server",
+            "Not supported - Use Deriv / Exness / FBS / HFM / XS or Manual Custom Server",
             BrokerCatalog.EMPTY_STATE,
         )
         assertEquals(listOf("EXNESS"), BrokerDirectory.searchBrokers("exness").map { it.brandId })

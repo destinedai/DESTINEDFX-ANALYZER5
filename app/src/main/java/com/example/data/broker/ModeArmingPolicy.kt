@@ -4,12 +4,12 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 enum class ModePath {
-    DERIV_OPTIONS, CTRADER_ACCOUNT, FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5;
+    DERIV_OPTIONS, CTRADER_ACCOUNT, FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5, XS_MT5;
 
     val leaseDurationMs: Long
         get() = when (this) {
             DERIV_OPTIONS -> 60L * 60L * 1000L
-            FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5 -> 15L * 60L * 1000L
+            FBS_MT5, EXNESS_MT5, HFM_MT5, DERIV_MT5, XS_MT5 -> 15L * 60L * 1000L
             CTRADER_ACCOUNT -> 0L
         }
 }
@@ -28,7 +28,7 @@ data class ModeAccountIdentity(
 ) {
     fun isValid(): Boolean =
         mode != AccountMode.UNKNOWN && broker.isNotBlank() && accountId.isNotBlank() && credentialGeneration.isNotBlank() &&
-            (path !in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5) || server.isNotBlank())
+            (path !in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5, ModePath.XS_MT5) || server.isNotBlank())
 
     fun sameLogicalAccount(other: ModeAccountIdentity): Boolean =
         path == other.path && broker.equals(other.broker, true) && accountId == other.accountId && server == other.server
@@ -155,7 +155,7 @@ class ModeArmingPolicy(
     fun armLive(request: LiveArmRequest): Result<ModeLiveLease> {
         val identity = request.identity
         val now = nowMs()
-        val isMt5 = identity.path in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5)
+        val isMt5 = identity.path in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5, ModePath.XS_MT5)
         if (isMt5) {
             val verification = request.liveVerification
             val reason = when {
@@ -223,7 +223,7 @@ class ModeArmingPolicy(
 
     fun liveDecision(identity: ModeAccountIdentity, now: Long = nowMs(), hostProfile: HostProfile = HostProfile.EPHEMERAL): ModeDecision {
         if (identity.mode != AccountMode.LIVE) return ModeDecision(false, "BLOCKED", "LIVE_PROFILE_REQUIRED")
-        val isMt5 = identity.path in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5)
+        val isMt5 = identity.path in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5, ModePath.XS_MT5)
         if (isMt5) {
             if (!identity.isValid()) return ModeDecision(false, "BLOCKED", "LIVE_ACCOUNT_IDENTITY_INCOMPLETE")
             val lease = liveLeases[identity.fingerprint()]

@@ -66,10 +66,10 @@ class BrokerLoginModelTest {
     // ---- Brokers list and search ----
     @Test fun rowsComeFromTheSpecsAndNeverInventCompanyNames() {
         val rows = BrokerCatalog.rows()
-        assertEquals(listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5"), rows.map { it.specId })
+        assertEquals(listOf("DERIV_MT5", "EXNESS_MT5", "FBS_MT5", "HFM_MT5", "XS_MT5"), rows.map { it.specId })
         assertEquals("Deriv.com Limited", rows.first { it.specId == "DERIV_MT5" }.title)
         assertEquals("FBS Markets Inc.", rows.first { it.specId == "FBS_MT5" }.title)
-        rows.filter { it.specId in setOf("EXNESS_MT5", "HFM_MT5") }.forEach { assertFalse(it.companyVerified) }
+        rows.filter { it.specId in setOf("EXNESS_MT5", "HFM_MT5", "XS_MT5") }.forEach { assertFalse(it.companyVerified) }
         assertEquals("Exness MT5", rows.first { it.specId == "EXNESS_MT5" }.title)
     }
 
@@ -418,7 +418,7 @@ class BrokerLoginModelTest {
         // FIXTURE only: exercises the common app contract, not external provider authentication.
         val paths = listOf(
             "DERIV_OPTIONS", "DERIV_CTRADER", "CTRADER",
-            "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "DERIV_MT5",
+            "FBS_MT5", "EXNESS_MT5", "HFM_MT5", "DERIV_MT5", "XS_MT5",
         ).map { BrokerLoginSpecs.byId(it)!! }
 
         for (spec in paths) {

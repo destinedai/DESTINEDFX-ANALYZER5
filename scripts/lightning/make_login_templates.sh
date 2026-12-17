@@ -24,7 +24,7 @@ default_server() {
   esac
 }
 
-for broker in FBS EXNESS HFM DERIV; do
+for broker in FBS EXNESS HFM DERIV XS; do
   lower="$(printf '%s' "$broker" | tr 'A-Z' 'a-z')"
   for mode in DEMO LIVE; do
     file="$SECRETS/$lower-$(printf '%s' "$mode" | tr 'A-Z' 'a-z').ini"

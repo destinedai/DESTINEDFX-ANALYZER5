@@ -2378,7 +2378,7 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
     fernet,worker_secret=managed_config()
     if not x.consent or x.access_type not in ('MASTER','INVESTOR') or x.account_mode not in (None,'DEMO','LIVE') or not x.login.isdigit() or not 1 <= len(x.login) <= 20 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',x.server) or any(ord(ch)<32 or ord(ch)==127 for ch in x.password): raise HTTPException(422,'Consent, account number, exact server name, account mode, and valid access_type are required')
     brand=x.broker_brand.strip().upper()
-    if brand not in ('FBS','EXNESS','HFM','DERIV'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
+    if brand not in ('FBS','EXNESS','HFM','DERIV','XS'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -3097,7 +3097,7 @@ def auto_pair_app(request:Request, body:dict,
     brand=str(body.get('broker_brand','')).strip().upper()
     mode=str(body.get('account_mode','')).strip().upper()
     device_id=str(body.get('device_id','')).strip().lower()
-    if brand not in ('FBS','EXNESS','HFM','DERIV') or mode not in ('DEMO','LIVE'):
+    if brand not in ('FBS','EXNESS','HFM','DERIV','XS') or mode not in ('DEMO','LIVE'):
         raise HTTPException(422,detail={'code':'PROFILE_INVALID','message':'A supported broker and account mode are required'})
     ip=client_ip(request)
     timestamp=time.time()
@@ -4346,7 +4346,7 @@ def _host_token_ok(request: Request, supplied: str | None) -> bool:
 
 
 def _host_profile_parts(profile: str) -> tuple[str, str] | None:
-    match = re.fullmatch(r'(FBS|EXNESS|HFM|DERIV)_(DEMO|LIVE)', str(profile or '').strip().upper())
+    match = re.fullmatch(r'(FBS|EXNESS|HFM|DERIV|XS)_(DEMO|LIVE)', str(profile or '').strip().upper())
     return (match.group(1), match.group(2)) if match else None
 
 
@@ -4466,7 +4466,7 @@ def app_start_mt5_host(body: dict, authorization: str | None = Header(default=No
     p = auth(authorization, 'app')
     brand = str(body.get('broker', '')).strip().upper()
     mode = str(body.get('mode', '')).strip().upper()
-    if brand not in ('FBS', 'EXNESS', 'HFM', 'DERIV') or mode not in ('DEMO', 'LIVE'):
+    if brand not in ('FBS', 'EXNESS', 'HFM', 'DERIV', 'XS') or mode not in ('DEMO', 'LIVE'):
         raise HTTPException(422, detail={'code': 'PROFILE_INVALID', 'message': 'A supported broker and mode are required'})
     with tx() as c:
         managed = c.execute(

@@ -72,17 +72,17 @@ allowWeekendGap = false,
     @Test
     fun testMobileNavigationHasExactlyFourMt5Tabs() {
         assertEquals(
-            listOf("Quotes", "Charts", "Trade", "History"),
+            listOf("Home", "Brokers", "Trade", "Settings"),
             DestinedFXScreen.primaryScreens.map { it.title }
         )
         assertEquals(emptyList<DestinedFXScreen>(), DestinedFXScreen.moreScreens)
         assertEquals(
-            listOf(DestinedFXScreen.Quotes, DestinedFXScreen.Charts, DestinedFXScreen.Bot, DestinedFXScreen.TradeReview),
+            listOf(DestinedFXScreen.Home, DestinedFXScreen.Brokers, DestinedFXScreen.Bot, DestinedFXScreen.Settings),
             DestinedFXScreen.primaryScreens
         )
         assertEquals(DestinedFXScreen.allScreens, DestinedFXScreen.primaryScreens)
         assertEquals("nav_tab_trade", DestinedFXScreen.Bot.tag)
-        assertEquals("nav_tab_history", DestinedFXScreen.TradeReview.tag)
+        assertEquals("nav_tab_settings", DestinedFXScreen.Settings.tag)
         assertFalse(DestinedFXScreen.primaryScreens.contains(DestinedFXScreen.More))
         assertFalse(DestinedFXScreen.primaryScreens.any { it.title == "More" || it.title == "Terminal" })
     }

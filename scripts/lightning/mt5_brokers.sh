@@ -16,11 +16,11 @@
 #   HFM    https://www.hfm.com/int/en/platforms/mt5-terminal
 #   DERIV  https://deriv.com/trading-platforms/deriv-mt5
 # Never swap these for a guessed URL.
-mt5_broker_list() { printf '%s\n' FBS EXNESS HFM DERIV; }
+mt5_broker_list() { printf '%s\n' FBS EXNESS HFM DERIV XS; }
 
 mt5_broker_known() {
   case "$(printf '%s' "${1:-}" | tr 'a-z' 'A-Z')" in
-    FBS|EXNESS|HFM|DERIV) return 0 ;;
+    FBS|EXNESS|HFM|DERIV|XS) return 0 ;;
   esac
   return 1
 }
@@ -38,6 +38,7 @@ mt5_broker_dir_name() {
     EXNESS) printf 'Exness MT5\n' ;;
     HFM) printf 'HFM MT5\n' ;;
     DERIV) printf 'Deriv MT5\n' ;;
+    XS) printf 'XS MT5\n' ;;
     *) return 1 ;;
   esac
 }
@@ -48,6 +49,7 @@ mt5_broker_installer_url() {
     EXNESS) printf 'https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe\n' ;;
     HFM) printf 'https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe\n' ;;
     DERIV) printf 'https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe\n' ;;
+    XS) printf 'https://www.xs.com/\n' ;;
     *) return 1 ;;
   esac
 }
@@ -83,6 +85,7 @@ mt5_broker_server_prefix() {
     EXNESS) printf 'Exness\n' ;;
     HFM) printf 'HFMarkets\n' ;;
     DERIV) printf 'Deriv\n' ;;
+    XS) printf 'XS\n' ;;
     *) return 1 ;;
   esac
 }
@@ -314,6 +317,7 @@ mt5_broker_installed_dir() {
       EXNESS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *EXNESS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
       HFM) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *HFM*|*HOTFOREX*) printf '%s\n' "$dir"; return 0 ;; esac ;;
       DERIV) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *DERIV*) printf '%s\n' "$dir"; return 0 ;; esac ;;
+      XS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *XS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
     esac
     if [ -n "$(mt5_server_labels_in "$dir" "$broker" 2>/dev/null)" ]; then
       printf '%s\n' "$dir"
@@ -522,7 +526,7 @@ mt5_secret_broker() {
   if [ -n "$hint" ] && mt5_broker_known "$hint"; then mt5_broker_norm "$hint"; return 0; fi
   name="$(basename "$file" | tr 'a-z' 'A-Z')"
   val="$(mt5_secret_value "$file" SERVER || true)"
-  for b in FBS EXNESS HFM DERIV; do
+  for b in FBS EXNESS HFM DERIV XS; do
     case "$name" in
       *"$b"*) mt5_broker_norm "$b"; return 0 ;;
     esac
@@ -533,6 +537,7 @@ mt5_secret_broker() {
     EXNESS*) printf 'EXNESS\n'; return 0 ;;
     HFMARKETS*|HFM*) printf 'HFM\n'; return 0 ;;
     DERIV*) printf 'DERIV\n'; return 0 ;;
+    XS*) printf 'XS\n'; return 0 ;;
   esac
   # A plain mt5_login.ini with no brand is the Deriv account (legacy default).
   case "$(basename "$file")" in mt5_login.ini) printf 'DERIV\n'; return 0 ;; esac

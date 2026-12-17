@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * They are not reachable from the UI.
  */
 sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: ImageVector, val tag: String) {
+    object Home : DestinedFXScreen("Home", "CDA control centre", Icons.Default.Home, "nav_tab_home")
+    object Brokers : DestinedFXScreen("Brokers", "Broker cards and LIVE/DEMO choice", Icons.Default.AccountBalance, "nav_tab_brokers")
+    object Settings : DestinedFXScreen("Settings", "App and feed settings", Icons.Default.Settings, "nav_tab_settings")
     object Quotes : DestinedFXScreen("Quotes", "Live public quotes", Icons.Default.List, "nav_tab_quotes")
     object Charts : DestinedFXScreen("Charts", "Chart for the selected pair", Icons.Default.ShowChart, "nav_tab_charts")
     object Analyzer : DestinedFXScreen("Analyzer", "Chart analysis", Icons.Default.ShowChart, "nav_tab_chart")
@@ -26,7 +29,7 @@ sealed class DestinedFXScreen(val title: String, val purpose: String, val icon: 
 
     companion object {
         val primaryScreens: List<DestinedFXScreen>
-            get() = listOf(Quotes, Charts, Bot, TradeReview)
+            get() = listOf(Home, Brokers, Bot, Settings)
 
         val moreScreens: List<DestinedFXScreen>
             get() = emptyList()

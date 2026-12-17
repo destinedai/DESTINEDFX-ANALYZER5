@@ -250,7 +250,7 @@ class MT5RemoteBridgeClient(
         require(it == "DEMO" || it == "LIVE") { "Account mode must be DEMO or LIVE." }
     }
     val brokerBrand: String = brokerBrand.trim().uppercase().also {
-        require(it in setOf("FBS", "EXNESS", "HFM", "DERIV")) { "Unsupported MT5 broker brand." }
+        require(it in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
     }
     init { require(this.profile == "${this.brokerBrand}_${this.accountMode}") { "MT5 profile must be the explicit broker/mode slot." } }
     private val http = OkHttpClient.Builder()
@@ -604,7 +604,7 @@ class MT5RemoteBridgeClient(
             "PER_USER_TERMINAL_ISOLATION_REQUIRED: this host has not attested an accepted per-user MT5 terminal-isolation path. Broker credentials were not submitted."
         }
         require(accessType == "MASTER" || accessType == "INVESTOR")
-        require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV")) { "Unsupported MT5 broker brand." }
+        require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
         require(consent) { "Explicit consent is required before sending broker credentials." }
         require(login.trim().matches(Regex("[0-9]{1,20}"))) { "Account login must contain digits only." }
         val exactServer = server.trim()

@@ -16,17 +16,18 @@ object BrokerDirectory {
      * terminal path. Deriv Options/Multipliers API accounts use a separate
      * native connector; selecting Deriv here means a real Deriv MT5 account.
      */
-    // The selector is exactly these four, in this order. Any other broker is entered through
+    // The selector is exactly these five, in this order. Any other broker is entered through
     // "Manual / Custom Server" as free text and is never added to this list.
     val allBrokers: List<BrokerCompany> = listOf(
         BrokerCompany("DERIV", "Deriv (MT5 account)"),
         BrokerCompany("EXNESS", "Exness"),
         BrokerCompany("FBS", "FBS Markets Inc."),
         BrokerCompany("HFM", "HF Markets (HFM)"),
+        BrokerCompany("XS", "XS"),
     )
 
     const val NOT_SUPPORTED =
-        "Not supported - Use Deriv / Exness / FBS / HFM or Manual Custom Server"
+        "Not supported - Use Deriv / Exness / FBS / HFM / XS or Manual Custom Server"
 
     fun byBrandId(brandId: String): BrokerCompany? =
         allBrokers.firstOrNull { it.brandId == brandId.trim().uppercase() }

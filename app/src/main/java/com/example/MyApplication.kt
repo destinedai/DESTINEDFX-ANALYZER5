@@ -193,7 +193,7 @@ class MyApplication : Application() {
                     val pieces = profile.split("_")
                     val mode = pieces.lastOrNull().orEmpty()
                     val brand = pieces.dropLast(1).joinToString("_")
-                    if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV")) continue
+                    if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) continue
                     if (mode == "LIVE") {
                         results += "$brand LIVE: startup pairing is disabled by policy."
                         continue
@@ -250,7 +250,7 @@ class MyApplication : Application() {
     suspend fun pingManagedMt5HostActivity() {
         val secrets = _secretsManager ?: return
         if (!secrets.isSecureStorageAvailable) return
-        for (brand in listOf("FBS", "EXNESS", "HFM", "DERIV")) {
+        for (brand in listOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) {
             for (mode in listOf("DEMO", "LIVE")) {
                 val client = runCatching {
                     com.example.data.trade.MT5RemoteBridgeClient(
@@ -432,7 +432,7 @@ class MyApplication : Application() {
         bridgeNotificationScope.launch {
             while (true) {
                 runCatching {
-                    for (brand in listOf("FBS", "EXNESS", "HFM", "DERIV")) {
+                    for (brand in listOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) {
                         for (mode in listOf("DEMO", "LIVE")) {
                             val profile = "${brand}_${mode}"
                             if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) continue

@@ -7,9 +7,9 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=ROOT/"scripts/broker_validation_config.json"
 SPECS=ROOT/"app/src/main/java/com/example/data/broker/BrokerLoginSpec.kt"
-EXPECTED={"FBS_MT5","EXNESS_MT5","HFM_MT5","DERIV_MT5"}
-ORDER=("FBS_MT5","EXNESS_MT5","HFM_MT5","DERIV_MT5")
-LABELS={"FBS_MT5":"FBS","EXNESS_MT5":"Exness","HFM_MT5":"HFM","DERIV_MT5":"Deriv MT5"}
+EXPECTED={"FBS_MT5","EXNESS_MT5","HFM_MT5","DERIV_MT5","XS_MT5"}
+ORDER=("FBS_MT5","EXNESS_MT5","HFM_MT5","DERIV_MT5","XS_MT5")
+LABELS={"FBS_MT5":"FBS","EXNESS_MT5":"Exness","HFM_MT5":"HFM","DERIV_MT5":"Deriv MT5","XS_MT5":"XS MT5"}
 SKIPPED="SKIPPED - NEEDS OWNER SERVER"
 
 def read_mt5_specs():
@@ -107,7 +107,7 @@ def render(report):
     lines=[
         "# DestinedFX broker endpoint validation (read-only)","",
         f"- UTC: {report['timestamp_utc']}",f"- Commit: {report['commit']}",
-        "- Scope: exactly four MT5 broker profiles configured in this repository",
+        "- Scope: exactly five MT5 broker profiles configured in this repository",
         "- Account credentials used: NONE","- Orders/trades sent: NONE",
         "- Test: DNS plus TCP to the exact configured MT5 service port",
         "- Authenticated MT5 handshake/version: NOT PROVEN until the owner logs in with DEMO","",
