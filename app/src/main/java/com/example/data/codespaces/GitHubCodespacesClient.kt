@@ -73,7 +73,7 @@ class GitHubCodespacesClient(
         private const val API = "https://api.github.com"
         private const val DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
         private const val AUTH_EARLY_REFRESH_MS = 60_000L
-        private const val USER_AGENT = "DestinedFX-Android-Codespaces"
+        private const val USER_AGENT = "DestinedFX-Android"
     }
 
     private fun clientId(): String {
@@ -137,7 +137,7 @@ class GitHubCodespacesClient(
             val body = if (text.isBlank()) JSONObject() else runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (!response.isSuccessful && response.code != 202 && response.code != 204) {
                 val message = body.optString("message").take(160).ifBlank { "HTTP_${response.code}" }
-                throw IllegalStateException("GitHub Codespaces API rejected the request: $message")
+                throw IllegalStateException("GitHub host API rejected the request: $message")
             }
             return body
         }
@@ -283,7 +283,7 @@ class GitHubCodespacesClient(
             if (rows.length() < 100) break
             page += 1
         }
-        require(page <= 100) { "Codespaces listing exceeded the safety pagination limit." }
+        require(page <= 100) { "Host listing exceeded the safety pagination limit." }
         matchesByName.values.sortedByDescending { it.lastUsedAt }
     }
 
@@ -294,7 +294,7 @@ class GitHubCodespacesClient(
         val repository = item.optJSONObject("repository")?.optString("full_name").orEmpty()
         val ref = normalizeRef(item.optJSONObject("git_status")?.optString("ref").orEmpty())
         require(repository == EXPECTED_REPOSITORY && ref == EXPECTED_REF) {
-            "Selected Codespace no longer matches the expected repository and branch."
+            "Selected host no longer matches the expected repository and branch."
         }
         Codespace(
             name = item.optString("name").also { requireValidName(it) },
@@ -327,7 +327,7 @@ class GitHubCodespacesClient(
         val ledger = UsageLedger.parse(secrets.getCodespacesGitHubUsageLedgerJson())
         ledger.observeRunning(codespace.name, codespace.machineCpus, now)
         check(secrets.saveCodespacesGitHubUsageLedgerJson(ledger.serialize())) {
-            "Codespaces usage estimate could not be saved securely."
+            "Host usage estimate could not be saved securely."
         }
     }
 
@@ -335,7 +335,7 @@ class GitHubCodespacesClient(
         val ledger = UsageLedger.parse(secrets.getCodespacesGitHubUsageLedgerJson())
         ledger.observeStopped(codespace.name, System.currentTimeMillis())
         check(secrets.saveCodespacesGitHubUsageLedgerJson(ledger.serialize())) {
-            "Codespaces usage estimate could not be saved securely."
+            "Host usage estimate could not be saved securely."
         }
     }
 
@@ -358,7 +358,7 @@ class GitHubCodespacesClient(
     private fun validateTarget(value: Codespace) {
         requireValidName(value.name)
         require(value.repository == EXPECTED_REPOSITORY && value.gitRef == EXPECTED_REF) {
-            "Only the configured DestinedFX feature-branch Codespace can be controlled."
+            "Only the configured DestinedFX feature-branch host can be controlled."
         }
     }
 
@@ -366,13 +366,13 @@ class GitHubCodespacesClient(
         val repository = value.optJSONObject("repository")?.optString("full_name").orEmpty()
         val ref = normalizeRef(value.optJSONObject("git_status")?.optString("ref").orEmpty())
         require(repository == EXPECTED_REPOSITORY && ref == EXPECTED_REF) {
-            "GitHub Codespace repository/branch verification failed; lifecycle request was not sent."
+            "GitHub host repository/branch verification failed; lifecycle request was not sent."
         }
     }
 
     private fun requireValidName(name: String) {
         require(name.isNotBlank() && name.length <= 128 &&
-            name.matches(Regex("[A-Za-z0-9-]+"))) { "GitHub returned an invalid Codespace name." }
+            name.matches(Regex("[A-Za-z0-9-]+"))) { "GitHub returned an invalid host name." }
     }
 
     private fun normalizeRef(ref: String): String =

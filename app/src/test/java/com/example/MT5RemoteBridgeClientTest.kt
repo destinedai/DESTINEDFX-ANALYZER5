@@ -409,7 +409,7 @@ class MT5RemoteBridgeClientTest {
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(rateLimited).contains("Bridge is busy"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(signIn).contains("Management API sign-in"))
         assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(timeout).contains("taking longer to respond"))
-        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unknownHost).contains("Codespaces Main could not be reached"))
+        assertTrue(MT5RemoteBridgeClient.connectionFailureMessage(unknownHost).contains("Main could not be reached"))
         val safe = MT5RemoteBridgeClient.connectionFailureMessage(untrusted)
         assertFalse(safe.contains("raw body"))
         assertFalse(safe.contains("private data"))

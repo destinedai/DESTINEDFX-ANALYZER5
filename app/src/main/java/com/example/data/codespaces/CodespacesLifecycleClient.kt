@@ -101,11 +101,11 @@ internal fun codespacesBridgeOrigin(
 ): String {
     val name = codespaceName.trim().lowercase()
     require(name.matches(Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"))) {
-        "GitHub returned an invalid Codespace name."
+        "GitHub returned an invalid host name."
     }
     val domain = forwardingDomain.trim().lowercase().trimEnd('.')
     require(domain in DESTINEDFX_CODESPACES_FORWARDING_DOMAINS) {
-        "Unsupported GitHub Codespaces forwarding domain."
+        "Unsupported GitHub host forwarding domain."
     }
     return "https://$name-8000.$domain"
 }
@@ -119,7 +119,7 @@ internal fun codespacesManagementApiOrigin(
 ): String {
     val bridgeHost = URI(codespacesBridgeOrigin(codespaceName, forwardingDomain)).host.orEmpty()
     val suffix = "-8000.$forwardingDomain"
-    require(bridgeHost.endsWith(suffix)) { "Invalid GitHub Codespaces host identity." }
+    require(bridgeHost.endsWith(suffix)) { "Invalid GitHub host identity." }
     return "https://" + bridgeHost.removeSuffix(suffix) + "-8010.$forwardingDomain"
 }
 
@@ -290,12 +290,12 @@ class CodespacesLifecycleClient(
         val codespace = findOwnedCodespace(accessToken)
         val name = codespace.optString("name")
         val state = codespace.optString("state")
-        require(name.isNotBlank()) { "GitHub returned a Codespace without a name." }
+        require(name.isNotBlank()) { "GitHub returned a host without a name." }
         if (state.equals("Available", ignoreCase = true)) {
-            return@withContext LifecycleResult(true, name, state, "The DestinedFX Codespace is already available.")
+            return@withContext LifecycleResult(true, name, state, "The DestinedFX host is already available.")
         }
         executeSuccess(apiRequest(accessToken, "POST", "/user/codespaces/" + Uri.encode(name) + "/start"))
-        LifecycleResult(true, name, state, "GitHub accepted the Codespaces start request. The Python host supervisor starts when the container becomes available.")
+        LifecycleResult(true, name, state, "GitHub accepted the host start request. The Python host supervisor starts when the container becomes available.")
     }
 
     /**
@@ -329,7 +329,7 @@ class CodespacesLifecycleClient(
         }
         val accessToken = validAccessToken()
         val deadline = System.currentTimeMillis() + timeoutMs
-        var lastFailure = "Codespace has not reached Available state."
+        var lastFailure = "Host has not reached Available state."
         var codespaceName = ""
         var codespaceState = "UNKNOWN"
         var nextStateRefreshAt = 0L
@@ -372,7 +372,7 @@ class CodespacesLifecycleClient(
                             "Bridge durable configuration is unavailable or its terminal-isolation status is unknown."
                         }
                         check(isCodespacesForwardedBridgeOrigin(candidate)) {
-                            "Verified Bridge origin is not an approved GitHub Codespaces forwarded-host pattern."
+                            "Verified Bridge origin is not an approved GitHub host forwarding pattern."
                         }
                         check(secrets.saveManagedMT5ServiceUrl(candidate)) {
                             "The verified Bridge URL could not be saved in secure app storage."
@@ -384,7 +384,7 @@ class CodespacesLifecycleClient(
                     }
                 }
             } else {
-                lastFailure = "GitHub Codespace state is $codespaceState; waiting for Available."
+                lastFailure = "GitHub host state is $codespaceState; waiting for Available."
             }
             delay(3_000L)
         }
@@ -434,7 +434,7 @@ class CodespacesLifecycleClient(
         require(timeoutMs in 5_000L..300_000L) { "Management API discovery timeout is outside the allowed range." }
         val accessToken = validAccessToken()
         val deadline = System.currentTimeMillis() + timeoutMs
-        var lastFailure = "GitHub Codespace has not reached Available state."
+        var lastFailure = "GitHub Host has not reached Available state."
         var codespaceName = ""
         var codespaceState = "UNKNOWN"
         var nextStateRefreshAt = 0L
@@ -450,7 +450,7 @@ class CodespacesLifecycleClient(
                 for (candidate in codespacesManagementApiOriginCandidates(codespaceName)) {
                     try {
                         check(isCodespacesForwardedManagementApiOrigin(candidate)) {
-                            "Management API candidate is not a valid GitHub Codespaces forwarded port-8010 origin."
+                            "Management API candidate is not a valid GitHub host forwarded port-8010 origin."
                         }
                         val health = serviceJson(candidate, "/health")
                         check(health.first == 200 && health.second.optString("status") == "ok") {
@@ -486,7 +486,7 @@ class CodespacesLifecycleClient(
                     }
                 }
             } else {
-                lastFailure = "GitHub Codespace state is $codespaceState; waiting for Available."
+                lastFailure = "GitHub host state is $codespaceState; waiting for Available."
             }
             delay(3_000L)
         }
@@ -503,7 +503,7 @@ class CodespacesLifecycleClient(
         withContext(Dispatchers.IO) {
             val origin = managementOrigin.trim().trimEnd('/')
             require(isCodespacesForwardedManagementApiOrigin(origin)) {
-                "A verified GitHub Codespaces Management API origin is required."
+                "A verified GitHub host Management API origin is required."
             }
             val accessToken = validAccessToken()
             val request = Request.Builder()
@@ -523,9 +523,9 @@ class CodespacesLifecycleClient(
                     val detail = body.optString("detail")
                     throw IOException(
                         when (response.code) {
-                            403 -> "This GitHub account does not own the running Codespace."
+                            403 -> "This GitHub account does not own the running host."
                             409 -> "The first administrator has already been registered."
-                            404 -> "Codespaces owner bootstrap is not enabled on this host."
+                            404 -> "Host owner bootstrap is not enabled on this host."
                             else -> if (detail.isNotBlank()) detail else "Owner setup token request failed (" + response.code + ")."
                         }
                     )
@@ -540,15 +540,15 @@ class CodespacesLifecycleClient(
 
     suspend fun stopRepositoryCodespace(timeoutMs: Long = 300_000L): LifecycleResult = withContext(Dispatchers.IO) {
         require(timeoutMs in 5_000L..600_000L) {
-            "Codespaces stop confirmation timeout is outside the allowed range."
+            "Host stop confirmation timeout is outside the allowed range."
         }
         val accessToken = validAccessToken()
         val codespace = findOwnedCodespace(accessToken)
         val name = codespace.optString("name")
         val initialState = codespace.optString("state")
-        require(name.isNotBlank()) { "GitHub returned a Codespace without a name." }
+        require(name.isNotBlank()) { "GitHub returned a host without a name." }
         if (isCodespaceStoppedState(initialState)) {
-            return@withContext LifecycleResult(true, name, initialState, "The DestinedFX Codespace is already stopped.")
+            return@withContext LifecycleResult(true, name, initialState, "The DestinedFX host is already stopped.")
         }
         executeSuccess(apiRequest(accessToken, "POST", "/user/codespaces/" + Uri.encode(name) + "/stop"))
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -560,11 +560,11 @@ class CodespacesLifecycleClient(
             if (isCodespaceStoppedState(lastState)) {
                 return@withContext LifecycleResult(
                     true, name, lastState,
-                    "GitHub confirmed the DestinedFX Codespace is shut down."
+                    "GitHub confirmed the DestinedFX host is shut down."
                 )
             }
             if (lastState.equals("Failed", ignoreCase = true) || lastState.equals("Deleted", ignoreCase = true)) {
-                throw IOException("GitHub Codespaces stop ended in state $lastState; verify the owner host before cancelling the Bridge safety gate.")
+                throw IOException("GitHub host stop ended in state $lastState; verify the owner host before cancelling the Bridge safety gate.")
             }
         }
         throw IOException(
@@ -589,7 +589,7 @@ class CodespacesLifecycleClient(
         val now = System.currentTimeMillis()
         val refreshExpiresAt = secrets.getCodespacesGitHubRefreshExpiresAtMillis()
         if (accessToken.isBlank() || refreshToken.isBlank()) {
-            throw IllegalStateException("Authorize GitHub before controlling the Codespaces host.")
+            throw IllegalStateException("Authorize GitHub before controlling the host.")
         }
         if (refreshExpiresAt > 0L && refreshExpiresAt <= now + 60_000L) {
             secrets.clearCodespacesGitHubAuthorization()
@@ -644,7 +644,7 @@ class CodespacesLifecycleClient(
             )
             val json = executeJson(request)
             val items = json.optJSONArray("codespaces")
-                ?: throw IOException("GitHub returned an invalid Codespaces list.")
+                ?: throw IOException("GitHub returned an invalid host list.")
             for (index in 0 until items.length()) {
                 val item = items.optJSONObject(index) ?: continue
                 val repository = item.optJSONObject("repository")
@@ -662,15 +662,15 @@ class CodespacesLifecycleClient(
         }
         if (!reachedEnd) {
             throw IOException(
-                "GitHub returned too many Codespace pages to verify the complete owner list safely."
+                "GitHub returned too many host pages to verify the complete owner list safely."
             )
         }
         if (matches.size != 1) {
             throw IllegalStateException(
                 if (matches.isEmpty()) {
-                    "No Codespace was found for $REPOSITORY on branch $DESTINEDFX_CODESPACES_BRANCH."
+                    "No host was found for $REPOSITORY on branch $DESTINEDFX_CODESPACES_BRANCH."
                 } else {
-                    "More than one Codespace belongs to $REPOSITORY on branch $DESTINEDFX_CODESPACES_BRANCH. Remove the ambiguity before using phone controls."
+                    "More than one host belongs to $REPOSITORY on branch $DESTINEDFX_CODESPACES_BRANCH. Remove the ambiguity before using phone controls."
                 }
             )
         }
@@ -696,7 +696,7 @@ class CodespacesLifecycleClient(
                 val detail = runCatching { JSONObject(raw).optString("message") }.getOrDefault("")
                 throw IOException(
                     if (response.code == 401 || response.code == 403)
-                        "GitHub denied Codespaces access. Check GitHub App permissions and re-authorize."
+                        "GitHub denied host access. Check GitHub App permissions and re-authorize."
                     else "GitHub request failed (" + response.code + ")" +
                         (if (detail.isNotBlank()) ": " + detail else ".")
                 )
@@ -713,8 +713,8 @@ class CodespacesLifecycleClient(
                 val detail = runCatching { JSONObject(raw).optString("message") }.getOrDefault("")
                 throw IOException(
                     if (response.code == 401 || response.code == 403)
-                        "GitHub denied the Codespaces lifecycle action. Verify Codespaces lifecycle admin permission."
-                    else "Codespaces lifecycle request failed (" + response.code + ")" +
+                        "GitHub denied the host lifecycle action. Verify host lifecycle admin permission."
+                    else "Host lifecycle request failed (" + response.code + ")" +
                         (if (detail.isNotBlank()) ": " + detail else ".")
                 )
             }

@@ -382,7 +382,7 @@ class MT5RemoteBridgeClient(
             if (!lightning) {
                 require(isCodespacesForwardedBridgeOrigin(origin) &&
                     host.startsWith("$codespaceName-8000.", ignoreCase = true)) {
-                    "Discovered Main URL does not match the registered Codespaces identity."
+                    "Discovered Main URL does not match the registered host identity."
                 }
             }
             val healthRequest = Request.Builder().url("$origin/health")
@@ -408,7 +408,7 @@ class MT5RemoteBridgeClient(
             }
             mainDiscoveryOnline = true
             BridgeDiscovery("ONLINE", origin, lastHeartbeat, codespaceName, autoWake,
-                if (lightning) "Main Bridge ONLINE via Lightning AI" else "Main Bridge ONLINE via Codespaces",
+                if (lightning) "Main Bridge ONLINE via Lightning AI" else "Main Bridge ONLINE via GitHub host",
                 supportOnline = true)
         } catch (error: Exception) {
             mainDiscoveryOnline = false
@@ -1658,7 +1658,7 @@ class MT5RemoteBridgeClient(
     }
 
     private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true, appTokenOverride: String? = null, allowAutoPairRefresh: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
-        if (!mainDiscoveryOnline) throw IllegalStateException("MAIN_BRIDGE_OFFLINE: Render Support discovery has not verified the Codespaces Main Bridge.")
+        if (!mainDiscoveryOnline) throw IllegalStateException("MAIN_BRIDGE_OFFLINE: Render Support discovery has not verified the Main Bridge.")
         val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "MAIN_BRIDGE_OFFLINE" else "Managed Main Bridge URL is invalid; HTTPS is required.")
         val builder = Request.Builder().url(base.trimEnd('/') + path).header("Accept", "application/json")
         addOptionalAccessHeaders(builder)
@@ -1991,7 +1991,7 @@ class MT5RemoteBridgeClient(
             if (error is BridgeGatewayException) {
                 return when (error.failure) {
                     BridgeGatewayFailure.BRIDGE_URL_CHANGED ->
-                        "Codespaces Main address changed. DestinedFX is rediscovering it automatically."
+                        "Main address changed. DestinedFX is rediscovering it automatically."
                     BridgeGatewayFailure.BRIDGE_NEEDS_BROWSER_APPROVAL ->
                         "Open the Main Bridge once in your phone browser to approve access, then return to DestinedFX."
                 }
@@ -2000,9 +2000,9 @@ class MT5RemoteBridgeClient(
                 is SocketTimeoutException, is InterruptedIOException ->
                     "Bridge is taking longer to respond. DestinedFX will retry; no account connection is confirmed."
                 is UnknownHostException ->
-                    "Codespaces Main could not be reached. DestinedFX will rediscover its address and retry."
+                    "Main could not be reached. DestinedFX will rediscover its address and retry."
                 is ConnectException ->
-                    "Codespaces Main is not ready yet. Connection and terminal state remain unverified."
+                    "Main is not ready yet. Connection and terminal state remain unverified."
                 else ->
                     "Bridge connection check failed. Pairing and terminal state remain unverified."
             }
