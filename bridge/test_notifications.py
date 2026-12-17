@@ -2,6 +2,7 @@ import http.server
 import json
 import os
 import threading
+import time
 import uuid
 
 os.environ.setdefault('ALLOW_LOOPBACK_HTTP', 'true')
@@ -46,6 +47,38 @@ def test_event_is_recorded_once_and_sensitive_fields_are_dropped():
     assert events[0]['event'] == 'trade.opened'
     assert 'password' not in events[0]['payload']
     assert events[0]['payload']['login'] == '123456'
+
+
+def test_trade_ledger_emits_open_and_close_notifications():
+    pairing_id = 'pair-' + uuid.uuid4().hex
+    account = {'login': '123456', 'server': 'Broker-Demo', 'company': 'Broker',
+               'currency': 'USD', 'account_mode': 'DEMO'}
+    signal = {'position': '501', 'symbol': 'EURUSD', 'direction': 'BUY',
+              'executed_volume': 0.10, 'order': '9001', 'deal': '9002'}
+    with app.tx(True) as c:
+        c.execute('INSERT INTO pairings(id,code_hash,app_hash,expires,consumed,created) VALUES(?,?,?,?,1,?)',
+                  (pairing_id, 'code-' + uuid.uuid4().hex, 'app-' + uuid.uuid4().hex, time.time() + 3600, time.time()))
+    with app.tx(True) as c:
+        app.ingest_trade_ledger(c, pairing_id, 'DEMO', {
+            'account': account, 'last_signal': signal,
+            'open_positions': [{'position_id': '501', 'symbol': 'EURUSD', 'volume': 0.10}],
+            'closed_deals': [],
+        }, time.time())
+    opened = notifications.history(app.DB_PATH, pairing_id)
+    assert [event['event'] for event in opened] == ['trade.opened']
+    assert opened[0]['payload']['symbol'] == 'EURUSD'
+    assert opened[0]['payload']['direction'] == 'BUY'
+    with app.tx(True) as c:
+        app.ingest_trade_ledger(c, pairing_id, 'DEMO', {
+            'account': account, 'last_signal': signal, 'open_positions': [],
+            'closed_deals': [{'position_id': '501', 'ticket': '9003', 'symbol': 'EURUSD',
+                              'direction': 'BUY', 'volume': 0.10, 'profit': 12.5,
+                              'commission': -0.2, 'swap': 0.0}],
+        }, time.time())
+    events = notifications.history(app.DB_PATH, pairing_id)
+    assert [event['event'] for event in events] == ['trade.closed', 'trade.opened']
+    assert events[0]['payload']['profit'] == 12.5
+    assert events[0]['payload']['status'] == 'CLOSED'
 
 
 def test_webhook_delivery_records_real_provider_status(monkeypatch):

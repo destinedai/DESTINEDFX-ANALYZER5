@@ -3192,6 +3192,31 @@ def _append_trade_ledger_event(c,pairing_id,identity):
     c.execute('''INSERT INTO trade_ledger_events(pairing_id,identity,account_mode,position_id,order_ticket,deal_ticket,symbol,direction,status,payload,signature,created)
                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
               (pairing_id,identity,row['account_mode'],row['position_id'],row['order_ticket'],row['deal_ticket'],row['symbol'],row['direction'],row['status'],row['payload'],signature,row['updated']))
+    if notifications is None:
+        return
+    account=payload.get('account') or {}
+    signal=payload.get('signal') or {}
+    deals=payload.get('deals') or []
+    def finite(value):
+        try:
+            number=float(value)
+            return number if math.isfinite(number) else None
+        except (TypeError,ValueError):
+            return None
+    profit=None
+    if deals:
+        profit=sum(finite(deal.get('profit')) or 0.0 for deal in deals if isinstance(deal,dict))
+    volume=finite(payload.get('closed_volume')) or finite(signal.get('volume')) or finite(payload.get('volume'))
+    event='trade.opened' if row['status']=='OPEN' else 'trade.closed'
+    notifications.enqueue(c,pairing_id,event,{
+        'login':str(account.get('login') or ''),
+        'server':str(account.get('server') or ''),
+        'symbol':str(row['symbol'] or ''),
+        'direction':str(row['direction'] or ''),
+        'volume':volume if volume is not None else '',
+        'profit':round(profit,2) if profit is not None else '',
+        'status':row['status'],
+    },f"trade:{identity}:{row['status']}:{signature[:16]}")
 
 def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
     account=payload.get('account') or {}

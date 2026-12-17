@@ -4,16 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -500,11 +497,16 @@ private fun PositionCard(position: BotPositionUi, closingTicket: String?, onClos
                     fontWeight = FontWeight.Black, fontSize = 14.sp,
                 )
             }
+            val levels = positionLevels(position)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Metric("OPEN", price(position.openPrice), modifier = Modifier.weight(1f))
+                Metric("ENTRY", price(position.openPrice), modifier = Modifier.weight(1f))
                 Metric("CURRENT", position.currentPrice?.let(::price) ?: "—", modifier = Modifier.weight(1f))
                 Metric("SL", if (position.stopLoss > 0.0) price(position.stopLoss) else "—", modifier = Modifier.weight(1f))
-                Metric("TP", if (position.takeProfit > 0.0) price(position.takeProfit) else "—", modifier = Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Metric("TP1 · 1R", levels.tp1?.let(::price) ?: "—", modifier = Modifier.weight(1f))
+                Metric("TP2 · BROKER", levels.tp2?.let(::price) ?: "—", modifier = Modifier.weight(1f))
+                Metric("RISK:REWARD", levels.rewardRisk?.let { "1:${String.format(Locale.US, "%.2f", it)}" } ?: "—", modifier = Modifier.weight(1f))
             }
             OutlinedButton(
                 onClick = { onClose(position.ticket) },
@@ -520,6 +522,19 @@ private fun PositionCard(position: BotPositionUi, closingTicket: String?, onClos
             }
         }
     }
+}
+
+private data class PositionLevels(val tp1: Double?, val tp2: Double?, val rewardRisk: Double?)
+
+private fun positionLevels(position: BotPositionUi): PositionLevels {
+    val entry = position.openPrice
+    val stop = position.stopLoss
+    val takeProfit = position.takeProfit.takeIf { it > 0.0 }
+    val risk = if (entry > 0.0 && stop > 0.0) abs(entry - stop) else 0.0
+    val isBuy = position.side.contains("BUY", ignoreCase = true)
+    val tp1 = if (risk > 0.0) (if (isBuy) entry + risk else entry - risk) else null
+    val rewardRisk = if (risk > 0.0 && takeProfit != null) abs(takeProfit - entry) / risk else null
+    return PositionLevels(tp1, takeProfit, rewardRisk)
 }
 
 @Composable
