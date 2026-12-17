@@ -25,6 +25,7 @@ def test_analyzer_publisher_reads_live_mt5_quotes_and_closed_bars():
     assert "account_login" in SOURCE and "account_server" in SOURCE and "account_mode" in SOURCE
     assert "destinedfx_analyzer_feed.json" in SOURCE
     assert "BuildCandlesJson(symbols, count, terminalConnected)" in SOURCE
+    assert "IsFeedSafeSymbol" in SOURCE
     assert "FileOpen(" in SOURCE and "FileWriteArray(" in SOURCE
 
 

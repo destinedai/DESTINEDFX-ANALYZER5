@@ -154,12 +154,27 @@ void PollAnalyzerSelection()
    }
 }
 
+bool IsFeedSafeSymbol(const string symbol)
+{
+   int length = StringLen(symbol);
+   if(length < 1 || length > 32) return false;
+   for(int i = 0; i < length; i++)
+   {
+      ushort ch = StringGetCharacter(symbol, i);
+      bool allowed = (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) ||
+                     (ch >= 97 && ch <= 122) || ch == 46 || ch == 95 ||
+                     ch == 35 || ch == 32 || ch == 45;
+      if(!allowed) return false;
+   }
+   return true;
+}
+
 void AddSymbol(const string inputSymbol, string &symbols[], int &count, const int limit)
 {
    string symbol = inputSymbol;
    StringTrimLeft(symbol);
    StringTrimRight(symbol);
-   if(symbol == "" || count >= limit) return;
+   if(symbol == "" || count >= limit || !IsFeedSafeSymbol(symbol)) return;
    for(int i = 0; i < count; i++)
       if(StringCompare(symbols[i], symbol, false) == 0) return;
    if(!SymbolSelect(symbol, true)) return;
