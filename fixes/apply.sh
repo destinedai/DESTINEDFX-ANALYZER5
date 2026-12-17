@@ -13,6 +13,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 cd "$ROOT"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 
 for f in drive.sh drivesh start_bridge_lightning.sh on_studio_start.sh scripts/lightning/*.sh; do
   [ -f "$f" ] || continue

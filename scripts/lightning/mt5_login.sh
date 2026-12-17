@@ -222,7 +222,11 @@ ensure_display "$DISPLAY" "$LOGS/xvfb.log" || exit 1
 # The folder that really holds this broker's terminal. The branded installer
 # often ignores /path: and writes "MetaTrader 5"; the folder name must not
 # decide whether a good install is usable.
-TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"
+if [ -n "${MT5_TERMINAL_DIR:-}" ]; then
+  TERMINAL_DIR="$MT5_TERMINAL_DIR"
+else
+  TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" || true)"
+fi
 if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
   echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
   echo "No $BROKER terminal is installed. Run:"
@@ -239,7 +243,7 @@ if mt5_broker_has_servers "$BROKER"; then
 fi
 # The Analyzer feed EA must be compiled and attached before this terminal
 # starts. A running terminal cannot load a new .ex5 reliably.
-if ! "$ROOT/scripts/lightning/ensure_analyzer_ea.sh" --broker "$BROKER"; then
+if ! "$ROOT/scripts/lightning/ensure_analyzer_ea.sh" --broker "$BROKER" --terminal-dir "$TERMINAL_DIR" --label "$BROKER-$MODE"; then
   echo "WARNING: Analyzer feed EA was not compiled; the terminal login will continue." >&2
 fi
 # The real MT5 log is the proof. This Studio's working terminal is
@@ -391,15 +395,17 @@ CONFIG_NAME="destinedfx-$LOWER.ini"
 CONFIG_LINUX="$WINEPREFIX/drive_c/$CONFIG_NAME"
 CONFIG_WIN="C:\\$CONFIG_NAME"
 mkdir -p "$WINEPREFIX/drive_c"
-# Compile/install the trading EA before MT5 reads the startup config.
-if [ -x "$ROOT/scripts/lightning/ensure_trader_ea.sh" ]; then
-  "$ROOT/scripts/lightning/ensure_trader_ea.sh" --broker "$BROKER" || \
+# Compile/install the trading EA before MT5 reads the startup config. In
+# scan-only mode the Analyzer feed EA is the host chart EA, so the trading EA
+# is neither needed nor allowed to take that chart.
+EA_SCAN_ONLY="${MT5_SCAN_ONLY:-0}"
+if [ "$EA_SCAN_ONLY" != "1" ] && [ -x "$ROOT/scripts/lightning/ensure_trader_ea.sh" ]; then
+  "$ROOT/scripts/lightning/ensure_trader_ea.sh" --broker "$BROKER" --terminal-dir "$TERMINAL_DIR" --label "$BROKER-$MODE" || \
     echo "WARNING: DestinedFXTraderEA compile/install failed; see the log above." >&2
 fi
 EA_LOGIN="${MT5_EA_EXPECTED_LOGIN:-$LOGIN}"
 EA_SERVER="${MT5_EA_EXPECTED_SERVER:-$SERVER}"
 EA_MODE="${MT5_EA_EXPECTED_MODE:-$MODE}"
-EA_SCAN_ONLY="${MT5_SCAN_ONLY:-0}"
 SET_NAME="destinedfx-$LOWER-$MODE.set"
 SET_DIR="$TERMINAL_DIR/MQL5/Profiles/Tester"
 mkdir -p "$SET_DIR"
@@ -522,7 +528,11 @@ kill_broker_terminal() {
     sleep 1
   fi
 }
-kill_other_broker_terminals
+if [ "${MT5_KEEP_OTHER_BROKERS:-0}" = "1" ]; then
+  echo "Keeping other broker terminals (MT5_KEEP_OTHER_BROKERS=1)."
+else
+  kill_other_broker_terminals
+fi
 kill_broker_terminal
 
 LOG_DIR="$TERMINAL_DIR/logs"

@@ -7,24 +7,38 @@ set -uo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")/../.."
 ROOT="$(pwd)"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/common.sh"
 
 BROKER_ARG=""
+TERMINAL_ARG=""
+LABEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --broker) BROKER_ARG="${2:-}"; shift 2 ;;
     --broker=*) BROKER_ARG="${1#--broker=}"; shift ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    --terminal-dir) TERMINAL_ARG="${2:-}"; shift 2 ;;
+    --terminal-dir=*) TERMINAL_ARG="${1#--terminal-dir=}"; shift ;;
+    --label) LABEL="${2:-}"; shift 2 ;;
+    --label=*) LABEL="${1#--label=}"; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "ERROR: unknown option $1" >&2; exit 2 ;;
   esac
 done
 
 BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
 [ -n "$BROKER" ] || { echo "ERROR: unknown broker '${BROKER_ARG:-${MT5_BROKER:-DERIV}}'." >&2; exit 2; }
-TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+if [ -n "$TERMINAL_ARG" ]; then
+  TERMINAL_DIR="$TERMINAL_ARG"
+elif [ -n "${MT5_TERMINAL_DIR:-}" ]; then
+  TERMINAL_DIR="$MT5_TERMINAL_DIR"
+else
+  TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+fi
+LABEL="${LABEL:-$BROKER}"
 if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
-  echo "BOT EA: SKIP [$BROKER] - terminal64.exe is not installed." >&2
+  echo "BOT EA: SKIP [$LABEL] - terminal64.exe is not installed." >&2
   exit 1
 fi
 
@@ -32,19 +46,20 @@ SOURCE="$ROOT/mt5-ea/DestinedFXTraderEA.mq5"
 EXPERTS="$TERMINAL_DIR/MQL5/Experts"
 FILES="$TERMINAL_DIR/MQL5/Files"
 BINARY="$EXPERTS/DestinedFXTraderEA.ex5"
-COMPILE_LOG="$LOGS/trader-ea-compile.log"
+SAFE_LABEL="$(printf '%s' "$LABEL" | tr -c 'A-Za-z0-9._-' '_')"
+COMPILE_LOG="$LOGS/trader-ea-compile-${SAFE_LABEL}.log"
 mkdir -p "$EXPERTS" "$FILES"
 install -m 600 "$SOURCE" "$EXPERTS/DestinedFXTraderEA.mq5"
 
 if [ -s "$BINARY" ] && [ "$BINARY" -nt "$SOURCE" ] && [ "${MT5_EA_FORCE_COMPILE:-0}" != "1" ]; then
-  echo "BOT EA: installed [$BROKER] $EXPERTS/DestinedFXTraderEA.mq5"
+  echo "BOT EA: installed [$LABEL] $EXPERTS/DestinedFXTraderEA.mq5"
   echo "BOT EA: binary current $BINARY"
   exit 0
 fi
 
-EDITOR="$(find "$TERMINAL_DIR" -maxdepth 1 -type f \( -iname 'metaeditor64.exe' -o -iname 'metaeditor.exe' \) 2>/dev/null | head -n 1 || true)"
+EDITOR="$(find_metaeditor_exe "$TERMINAL_DIR" || true)"
 if [ -z "$EDITOR" ]; then
-  echo "BOT EA: FAIL [$BROKER] MetaEditor is missing; cannot compile DestinedFXTraderEA.ex5." >&2
+  echo "BOT EA: FAIL [$LABEL] MetaEditor64.exe is missing; cannot compile DestinedFXTraderEA.ex5." >&2
   exit 1
 fi
 WINE_BIN="$(wine_owned_bin || true)"
@@ -66,7 +81,7 @@ WIN_LOG="$(WINEPREFIX="$WINEPREFIX" "$WINE_BIN" winepath -w "$COMPILE_LOG" 2>/de
 [ -n "$WIN_SRC" ] || WIN_SRC="$(win_path "$EXPERTS/DestinedFXTraderEA.mq5")"
 [ -n "$WIN_LOG" ] || WIN_LOG="$(win_path "$COMPILE_LOG")"
 
-echo "BOT EA: compiling [$BROKER] with $(basename "$EDITOR")"
+echo "BOT EA: compiling [$LABEL] with $(basename "$EDITOR")"
 : > "$COMPILE_LOG"
 run_editor() {
   env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all "$WINE_BIN" "$EDITOR" "/compile:$WIN_SRC" "/log:$WIN_LOG" >> "$COMPILE_LOG" 2>&1
@@ -82,14 +97,16 @@ else
   run_editor
   rc=$?
 fi
-# MetaEditor on Wine often exits 1 after writing a valid EX5. The log and the
-# binary are the proof; the exit code alone is not.
-if [ ! -s "$BINARY" ] || ! grep -Eiq '0 errors|0 error\(s\)' "$COMPILE_LOG"; then
-  echo "BOT EA: FAIL [$BROKER] MetaEditor did not produce a verified DestinedFXTraderEA.ex5." >&2
-  tail -n 20 "$COMPILE_LOG" >&2 || true
+sleep 2
+# MetaEditor on Wine often exits 1 after writing a valid EX5, and its log is
+# UTF-16LE. Strip NULs before matching; the binary and the log are the proof.
+LOG_TEXT="$(tr -d '\0' < "$COMPILE_LOG" 2>/dev/null || true)"
+if [ ! -s "$BINARY" ] || ! printf '%s\n' "$LOG_TEXT" | grep -Eiq '0 errors|0 error\(s\)'; then
+  echo "BOT EA: FAIL [$LABEL] MetaEditor did not produce a verified DestinedFXTraderEA.ex5." >&2
+  printf '%s\n' "$LOG_TEXT" | tail -n 30 >&2
   exit 1
 fi
 if [ "$rc" != "0" ]; then
   echo "BOT EA: note [$BROKER] MetaEditor exit $rc, log reports 0 errors"
 fi
-echo "BOT EA: compiled [$BROKER] $BINARY"
+echo "BOT EA: compiled [$LABEL] $BINARY"

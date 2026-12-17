@@ -3,54 +3,75 @@
 # portable MT5 terminal. It never touches login files, broker credentials,
 # the Bridge database, Render secrets, or the DEMO/LIVE mode.
 #   ./scripts/lightning/ensure_analyzer_ea.sh --broker EXNESS
+#   ./scripts/lightning/ensure_analyzer_ea.sh --broker FBS --terminal-dir "$DIR" --label FBS-LIVE
 set -uo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")/../.."
 ROOT="$(pwd)"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/common.sh"
 
 BROKER_ARG=""
+TERMINAL_ARG=""
+LABEL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --broker) BROKER_ARG="${2:-}"; shift 2 ;;
     --broker=*) BROKER_ARG="${1#--broker=}"; shift ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    --terminal-dir) TERMINAL_ARG="${2:-}"; shift 2 ;;
+    --terminal-dir=*) TERMINAL_ARG="${1#--terminal-dir=}"; shift ;;
+    --label) LABEL="${2:-}"; shift 2 ;;
+    --label=*) LABEL="${1#--label=}"; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "ERROR: unknown option $1" >&2; exit 2 ;;
   esac
 done
 
 BROKER="$(mt5_broker_norm "${BROKER_ARG:-${MT5_BROKER:-DERIV}}" || true)"
 [ -n "$BROKER" ] || { echo "ERROR: unknown broker '${BROKER_ARG:-${MT5_BROKER:-DERIV}}'." >&2; exit 2; }
-TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+if [ -n "$TERMINAL_ARG" ]; then
+  TERMINAL_DIR="$TERMINAL_ARG"
+elif [ -n "${MT5_TERMINAL_DIR:-}" ]; then
+  TERMINAL_DIR="$MT5_TERMINAL_DIR"
+else
+  TERMINAL_DIR="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)"
+fi
+LABEL="${LABEL:-$BROKER}"
 if [ -z "$TERMINAL_DIR" ] || [ ! -f "$TERMINAL_DIR/terminal64.exe" ]; then
-  echo "ANALYZER EA: SKIP [$BROKER] - terminal64.exe is not installed." >&2
+  echo "ANALYZER EA: SKIP [$LABEL] - terminal64.exe is not installed in ${TERMINAL_DIR:-<none>}." >&2
   exit 1
 fi
 
 SOURCE="$ROOT/mt5-ea/AnalyzerMarketFeedEA.mq5"
 EXPERTS="$TERMINAL_DIR/MQL5/Experts"
 FILES="$TERMINAL_DIR/MQL5/Files"
+MQ5="$EXPERTS/AnalyzerMarketFeedEA.mq5"
 BINARY="$EXPERTS/AnalyzerMarketFeedEA.ex5"
-COMPILE_LOG="$LOGS/analyzer-ea-compile.log"
+SAFE_LABEL="$(printf '%s' "$LABEL" | tr -c 'A-Za-z0-9._-' '_')"
+COMPILE_LOG="$LOGS/analyzer-ea-compile-${SAFE_LABEL}.log"
 mkdir -p "$EXPERTS" "$FILES"
-install -m 600 "$SOURCE" "$EXPERTS/AnalyzerMarketFeedEA.mq5"
+install -m 600 "$SOURCE" "$MQ5"
 
-if [ -s "$BINARY" ] && [ "$BINARY" -nt "$SOURCE" ] && [ "${MT5_EA_FORCE_COMPILE:-0}" != "1" ]; then
-  echo "ANALYZER EA: installed [$BROKER] $EXPERTS/AnalyzerMarketFeedEA.mq5"
+if [ -s "$BINARY" ] && [ "$BINARY" -nt "$MQ5" ] && [ "${MT5_EA_FORCE_COMPILE:-0}" != "1" ]; then
+  echo "ANALYZER EA: installed [$LABEL] $MQ5"
   echo "ANALYZER EA: binary current $BINARY"
   echo "ANALYZER EA: feed file $FILES/destinedfx_analyzer_feed.json"
   exit 0
 fi
 
-EDITOR="$(find "$TERMINAL_DIR" -maxdepth 1 -type f \( -iname 'metaeditor64.exe' -o -iname 'metaeditor.exe' \) 2>/dev/null | head -n 1 || true)"
+EDITOR="$(find_metaeditor_exe "$TERMINAL_DIR" || true)"
 if [ -z "$EDITOR" ]; then
-  echo "ANALYZER EA: FAIL [$BROKER] MetaEditor is missing; cannot compile AnalyzerMarketFeedEA.ex5." >&2
+  echo "ANALYZER EA: FAIL [$LABEL] MetaEditor64.exe was not found." >&2
+  echo "  searched terminal: $TERMINAL_DIR" >&2
+  echo "  searched prefix:   $WINEPREFIX/drive_c/Program Files/*/MetaEditor64.exe" >&2
+  echo "  searched prefix:   $WINEPREFIX/drive_c/Program/MetaEditor64.exe" >&2
   exit 1
 fi
+echo "ANALYZER EA: MetaEditor=$EDITOR"
 WINE_BIN="$(wine_owned_bin || true)"
 if [ -z "$WINE_BIN" ]; then
-  echo "ANALYZER EA: FAIL [$BROKER] no wine-staging binary owns this prefix." >&2
+  echo "ANALYZER EA: FAIL [$LABEL] no wine-staging binary owns this prefix." >&2
   exit 1
 fi
 win_path() {
@@ -62,12 +83,15 @@ win_path() {
       printf 'Z:%s' "$(printf '%s' "$p" | tr '/' '\\')" ;;
   esac
 }
-WIN_SRC="$(WINEPREFIX="$WINEPREFIX" "$WINE_BIN" winepath -w "$EXPERTS/AnalyzerMarketFeedEA.mq5" 2>/dev/null || true)"
+WIN_SRC="$(WINEPREFIX="$WINEPREFIX" "$WINE_BIN" winepath -w "$MQ5" 2>/dev/null || true)"
 WIN_LOG="$(WINEPREFIX="$WINEPREFIX" "$WINE_BIN" winepath -w "$COMPILE_LOG" 2>/dev/null || true)"
-[ -n "$WIN_SRC" ] || WIN_SRC="$(win_path "$EXPERTS/AnalyzerMarketFeedEA.mq5")"
+[ -n "$WIN_SRC" ] || WIN_SRC="$(win_path "$MQ5")"
 [ -n "$WIN_LOG" ] || WIN_LOG="$(win_path "$COMPILE_LOG")"
 
-echo "ANALYZER EA: compiling [$BROKER] with $(basename "$EDITOR")"
+# Never let an old EX5 pass as the result of this compile.
+rm -f "$BINARY"
+echo "ANALYZER EA: compiling [$LABEL] with $(basename "$EDITOR")"
+echo "ANALYZER EA: source=$MQ5"
 : > "$COMPILE_LOG"
 run_editor() {
   env WINEPREFIX="$WINEPREFIX" WINEDEBUG=-all "$WINE_BIN" "$EDITOR" "/compile:$WIN_SRC" "/log:$WIN_LOG" >> "$COMPILE_LOG" 2>&1
@@ -83,15 +107,25 @@ else
   run_editor
   rc=$?
 fi
-# MetaEditor on Wine often exits 1 after writing a valid EX5. The log and the
-# binary are the proof; the exit code alone is not.
-if [ ! -s "$BINARY" ] || ! grep -Eiq '0 errors|0 error\(s\)' "$COMPILE_LOG"; then
-  echo "ANALYZER EA: FAIL [$BROKER] MetaEditor did not produce a verified AnalyzerMarketFeedEA.ex5." >&2
-  tail -n 20 "$COMPILE_LOG" >&2 || true
+sleep 2
+
+# MetaEditor on Wine writes UTF-16LE logs. Strip NULs before matching, or a
+# correct "0 errors" line looks like a failed compile.
+LOG_TEXT="$(tr -d '\0' < "$COMPILE_LOG" 2>/dev/null || true)"
+compile_fail() {
+  echo "ANALYZER EA: FAIL [$LABEL] $1" >&2
+  echo "ANALYZER EA: MetaEditor exit=$rc log=$COMPILE_LOG" >&2
+  printf '%s\n' "$LOG_TEXT" | tail -n 30 >&2
   exit 1
-fi
+}
+[ -s "$BINARY" ] || compile_fail "MetaEditor did not produce $BINARY."
+[ "$BINARY" -ot "$MQ5" ] && compile_fail "the .ex5 is older than the installed .mq5."
+printf '%s\n' "$LOG_TEXT" | grep -Fq 'AnalyzerMarketFeedEA' || compile_fail "the MetaEditor log does not name AnalyzerMarketFeedEA."
+printf '%s\n' "$LOG_TEXT" | grep -Eiq '0 errors|0 error\(s\)' || compile_fail "the MetaEditor log does not report 0 errors."
+grep -Fq 'AnalyzerSessionReady' "$MQ5" || compile_fail "the terminal .mq5 is missing AnalyzerSessionReady; wrong source was copied."
 if [ "$rc" != "0" ]; then
-  echo "ANALYZER EA: note [$BROKER] MetaEditor exit $rc, log reports 0 errors"
+  echo "ANALYZER EA: note [$LABEL] MetaEditor exit $rc, log reports 0 errors"
 fi
-echo "ANALYZER EA: compiled [$BROKER] $BINARY"
+echo "ANALYZER EA: compiled [$LABEL] $BINARY"
+echo "ANALYZER EA: compile log $COMPILE_LOG"
 echo "ANALYZER EA: feed file $FILES/destinedfx_analyzer_feed.json"

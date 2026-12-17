@@ -294,3 +294,30 @@ start_autowake_bg() {
   write_pid autowake $!
   return 0
 }
+
+# MetaEditor on Linux/Wine is case-sensitive: the real FBS file is
+# MetaEditor64.exe. Prefer the exact case in the terminal folder, then search
+# case-insensitively in the terminal and the prefix before giving up.
+find_metaeditor_exe() {
+  local dir="${1:-}" candidate found root
+  local prefix="${WINEPREFIX:-$HOME/.wine}"
+  if [ -n "$dir" ]; then
+    for candidate in "$dir/MetaEditor64.exe" "$dir/MetaEditor.exe"; do
+      [ -f "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+    done
+    found="$(find "$dir" -maxdepth 2 -type f -iname 'metaeditor*.exe' 2>/dev/null | head -n 1 || true)"
+    [ -n "$found" ] && { printf '%s\n' "$found"; return 0; }
+  fi
+  for root in "$prefix/drive_c/Program Files" "$prefix/drive_c/Program" "$prefix/drive_c"; do
+    [ -d "$root" ] || continue
+    for candidate in "$root/MetaEditor64.exe" "$root/MetaEditor.exe"; do
+      [ -f "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+    done
+    for candidate in "$root"/*/MetaEditor64.exe "$root"/*/MetaEditor.exe; do
+      [ -f "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+    done
+    found="$(find "$root" -maxdepth 4 -type f -iname 'metaeditor*.exe' 2>/dev/null | head -n 1 || true)"
+    [ -n "$found" ] && { printf '%s\n' "$found"; return 0; }
+  done
+  return 1
+}

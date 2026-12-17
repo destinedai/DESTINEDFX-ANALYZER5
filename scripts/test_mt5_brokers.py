@@ -701,3 +701,86 @@ def test_live_scan_only_attaches_the_analyzer_feed_ea_to_eurusd_h1():
     analyzer = login.index('if [ "$EA_SCAN_ONLY" = "1" ]')
     trader = login.index('elif [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]')
     assert analyzer < trader
+
+
+def test_metaeditor_finder_prefers_the_case_correct_file(tmp_path):
+    prefix = tmp_path / ".wine"
+    term = prefix / "drive_c/Program Files/FBS MT5"
+    term.mkdir(parents=True)
+    (term / "terminal64.exe").write_bytes(b"MZ")
+    (term / "MetaEditor64.exe").write_bytes(b"MZ")
+    (term / "metaeditor64.exe").write_bytes(b"MZ")
+    out = subprocess.check_output([
+        "bash", "-c",
+        f'. "{LIGHTNING}/common.sh"; WINEPREFIX="{prefix}"; find_metaeditor_exe "{term}"',
+    ], text=True).strip()
+    assert out == str(term / "MetaEditor64.exe")
+
+
+def test_verify_analyzer_rejects_a_live_feed_labelled_demo(tmp_path):
+    prefix = tmp_path / ".wine"
+    live = prefix / "drive_c/Program Files/FBS LIVE"
+    demo = prefix / "drive_c/Program Files/FBS DEMO"
+    for term in (live, demo):
+        (term / "MQL5/Files").mkdir(parents=True)
+        (term / "logs").mkdir()
+        (term / "terminal64.exe").write_bytes(b"MZ")
+        (term / "MQL5/Files/destinedfx_analyzer_feed.json").write_text(
+            '{"terminal_connected":true,"account_login":"111637858",'
+            '"account_server":"FBS-Real","account_mode":"LIVE",'
+            '"broker_quotes":[{"symbol":"EURUSD","bid":1.1,"ask":1.2,'
+            '"digits":5,"timestamp_ms":1}],'
+            '"broker_candles":[{"symbol":"EURUSD","timeframe":"H1",'
+            '"timestamp_ms":1,"open":1,"high":2,"low":0.5,"close":1.5,'
+            '"volume":1}]}'
+        )
+        (term / "logs/20261215.log").write_text(
+            "AnalyzerMarketFeedEA (EURUSD,H1) loaded successfully\n"
+        )
+    out = subprocess.run([
+        "bash", str(LIGHTNING / "verify_analyzer.sh"),
+        "--live-dir", str(live), "--demo-dir", str(demo),
+    ], env={**os.environ, "WINEPREFIX": str(prefix)}, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "DEMO_RESULT=FAIL" in out.stdout
+    assert "expected_mode_DEMO" in out.stdout
+
+
+def test_analyzer_compile_accepts_a_utf16_metaeditor_log(tmp_path):
+    prefix = tmp_path / ".wine"
+    term = prefix / "drive_c/Program Files/FBS MT5"
+    (term / "MQL5/Experts").mkdir(parents=True)
+    (term / "MQL5/Files").mkdir()
+    (term / "terminal64.exe").write_bytes(b"MZ")
+    (term / "MetaEditor64.exe").write_bytes(b"MZ")
+    fake_wine = tmp_path / "wine"
+    fake_wine.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "${1:-}" = "--version" ]; then echo "wine-11.21 (Staging)"; exit 0; fi\n'
+        'if [ "${1:-}" = "winepath" ]; then exit 1; fi\n'
+        'src=""; for a in "$@"; do case "$a" in /compile:*) src="${a#/compile:}";; esac; done\n'
+        'if [ -n "$src" ]; then\n'
+        '  rel="${src#C:}"; rel="${rel#\\\\}"; rel="$(printf \'%s\' "$rel" | tr \'\\\\\' \'/\')"\n'
+        '  out="$WINEPREFIX/drive_c/$rel"; out="${out%.mq5}.ex5"\n'
+        '  mkdir -p "$(dirname "$out")"; printf "MZ fake ex5\\n" > "$out"; touch "$out"\n'
+        "fi\n"
+        'printf "AnalyzerMarketFeedEA.mq5 : information: compiling\\nResult: 0 errors, 0 warnings\\n" | iconv -f UTF-8 -t UTF-16LE > "$FAKE_LOG"\n'
+        "exit 0\n"
+    )
+    fake_wine.chmod(0o755)
+    compile_log = REPO / ".data/logs/analyzer-ea-compile-FBS-LIVE.log"
+    compile_log.parent.mkdir(parents=True, exist_ok=True)
+    out = subprocess.run([
+        "bash", str(LIGHTNING / "ensure_analyzer_ea.sh"),
+        "--broker", "FBS", "--terminal-dir", str(term), "--label", "FBS-LIVE",
+    ], env={
+        **os.environ,
+        "WINEPREFIX": str(prefix),
+        "WINE_BIN": str(fake_wine),
+        "DISPLAY": "",
+        "MT5_EA_FORCE_COMPILE": "1",
+        "FAKE_LOG": str(compile_log),
+    }, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "ANALYZER EA: compiled [FBS-LIVE]" in out.stdout
+    assert (term / "MQL5/Experts/AnalyzerMarketFeedEA.ex5").is_file()
