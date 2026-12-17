@@ -174,6 +174,20 @@ URL="$(public_url_from_env || true)"
 echo "public_url=${URL:-none}"
 if [ -n "$URL" ] && public_url_resolves "$URL"; then echo "dns: resolves"; else echo "dns: does not resolve from here"; fi
 curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/vnc/status" || true; echo
+echo "== Render discovery =="
+if [ -n "${LIGHTNING_REGISTRATION_SECRET:-}" ] || grep -q '^LIGHTNING_REGISTRATION_SECRET=' "$ROOT/.env" 2>/dev/null; then
+  echo "registration_secret=present"
+else
+  echo "registration_secret=missing (Render cannot mark this host ONLINE)"
+fi
+if [ -s "$LOGS/registrar.log" ] && grep -q 'register_lightning 200' "$LOGS/registrar.log"; then
+  echo "render_discovery=ONLINE"
+  grep 'register_lightning 200' "$LOGS/registrar.log" | tail -n 1
+else
+  echo "render_discovery=NOT ONLINE"
+  tail -n 3 "$LOGS/registrar.log" 2>/dev/null || true
+fi
+echo
 echo "== supervisors =="
 for S in autowake keepalive bridge mt5 vnc; do
   if [ "$S" = "bridge" ] && [ "$BRIDGE_UP" = "1" ]; then
