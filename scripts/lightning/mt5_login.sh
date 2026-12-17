@@ -306,6 +306,37 @@ terminal_alive() {
   pgrep -f 'terminal64\.exe' >/dev/null 2>&1
 }
 
+ensure_analyzer_running() {
+  [ "${MT5_SCAN_ONLY:-0}" = "1" ] || return 0
+  [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ] || return 0
+  local _init _wid
+  _init=""
+  for _ in $(seq 1 30); do
+    _init="$(login_log_text | grep -aE 'Analyzer OnInit entered|Analyzer market feed initialized' | tail -n 1 || true)"
+    [ -n "$_init" ] && break
+    sleep 1
+  done
+  if [ -z "$_init" ]; then
+    _wid="$(DISPLAY="$DISPLAY" xdotool search --all --name "$LOGIN - $SERVER" 2>/dev/null | head -1 || true)"
+    [ -z "$_wid" ] && _wid="$(DISPLAY="$DISPLAY" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
+    if [ -n "$_wid" ] && command -v xdotool >/dev/null 2>&1; then
+      echo "Analyzer EA loaded but OnInit did not run; toggling Algo Trading (Ctrl+E)."
+      DISPLAY="$DISPLAY" xdotool windowactivate --sync "$_wid" key ctrl+e 2>/dev/null || true
+      sleep 5
+      _init="$(login_log_text | grep -aE 'Analyzer OnInit entered|Analyzer market feed initialized' | tail -n 1 || true)"
+      if [ -z "$_init" ]; then
+        echo "Analyzer EA still did not initialize; restoring the Algo Trading state."
+        DISPLAY="$DISPLAY" xdotool key ctrl+e 2>/dev/null || true
+      fi
+    fi
+  fi
+  if [ -n "$_init" ]; then
+    echo "Analyzer EA initialized: $(printf '%s' "$_init" | sed 's/^[[:space:]]*//' | cut -c1-180)"
+  else
+    echo "WARNING: Analyzer EA is loaded but OnInit did not run. Check Algo Trading in MT5." >&2
+  fi
+}
+
 # Fast path: the terminal is already logged in. Do not kill it, do not
 # restart it, and do not wait 180s x2. The real MT5 log already proves it.
 _existing_text="$(login_log_text)"
@@ -324,6 +355,8 @@ if [ "${MT5_RESTART:-0}" != "1" ] && { [ -n "$_existing_proof" ] || [ -n "$_exis
   [ -n "$_existing_trade" ] && echo "Trading (MT5 log): $(printf '%s' "$_existing_trade" | sed 's/^[[:space:]]*//' | cut -c1-200)"
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
+
+  ensure_analyzer_running
   exit 0
 fi
 
@@ -617,6 +650,8 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
   [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
+
+  ensure_analyzer_running
   exit 0
 fi
 

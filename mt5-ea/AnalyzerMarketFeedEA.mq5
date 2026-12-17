@@ -379,6 +379,7 @@ void PublishAnalyzerMarketData()
 
 int OnInit()
 {
+   Print("Analyzer OnInit entered");
    if(!IsAllowedLocalFeedUrl(InpAnalyzerFeedBaseURL))
    {
       Print("Analyzer feed requires the local read-only Bridge URL: 127.0.0.1:8000 or the owner Docker bridge 172.30.250.3:8000");
