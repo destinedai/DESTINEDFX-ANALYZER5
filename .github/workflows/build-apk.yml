@@ -1104,7 +1104,7 @@ jobs:
           inlineScript: |
             generated="$GITHUB_WORKSPACE/deploy/azure-students/azuredeploy.generated.json"
             # Keep the compiler pinned to the version that produced the checked-in ARM template.
-            az bicep install --version 0.49.2
+            az bicep install --version v0.49.2
             az bicep build --file deploy/azure-students/main.bicep --outfile "$generated"
             python3 - <<'PY'
             import json
