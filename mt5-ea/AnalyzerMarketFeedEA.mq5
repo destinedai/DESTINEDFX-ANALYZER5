@@ -257,7 +257,7 @@ string BuildCandlesJson(const string &symbols[], const int count, const bool ter
    // CopyRates is the expensive call on Wine. Quotes cover the whole watch
    // list, but candles are built for the selected symbol plus the first few
    // pairs so the feed is not stuck for minutes before its first write.
-   int candleSymbols = (int)MathMin(count, 8);
+   int candleSymbols = (int)MathMin(count, 1);
 
    for(int si = 0; si < candleSymbols; si++)
    {

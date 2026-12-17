@@ -253,8 +253,10 @@ login_log_files() {
   local d f
   {
     for d in "$TERMINAL_DIR" "$WINEPREFIX/drive_c/Program" "$WINEPREFIX/drive_c/Program Files"/*; do
-      [ -d "$d/logs" ] || continue
-      for f in "$d"/logs/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
+      for sub in logs MQL5/logs; do
+        [ -d "$d/$sub" ] || continue
+        for f in "$d/$sub"/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
+      done
     done
     for f in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
       [ -f "$f" ] && printf '%s\n' "$f"
