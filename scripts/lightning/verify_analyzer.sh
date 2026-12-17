@@ -124,10 +124,14 @@ PY
   log="$(find "$dir" -maxdepth 3 -type f -name '*.log' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)"
   if [ -n "$log" ]; then
     echo "ea_log=$log"
-    tr -d '\0' < "$log" 2>/dev/null | grep -aE 'AnalyzerMarketFeedEA.*loaded successfully|Analyzer session:|Analyzer feed publish:' | tail -n 5 || true
+    echo "EA LOG (last 80 lines):"
+    tr -d '\0' < "$log" 2>/dev/null | tail -n 80 || true
   else
     echo "ea_log=missing"
   fi
+  echo "FEED FILES:"
+  find "${WINEPREFIX:-$HOME/.wine}/drive_c" -type f -name destinedfx_analyzer_feed.json \
+    -printf '%TY-%Tm-%Td %TH:%TM:%TS %p\n' 2>/dev/null || true
   if [ "$rc" -eq 0 ]; then
     echo "${label}_RESULT=PASS"
     return 0
