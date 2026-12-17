@@ -17,6 +17,8 @@ PYTHON_BIN="$(bridge_python 2>/dev/null || command -v python3 || true)"
 
 BROKERS=(FBS EXNESS HFM DERIV XS)
 ROWS=()
+FINAL_BROKER=""
+FINAL_MODE=""
 
 say() { printf '%s\n' "$*"; }
 row() { ROWS+=("$1|$2|$3|$4|$5"); }
@@ -150,6 +152,10 @@ for broker in "${BROKERS[@]}"; do
     if [ "$login_rc" -eq 0 ] && printf '%s' "$proof" | grep -q 'ok=YES'; then
       row "$broker" "$mode" "PASS" "$login" "$proof"
       say "PASS $proof"
+      if [ -z "$FINAL_BROKER" ] || { [ "$broker" = "FBS" ] && [ "$mode" = "LIVE" ]; }; then
+        FINAL_BROKER="$broker"
+        FINAL_MODE="$mode"
+      fi
     else
       reason="LOGIN_FAIL"
       grep -q 'MT5 LOGGED IN' "$log" 2>/dev/null && reason="FEED_STALE"
@@ -160,7 +166,24 @@ for broker in "${BROKERS[@]}"; do
   done
 done
 
-# 5. Proof table.
+# 5. Start the supervisors and Render registration for the first proven profile.
+#    drive.sh is the official Lightning launcher; it prints the READY line.
+if [ -n "$FINAL_BROKER" ]; then
+  echo
+  echo "Starting supervisors for $FINAL_BROKER $FINAL_MODE ..."
+  "$ROOT/drive.sh" --broker "$FINAL_BROKER" --mode "$FINAL_MODE" > "$LOGS/drive-final.log" 2>&1
+  drive_rc=$?
+  echo "drive_rc=$drive_rc log=$LOGS/drive-final.log"
+  grep -m1 '^MT5 LOGGED IN' "$LOGS/login-${FINAL_BROKER}-${FINAL_MODE}.log" 2>/dev/null || true
+  grep -m1 '^READY' "$LOGS/drive-final.log" 2>/dev/null || true
+fi
+if [ -s "$LOGS/registrar.log" ] && grep -q 'register_lightning 200' "$LOGS/registrar.log"; then
+  echo "RENDER_DISCOVERY=ONLINE"
+else
+  echo "RENDER_DISCOVERY=NOT ONLINE (set LIGHTNING_REGISTRATION_SECRET in .env, then rerun drive.sh)"
+fi
+
+# 6. Proof table.
 echo
 echo "================ BROKER PROOF TABLE ================"
 printf '%-8s %-5s %-16s %-12s %s\n' BROKER MODE RESULT LOGIN EVIDENCE

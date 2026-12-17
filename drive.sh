@@ -25,7 +25,7 @@ ROOT="$(pwd)"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 
-# Flags: --broker FBS|EXNESS|HFM|DERIV|auto   --mode DEMO|LIVE   --list-brokers
+# Flags: --broker FBS|EXNESS|HFM|DERIV|XS|auto   --mode DEMO|LIVE   --list-brokers
 #        --skip-mt5           skip Wine/MT5 install (step 3/8); Bridge still starts
 #        --force-reinstall [BROKER]  delete that broker folder and install clean
 # Bare ./drive.sh starts everything for DERIV DEMO, as before.
@@ -53,7 +53,7 @@ while [ $# -gt 0 ]; do
     --skip-mt5) SKIP_MT5_FLAG=1; export SKIP_MT5=1; shift ;;
     start|stop|status) ACTION="$1"; shift ;;
     "") shift ;;
-    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV|auto] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
+    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV|XS|auto] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
   esac
 done
 case "$ACTION" in
@@ -97,7 +97,7 @@ case "$MODE_UP" in
 esac
 if [ "${BROKER_ARG:-}" = "auto" ]; then
   BROKER=""
-  for _b in FBS EXNESS HFM DERIV; do
+  for _b in FBS EXNESS HFM DERIV XS; do
     if mt5_broker_installed_dir "$_b" >/dev/null 2>&1 &&
        mt5_secret_file_for "$_b" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
       BROKER="$_b"
@@ -107,7 +107,7 @@ if [ "${BROKER_ARG:-}" = "auto" ]; then
   if [ -z "$BROKER" ]; then
     echo "ERROR: no installed MT5 terminal has a matching $MODE_UP login file." >&2
     echo "Installed terminals:" >&2
-    for _b in FBS EXNESS HFM DERIV; do
+    for _b in FBS EXNESS HFM DERIV XS; do
       _d="$(mt5_broker_installed_dir "$_b" 2>/dev/null || true)"
       [ -n "$_d" ] && echo "  $_b: $_d" >&2
     done
