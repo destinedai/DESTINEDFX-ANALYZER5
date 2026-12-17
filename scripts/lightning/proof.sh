@@ -91,6 +91,33 @@ else
   echo "source=environment mode=$MT5_MODE login_set=$([ -n "${MT5_LOGIN:-}" ] && echo yes || echo no) login=${MT5_LOGIN:-unset} server=${MT5_SERVER:-unset} password_set=$([ -n "${MT5_PASSWORD:-}" ] && echo yes || echo no)"
 fi
 echo
+echo "== Analyzer feed EA =="
+_EA_TERMINAL="$(mt5_broker_installed_dir "$_PROOF_BROKER" 2>/dev/null || true)"
+if [ -n "$_EA_TERMINAL" ]; then
+  _EA_EX5="$_EA_TERMINAL/MQL5/Experts/AnalyzerMarketFeedEA.ex5"
+  _EA_SRC="$_EA_TERMINAL/MQL5/Experts/AnalyzerMarketFeedEA.mq5"
+  _EA_FEED="$_EA_TERMINAL/MQL5/Files/destinedfx_analyzer_feed.json"
+  _EA_CFG="$WINEPREFIX/drive_c/destinedfx-$(printf '%s' "$_PROOF_BROKER" | tr 'A-Z' 'a-z').ini"
+  echo "terminal=$_EA_TERMINAL"
+  echo "ea_source=$([ -s "$_EA_SRC" ] && echo yes || echo no) ea_binary=$([ -s "$_EA_EX5" ] && echo yes || echo no)"
+  if [ -f "$_EA_CFG" ]; then
+    echo "ea_startup_attach=$(grep -aiE '^Expert=' "$_EA_CFG" | tail -n 1 | tr -d '\r' || true)"
+    echo "ea_startup_period=$(grep -aiE '^Period=' "$_EA_CFG" | tail -n 1 | tr -d '\r' || true)"
+    echo "ea_experts_enabled=$(grep -aiE '^Enabled=' "$_EA_CFG" | tail -n 1 | tr -d '\r' || true)"
+  else
+    echo "ea_startup_attach=no config ($_EA_CFG)"
+  fi
+  if [ -f "$_EA_FEED" ]; then
+    echo "ea_feed_file=$_EA_FEED"
+    echo "ea_feed_age_s=$(( $(date +%s) - $(stat -c %Y "$_EA_FEED" 2>/dev/null || date +%s) ))"
+    echo "ea_feed_bytes=$(stat -c%s "$_EA_FEED" 2>/dev/null || echo 0)"
+  else
+    echo "ea_feed_file=missing ($_EA_FEED)"
+  fi
+else
+  echo "terminal=not found for $_PROOF_BROKER"
+fi
+echo
 echo "== host =="
 URL="$(public_url_from_env || true)"
 echo "public_url=${URL:-none}"
@@ -120,7 +147,7 @@ try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     print("analyzer feed: unreadable"); raise SystemExit
-print("connected=", d.get("connected"), "error=", d.get("error_message"))
+print(f"connected={d.get('connected')} error={d.get('error_message')}")
 counts = collections.Counter()
 for c in d.get("broker_candles") or []:
     counts[(str(c.get("symbol","")), str(c.get("timeframe","")))] += 1

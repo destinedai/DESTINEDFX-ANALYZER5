@@ -1459,7 +1459,7 @@ class AnalyzerMarketHeartbeat(BaseModel):
     account_mode:StrictStr=Field(default='',max_length=8)
     symbols:list[StrictStr]=Field(default_factory=list,max_length=128)
     broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=128)
-    broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=1000)
+    broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=3000)
 
     @model_validator(mode='after')
     def validate_market_identity_and_symbols(self):
@@ -3292,7 +3292,7 @@ def fresh_terminal_broker_candles(beat, now_ms=None):
     accepted = []
     seen = set()
     supported = {'M1','M5','M15','M30','H1','H4','D1','W1'}
-    for row in rows[:1000]:
+    for row in rows[:3000]:
         if not isinstance(row,dict):
             continue
         symbol = row.get('symbol')
@@ -3906,12 +3906,7 @@ def set_analyzer_market_selection(x:AnalyzerMarketSelection):
     return {'accepted':True,'symbol':x.symbol,'timeframe':x.timeframe}
 
 
-@app.post('/v1/analyzer/market-heartbeat')
-def analyzer_market_heartbeat(x:AnalyzerMarketHeartbeat, request:Request):
-    if not analyzer_feed_local_peer(request):
-        raise HTTPException(403,detail={'code':'ANALYZER_FEED_LOCAL_PUBLISHER_ONLY',
-                                        'message':'Market data must be published by the local MT5 terminal'})
-    now_ms=int(time.time()*1000)
+def _apply_analyzer_market_heartbeat(x, now_ms):
     if x.terminal_connected:
         account_identity_sha256=hashlib.sha256(
             f'{x.account_login}|{x.account_server}|{x.account_mode}'.encode('utf-8')
@@ -3921,7 +3916,7 @@ def analyzer_market_heartbeat(x:AnalyzerMarketHeartbeat, request:Request):
         )[:128]
         accepted_candles=fresh_terminal_broker_candles(
             {'broker_candles':[row.model_dump() for row in x.broker_candles]},now_ms
-        )[:1000]
+        )[:3000]
         symbols=[]
         seen=set()
         for value in x.symbols:
@@ -3943,13 +3938,85 @@ def analyzer_market_heartbeat(x:AnalyzerMarketHeartbeat, request:Request):
             'broker_quotes':accepted_quotes,
             'broker_candles':accepted_candles,
         })
+    return len(accepted_quotes), len(accepted_candles)
+
+
+ANALYZER_FEED_FILE_NAME='destinedfx_analyzer_feed.json'
+
+
+def _analyzer_feed_file_paths():
+    explicit=os.getenv('DESTINEDFX_ANALYZER_FEED_FILE','').strip()
+    if explicit:
+        yield Path(explicit)
+    prefix=os.getenv('WINEPREFIX','').strip()
+    if not prefix:
+        return
+    base=Path(prefix)/'drive_c'
+    patterns=(
+        f'Program*/MQL5/Files/{ANALYZER_FEED_FILE_NAME}',
+        f'Program*/*/MQL5/Files/{ANALYZER_FEED_FILE_NAME}',
+        f'Program Files/*/MQL5/Files/{ANALYZER_FEED_FILE_NAME}',
+        f'Program Files (x86)/*/MQL5/Files/{ANALYZER_FEED_FILE_NAME}',
+        f'Program-*/MQL5/Files/{ANALYZER_FEED_FILE_NAME}',
+        f'users/*/AppData/Roaming/MetaQuotes/Terminal/*/MQL5/Files/{ANALYZER_FEED_FILE_NAME}',
+    )
+    seen=set()
+    for pattern in patterns:
+        try:
+            matches=base.glob(pattern)
+        except OSError:
+            continue
+        for path in matches:
+            key=str(path)
+            if key not in seen:
+                seen.add(key)
+                yield path
+
+
+def _load_analyzer_file_feed(now_ms=None):
+    """Read the EA's local MQL5\\Files fallback when WebRequest is blocked."""
+    now_ms=int(time.time()*1000) if now_ms is None else int(now_ms)
+    best=None
+    for path in _analyzer_feed_file_paths():
+        try:
+            stat_result=path.stat()
+            age_ms=now_ms-int(stat_result.st_mtime*1000)
+            if age_ms < -BROKER_QUOTE_FUTURE_SKEW_MS or age_ms > BROKER_QUOTE_MAX_AGE_MS:
+                continue
+            payload=json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(payload,dict):
+                continue
+            beat=AnalyzerMarketHeartbeat(**payload)
+        except (OSError,ValueError,TypeError,json.JSONDecodeError):
+            continue
+        if best is None or stat_result.st_mtime > best[0]:
+            best=(stat_result.st_mtime,beat)
+    if best is None:
+        return False
+    heartbeat_ms=int(best[0]*1000)
+    with _ANALYZER_FEED_LOCK:
+        current_ms=_ANALYZER_FEED_STATE.get('heartbeat_at_ms',0)
+    if heartbeat_ms <= current_ms:
+        return False
+    _apply_analyzer_market_heartbeat(best[1],now_ms)
+    return True
+
+
+@app.post('/v1/analyzer/market-heartbeat')
+def analyzer_market_heartbeat(x:AnalyzerMarketHeartbeat, request:Request):
+    if not analyzer_feed_local_peer(request):
+        raise HTTPException(403,detail={'code':'ANALYZER_FEED_LOCAL_PUBLISHER_ONLY',
+                                        'message':'Market data must be published by the local MT5 terminal'})
+    now_ms=int(time.time()*1000)
+    quote_count,candle_count=_apply_analyzer_market_heartbeat(x,now_ms)
     return {'accepted':True,'received_at_ms':now_ms,
-            'quote_count':len(accepted_quotes),'candle_count':len(accepted_candles)}
+            'quote_count':quote_count,'candle_count':candle_count}
 
 
 @app.get('/v1/analyzer/market-state')
 def analyzer_market_state():
     now_ms=int(time.time()*1000)
+    _load_analyzer_file_feed(now_ms)
     with _ANALYZER_FEED_LOCK:
         state={key:(list(value) if isinstance(value,list) else value)
                for key,value in _ANALYZER_FEED_STATE.items()}

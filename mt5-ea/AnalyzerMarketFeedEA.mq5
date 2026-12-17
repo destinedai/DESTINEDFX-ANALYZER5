@@ -3,6 +3,7 @@
 #property description "DestinedFX independent read-only MT5 market feed for Analyzer"
 
 input string InpAnalyzerFeedBaseURL = "http://127.0.0.1:8000";
+input string InpFeedFileName = "destinedfx_analyzer_feed.json";
 input int    InpPublishSeconds = 2;
 input int    InpMaxMarketWatchSymbols = 128;
 input int    InpBarsPerTimeframe = 80;
@@ -307,6 +308,25 @@ string AnalyzerAccountMode()
    return "";
 }
 
+bool WriteAnalyzerFeedFile(const string payload)
+{
+   // Local fallback for terminals where WebRequest is blocked. The Bridge reads
+   // this file from the terminal's MQL5\Files folder.
+   char bytes[];
+   int copied = StringToCharArray(payload, bytes, 0, WHOLE_ARRAY, CP_UTF8);
+   if(copied <= 0) return false;
+   ArrayResize(bytes, copied - 1);
+   int handle = FileOpen(InpFeedFileName, FILE_WRITE|FILE_BIN);
+   if(handle == INVALID_HANDLE)
+   {
+      PrintFormat("Analyzer feed file open failed: %s error=%d", InpFeedFileName, GetLastError());
+      return false;
+   }
+   FileWriteArray(handle, bytes, 0, ArraySize(bytes));
+   FileClose(handle);
+   return true;
+}
+
 void PublishAnalyzerMarketData()
 {
    bool terminalConnected = (TerminalInfoInteger(TERMINAL_CONNECTED) != 0);
@@ -323,6 +343,7 @@ void PublishAnalyzerMarketData()
       BuildQuotesJson(symbols, count, terminalConnected),
       BuildCandlesJson(terminalConnected)
    );
+   WriteAnalyzerFeedFile(payload);
    string response = "";
    HttpRequest("POST", "/v1/analyzer/market-heartbeat", payload, response);
 }

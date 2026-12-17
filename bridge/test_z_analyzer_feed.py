@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import time
 
 from fastapi.testclient import TestClient
@@ -157,3 +159,73 @@ def test_local_analyzer_publisher_uses_host_scope_not_bot_or_cloudflare_pairing(
     blocked = remote.get("/v1/analyzer/market-state")
     assert blocked.status_code == 401
     assert blocked.json()["detail"]["code"] == "ACCESS_ASSERTION_REQUIRED"
+
+
+def test_analyzer_feed_reads_the_ea_local_file_when_webrequest_is_blocked(tmp_path, monkeypatch):
+    _reset_feed()
+    now_ms = int(time.time() * 1000)
+    payload = {
+        "terminal_connected": True,
+        "account_login": "492018695",
+        "account_server": "Exness-MT5Trial9",
+        "account_mode": "DEMO",
+        "symbols": ["EURUSDm", "GBPUSDm", "XAUUSDm"],
+        "broker_quotes": [
+            {"symbol": "EURUSDm", "bid": 1.08501, "ask": 1.08514,
+             "digits": 5, "timestamp_ms": now_ms},
+        ],
+        "broker_candles": [
+            {"symbol": "EURUSDm", "timeframe": "M15", "timestamp_ms": now_ms - 900_000,
+             "open": 1.0850, "high": 1.0860, "low": 1.0840, "close": 1.0855,
+             "volume": 120.0, "complete": True},
+            {"symbol": "GBPUSDm", "timeframe": "M15", "timestamp_ms": now_ms - 900_000,
+             "open": 1.2700, "high": 1.2720, "low": 1.2690, "close": 1.2710,
+             "volume": 100.0, "complete": True},
+            {"symbol": "XAUUSDm", "timeframe": "M15", "timestamp_ms": now_ms - 900_000,
+             "open": 3800.0, "high": 3802.0, "low": 3798.0, "close": 3801.0,
+             "volume": 80.0, "complete": True},
+        ],
+    }
+    feed = tmp_path / "destinedfx_analyzer_feed.json"
+    feed.write_text(json.dumps(payload), encoding="utf-8")
+    os.utime(feed, None)
+    monkeypatch.setenv("DESTINEDFX_ANALYZER_FEED_FILE", str(feed))
+    monkeypatch.setenv("WINEPREFIX", "")
+
+    client = TestClient(bridge.app, base_url="https://bridge.test",
+                        client=("127.0.0.1", 49152))
+    state = client.get("/v1/analyzer/market-state").json()
+    assert state["connected"] is True, state
+    assert state["error_message"] == ""
+    counts = {}
+    for candle in state["broker_candles"]:
+        counts[(candle["symbol"], candle["timeframe"])] = counts.get((candle["symbol"], candle["timeframe"]), 0) + 1
+    assert counts[("EURUSDm", "M15")] == 1
+    assert counts[("GBPUSDm", "M15")] == 1
+    assert counts[("XAUUSDm", "M15")] == 1
+
+
+def test_analyzer_feed_accepts_more_than_one_thousand_candles():
+    _reset_feed()
+    now_ms = int(time.time() * 1000)
+    candles = []
+    for index in range(1200):
+        candles.append({
+            "symbol": "EURUSDm", "timeframe": "M1",
+            "timestamp_ms": now_ms - (index + 1) * 60_000,
+            "open": 1.0850, "high": 1.0860, "low": 1.0840, "close": 1.0855,
+            "volume": 10.0, "complete": True,
+        })
+    client = TestClient(bridge.app, base_url="https://bridge.test",
+                        client=("127.0.0.1", 49152))
+    response = client.post("/v1/analyzer/market-heartbeat", json={
+        "terminal_connected": True,
+        "account_login": "492018695",
+        "account_server": "Exness-MT5Trial9",
+        "account_mode": "DEMO",
+        "symbols": ["EURUSDm"],
+        "broker_quotes": [],
+        "broker_candles": candles,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["candle_count"] == 1200

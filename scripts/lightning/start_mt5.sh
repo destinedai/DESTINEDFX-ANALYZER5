@@ -40,6 +40,11 @@ if [ -z "$WINE_BIN" ]; then
 fi
 export WINE_BIN
 
+# Install and compile the read-only Analyzer feed EA before the terminal opens.
+if ! "$ROOT/scripts/lightning/ensure_analyzer_ea.sh" --broker "$BROKER"; then
+  echo "WARNING: Analyzer feed EA was not compiled; MT5 will still start." >&2
+fi
+
 # Fail fast on a broken prefix (wine32 missing -> no syswow64/kernel32.dll,
 # c0000135). Without this check MT5 starts as a ghost process with no
 # window and only /health mt5_status.reachable:false shows the failure.

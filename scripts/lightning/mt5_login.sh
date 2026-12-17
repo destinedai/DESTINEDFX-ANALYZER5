@@ -218,6 +218,11 @@ fi
 if mt5_broker_has_servers "$BROKER"; then
   mt5_sync_servers_dat "$TERMINAL_DIR" "$BROKER" || true
 fi
+# The Analyzer feed EA must be compiled and attached before this terminal
+# starts. A running terminal cannot load a new .ex5 reliably.
+if ! "$ROOT/scripts/lightning/ensure_analyzer_ea.sh" --broker "$BROKER"; then
+  echo "WARNING: Analyzer feed EA was not compiled; the terminal login will continue." >&2
+fi
 # The real MT5 log is the proof. This Studio's working terminal is
 # C:\Program, so read Program/logs as well as the resolved folder and
 # AppData. The old code read only $TERMINAL_DIR/logs and missed the proof.
@@ -381,6 +386,15 @@ umask 077
   printf 'NewsEnable=0\r\n'
   printf '\r\n[StartUp]\r\n'
   printf 'NewsEnable=0\r\n'
+  # Attach the read-only Analyzer feed EA to the first existing chart. If the
+  # profile has no chart yet, let MT5 open EURUSD so the EA has a host chart.
+  if ! find "$TERMINAL_DIR/MQL5/Profiles/Charts" -type f -name '*.chr' 2>/dev/null | grep -q .; then
+    printf 'Symbol=EURUSD\r\n'
+  fi
+  printf 'Period=M15\r\n'
+  if [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
+    printf 'Expert=AnalyzerMarketFeedEA\r\n'
+  fi
   printf '\r\n[Experts]\r\n'
   printf 'AllowLiveTrading=1\r\n'
   printf 'AllowDllImport=1\r\n'
