@@ -9,6 +9,11 @@ def test_analyzer_publisher_reads_live_mt5_quotes_and_closed_bars():
     assert "CopyRates(" in SOURCE
     assert "SYMBOL_DIGITS" in SOURCE
     assert "TERMINAL_CONNECTED" in SOURCE
+    assert "AnalyzerSessionReady" in SOURCE
+    assert 'login > 0 && server != ""' in SOURCE
+    assert "PublishIfDue" in SOURCE
+    assert "OnTick()" in SOURCE
+    assert "Analyzer feed publish:" in SOURCE
     assert "/v1/analyzer/market-heartbeat" in SOURCE
     assert "/v1/analyzer/market-selection" in SOURCE
     assert "broker_quotes" in SOURCE
@@ -19,6 +24,7 @@ def test_analyzer_publisher_reads_live_mt5_quotes_and_closed_bars():
     assert "ACCOUNT_TRADE_MODE_REAL" in SOURCE
     assert "account_login" in SOURCE and "account_server" in SOURCE and "account_mode" in SOURCE
     assert "destinedfx_analyzer_feed.json" in SOURCE
+    assert "BuildCandlesJson(symbols, count, terminalConnected)" in SOURCE
     assert "FileOpen(" in SOURCE and "FileWriteArray(" in SOURCE
 
 

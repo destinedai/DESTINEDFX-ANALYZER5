@@ -433,17 +433,23 @@ umask 077
   printf 'NewsEnable=0\r\n'
   printf '\r\n[StartUp]\r\n'
   printf 'NewsEnable=0\r\n'
-  # Attach the trading/scanning EA to the first existing chart. If the profile
-  # has no chart yet, let MT5 open EURUSD so the EA has a host chart. The EA
-  # itself scans every selected Market Watch symbol (AUTO), not just EURUSD.
-  if ! find "$TERMINAL_DIR/MQL5/Profiles/Charts" -type f -name '*.chr' 2>/dev/null | grep -q .; then
+  # A LIVE scan-only terminal must host the read-only Analyzer feed EA: the
+  # trading EA does not publish /v1/analyzer/market-heartbeat, so attaching it
+  # here silently starves the Analyzer. DEMO or explicit trading keeps the Bot.
+  if [ "$EA_SCAN_ONLY" = "1" ] && [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
     printf 'Symbol=EURUSD\r\n'
-  fi
-  printf 'Period=M15\r\n'
-  if [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]; then
+    printf 'Period=H1\r\n'
+    printf 'Expert=AnalyzerMarketFeedEA\r\n'
+  elif [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]; then
+    if ! find "$TERMINAL_DIR/MQL5/Profiles/Charts" -type f -name '*.chr' 2>/dev/null | grep -q .; then
+      printf 'Symbol=EURUSD\r\n'
+    fi
+    printf 'Period=M15\r\n'
     printf 'Expert=DestinedFXTraderEA\r\n'
     printf 'ExpertParameters=%s\r\n' "$SET_NAME"
   elif [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
+    printf 'Symbol=EURUSD\r\n'
+    printf 'Period=H1\r\n'
     printf 'Expert=AnalyzerMarketFeedEA\r\n'
   fi
   printf '\r\n[Experts]\r\n'

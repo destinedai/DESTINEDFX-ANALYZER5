@@ -217,44 +217,10 @@ string BuildQuotesJson(const string &symbols[], const int count, const bool term
    return out + "]";
 }
 
-string ResolveBrokerSymbol(const string bare)
-{
-   string suffixes[6] = {"", ".a", ".pro", ".raw", "#", ".m"};
-   for(int i = 0; i < 6; i++)
-   {
-      string trySym = bare + suffixes[i];
-      if(SymbolSelect(trySym, true))
-      {
-         MqlTick tq;
-         if(SymbolInfoTick(trySym, tq)) return trySym;
-      }
-   }
-   return "";
-}
-
-string BuildCandlesJson(const bool terminalConnected)
+string BuildCandlesJson(const string &symbols[], const int count, const bool terminalConnected)
 {
    string out = "[";
-   if(!terminalConnected)
-      return out + "]";
-
-   string symbols[8];
-   int symCount = 0;
-   if(g_selectedSymbol != "" && SymbolSelect(g_selectedSymbol, true))
-   {
-      symbols[symCount] = g_selectedSymbol;
-      symCount++;
-   }
-   string wants[6] = {"EURUSD", "GBPUSD", "XAUUSD", "EUR/USD", "GBP/USD", "XAU/USD"};
-   for(int wi = 0; wi < 6; wi++)
-   {
-      string resolved = ResolveBrokerSymbol(wants[wi]);
-      if(resolved == "") continue;
-      bool dup = false;
-      for(int di = 0; di < symCount; di++) if(symbols[di] == resolved) dup = true;
-      if(!dup && symCount < 8) { symbols[symCount] = resolved; symCount++; }
-   }
-   if(symCount == 0)
+   if(!terminalConnected || count < 1)
       return out + "]";
 
    ENUM_TIMEFRAMES timeframes[8] =
@@ -266,20 +232,27 @@ string BuildCandlesJson(const bool terminalConnected)
    datetime utcNow = TimeGMT();
    datetime serverNow = TimeTradeServer();
    long serverUtcOffsetSeconds = (long)(serverNow - utcNow);
-   int requested = (int)MathMax(80, MathMin(120, InpBarsPerTimeframe));
+   int requested = (int)MathMax(20, MathMin(120, InpBarsPerTimeframe));
+   // The Bridge accepts at most 8000 candles. Every Market Watch symbol gets
+   // all 8 timeframes; the selected symbol keeps the full bar count and the
+   // rest share the remaining budget so no symbol is left with an empty array.
+   int budget = 7200;
+   int perExtra = (int)MathMax(1, MathMin(requested, budget / (count * 8)));
    int emitted = 0;
 
-   for(int si = 0; si < symCount; si++)
+   for(int si = 0; si < count; si++)
    {
       string sym = symbols[si];
+      int barsForSymbol = (StringCompare(sym, g_selectedSymbol, false) == 0) ? requested : perExtra;
       for(int ti = 0; ti < 8; ti++)
       {
          MqlRates rates[];
          ArraySetAsSeries(rates, true);
-         int got = CopyRates(sym, timeframes[ti], 1, requested, rates);
+         int got = CopyRates(sym, timeframes[ti], 1, barsForSymbol, rates);
          if(got < 1) continue;
          for(int ri = got - 1; ri >= 0; ri--)
          {
+            if(emitted >= budget) break;
             MqlRates bar = rates[ri];
             long stamp = ((long)bar.time - serverUtcOffsetSeconds) * 1000;
             double o = bar.open, h = bar.high, l = bar.low, c = bar.close;
@@ -295,7 +268,9 @@ string BuildCandlesJson(const bool terminalConnected)
                                 o, h, l, c, volume);
             emitted++;
          }
+         if(emitted >= budget) break;
       }
+      if(emitted >= budget) break;
    }
    return out + "]";
 }
@@ -327,12 +302,39 @@ bool WriteAnalyzerFeedFile(const string payload)
    return true;
 }
 
+bool AnalyzerSessionReady(string &accountLogin, string &accountServer, string &accountMode)
+{
+   long login = (long)AccountInfoInteger(ACCOUNT_LOGIN);
+   string server = AccountInfoString(ACCOUNT_SERVER);
+   bool terminalFlag = (TerminalInfoInteger(TERMINAL_CONNECTED) != 0);
+   accountLogin = login > 0 ? StringFormat("%I64d", login) : "";
+   accountServer = server;
+   accountMode = AnalyzerAccountMode();
+   // A logged-in terminal can briefly report TERMINAL_CONNECTED=false while the
+   // trade-server socket reconnects. The account identity is still real, so use
+   // it as the fallback instead of publishing an empty feed forever.
+   bool ready = login > 0 && server != "";
+   static long lastLogin = -1;
+   static bool lastReady = false;
+   static bool lastFlag = false;
+   if(ready != lastReady || login != lastLogin || terminalFlag != lastFlag)
+   {
+      PrintFormat("Analyzer session: ready=%s terminal_flag=%s login=%I64d server=%s mode=%s",
+                  ready ? "true" : "false", terminalFlag ? "true" : "false",
+                  login, server, accountMode);
+      lastReady = ready;
+      lastLogin = login;
+      lastFlag = terminalFlag;
+   }
+   return ready;
+}
+
 void PublishAnalyzerMarketData()
 {
-   bool terminalConnected = (TerminalInfoInteger(TERMINAL_CONNECTED) != 0);
-   string accountLogin = terminalConnected ? StringFormat("%I64d", AccountInfoInteger(ACCOUNT_LOGIN)) : "";
-   string accountServer = terminalConnected ? AccountInfoString(ACCOUNT_SERVER) : "";
-   string accountMode = terminalConnected ? AnalyzerAccountMode() : "";
+   string accountLogin = "";
+   string accountServer = "";
+   string accountMode = "";
+   bool terminalConnected = AnalyzerSessionReady(accountLogin, accountServer, accountMode);
    string symbols[];
    int count = BuildSymbolList(symbols);
    string payload = StringFormat(
@@ -341,11 +343,19 @@ void PublishAnalyzerMarketData()
       JsonEscape(accountLogin), JsonEscape(accountServer), JsonEscape(accountMode),
       BuildSymbolsJson(symbols, count),
       BuildQuotesJson(symbols, count, terminalConnected),
-      BuildCandlesJson(terminalConnected)
+      BuildCandlesJson(symbols, count, terminalConnected)
    );
-   WriteAnalyzerFeedFile(payload);
+   bool wroteFile = WriteAnalyzerFeedFile(payload);
    string response = "";
-   HttpRequest("POST", "/v1/analyzer/market-heartbeat", payload, response);
+   bool posted = HttpRequest("POST", "/v1/analyzer/market-heartbeat", payload, response);
+   static datetime lastLog = 0;
+   if(TimeLocal() - lastLog >= 30)
+   {
+      PrintFormat("Analyzer feed publish: connected=%s login=%s server=%s mode=%s symbols=%d file=%s http=%s bytes=%d",
+                  terminalConnected ? "true" : "false", accountLogin, accountServer, accountMode,
+                  count, wroteFile ? "ok" : "fail", posted ? "ok" : "fail", StringLen(payload));
+      lastLog = TimeLocal();
+   }
 }
 
 int OnInit()
@@ -360,8 +370,13 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
    g_selectedSymbol = ChartSymbol(0);
    g_selectedTimeframe = ChartTimeframeLabel();
-   EventSetTimer(InpPublishSeconds);
-   Print("DestinedFX Analyzer market feed initialized; read-only MT5 quotes/candles, no Bot pairing or trade commands.");
+   int publishSeconds = (int)MathMax(2, MathMin(5, InpPublishSeconds));
+   EventSetTimer(publishSeconds);
+   PrintFormat("DestinedFX Analyzer market feed initialized; timer=%ds symbol=%s tf=%s terminal_flag=%s auto_trading=%s login=%I64d server=%s",
+               publishSeconds, g_selectedSymbol, g_selectedTimeframe,
+               TerminalInfoInteger(TERMINAL_CONNECTED) ? "true" : "false",
+               TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ? "true" : "false",
+               (long)AccountInfoInteger(ACCOUNT_LOGIN), AccountInfoString(ACCOUNT_SERVER));
    return INIT_SUCCEEDED;
 }
 
@@ -370,16 +385,26 @@ void OnDeinit(const int reason)
    EventKillTimer();
 }
 
-void OnTimer()
+void PublishIfDue()
 {
-   if(g_busy) return;
+   static datetime lastPublish = 0;
+   int dueSeconds = (int)MathMax(2, MathMin(5, InpPublishSeconds));
+   if(g_busy || TimeLocal() - lastPublish < dueSeconds) return;
+   lastPublish = TimeLocal();
    g_busy = true;
    PollAnalyzerSelection();
    PublishAnalyzerMarketData();
    g_busy = false;
 }
 
+void OnTimer()
+{
+   PublishIfDue();
+}
+
 void OnTick()
 {
-   // All-symbol/timer publisher: deliberately no order or trade logic.
+   // Redundant publisher for the case where the timer is throttled after load.
+   // Read-only: deliberately no order or trade logic.
+   PublishIfDue();
 }

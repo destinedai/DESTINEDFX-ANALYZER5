@@ -689,3 +689,15 @@ stat -c%s "{terminal}/Config/servers.dat"
     assert out[0] == str(terminal / "Config/servers.dat")
     assert out[-1] == "47000"
     assert (terminal / "Config/servers.dat").read_bytes() == real
+
+
+def test_live_scan_only_attaches_the_analyzer_feed_ea_to_eurusd_h1():
+    login = (LIGHTNING / "mt5_login.sh").read_text()
+    assert 'if [ "$EA_SCAN_ONLY" = "1" ]' in login
+    assert "printf 'Symbol=EURUSD\\r\\n'" in login
+    assert "printf 'Period=H1\\r\\n'" in login
+    assert "printf 'Expert=AnalyzerMarketFeedEA\\r\\n'" in login
+    # The trading EA must not be selected first when scan-only is on.
+    analyzer = login.index('if [ "$EA_SCAN_ONLY" = "1" ]')
+    trader = login.index('elif [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]')
+    assert analyzer < trader
