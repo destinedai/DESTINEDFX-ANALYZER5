@@ -229,3 +229,34 @@ def test_analyzer_feed_accepts_more_than_one_thousand_candles():
     })
     assert response.status_code == 200, response.text
     assert response.json()["candle_count"] == 1200
+
+def test_analyzer_feed_discovers_the_wine_terminal_file(tmp_path, monkeypatch):
+    _reset_feed()
+    now_ms = int(time.time() * 1000)
+    payload = {
+        "terminal_connected": True,
+        "account_login": "492018695",
+        "account_server": "Exness-MT5Trial9",
+        "account_mode": "DEMO",
+        "symbols": ["EURUSDm"],
+        "broker_quotes": [],
+        "broker_candles": [
+            {"symbol": "EURUSDm", "timeframe": "M15", "timestamp_ms": now_ms - 900_000,
+             "open": 1.0850, "high": 1.0860, "low": 1.0840, "close": 1.0855,
+             "volume": 120.0, "complete": True},
+        ],
+    }
+    prefix = tmp_path / "wine"
+    feed = prefix / "drive_c" / "Program Files" / "Exness MT5" / "MQL5" / "Files" / "destinedfx_analyzer_feed.json"
+    feed.parent.mkdir(parents=True)
+    feed.write_text(json.dumps(payload), encoding="utf-8")
+    os.utime(feed, None)
+    monkeypatch.delenv("DESTINEDFX_ANALYZER_FEED_FILE", raising=False)
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+
+    client = TestClient(bridge.app, base_url="https://bridge.test",
+                        client=("127.0.0.1", 49152))
+    state = client.get("/v1/analyzer/market-state").json()
+    assert state["connected"] is True, state
+    assert [(c["symbol"], c["timeframe"]) for c in state["broker_candles"]] == [("EURUSDm", "M15")]
+
