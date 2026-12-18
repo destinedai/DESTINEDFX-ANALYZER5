@@ -671,10 +671,12 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     // Codespaces START/DISCOVER is an authenticated host lifecycle operation,
                     // not a manual URL override. Keep it available in endpoint-locked APKs;
                     // MT5RemoteBridgeClient accepts only the verified GitHub-forwarded host shape.
-                    CodespacesHostControls(
-                        secrets = bridgeSecrets,
-                        bridgeClient = bridgeClient
-                    )
+                    if (com.example.BuildConfig.DESTINEDFX_CODESPACES_HOST_DISCOVERY) {
+                        CodespacesHostControls(
+                            secrets = bridgeSecrets,
+                            bridgeClient = bridgeClient
+                        )
+                    }
                     if (showBridgeDetails) {
                     val news = bridgeSnapshot?.newsVerdict.takeIf { verifiedRemoteSnapshotForBot != null }
                     val newsStatus = news?.optString("status", "UNKNOWN")?.uppercase() ?: "UNKNOWN"
