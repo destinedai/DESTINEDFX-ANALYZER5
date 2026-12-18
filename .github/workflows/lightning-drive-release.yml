@@ -1,7 +1,9 @@
-name: Lightning Drive Release
+name: Lightning Drive Debug Artifact
 
-# Builds a real APK from this branch, runs the Bridge test suite, and attaches
-# the APK to a GitHub Release. Nothing is uploaded unless every test passes.
+# Builds a debug APK from this branch and runs the Bridge test suite. It keeps
+# the APK as a workflow artifact only. Debug builds must never create a GitHub
+# Release or become the repository's Latest release; tagged releases come from
+# release-apk.yml and use the release variant.
 on:
   push:
     branches: [lightning-drive]
@@ -94,7 +96,7 @@ jobs:
           "$ANDROID_HOME/build-tools/$tools/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/$tools/aapt2" dump badging "$apk" | grep -F "package: name='com.aistudio.destinedfx.qwvzxp'"
           sha256sum "$apk" | tee "$apk.sha256"
-      - name: Upload the APK for the release job
+      - name: Upload the debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: destinedfx-lightning-debug-apk
@@ -102,31 +104,3 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
-
-  release:
-    name: Publish the Release
-    needs: [debug-apk]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download the APK
-        uses: actions/download-artifact@v4
-        with:
-          name: destinedfx-lightning-debug-apk
-          path: dist
-      - name: Create the tag and the Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
-          version="${version:-0.0.0}"
-          tag="lightning-${version}-${GITHUB_RUN_NUMBER}"
-          apk="dist/DestinedFX-${version}-lightning-debug.apk"
-          mv dist/app-debug.apk "$apk"
-          mv dist/app-debug.apk.sha256 "${apk}.sha256"
-          gh release create "$tag" "$apk" "${apk}.sha256" \
-            --target "$GITHUB_SHA" \
-            --title "DestinedFX Lightning ${version} (${GITHUB_RUN_NUMBER})" \
-            --notes "Debug APK built from lightning-drive at ${GITHUB_SHA}. Bridge tests passed before this build. This is a DEMO/test APK, not a signed store release."
-          echo "Release: $(gh release view "$tag" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
