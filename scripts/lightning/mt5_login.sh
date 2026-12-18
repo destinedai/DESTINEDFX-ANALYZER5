@@ -465,7 +465,7 @@ mkdir -p "$SET_DIR"
 cp "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
 chmod 600 "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
 if [ -z "$EA_PAIRING_CODE" ] && [ ! -s "$_ea_token_file" ]; then
-  echo "WARNING: no EA pairing code. Open the app, connect $BROKER $MODE once, then rerun." >&2
+  echo "WARNING: no EA pairing code. Bridge auto-pairing did not return one; run ./scripts/lightning/proof.sh." >&2
 fi
 umask 077
 # MT5 reads this file as Windows text: every line ends in CRLF (\r\n).
