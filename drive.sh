@@ -168,6 +168,21 @@ broker_terminal_dir() {
 # Proof of a login, read from this broker's own terminal log. A missing
 # login/server must never fall back to "any authorized line": that made an
 # EXNESS run with no secret file print READY using an old DERIV line.
+broker_log_files() {
+  local dir="$1" d sub f
+  {
+    for d in "$dir" "$WINEPREFIX/drive_c/Program" "$WINEPREFIX/drive_c/Program Files"/*; do
+      for sub in logs MQL5/logs; do
+        [ -d "$d/$sub" ] || continue
+        for f in "$d/$sub"/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
+      done
+    done
+    for f in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
+      [ -f "$f" ] && printf '%s\n' "$f"
+    done
+  } | awk '!seen[$0]++'
+}
+
 broker_login_proof() {
   local dir login server f id title
   dir="$(broker_terminal_dir)"
@@ -175,14 +190,16 @@ broker_login_proof() {
   login="$(broker_secret_field LOGIN || echo '')"
   server="$(broker_secret_field SERVER || echo '')"
   [ -n "$login" ] && [ -n "$server" ] || return 1
-  for f in "$dir"/logs/*.log; do
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
     tr -d '\0' < "$f" 2>/dev/null \
       | grep -haiE 'authorized on|authorization succeeded|logged in as' 2>/dev/null \
       | grep -F "$login" \
       | grep -aiF "authorized on $server" \
       && return 0
-  done
+  done <<EOF
+$(broker_log_files "$dir")
+EOF
   # MT5 title becomes "<login> - <server> - ..." once connected. The log can be
   # buffered, so the live window is a second proof of the same account/server.
   if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
