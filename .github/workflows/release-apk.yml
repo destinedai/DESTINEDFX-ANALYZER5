@@ -163,10 +163,10 @@ jobs:
           } > "$notes"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$out"/*.apk "$out/SHA256SUMS.txt" --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "DestinedFX $VERSION release" --notes-file "$notes"
+            gh release edit "$GITHUB_REF_NAME" --title "DestinedFX $VERSION RELEASE" --notes-file "$notes" --latest
           else
             gh release create "$GITHUB_REF_NAME" "$out"/*.apk "$out/SHA256SUMS.txt" \
-              --title "DestinedFX $VERSION release" --notes-file "$notes"
+              --title "DestinedFX $VERSION RELEASE" --notes-file "$notes" --latest
           fi
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
