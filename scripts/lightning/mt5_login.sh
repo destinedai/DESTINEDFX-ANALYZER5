@@ -82,6 +82,7 @@ case "$MODE" in
   LIVE|REAL) MODE="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
+echo "MODE FLOW: mt5_login.sh BROKER=$BROKER MODE=$MODE"
 # This is the last real login; proof.sh and on_studio_start.sh read it back.
 mkdir -p "$ROOT/.data/run"
 printf '%s\n' "$BROKER" > "$ROOT/.data/run/active_broker"

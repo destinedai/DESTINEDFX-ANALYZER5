@@ -577,3 +577,14 @@ def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live
     timer = source.split("void OnTimer()",1)[1].split("void OnTick()",1)[0]
     assert 'RefreshMainDiscovery()' in timer
     assert 'MainExecutionLeaseReady()' in place and 'MainExecutionLeaseReady()' in phone
+
+
+def test_ea_mode_comes_from_the_provisioned_preset_and_is_never_guessed_live():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    assert "string ServerAccountMode()" in source
+    assert "bool AccountModeMatches()" in source
+    assert "MODE missing in ExpertParameters" in source
+    assert "MODE CONFLICT preset=" in source
+    assert 'Esc(g_expectedAccountMode));' in source
+    assert 'Esc(g_expectedAccountMode),bal' in source
+    assert 'g_expectedAccountMode,BrokerAccountMode(),g_broker,g_lastReason' in source

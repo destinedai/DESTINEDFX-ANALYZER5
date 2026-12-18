@@ -95,6 +95,7 @@ case "$MODE_UP" in
   LIVE|REAL) MODE_UP="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
+echo "MODE FLOW: drive.sh BROKER=$BROKER MODE_UP=$MODE_UP"
 if [ "${BROKER_ARG:-}" = "auto" ]; then
   BROKER=""
   for _b in FBS EXNESS ICMARKETS HFM DERIV XS; do

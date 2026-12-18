@@ -255,6 +255,8 @@ bool AtomicWrite(string name,string text){
 bool SaveToken(string s){return AtomicWrite("DestinedFX_terminal_token.txt",s);}
 string Identity(){return StringFormat("%I64d|%s|%s",AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),TerminalInfoString(TERMINAL_DATA_PATH));}
 string BrokerAccountMode(){long mode=AccountInfoInteger(ACCOUNT_TRADE_MODE);if(mode==ACCOUNT_TRADE_MODE_DEMO)return "DEMO";if(mode==ACCOUNT_TRADE_MODE_REAL)return "LIVE";return "";}
+string ServerAccountMode(){string s=AccountInfoString(ACCOUNT_SERVER);StringToUpper(s);if(StringFind(s,"DEMO")>=0||StringFind(s,"TRIAL")>=0)return "DEMO";if(StringFind(s,"LIVE")>=0||StringFind(s,"REAL")>=0)return "LIVE";return "";}
+bool AccountModeMatches(){if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE")return false;string serverMode=ServerAccountMode();if(serverMode!="")return serverMode==g_expectedAccountMode;string actual=BrokerAccountMode();return actual==g_expectedAccountMode;}
 bool LoadEaConfigFile(){
    int h=FileOpen(InpConfigFile,FILE_READ|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE){
@@ -281,7 +283,7 @@ bool LoadEaConfigFile(){
    FileClose(h);
    if(cfgLogin!="")g_expectedLogin=cfgLogin;
    if(cfgServer!="")g_expectedServer=cfgServer;
-   if(cfgMode!="")g_expectedAccountMode=cfgMode;
+   if(cfgMode!=""){StringToUpper(cfgMode);if(g_expectedAccountMode=="")g_expectedAccountMode=cfgMode;else if(g_expectedAccountMode!=cfgMode)PrintFormat("DestinedFXTraderEA MODE CONFLICT preset=%s file=%s using=preset",g_expectedAccountMode,cfgMode);}
    if(cfgBroker!="")g_broker=cfgBroker;
    if(StringFind(cfgBridge,"http")==0)g_bridgeBaseURL=cfgBridge;
    if(cfgPairing!="")g_pairingCode=cfgPairing;
@@ -291,12 +293,12 @@ bool LoadEaConfigFile(){
       g_pairingCode!=""?"yes":"no",g_scanOnly?"true":"false");
    return true;
 }
-bool AccountIdentityMatches(){string actualMode=BrokerAccountMode();return g_expectedLogin!=""&&g_expectedServer!=""&&(actualMode=="DEMO"||actualMode=="LIVE")&&(g_expectedAccountMode==""||g_expectedAccountMode==actualMode)&&StringFormat("%I64d",AccountInfoInteger(ACCOUNT_LOGIN))==g_expectedLogin&&AccountInfoString(ACCOUNT_SERVER)==g_expectedServer;}
+bool AccountIdentityMatches(){return g_expectedLogin!=""&&g_expectedServer!=""&&AccountModeMatches()&&StringFormat("%I64d",AccountInfoInteger(ACCOUNT_LOGIN))==g_expectedLogin&&AccountInfoString(ACCOUNT_SERVER)==g_expectedServer;}
 string MakeInstanceId(){return StringFormat("%I64d-%d",AccountInfoInteger(ACCOUNT_LOGIN),StableHash(Identity()));}
 bool ClaimInternal(){
    if(g_pairingCode==""){g_lastReason="Pairing code required";return false;}
-   if(!AccountIdentityMatches()){g_lastReason=StringFormat("Identity mismatch expected=%s/%s/%s actual=%I64d/%s/%s",g_expectedLogin,g_expectedServer,g_expectedAccountMode,AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),BrokerAccountMode());return false;}
-   string b=StringFormat("{\"pairing_code\":\"%s\",\"terminal_instance_id\":\"%s\",\"account\":{\"login\":\"%I64d\",\"server\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"account_mode\":\"%s\"}}",Esc(g_pairingCode),Esc(MakeInstanceId()),AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),BrokerAccountMode());
+   if(!AccountIdentityMatches()){g_lastReason=StringFormat("Identity mismatch expected=%s/%s/%s actual=%I64d/%s/%s server_mode=%s",g_expectedLogin,g_expectedServer,g_expectedAccountMode,AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),BrokerAccountMode(),ServerAccountMode());return false;}
+   string b=StringFormat("{\"pairing_code\":\"%s\",\"terminal_instance_id\":\"%s\",\"account\":{\"login\":\"%I64d\",\"server\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"account_mode\":\"%s\"}}",Esc(g_pairingCode),Esc(MakeInstanceId()),AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),Esc(g_expectedAccountMode));
    string r=Api("POST","/v1/terminal/claim",b,false);
    if(r==""){g_lastReason=g_lastError!=""?g_lastError:"Claim returned no response";return false;}
    g_terminalId=JStr(r,"terminal_id");g_terminalToken=JStr(r,"terminal_token");
@@ -306,8 +308,8 @@ bool ClaimInternal(){
 }
 bool Claim(){
    bool ok=ClaimInternal();
-   if(!ok)PrintFormat("DestinedFXTraderEA claim failed login=%I64d server=%s mode=%s broker=%s reason=%s",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),BrokerAccountMode(),g_broker,g_lastReason);
+   if(!ok)PrintFormat("DestinedFXTraderEA claim failed login=%I64d server=%s mode=%s actual_mode=%s broker=%s reason=%s",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,BrokerAccountMode(),g_broker,g_lastReason);
    return ok;
 }
 ENUM_TIMEFRAMES ParseTF(string s){ if(s=="M1")return PERIOD_M1;if(s=="M5")return PERIOD_M5;if(s=="M15")return PERIOD_M15;if(s=="M30")return PERIOD_M30;if(s=="H1")return PERIOD_H1;if(s=="H4")return PERIOD_H4;if(s=="D1")return PERIOD_D1;if(s=="W1")return PERIOD_W1;return PERIOD_CURRENT; }
@@ -1475,7 +1477,7 @@ void Heartbeat(){
    double bal=AccountInfoDouble(ACCOUNT_BALANCE),eq=AccountInfoDouble(ACCOUNT_EQUITY),mar=AccountInfoDouble(ACCOUNT_MARGIN),free=AccountInfoDouble(ACCOUNT_MARGIN_FREE),ml=AccountInfoDouble(ACCOUNT_MARGIN_LEVEL);
    double profitToday=0.0;
    string profitTodayJson=BotProfitToday(profitToday)?DoubleToString(profitToday,2):"null";
-   string b=StringFormat("{\"state\":\"%s\",\"timestamp\":\"%s\",\"active_chart_symbol\":\"%s\",\"active_chart_timeframe\":\"%s\",\"terminal_connected\":%s,\"trade_allowed\":%s,\"news_verdict\":%s,\"account\":{\"login\":\"%I64d\",\"server\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"account_mode\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"margin\":%.2f,\"free_margin\":%.2f,\"profit_today\":%s,\"margin_level\":%.2f,\"leverage\":%d},\"configuration\":%s,\"last_signal\":%s,\"last_error\":\"%s\",\"open_positions\":%s,\"active_orders\":%s,\"closed_deals\":%s,\"broker_quotes\":%s,\"broker_candles\":%s}",StateJson(),IsoUtc(TimeGMT()),Esc(ActiveChartSymbol()),ActiveChartTimeframeLabel(),TerminalInfoInteger(TERMINAL_CONNECTED)?"true":"false",(MQLInfoInteger(MQL_TRADE_ALLOWED)&&AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))?"true":"false",NewsJson(),AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),BrokerAccountMode(),bal,eq,mar,free,profitTodayJson,ml,AccountInfoInteger(ACCOUNT_LEVERAGE),cfg,LastSignalJson(),Esc(g_lastError),PositionsJson(),OrdersJson(),DealsJson(),BrokerQuotesJson(),BrokerCandlesJson());
+   string b=StringFormat("{\"state\":\"%s\",\"timestamp\":\"%s\",\"active_chart_symbol\":\"%s\",\"active_chart_timeframe\":\"%s\",\"terminal_connected\":%s,\"trade_allowed\":%s,\"news_verdict\":%s,\"account\":{\"login\":\"%I64d\",\"server\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"account_mode\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"margin\":%.2f,\"free_margin\":%.2f,\"profit_today\":%s,\"margin_level\":%.2f,\"leverage\":%d},\"configuration\":%s,\"last_signal\":%s,\"last_error\":\"%s\",\"open_positions\":%s,\"active_orders\":%s,\"closed_deals\":%s,\"broker_quotes\":%s,\"broker_candles\":%s}",StateJson(),IsoUtc(TimeGMT()),Esc(ActiveChartSymbol()),ActiveChartTimeframeLabel(),TerminalInfoInteger(TERMINAL_CONNECTED)?"true":"false",(MQLInfoInteger(MQL_TRADE_ALLOWED)&&AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))?"true":"false",NewsJson(),AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),Esc(g_expectedAccountMode),bal,eq,mar,free,profitTodayJson,ml,AccountInfoInteger(ACCOUNT_LEVERAGE),cfg,LastSignalJson(),Esc(g_lastError),PositionsJson(),OrdersJson(),DealsJson(),BrokerQuotesJson(),BrokerCandlesJson());
    string response=Api("POST","/v1/terminal/heartbeat",b);
    if(response!=""){
       static bool heartbeatLogged=false; if(!heartbeatLogged){heartbeatLogged=true; PrintFormat("DestinedFXTraderEA HEARTBEAT OK login=%I64d server=%s",(long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER));}
@@ -1492,8 +1494,11 @@ int OnInit(){
    g_pairingCode=InpPairingCode;
    g_scanOnly=InpScanOnly;
    LoadEaConfigFile();
-   PrintFormat("DestinedFXTraderEA OnInit login=%I64d server=%s mode=%s broker=%s bridge=%s token=%s pairing=%s scan_only=%s algo=%d mql_trade=%d",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),BrokerAccountMode(),g_broker,g_bridgeBaseURL,
+   StringToUpper(g_expectedAccountMode);
+   if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE"){PrintFormat("DestinedFXTraderEA MODE missing in ExpertParameters/config: InpExpectedAccountMode='%s' config='%s'",InpExpectedAccountMode,g_expectedAccountMode);return INIT_PARAMETERS_INCORRECT;}
+   if(BrokerAccountMode()!=g_expectedAccountMode)PrintFormat("DestinedFXTraderEA MODE CONFLICT expected=%s actual_mode=%s server=%s server_mode=%s using=%s",g_expectedAccountMode,BrokerAccountMode(),AccountInfoString(ACCOUNT_SERVER),ServerAccountMode(),g_expectedAccountMode);
+   PrintFormat("DestinedFXTraderEA OnInit login=%I64d server=%s mode=%s actual_mode=%s broker=%s bridge=%s token=%s pairing=%s scan_only=%s algo=%d mql_trade=%d",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,BrokerAccountMode(),g_broker,g_bridgeBaseURL,
       g_terminalToken!=""?"yes":"no",g_pairingCode!=""?"yes":"no",g_scanOnly?"true":"false",
       (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),(int)MQLInfoInteger(MQL_TRADE_ALLOWED));
    g_eaStartedAtMs=(long)TimeGMT()*1000;
@@ -1515,7 +1520,7 @@ int OnInit(){
    g_stopCloseoutPending=GlobalVariableCheck(StopCloseoutKey())&&GlobalVariableGet(StopCloseoutKey())>0.5;
    if(g_stopCloseoutPending){g_state="STOPPED";g_lastError="Persisted Bot STOP close-out is pending; retries will continue while MT5 is connected";g_lastReason=g_lastError;}
    if(g_terminalToken==""||g_pairingCode!=""){
-      PrintFormat("DestinedFXTraderEA CLAIM START login=%I64d server=%s mode=%s broker=%s",(long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),BrokerAccountMode(),g_broker);
+      PrintFormat("DestinedFXTraderEA CLAIM START login=%I64d server=%s mode=%s actual_mode=%s broker=%s",(long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,BrokerAccountMode(),g_broker);
       Claim();
    }
    EventSetTimer(MathMax(1,InpPollSeconds));

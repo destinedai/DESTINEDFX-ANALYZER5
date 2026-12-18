@@ -1143,6 +1143,8 @@ def test_mt5_broker_company_aliases_are_verified_not_guessed():
     assert app.broker_server_matches('EXNESS','Exness-MT5Trial','Exness-MT5Trial')
     assert not app.broker_server_matches('FBS','FBS-Demo01','FBS-Real01')
     assert not app.broker_server_matches('UNKNOWN','FBS-Demo01','FBS-Demo01')
+    assert app.broker_server_matches('DERIV','Deriv-Demo','Deriv-Demo')
+    assert not app.broker_server_matches('DERIV','Deriv-Demo','deriv-demo')
 
 def test_simultaneous_fbs_and_exness_demo_pairings_keep_tokens_telemetry_and_ledgers_isolated(monkeypatch):
     managed_env(monkeypatch)

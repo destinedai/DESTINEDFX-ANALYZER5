@@ -194,4 +194,5 @@ PY_WEBREQUEST
   MT5_EA_EX5="$terminal_dir/MQL5/Experts/$ea_name.ex5"
   MT5_EA_CONFIG="$files_dir/destinedfx_ea.ini"
   MT5_EA_TEMPLATE="$terminal_dir/MQL5/Profiles/Templates/DestinedFX-$lower-$mode_up.tpl"
+  echo "MODE CHAIN: broker=$broker mode=$mode_up -> preset=$MT5_SET_PATH -> InpExpectedAccountMode=$mode_up -> file=$MT5_EA_CONFIG mode=$mode_up -> config=$config_linux ExpertParameters=$set_name"
 }
