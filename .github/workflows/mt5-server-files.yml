@@ -1,0 +1,87 @@
+name: MT5 Broker Server Files
+
+on:
+  workflow_dispatch:
+
+jobs:
+  extract:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - broker: FBS
+            url: https://download.mql5.com/cdn/web/fbs.markets.inc/mt5/fbs5setup.exe
+            folder: FBS MT5
+          - broker: EXNESS
+            url: https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe
+            folder: Exness MT5
+          - broker: HFM
+            url: https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe
+            folder: HFM MT5
+          - broker: DERIV
+            url: https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe
+            folder: Deriv MT5
+          - broker: XS
+            url: https://download.mql5.com/cdn/web/xs.fintech.ltd/mt5/xsfintech5setup.exe
+            folder: XS MT5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install official ${{ matrix.broker }} terminal and collect its server files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $broker = '${{ matrix.broker }}'
+          $exe = Join-Path $env:RUNNER_TEMP "$broker-setup.exe"
+          $dest = "C:\MT5Probe\$broker"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+          Invoke-WebRequest '${{ matrix.url }}' -OutFile $exe -TimeoutSec 180
+          Get-Item $exe | Format-List Name,Length
+
+          $p = Start-Process -FilePath $exe -ArgumentList ('/auto /path:"' + $dest + '"') -PassThru -WindowStyle Hidden
+          $p | Wait-Process -Timeout 300 -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 8
+
+          $roots = @($dest, "C:\Program Files\${{ matrix.folder }}", 'C:\Program Files\MetaTrader 5', "$env:APPDATA\MetaQuotes")
+          $stage = Join-Path $env:GITHUB_WORKSPACE "server-files/$broker"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $found = @()
+
+          foreach ($root in $roots) {
+            if (-not (Test-Path $root)) { continue }
+            $files = Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -eq 'servers.dat' -or $_.Extension -eq '.srv' }
+            foreach ($f in $files) {
+              $safe = ($root -replace '[^A-Za-z0-9]+', '_').Trim('_')
+              $out = Join-Path $stage $safe
+              New-Item -ItemType Directory -Force -Path $out | Out-Null
+              Copy-Item $f.FullName (Join-Path $out $f.Name) -Force
+              $found += [pscustomobject]@{
+                Broker = $broker
+                Root = $root
+                Path = $f.FullName
+                Name = $f.Name
+                Size = $f.Length
+                Sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash
+              }
+            }
+          }
+
+          $found | ConvertTo-Json -Depth 3 |
+            Tee-Object -FilePath (Join-Path $env:GITHUB_WORKSPACE "server-files/$broker/files.json") |
+            Out-Host
+          Get-ChildItem -Path $stage -Recurse -File | Format-Table FullName,Length
+
+      - name: Upload the real server files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mt5-server-files-${{ matrix.broker }}
+          path: server-files/${{ matrix.broker }}
+          if-no-files-found: warn
+          retention-days: 7
