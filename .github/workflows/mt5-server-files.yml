@@ -2,6 +2,10 @@ name: MT5 Broker Server Files
 
 on:
   workflow_dispatch:
+  push:
+    branches: [lightning-drive]
+    paths:
+      - '.github/workflows/mt5-server-files.yml'
 
 jobs:
   extract:
