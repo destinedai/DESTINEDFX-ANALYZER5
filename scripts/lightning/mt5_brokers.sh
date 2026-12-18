@@ -622,13 +622,15 @@ mt5_secret_file_for() {
     printf '%s\n' "$f"
     return 0
   done
-  # A file for the broker with no mode marker is used for DEMO only.
+  # A file with no mode marker is used for DEMO only when its server name
+  # also says DEMO/TRIAL. An unknown server must not be guessed as DEMO.
   if [ "$mode" = "DEMO" ]; then
     for f in $(mt5_secret_files "$want"); do
       [ "$(mt5_secret_broker "$f" 2>/dev/null)" = "$broker" ] || continue
       [ -n "$(mt5_secret_mode "$f" 2>/dev/null)" ] && continue
-      printf '%s\n' "$f"
-      return 0
+      case "$(printf '%s' "$(mt5_secret_value "$f" SERVER || true)" | tr 'a-z' 'A-Z')" in
+        *DEMO*|*TRIAL*) printf '%s\n' "$f"; return 0 ;;
+      esac
     done
   fi
   return 1

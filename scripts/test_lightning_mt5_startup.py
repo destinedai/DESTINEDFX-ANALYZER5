@@ -206,3 +206,25 @@ def test_demo_and_live_secret_files_never_cross(tmp_path):
     assert out[1].endswith("exness-demo.ini")
     assert out[2] == "NONE"
     assert out[3].endswith("mt5_login.ini")
+
+def test_unknown_login_mode_is_not_guessed_as_demo(tmp_path):
+    secrets = tmp_path / ".data" / "secrets"
+    secrets.mkdir(parents=True)
+    (secrets / "mt5_login.ini").write_text(
+        "LOGIN=333\nSERVER=Deriv-Server\nPASSWORD=q\n",
+        encoding="utf-8",
+    )
+    out = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; mt5_secret_file_for DERIV DEMO "$2" || echo NONE',
+            "_",
+            str(ROOT / "scripts/lightning/mt5_brokers.sh"),
+            str(tmp_path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert out == "NONE"
