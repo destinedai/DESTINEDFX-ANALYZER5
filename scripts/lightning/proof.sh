@@ -169,6 +169,18 @@ else
   echo "host state: WORKER_BOOTSTRAP_TOKEN missing"
 fi
 echo
+echo "== EA attach proof =="
+if [ -n "$_EA_TERMINAL" ]; then
+  for _d in "$_EA_TERMINAL" "$WINEPREFIX/drive_c/Program"; do
+    [ -d "$_d" ] || continue
+    find "$_d" -path '*/logs/*.log' -type f -print0 2>/dev/null | \
+      xargs -0 -r grep -ahE 'DestinedFXTraderEA (OnInit|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim)|Analyzer OnInit entered' 2>/dev/null | tail -n 5
+  done
+fi
+if [ -s "$LOGS/bridge.log" ]; then
+  grep -a 'EA CONNECTED' "$LOGS/bridge.log" | tail -n 5 || true
+fi
+echo
 echo "== host =="
 URL="$(public_url_from_env || true)"
 echo "public_url=${URL:-none}"
