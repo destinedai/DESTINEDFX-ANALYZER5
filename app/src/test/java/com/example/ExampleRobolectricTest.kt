@@ -146,6 +146,21 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `verified MT5 login updates Bot and Analyzer profile together`() {
+    val context = ApplicationProvider.getApplicationContext<MyApplication>()
+    context.secretsManager.saveSelectedMT5BrokerBrand("FBS")
+    context.secretsManager.saveSelectedMT5Mode("DEMO")
+    val vm = DestinedFXViewModel(context)
+
+    assertTrue(vm.adoptVerifiedMt5AccountProfile("EXNESS", "LIVE"))
+    assertEquals("EXNESS", vm.selectedMt5BrokerBrand.value)
+    assertEquals("LIVE", vm.selectedMt5Mode.value)
+    assertEquals("EXNESS", vm.selectedAnalyzerMt5BrokerBrand.value)
+    assertEquals("LIVE", vm.selectedAnalyzerMt5Mode.value)
+    assertFalse(vm.adoptVerifiedMt5AccountProfile("UNKNOWN", "LIVE"))
+  }
+
+  @Test
   fun `verify MT5 credentials retrieval and broker gateway defaults`() {
     val context = ApplicationProvider.getApplicationContext<MyApplication>()
     val vm = DestinedFXViewModel(context)

@@ -31,6 +31,7 @@ class BrokerLoginModelTest {
             "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3", "Exness-Real",
             "FBS-Demo", "FBS-Real",
             "HFM-Demo", "HFM-Real",
+            "XS-Demo", "XS-Real",
         )
         assertEquals(expected, OfflineMt5ServerCatalog.all().toSet())
         assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "D").isEmpty())

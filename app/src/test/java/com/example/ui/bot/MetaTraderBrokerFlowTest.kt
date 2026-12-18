@@ -210,7 +210,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("server_search_empty").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("login_button").assertIsEnabled()
+        composeRule.onNodeWithTag("login_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo")
         composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Demo")

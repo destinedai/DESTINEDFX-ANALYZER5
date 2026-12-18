@@ -92,6 +92,20 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showBotSettings by remember { mutableStateOf(false) }
+    val pendingNotificationTarget by AutoBotRuntime.pendingTarget.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingNotificationTarget) {
+        val target = pendingNotificationTarget ?: return@LaunchedEffect
+        when (target) {
+            NotificationTarget.ANALYZER -> viewModel.selectScreen(DestinedFXScreen.Analyzer)
+            NotificationTarget.BOT -> viewModel.selectScreen(DestinedFXScreen.Bot)
+            NotificationTarget.TRADE_REVIEW -> viewModel.selectScreen(DestinedFXScreen.TradeReview)
+            NotificationTarget.SETTINGS -> {
+                viewModel.selectScreen(DestinedFXScreen.Bot)
+                showBotSettings = true
+            }
+        }
+        AutoBotRuntime.pendingTarget.value = null
+    }
     val botBroker by viewModel.selectedMt5BrokerBrand.collectAsStateWithLifecycle()
     val botMode by viewModel.selectedMt5Mode.collectAsStateWithLifecycle()
     val dynamicAnalysis by viewModel.currentDynamicAnalysis.collectAsStateWithLifecycle()
@@ -1102,7 +1116,7 @@ private fun PythonQuantitativeAnalysisPanel(result: com.example.domain.model.Pyt
 
 
 @Composable
-private fun BotSettingsDialog(
+internal fun BotSettingsDialog(
     viewModel: DestinedFXViewModel,
     broker: String,
     mode: String,
@@ -1136,14 +1150,19 @@ private fun BotSettingsDialog(
                 ) { Text("SAVE BRIDGE URL") }
                 OutlinedButton(
                     onClick = {
-                        viewModel.sendTestNotification()
-                        status = "Test notification sent"
+                        status = if (viewModel.sendTestNotification()) "Test notification sent"
+                        else "Notification was not sent. Allow notifications for DestinedFX, then try again."
                     },
                     modifier = Modifier.fillMaxWidth().testTag("settings_test_notification"),
                 ) { Text("SEND TEST NOTIFICATION") }
                 Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = TextSecondary, fontSize = 12.sp)
                 Text("$broker · $mode", color = TextMuted, fontSize = 11.sp)
-                if (status.isNotBlank()) Text(status, color = ElectricCyan, fontSize = 11.sp, modifier = Modifier.testTag("settings_status"))
+                if (status.isNotBlank()) Text(
+                    status,
+                    color = if (status.contains("not sent", true) || status.contains("not saved", true)) LossRed else ElectricCyan,
+                    fontSize = 11.sp,
+                    modifier = Modifier.testTag("settings_status"),
+                )
                 OutlinedButton(
                     onClick = onLogout,
                     modifier = Modifier.fillMaxWidth().testTag("settings_logout"),

@@ -538,11 +538,15 @@ fun MetaTraderBrokerFlow(
                         onValueChange = { value ->
                             serverSearch = value
                             form = form.copy(server = value)
-                            serverSelectionVerified = value.trim().length >= 4
+                            val typed = value.trim()
+                            serverSelectionVerified = typed.isNotBlank() &&
+                                (typed == secrets.getManagedMT5AccountServer(activeMt5ProfileKey) ||
+                                    OfflineMt5ServerCatalog.forBroker(spec.id.removeSuffix("_MT5"))
+                                        .any { it.equals(typed, ignoreCase = true) })
                             serverResults = emptyList()
                             serverSearchError = ""
                             serverSaveStatus = ""
-                            serverMenu = value.trim().length >= 2
+                            serverMenu = typed.length >= 2
                         },
                         modifier = Modifier.fillMaxWidth().testTag("server_field"),
                         enabled = mt5CredentialFieldsEnabled,
@@ -583,7 +587,11 @@ fun MetaTraderBrokerFlow(
                                 }
                             }.thenBy { it })
                         serverResults = local.take(8)
-                        serverSelectionVerified = form.server.trim().length >= 4
+                        val current = form.server.trim()
+                        val savedMatch = current.isNotBlank() &&
+                            current == secrets.getManagedMT5AccountServer(activeMt5ProfileKey)
+                        serverSelectionVerified = current.isNotBlank() &&
+                            (savedMatch || local.any { it.equals(current, ignoreCase = true) })
                         serverSearchBusy = false
                         // Background refresh from the Bridge catalogue. Never blocks typing.
                         val stored = runCatching { onStoredServers(spec, form.mode, searchText) }
@@ -591,7 +599,10 @@ fun MetaTraderBrokerFlow(
                         val catalogue = runCatching { onSearchServers(spec, form.mode, searchText) }
                             .getOrDefault(emptyList())
                         if (serverSearch.trim() == searchText) {
-                            serverResults = (local + stored + catalogue).distinct().take(8)
+                            val combined = (local + stored + catalogue).distinct()
+                            serverResults = combined.take(8)
+                            serverSelectionVerified = current.isNotBlank() &&
+                                (savedMatch || combined.any { it.equals(current, ignoreCase = true) })
                         }
                     }
                     val mt5Brand = spec.id.removeSuffix("_MT5")
@@ -641,8 +652,8 @@ fun MetaTraderBrokerFlow(
                             val candidate = form.server.trim()
                             form = form.copy(server = candidate)
                             serverSearch = candidate
-                            serverSelectionVerified = candidate.isNotEmpty()
                             if (candidate.isEmpty()) {
+                                serverSelectionVerified = false
                                 serverSaveStatus = "Type the MT5 server name first."
                             } else {
                                 scope.launch {
@@ -650,6 +661,7 @@ fun MetaTraderBrokerFlow(
                                     val local = secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)
                                     val remoteError = runCatching { onSaveServer(spec, form.mode, candidate) }
                                         .getOrElse { it.message ?: "Server could not be saved. Try again." }
+                                    serverSelectionVerified = remoteError == null
                                     serverSaveStatus = when {
                                         !local -> "Server could not be saved to encrypted storage."
                                         remoteError != null -> remoteError
@@ -776,7 +788,8 @@ fun MetaTraderBrokerFlow(
                 }
                 failure?.let { Text(it, color = LossRed, modifier = Modifier.testTag("connect_error")) }
                 Button(
-                    enabled = !busy && LoginRules.canSubmitLogin(spec, form),
+                    enabled = !busy && LoginRules.canSubmitLogin(spec, form) &&
+                        (spec.connector != LoginConnector.MT5_TERMINAL || serverSelectionVerified),
                     onClick = {
                         val server = form.server.trim()
                         val mode = if (modeHintChosen || spec.connector != LoginConnector.MT5_TERMINAL) form.mode else LoginRules.modeForServer(server)

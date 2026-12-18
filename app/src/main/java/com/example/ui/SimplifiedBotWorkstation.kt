@@ -322,8 +322,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     val derivBotServiceReason by DerivDemoBotService.statusReason.collectAsStateWithLifecycle()
     var batteryOptimizationExempt by remember { mutableStateOf(false) }
     var broker by remember(activeBroker) { mutableStateOf(activeBroker) }
-    var mt5Mode by remember { mutableStateOf(viewModel.selectedMt5Mode.value) }
-    var selectedMt5Broker by remember { mutableStateOf(viewModel.selectedMt5BrokerBrand.value) }
+    val selectedMt5ModeFromViewModel by viewModel.selectedMt5Mode.collectAsStateWithLifecycle()
+    val selectedMt5BrokerFromViewModel by viewModel.selectedMt5BrokerBrand.collectAsStateWithLifecycle()
+    var mt5Mode by remember { mutableStateOf(selectedMt5ModeFromViewModel) }
+    var selectedMt5Broker by remember { mutableStateOf(selectedMt5BrokerFromViewModel) }
+    LaunchedEffect(selectedMt5ModeFromViewModel) { mt5Mode = selectedMt5ModeFromViewModel }
+    LaunchedEffect(selectedMt5BrokerFromViewModel) { selectedMt5Broker = selectedMt5BrokerFromViewModel }
     val mt5Profile = "${selectedMt5Broker}_${mt5Mode}"
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -932,7 +936,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         if (outcome is ConnectOutcome.Verified &&
                             !outcome.modeMismatch && outcome.accountMode.equals(mode, ignoreCase = true)
                         ) {
-                            viewModel.selectAnalyzerMt5AccountProfile(brand, mode)
+                            viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                         }
                         outcome
                     }

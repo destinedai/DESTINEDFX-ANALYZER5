@@ -62,7 +62,10 @@ object AutoBotRuntime {
         ensureChannel(ctx)
     }
 
-    /** Posts a real, already-verified event to the inbox and (if allowed) the system tray. */
+    /**
+     * Posts a real, already-verified event to the inbox and the system tray.
+     * Returns false when the category is off, the permission is missing, or the tray rejected it.
+     */
     fun post(
         category: NotificationCategory,
         tone: NotificationTone,
@@ -70,7 +73,10 @@ object AutoBotRuntime {
         body: String,
         target: NotificationTarget,
         timeMillis: Long = System.currentTimeMillis(),
-    ): AppNotification? = center.post(timeMillis, category, tone, title, body, target)?.also(::deliver)
+    ): Boolean {
+        val notification = center.post(timeMillis, category, tone, title, body, target) ?: return false
+        return deliver(notification)
+    }
 
     /**
      * Login audit journal entry. Login is masked to its last 4 digits; the password is never passed here.
@@ -164,12 +170,12 @@ object AutoBotRuntime {
         )
     }
 
-    private fun deliver(n: AppNotification) {
-        val ctx = appContext ?: return
+    private fun deliver(n: AppNotification): Boolean {
+        val ctx = appContext ?: return false
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        ) return false
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         val prefs = _prefs.value
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -196,9 +202,11 @@ object AutoBotRuntime {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSilent(!prefs.sound)
         if (prefs.vibration) builder.setVibrate(longArrayOf(0, 160)) else builder.setVibrate(longArrayOf(0))
-        try {
+        return try {
             manager.notify(7_000 + (n.id % 1_000).toInt(), builder.build())
+            true
         } catch (_: SecurityException) {
+            false
         }
     }
 }

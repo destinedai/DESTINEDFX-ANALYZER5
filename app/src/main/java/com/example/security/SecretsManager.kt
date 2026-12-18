@@ -977,8 +977,11 @@ class SecretsManager internal constructor(
     fun getManagedMT5ServiceUrl(): String = if (isSecureStorageAvailable) prefs.getString(MT5_MANAGED_SERVICE_URL, "") ?: "" else ""
     fun saveManagedMT5ServiceUrl(value: String): Boolean {
         if (!isSecureStorageAvailable) return false
-        val origin = value.trim().trimEnd('/')
-        if (origin.isBlank()) return false
+        val raw = value.trim().trimEnd('/')
+        if (raw.isBlank() || raw.any(Char::isWhitespace)) return false
+        val origin = if (raw.contains("://")) raw else "https://$raw"
+        val parsed = runCatching { java.net.URI(origin) }.getOrNull() ?: return false
+        if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
         return prefs.edit().putString(MT5_MANAGED_SERVICE_URL, origin).commit()
     }
 

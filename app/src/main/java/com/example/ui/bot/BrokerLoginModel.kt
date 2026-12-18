@@ -170,6 +170,7 @@ object OfflineMt5ServerCatalog {
         "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3", "Exness-Real"),
         "FBS" to listOf("FBS-Demo", "FBS-Real"),
         "HFM" to listOf("HFM-Demo", "HFM-Real"),
+        "XS" to listOf("XS-Demo", "XS-Real"),
     )
 
     fun forBroker(brand: String): List<String> = serversByBroker[brand.trim().uppercase()].orEmpty()

@@ -572,12 +572,10 @@ fun SimplifiedAnalyzerTab(
                         bars = emptyList()
                         plan = null
                         message = "Reconnecting to $analyzerBroker $analyzerMode..."
+                        viewModel.refreshMarketData(symbol, timeframe)
                         scope.launch {
-                            val refreshed = runCatching {
-                                viewModel.app.marketDataRepository.refreshSymbol(symbol)
-                            }.getOrNull()
-                            message = if (refreshed != null) "Reconnect requested. Loading live feed."
-                            else feedReason
+                            delay(1_500L)
+                            message = if (live) "Reconnect requested. Live feed refreshed." else feedReason
                         }
                     },
                     modifier = Modifier.testTag("analyzer_reconnect"),
@@ -602,6 +600,7 @@ fun SimplifiedAnalyzerTab(
                                     bars = emptyList()
                                     plan = null
                                     message = "Broker changed to $brand $analyzerMode. Reloading feed."
+                                    viewModel.refreshMarketData(symbol, timeframe)
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -623,6 +622,7 @@ fun SimplifiedAnalyzerTab(
                                     bars = emptyList()
                                     plan = null
                                     message = "Mode changed to $mode. Reloading feed."
+                                    viewModel.refreshMarketData(symbol, timeframe)
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)

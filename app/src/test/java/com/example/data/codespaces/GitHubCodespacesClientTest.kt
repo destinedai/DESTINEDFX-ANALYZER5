@@ -19,10 +19,12 @@ import org.junit.Before
 import org.junit.Test
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import org.junit.runner.RunWith
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class GitHubCodespacesClientTest {
     private lateinit var context: Context
     private lateinit var secrets: SecretsManager

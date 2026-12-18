@@ -364,6 +364,27 @@ open class DestinedFXViewModel(
         return true
     }
 
+    /**
+     * The Bridge has already verified this login, so the Bot must follow the verified
+     * brand/mode. The normal selector intentionally refuses to replace a paired slot;
+     * that guard must not leave the dashboard reading a different profile after login.
+     */
+    fun adoptVerifiedMt5AccountProfile(brand: String, mode: String): Boolean {
+        val b = brand.trim().uppercase()
+        val m = mode.trim().uppercase()
+        if (b !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") || m !in setOf("DEMO", "LIVE")) return false
+        if (!isPreview) {
+            // Secure storage failure must not leave the dashboard on a stale profile.
+            app.secretsManager.saveSelectedMT5BrokerBrand(b)
+            app.secretsManager.saveSelectedMT5Mode(m)
+        }
+        selectedMt5BrokerBrand.value = b
+        selectedMt5Mode.value = m
+        selectedAnalyzerMt5BrokerBrand.value = b
+        selectedAnalyzerMt5Mode.value = m
+        return true
+    }
+
     /** Uptime at the last tab tap; DestinedFXApp closes the measurement on the first frame of the new tab. */
     @Volatile var tabSwitchStartedAt: Long = 0L
 
@@ -2474,12 +2495,12 @@ open class DestinedFXViewModel(
         }
     }
 
-    fun sendTestNotification() {
+    fun sendTestNotification(): Boolean {
         val label = "🔔 *DestinedFX Gateway Validation* 🔔\n" +
                 "This is a test notification payload to verify WhatsApp and Telegram routing channels.\n" +
                 "Status: Active and Secure ✅"
         
-        com.example.autobot.AutoBotRuntime.post(
+        val delivered = com.example.autobot.AutoBotRuntime.post(
             NotificationCategory.SYSTEM,
             NotificationTone.INFO,
             "Test notification",
@@ -2496,6 +2517,7 @@ open class DestinedFXViewModel(
                 notificationService.sendWhatsAppMessage(whatsappApiKey.value, whatsappPhoneNumber.value, label)
             }
         }
+        return delivered
     }
 
 

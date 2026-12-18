@@ -307,9 +307,13 @@ fun BotTradingDashboard(
         previewBanner?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
+        val isLiveAccount = ui.account.mode.equals("LIVE", ignoreCase = true)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("BOT · LIVE TRADING", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                Text(
+                    if (isLiveAccount) "BOT · LIVE TRADING" else "BOT · DEMO TRADING",
+                    color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 15.sp,
+                )
                 Text(
                     "${ui.account.broker.ifBlank { "MT5" }} • ${ui.account.mode.ifBlank { "—" }} • ${ui.account.login.ifBlank { "—" }} • ${ui.account.server.ifBlank { "Not connected" }}",
                     color = if (ui.account.connected) ProfitGreen else LossRed,
@@ -321,7 +325,9 @@ fun BotTradingDashboard(
                 )
             }
             Text(
-                if (ui.account.connected) "● LIVE · MT5 VERIFIED" else "● OFFLINE",
+                if (!ui.account.connected) "● OFFLINE"
+                else if (isLiveAccount) "● LIVE · MT5 VERIFIED"
+                else "● DEMO · MT5 VERIFIED",
                 color = if (ui.account.connected) ProfitGreen else LossRed,
                 fontSize = 10.sp, fontWeight = FontWeight.Black,
             )
@@ -347,7 +353,7 @@ fun BotTradingDashboard(
                         actionMessage = result
                     }
                 },
-                enabled = !busy && localBotState == "STOPPED",
+                enabled = !busy && localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
                 modifier = Modifier.height(36.dp).testTag("bot_start"),
                 colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
                 shape = RoundedCornerShape(8.dp),

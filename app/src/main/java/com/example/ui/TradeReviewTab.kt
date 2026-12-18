@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -336,15 +337,22 @@ private sealed interface ModeState {
 }
 
 @Composable
-fun TradeReviewTab(viewModel: DestinedFXViewModel, onOpenLogin: () -> Unit) {
-    var selectedMode by remember { mutableStateOf("LIVE") }
+fun TradeReviewTab(
+    viewModel: DestinedFXViewModel,
+    onOpenLogin: () -> Unit,
+    loadSnapshot: suspend (String) -> MT5RemoteBridgeClient.Snapshot? = {
+        viewModel.fetchMt5SnapshotForMode(it)
+    },
+) {
+    val selectedBotMode = viewModel.selectedMt5Mode.value.uppercase()
+    var selectedMode by remember(selectedBotMode) { mutableStateOf(selectedBotMode) }
     var liveState by remember { mutableStateOf<ModeState>(ModeState.Loading) }
     var demoState by remember { mutableStateOf<ModeState>(ModeState.Loading) }
     var refreshTick by remember { mutableStateOf(0L) }
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun load(mode: String): ModeState {
-        val snapshot = viewModel.fetchMt5SnapshotForMode(mode)
+        val snapshot = loadSnapshot(mode)
         return if (snapshot == null || !snapshot.isReviewReady()) ModeState.NotLoggedIn
         else ModeState.Ready(
             snapshot,
@@ -412,7 +420,7 @@ private fun ModeToggle(label: String, selected: Boolean, modifier: Modifier, onC
     Box(
         modifier = modifier
             .background(if (selected) DarkSurfaceVariant else Color.Transparent, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, onClick = onClick, role = androidx.compose.ui.semantics.Role.Tab)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -508,7 +516,7 @@ private fun ReadyContent(state: ModeState.Ready) {
                         FilterChip(
                             selected = symbolFilter == option,
                             onClick = { symbolFilter = option },
-                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "OPEN" -> "OPEN"; else -> "CLOSED" }, when (option) { "ALL" -> "TOUT"; "OPEN" -> "OUVERT"; else -> "FERMÉ" }, when (option) { "ALL" -> "TODO"; "OPEN" -> "ABIERTA"; else -> "CERRADA" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text(if (option == "ALL") tr("ALL", "TOUT", "TODO") else option, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GoldPrimary,
                                 selectedLabelColor = DarkBackground,
