@@ -88,7 +88,7 @@ if [ -z "$_PROOF_BROKER" ] && [ -n "${MT5_BROKER:-}" ]; then
   _PROOF_BROKER="$MT5_BROKER"
 fi
 if [ -z "$_PROOF_BROKER" ]; then
-  for _b in FBS EXNESS HFM DERIV XS; do
+  for _b in FBS EXNESS ICMARKETS HFM DERIV XS; do
     _d="$(mt5_broker_installed_dir "$_b" 2>/dev/null || true)"
     [ -n "$_d" ] || continue
     if pgrep -af 'terminal64\.exe' 2>/dev/null | grep -qF "$_d"; then
@@ -104,6 +104,8 @@ if [ -z "$_PROOF_MODE" ] && [ -s "$RUN/active_mode" ]; then
 fi
 _PROOF_MODE="$(printf '%s' "${_PROOF_MODE:-${MT5_MODE:-demo}}" | tr 'a-z' 'A-Z')"
 _PROOF_SECRET="$(mt5_secret_file_for "$_PROOF_BROKER" "$_PROOF_MODE" "$ROOT" 2>/dev/null || true)"
+_PROOF_LOGIN="${_PROOF_LOGIN:-}"
+_PROOF_SERVER="${_PROOF_SERVER:-}"
 if [ -f "$_PROOF_SECRET" ]; then
   _PROOF_LOGIN="$(mt5_secret_value_any "$_PROOF_SECRET" LOGIN MT5_LOGIN ACCOUNT USER 2>/dev/null || true)"
   _PROOF_SERVER="$(mt5_secret_value_any "$_PROOF_SECRET" SERVER MT5_SERVER 2>/dev/null || true)"
@@ -116,6 +118,7 @@ fi
 echo
 echo "== Analyzer feed EA =="
 _EA_TERMINAL="$(mt5_broker_installed_dir "$_PROOF_BROKER" 2>/dev/null || true)"
+_EA_EX5=""; _BOT_EX5=""; _EA_CFG=""
 if [ -n "$_EA_TERMINAL" ]; then
   _EA_EX5="$_EA_TERMINAL/MQL5/Experts/AnalyzerMarketFeedEA.ex5"
   _EA_SRC="$_EA_TERMINAL/MQL5/Experts/AnalyzerMarketFeedEA.mq5"
@@ -170,13 +173,51 @@ else
 fi
 echo
 echo "== EA attach proof =="
+_PROOF_LOGIN_LINE=""
+_PROOF_ATTACH_LINE=""
+_PROOF_LOG_TEXT=""
+_PROOF_RUN_EPOCH=0
+[ -s "$RUN/active_mode" ] && _PROOF_RUN_EPOCH="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
 if [ -n "$_EA_TERMINAL" ]; then
-  for _d in "$_EA_TERMINAL" "$WINEPREFIX/drive_c/Program"; do
-    [ -d "$_d" ] || continue
-    find "$_d" -path '*/logs/*.log' -type f -print0 2>/dev/null | \
-      xargs -0 -r grep -ahE 'DestinedFXTraderEA (OnInit|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim)|Analyzer OnInit entered' 2>/dev/null | tail -n 5
-  done
+  _PROOF_LOG_TEXT="$(
+    for _d in "$_EA_TERMINAL"; do
+      for _sub in logs Logs MQL5/logs MQL5/Logs; do
+        [ -d "$_d/$_sub" ] || continue
+        for _f in "$_d/$_sub"/*.log; do
+          [ -f "$_f" ] || continue
+          case "$(basename "$_f" | tr 'A-Z' 'a-z')" in *metaeditor*|*compile*) continue ;; esac
+          # Ignore a line left by an earlier terminal run.
+          [ "$(stat -c %Y "$_f" 2>/dev/null || echo 0)" -ge "$_PROOF_RUN_EPOCH" ] || continue
+          tr -d '\0' < "$_f" 2>/dev/null || true
+        done
+      done
+    done
+  )"
+  if [ -n "$_PROOF_LOGIN" ] && [ -n "$_PROOF_SERVER" ]; then
+    _PROOF_LOGIN_LINE="$(printf '%s\n' "$_PROOF_LOG_TEXT" | grep -aiF "authorized on $_PROOF_SERVER" | grep -F "$_PROOF_LOGIN" | tail -n 1 || true)"
+  fi
+  _PROOF_ATTACH_LINE="$(printf '%s\n' "$_PROOF_LOG_TEXT" | grep -aE 'DestinedFXTraderEA (OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim)' | tail -n 1 || true)"
 fi
+if [ -n "$_PROOF_LOGIN_LINE" ]; then
+  echo "MT5_LOGIN=YES login=$_PROOF_LOGIN server=$_PROOF_SERVER mode=$_PROOF_MODE"
+else
+  echo "MT5_LOGIN=NO reason=no authorization line for $_PROOF_LOGIN @ $_PROOF_SERVER in $_EA_TERMINAL/logs"
+fi
+if [ -n "$_PROOF_ATTACH_LINE" ]; then
+  echo "EA_ATTACHED=YES reason=$(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+else
+  _WHY="no DestinedFXTraderEA OnInit/claim line in $_EA_TERMINAL/logs"
+  [ -s "$_BOT_EX5" ] || _WHY="DestinedFXTraderEA.ex5 missing at $_BOT_EX5"
+  [ -f "$_EA_CFG" ] || _WHY="startup config missing at $_EA_CFG"
+  echo "EA_ATTACHED=NO reason=$_WHY"
+fi
+if [ -s "$LOGS/proof-host-state.json" ] && grep -q '"connected": *true' "$LOGS/proof-host-state.json" 2>/dev/null; then
+  echo "EA_CONNECTED=YES reason=authenticated host-state heartbeat"
+else
+  echo "EA_CONNECTED=NO reason=$(grep -o '"last_error": *"[^"]*"' "$LOGS/proof-host-state.json" 2>/dev/null | head -1 | cut -d'"' -f4)"
+fi
+[ -n "$_PROOF_LOGIN_LINE" ] && printf 'MT5 proof: %s\n' "$(printf '%s' "$_PROOF_LOGIN_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+[ -n "$_PROOF_ATTACH_LINE" ] && printf 'EA proof: %s\n' "$(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
 if [ -s "$LOGS/bridge.log" ]; then
   grep -a 'EA CONNECTED' "$LOGS/bridge.log" | tail -n 5 || true
 fi

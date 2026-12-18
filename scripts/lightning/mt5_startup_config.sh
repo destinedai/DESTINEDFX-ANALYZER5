@@ -20,15 +20,10 @@ write_mt5_startup_config() {
 
   mkdir -p "$set_dir" "$terminal_dir/MQL5/presets" "$tester_dir" "$files_dir" "$prefix/drive_c"
 
-  # A .set file is an INI file with [Common] and [Inputs], not a raw list of
-  # Inp... lines. MT5 silently drops the EA when the preset cannot be parsed.
+  # MT5 .set files are a raw Inp... list. A [Common]/[Inputs] wrapper makes
+  # the terminal drop the preset, so the chart opens with no EA.
   {
     printf '; DestinedFX startup preset; generated for %s %s\r\n' "$broker" "$mode_up"
-    printf '[Common]\r\n'
-    printf 'Expert=%s\r\n' "$ea_name"
-    printf 'Symbol=%s\r\n' "$symbol"
-    printf 'Period=%s\r\n' "$period"
-    printf '\r\n[Inputs]\r\n'
     printf 'InpBroker=%s\r\n' "$broker"
     printf 'InpBridgeURL=http://127.0.0.1:8000\r\n'
     printf 'InpPairingCode=%s\r\n' "$pairing"
@@ -45,6 +40,46 @@ write_mt5_startup_config() {
   cp "$set_dir/$set_name" "$tester_dir/$set_name" 2>/dev/null || true
   cp "$set_dir/$set_name" "$terminal_dir/$set_name" 2>/dev/null || true
   chmod 600 "$set_dir/$set_name" "$terminal_dir/MQL5/presets/$set_name" "$tester_dir/$set_name" "$terminal_dir/$set_name" 2>/dev/null || true
+
+  # A real MT5 chart template with the EA block. The /config: [StartUp]
+  # section is what attaches the EA; this template is the same binding in
+  # template form, so a profile restore cannot silently drop the EA.
+  local tpl_dir tpl_name
+  tpl_dir="$terminal_dir/MQL5/Profiles/Templates"
+  tpl_name="DestinedFX-$lower-$mode_up.tpl"
+  mkdir -p "$tpl_dir"
+  {
+    printf '<chart>\r\n'
+    printf 'id=1\r\n'
+    printf 'symbol=%s\r\n' "$symbol"
+    printf 'period_type=0\r\n'
+    printf 'period_size=15\r\n'
+    printf '<expert>\r\n'
+    printf 'name=%s\r\n' "$ea_name"
+    printf 'path=Experts\\%s.ex5\r\n' "$ea_name"
+    printf 'flags=343\r\n'
+    printf 'window_num=0\r\n'
+    printf '<inputs>\r\n'
+    printf 'InpBroker=%s\r\n' "$broker"
+    printf 'InpBridgeURL=http://127.0.0.1:8000\r\n'
+    printf 'InpPairingCode=%s\r\n' "$pairing"
+    printf 'InpExpectedLogin=%s\r\n' "$login"
+    printf 'InpExpectedServer=%s\r\n' "$server"
+    printf 'InpExpectedAccountMode=%s\r\n' "$mode_up"
+    printf 'InpSymbols=AUTO\r\n'
+    printf 'InpTimeframes=M5,M15,M30,H1,H4,D1\r\n'
+    printf 'InpScanOnly=%s\r\n' "$scan_only"
+    printf 'InpTickScanSeconds=5\r\n'
+    printf 'InpStrategy=ict-silver-bullet\r\n'
+    printf '</inputs>\r\n'
+    printf '</expert>\r\n'
+    printf '<window>\r\n'
+    printf 'height=100\r\n'
+    printf 'objects=0\r\n'
+    printf '</window>\r\n'
+    printf '</chart>\r\n'
+  } > "$tpl_dir/$tpl_name"
+  chmod 600 "$tpl_dir/$tpl_name" 2>/dev/null || true
 
   umask 077
   {
@@ -80,21 +115,53 @@ write_mt5_startup_config() {
   chmod 600 "$config_linux" 2>/dev/null || true
   umask 022
 
-  # MT5 keeps the persistent WebRequest allowlist in config/common.ini. Add a
-  # managed block when the file exists; the startup config above also carries
-  # the same URLs. If MT5 still rejects the claim with 4060, drive.sh prints the
-  # one exact VNC step.
+  # MT5 keeps the persistent WebRequest allowlist in config/common.ini.
+  # Always write both local origins, even when the file already has a
+  # [WebRequest] section with other URLs.
   local common
   for common in "$terminal_dir/config/common.ini" "$prefix/drive_c/Program/config/common.ini"; do
-    [ -f "$common" ] || continue
-    if ! grep -q '\[WebRequest\]' "$common" 2>/dev/null; then
+    mkdir -p "$(dirname "$common")" 2>/dev/null || true
+    [ -f "$common" ] || : > "$common"
+    if command -v "${PYTHON_BIN:-python3}" >/dev/null 2>&1; then
+      "${PYTHON_BIN:-python3}" - "$common" <<'PY_WEBREQUEST'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+raw = p.read_bytes() if p.exists() else b''
+text = raw.decode('utf-8', 'ignore').replace('\r\n', '\n')
+lines = text.splitlines()
+start = None
+end = len(lines)
+for i, line in enumerate(lines):
+    if line.strip().lower() == '[webrequest]':
+        start = i
+        for j in range(i + 1, len(lines)):
+            if lines[j].strip().startswith('[') and lines[j].strip().endswith(']'):
+                end = j
+                break
+        break
+urls = ['http://127.0.0.1:8000', 'http://localhost:8000']
+if start is None:
+    lines += ['', '[WebRequest]', 'AllowWebRequest=true']
+    for n, url in enumerate(urls):
+        lines.append(('URL' if n == 0 else f'URL{n}') + '=' + url)
+else:
+    section = lines[start + 1:end]
+    if not any(x.strip().lower().startswith('allowwebrequest=') for x in section):
+        section.insert(0, 'AllowWebRequest=true')
+    existing = {x.split('=', 1)[1].strip() for x in section if x.strip().lower().startswith('url') and '=' in x}
+    for url in urls:
+        if url not in existing:
+            n = 0
+            while any(x.strip().lower().startswith(f'url{n}=') for x in section):
+                n += 1
+            section.append(f'URL{n}={url}')
+    lines = lines[:start + 1] + section + lines[end:]
+p.write_bytes(('\r\n'.join(lines) + '\r\n').encode('utf-8'))
+PY_WEBREQUEST
+    else
       cp "$common" "$common.destinedfx.bak" 2>/dev/null || true
-      {
-        printf '\r\n[WebRequest]\r\n'
-        printf 'AllowWebRequest=true\r\n'
-        printf 'URL=http://127.0.0.1:8000\r\n'
-        printf 'URL1=http://localhost:8000\r\n'
-      } >> "$common"
+      printf '\r\n[WebRequest]\r\nAllowWebRequest=true\r\nURL=http://127.0.0.1:8000\r\nURL1=http://localhost:8000\r\n' >> "$common"
     fi
   done
 
@@ -126,4 +193,5 @@ write_mt5_startup_config() {
   MT5_EA_SYMBOL="$symbol"
   MT5_EA_EX5="$terminal_dir/MQL5/Experts/$ea_name.ex5"
   MT5_EA_CONFIG="$files_dir/destinedfx_ea.ini"
+  MT5_EA_TEMPLATE="$terminal_dir/MQL5/Profiles/Templates/DestinedFX-$lower-$mode_up.tpl"
 }

@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/lightning/mt5_startup_config.sh"
-BROKERS = ("DERIV", "EXNESS", "FBS", "HFM", "XS")
+BROKERS = ("DERIV", "EXNESS", "FBS", "ICMARKETS")
 
 
 def write_config(tmp_path, broker, mode, scan_only):
@@ -70,11 +70,11 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     assert (terminal / "MQL5" / "presets" / preset.name).is_file()
     assert (terminal / "MQL5" / "Profiles" / "Tester" / preset.name).is_file()
     preset_text = preset.read_bytes().decode("utf-8")
-    assert "[Common]" in preset_text
-    assert "[Inputs]" in preset_text
-    assert "Expert=DestinedFXTraderEA" in preset_text
-    assert "Symbol=EURUSD" in preset_text
-    assert "Period=M15" in preset_text
+    # MT5 .set files are a raw Inp... list. [Common]/[Inputs] made the
+    # terminal drop the preset, so the chart opened with no EA.
+    assert "[Common]" not in preset_text
+    assert "[Inputs]" not in preset_text
+    assert preset_text.splitlines()[0].startswith(";")
     assert f"InpBroker={broker}" in preset_text
     assert "InpBridgeURL=http://127.0.0.1:8000" in preset_text
     assert "InpExpectedLogin=202946319" in preset_text
@@ -96,12 +96,113 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     common = (terminal / "config" / "common.ini").read_text(encoding="utf-8")
     assert common.count("[WebRequest]") == 1
     assert "http://127.0.0.1:8000" in common
+    assert "http://localhost:8000" in common
+
+    template = terminal / "MQL5" / "Profiles" / "Templates" / f"DestinedFX-{lower}-{mode}.tpl"
+    assert template.is_file()
+    template_text = template.read_bytes().decode("utf-8")
+    assert "<expert>" in template_text
+    assert "name=DestinedFXTraderEA" in template_text
+    assert "path=Experts\\DestinedFXTraderEA.ex5" in template_text
+    assert f"InpExpectedAccountMode={mode}" in template_text
 
 
-def test_preset_is_an_ini_not_a_raw_input_list(tmp_path):
+def test_webrequest_urls_are_added_to_an_existing_section(tmp_path):
+    terminal = tmp_path / "terminal"
+    (terminal / "MQL5" / "Experts").mkdir(parents=True)
+    (terminal / "MQL5" / "Experts" / "DestinedFXTraderEA.ex5").write_bytes(b"fake-ea")
+    (terminal / "config").mkdir()
+    (terminal / "config" / "common.ini").write_text(
+        "[Common]\r\nLogin=1\r\n\r\n[WebRequest]\r\nAllowWebRequest=true\r\nURL=http://example.test\r\n",
+        encoding="utf-8",
+    )
+    prefix = tmp_path / "prefix"
+    env = dict(os.environ)
+    env["MT5_CONFIG_PASSWORD"] = "fake-password"
+    subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; shift; write_mt5_startup_config "$@"',
+            "_",
+            str(ROOT / "scripts/lightning/mt5_startup_config.sh"),
+            str(terminal),
+            str(prefix),
+            "ICMARKETS",
+            "LIVE",
+            "202946319",
+            "ICMarketsSC-Live",
+            "pair-code-123",
+            "true",
+        ],
+        check=True,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    common = (terminal / "config" / "common.ini").read_text(encoding="utf-8")
+    assert "http://example.test" in common
+    assert "http://127.0.0.1:8000" in common
+    assert "http://localhost:8000" in common
+
+
+def test_preset_is_a_raw_input_list(tmp_path):
     terminal, _ = write_config(tmp_path, "DERIV", "DEMO", "false")
     preset = terminal / "MQL5" / "Presets" / "destinedfx-deriv-DEMO.set"
     first = preset.read_bytes().decode("utf-8").splitlines()[0]
     assert first.startswith(";")
-    assert "[Common]" in preset.read_bytes().decode("utf-8")
     assert "InpExpectedLogin" not in first
+    assert "[Common]" not in preset.read_bytes().decode("utf-8")
+
+
+def test_icmarkets_is_a_first_class_broker():
+    out = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; mt5_broker_dir_name ICMARKETS; '
+            'mt5_broker_server_prefix ICMARKETS; mt5_broker_list',
+            "_",
+            str(ROOT / "scripts/lightning/mt5_brokers.sh"),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert out[0] == "ICMarkets MT5"
+    assert out[1] == "ICMarkets"
+    assert "ICMARKETS" in out[2:]
+
+
+def test_demo_and_live_secret_files_never_cross(tmp_path):
+    secrets = tmp_path / ".data" / "secrets"
+    secrets.mkdir(parents=True)
+    (secrets / "exness-demo.ini").write_text(
+        "Broker=EXNESS\nMode=DEMO\nLOGIN=111\nSERVER=Exness-Demo\nPASSWORD=x\n",
+        encoding="utf-8",
+    )
+    (secrets / "exness-live.ini").write_text(
+        "Broker=EXNESS\nMode=LIVE\nLOGIN=222\nSERVER=Exness-Live\nPASSWORD=y\n",
+        encoding="utf-8",
+    )
+    (secrets / "mt5_login.ini").write_text(
+        "LOGIN=202946319\nSERVER=Deriv-Demo\nPASSWORD=z\n",
+        encoding="utf-8",
+    )
+    script = (
+        'source "$1"; '
+        'mt5_secret_file_for EXNESS LIVE "$2"; '
+        'mt5_secret_file_for EXNESS DEMO "$2"; '
+        'mt5_secret_file_for DERIV LIVE "$2" || echo NONE; '
+        'mt5_secret_file_for DERIV DEMO "$2"'
+    )
+    out = subprocess.run(
+        ["bash", "-c", script, "_", str(ROOT / "scripts/lightning/mt5_brokers.sh"), str(tmp_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert out[0].endswith("exness-live.ini")
+    assert out[1].endswith("exness-demo.ini")
+    assert out[2] == "NONE"
+    assert out[3].endswith("mt5_login.ini")

@@ -18,7 +18,7 @@ PYTHON_BIN="$(bridge_python 2>/dev/null || command -v python3 || true)"
 if [ -n "${MT5_BROKERS:-}" ]; then
   IFS=', ' read -r -a BROKERS <<< "$MT5_BROKERS"
 else
-  BROKERS=(FBS EXNESS HFM DERIV XS)
+  BROKERS=(FBS EXNESS ICMARKETS HFM DERIV XS)
 fi
 ROWS=()
 FINAL_BROKER=""

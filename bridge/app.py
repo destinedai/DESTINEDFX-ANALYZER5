@@ -3351,6 +3351,7 @@ def claim(x:Claim):
                 raise HTTPException(401,'Terminal-reported broker, login, server or mode does not match the managed account')
         c.execute('UPDATE pairings SET consumed=1,terminal_hash=?,terminal_id=?,instance_id=?,account=? WHERE id=? AND consumed=0',(digest(terminal_token),terminal_id,x.terminal_instance_id,json.dumps(x.account,separators=(',',':')),found['id']))
         if c.total_changes<1: raise HTTPException(409,'Pairing code already consumed')
+    log_ea_connected('claim', x.account['login'], x.account['server'], x.account['account_mode'], 'CLAIMED', '', force=True)
     return {'terminal_id':terminal_id,'terminal_token':terminal_token,'poll_seconds':2}
 def _stable_signal(signal):
     if not isinstance(signal,dict): return None
@@ -5742,8 +5743,8 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
     payload=x.model_dump(); payload['account']=x.account.model_dump(); payload['open_positions']=[v.model_dump() for v in x.open_positions]; payload['closed_deals']=[v.model_dump() for v in x.closed_deals]; payload['timestamp']=iso(dt.astimezone(timezone.utc))
     with tx() as c:
         _broker_row=c.execute('SELECT broker_brand FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
-    log_ea_connected('terminal', x.account.login, x.account.server, x.account.account_mode, x.state,
-                     _broker_row['broker_brand'] if _broker_row else '')
+    log_ea_connected('heartbeat', x.account.login, x.account.server, x.account.account_mode, x.state,
+                     _broker_row['broker_brand'] if _broker_row else '', force=True)
     # The Bot EA heartbeat already carries the same verified Market Watch
     # quotes/candles. Mirror them into the read-only Analyzer feed so the
     # Analyzer works when only DestinedFXTraderEA is attached.

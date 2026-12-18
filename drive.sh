@@ -25,7 +25,7 @@ ROOT="$(pwd)"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_brokers.sh"
 
-# Flags: --broker FBS|EXNESS|HFM|DERIV|XS|auto   --mode DEMO|LIVE   --list-brokers
+# Flags: --broker FBS|EXNESS|ICMARKETS|HFM|DERIV|XS|auto   --mode DEMO|LIVE   --list-brokers
 #        --skip-mt5           skip Wine/MT5 install (step 3/8); Bridge still starts
 #        --force-reinstall [BROKER]  delete that broker folder and install clean
 # Bare ./drive.sh starts everything for DERIV DEMO, as before.
@@ -53,7 +53,7 @@ while [ $# -gt 0 ]; do
     --skip-mt5) SKIP_MT5_FLAG=1; export SKIP_MT5=1; shift ;;
     start|stop|status) ACTION="$1"; shift ;;
     "") shift ;;
-    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|HFM|DERIV|XS|auto] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
+    *) echo "Usage: ./drive.sh [start|stop|status] [--broker FBS|EXNESS|ICMARKETS|HFM|DERIV|XS|auto] [--mode DEMO|LIVE] [--list-brokers] [--force-reinstall [BROKER]] [--skip-mt5]" >&2; exit 2 ;;
   esac
 done
 case "$ACTION" in
@@ -97,7 +97,7 @@ case "$MODE_UP" in
 esac
 if [ "${BROKER_ARG:-}" = "auto" ]; then
   BROKER=""
-  for _b in FBS EXNESS HFM DERIV XS; do
+  for _b in FBS EXNESS ICMARKETS HFM DERIV XS; do
     if mt5_broker_installed_dir "$_b" >/dev/null 2>&1 &&
        mt5_secret_file_for "$_b" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
       BROKER="$_b"
@@ -107,7 +107,7 @@ if [ "${BROKER_ARG:-}" = "auto" ]; then
   if [ -z "$BROKER" ]; then
     echo "ERROR: no installed MT5 terminal has a matching $MODE_UP login file." >&2
     echo "Installed terminals:" >&2
-    for _b in FBS EXNESS HFM DERIV XS; do
+    for _b in FBS EXNESS ICMARKETS HFM DERIV XS; do
       _d="$(mt5_broker_installed_dir "$_b" 2>/dev/null || true)"
       [ -n "$_d" ] && echo "  $_b: $_d" >&2
     done
@@ -136,13 +136,28 @@ if [ -n "$MODE_ARG" ]; then
     # MT5_DEMO_LOGIN in .env must never replace it with another account.
     unset MT5_LOGIN MT5_SERVER MT5_PASSWORD
   else
-    if [ "$MODE_UP" = "LIVE" ]; then
-      MT5_LOGIN="${MT5_LIVE_LOGIN:-}"; MT5_SERVER="${MT5_LIVE_SERVER:-}"; MT5_PASSWORD="${MT5_LIVE_PASSWORD:-}"
-    else
-      MT5_LOGIN="${MT5_DEMO_LOGIN:-}"; MT5_SERVER="${MT5_DEMO_SERVER:-}"; MT5_PASSWORD="${MT5_DEMO_PASSWORD:-}"
+    # A generic MT5_DEMO_* / MT5_LIVE_* value is legacy DERIV-only. For every
+    # other broker the exact MT5_<BROKER>_<MODE>_* names are required, so an
+    # EXNESS LIVE run can never pick up the DERIV demo account.
+    if [ "$BROKER" = "DERIV" ]; then
+      if [ "$MODE_UP" = "LIVE" ]; then
+        MT5_LOGIN="${MT5_LIVE_LOGIN:-}"; MT5_SERVER="${MT5_LIVE_SERVER:-}"; MT5_PASSWORD="${MT5_LIVE_PASSWORD:-}"
+      else
+        MT5_LOGIN="${MT5_DEMO_LOGIN:-}"; MT5_SERVER="${MT5_DEMO_SERVER:-}"; MT5_PASSWORD="${MT5_DEMO_PASSWORD:-}"
+      fi
     fi
-    # Deriv is the only brand with a known default server name. Other brokers
-    # must supply Server= in their secret file; a Deriv server would be wrong.
+    _var="MT5_${BROKER}_${MODE_UP}_LOGIN"
+    [ -n "$MT5_LOGIN" ] || MT5_LOGIN="${!_var:-}"
+    _var="MT5_${BROKER}_${MODE_UP}_SERVER"
+    [ -n "$MT5_SERVER" ] || MT5_SERVER="${!_var:-}"
+    _var="MT5_${BROKER}_${MODE_UP}_PASSWORD"
+    [ -n "$MT5_PASSWORD" ] || MT5_PASSWORD="${!_var:-}"
+    unset _var
+    if [ "${SKIP_MT5:-0}" != "1" ] && { [ -z "$MT5_LOGIN" ] || [ -z "$MT5_SERVER" ] || [ -z "$MT5_PASSWORD" ]; }; then
+      echo "ERROR: $MODE_UP credentials missing for $BROKER — set .data/secrets/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z').ini with LOGIN/SERVER/PASSWORD, or MT5_${BROKER}_${MODE_UP}_LOGIN / _SERVER / _PASSWORD." >&2
+      exit 2
+    fi
+    # Deriv is the only brand with a known default server name.
     if [ -z "$MT5_SERVER" ] && [ "$BROKER" = "DERIV" ]; then
       [ "$MODE_UP" = "LIVE" ] && MT5_SERVER="Deriv-Live" || MT5_SERVER="Deriv-Demo"
     fi
@@ -175,18 +190,42 @@ broker_terminal_dir() {
 # login/server must never fall back to "any authorized line": that made an
 # EXNESS run with no secret file print READY using an old DERIV line.
 broker_log_files() {
-  local dir="$1" d sub f
+  local dir="$1" d sub f base
   {
-    for d in "$dir" "$WINEPREFIX/drive_c/Program" "$WINEPREFIX/drive_c/Program Files"/*; do
-      for sub in logs MQL5/logs; do
+    # Only this broker's terminal. The old scan read every Program/logs file,
+    # so an HFM MetaEditor log was reported as the DERIV terminal log.
+    for d in "$dir"; do
+      for sub in logs Logs MQL5/logs MQL5/Logs; do
         [ -d "$d/$sub" ] || continue
-        for f in "$d/$sub"/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
+        for f in "$d/$sub"/*.log; do
+          [ -f "$f" ] || continue
+          base="$(basename "$f" | tr 'A-Z' 'a-z')"
+          case "$base" in *metaeditor*|*compile*) continue ;; esac
+          printf '%s\n' "$f"
+        done
       done
     done
-    for f in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
-      [ -f "$f" ] && printf '%s\n' "$f"
-    done
   } | awk '!seen[$0]++'
+}
+
+ea_attached_proof() {
+  local dir cfg ea f line epoch
+  dir="$(broker_terminal_dir)"
+  [ -n "$dir" ] || return 1
+  cfg="$WINEPREFIX/drive_c/destinedfx-$LOWER_SUB.ini"
+  ea="$(grep -aiE '^Expert=' "$cfg" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+  ea="${ea:-DestinedFXTraderEA}"
+  epoch=0
+  [ -s "$RUN/active_mode" ] && epoch="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$epoch" ] || continue
+    line="$(tr -d '\0' < "$f" 2>/dev/null | grep -aE "${ea} (OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim)" | tail -n 1 || true)"
+    [ -n "$line" ] && { printf '%s\n' "$line"; return 0; }
+  done <<EOF
+$(broker_log_files "$dir")
+EOF
+  return 1
 }
 
 ea_attach_failure_detail() {
@@ -202,7 +241,13 @@ ea_attach_failure_detail() {
   fi
   ex5="$dir/MQL5/Experts/${ea:-DestinedFXTraderEA}.ex5"
   setf="$dir/MQL5/Presets/${par:-destinedfx-$LOWER_SUB-$MODE_UP.set}"
-  logf="$(broker_log_files "$dir" | tail -n 1)"
+  logf="$(broker_log_files "$dir" | while IFS= read -r _f; do
+    [ -f "$_f" ] || continue
+    _mt="$(stat -c %Y "$_f" 2>/dev/null || echo 0)"
+    _run=0
+    [ -s "$RUN/active_mode" ] && _run="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
+    [ "$_mt" -ge "$_run" ] && printf '%s %s\n' "$_mt" "$_f"
+  done | sort -n | tail -n 1 | cut -d' ' -f2-)"
   mt5_last=""
   [ -n "$logf" ] && [ -f "$logf" ] && mt5_last="$(tr -d '\0' < "$logf" 2>/dev/null | grep -aE "${ea:-DestinedFXTraderEA}|OnInit|claim failed|WebRequest|Expert|cannot load" | tail -n 3 || true)"
   bridge_last="$(grep -aE 'EA CONNECTED|/v1/terminal/claim|claim failed' "$LOGS/bridge.log" 2>/dev/null | tail -n 3 || true)"
@@ -235,14 +280,17 @@ ea_attach_failure_detail() {
 }
 
 broker_login_proof() {
-  local dir login server f id title
+  local dir login server f id title epoch
   dir="$(broker_terminal_dir)"
   [ -n "$dir" ] || return 1
   login="$(broker_secret_field LOGIN || echo '')"
   server="$(broker_secret_field SERVER || echo '')"
   [ -n "$login" ] && [ -n "$server" ] || return 1
+  epoch=0
+  [ -s "$RUN/active_mode" ] && epoch="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
   while IFS= read -r f; do
     [ -f "$f" ] || continue
+    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$epoch" ] || continue
     tr -d '\0' < "$f" 2>/dev/null \
       | grep -haiE 'authorized on|authorization succeeded|logged in as' 2>/dev/null \
       | grep -F "$login" \
@@ -745,6 +793,24 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
     printf 'EA CONNECTED login=%s server=%s mode=%s broker=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}" "${_EA_MODE:-$MODE_UP}" "${_EA_BROKER:-$BROKER}"
   else
     ea_attach_failure_detail
+  fi
+fi
+
+if [ "${SKIP_MT5:-0}" != "1" ]; then
+  if [ "$_MT5_LOGIN_OK" = "1" ]; then
+    printf 'MT5_LOGIN=YES login=%s server=%s mode=%s\n' "${_login:-?}" "${_server:-?}" "$MODE_UP"
+  else
+    printf 'MT5_LOGIN=NO reason=%s\n' "$(printf '%s' "${_proof:-no authorization line}" | head -1)"
+  fi
+  if _ATTACH_LINE="$(ea_attached_proof)"; then
+    printf 'EA_ATTACHED=YES reason=%s\n' "$(printf '%s' "$_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+  else
+    printf 'EA_ATTACHED=NO reason=no DestinedFXTraderEA OnInit/claim line in %s\n' "$(broker_terminal_dir)/logs"
+  fi
+  if [ "$_EA_OK" = "1" ]; then
+    printf 'EA_CONNECTED=YES reason=authenticated heartbeat from host state\n'
+  else
+    printf 'EA_CONNECTED=NO reason=%s\n' "$(printf '%s' "${_EA_STATE:-no host state}" | grep -o '"last_error":"[^"]*"' | head -1 | cut -d'"' -f4)"
   fi
 fi
 

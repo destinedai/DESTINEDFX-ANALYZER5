@@ -128,18 +128,10 @@ if [ -f "$SECRET_FILE" ]; then
     [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" CERTPASSWORD CERT_PASSWORD || true)"
   fi
 fi
-# A single generic value in .env is accepted only when nothing else supplied
-# it, and only for the mode it belongs to. The old code used MT5_LOGIN and
-# MT5_SERVER in both modes, so a Live run sent the demo account and
-# Deriv-Demo to the Live login.
-if [ -z "$ACCOUNT_ID" ]; then
-  _same_mode=1
-  if [ -n "${MT5_MODE:-}" ]; then
-    case "$(printf '%s' "$MT5_MODE" | tr 'a-z' 'A-Z')" in
-      LIVE|REAL) [ "$MODE" = "LIVE" ] || _same_mode=0 ;;
-      *) [ "$MODE" = "DEMO" ] || _same_mode=0 ;;
-    esac
-  fi
+# Generic MT5_DEMO_* / MT5_LIVE_* values are legacy DERIV-only. Any other
+# broker must use its own file or MT5_<BROKER>_<MODE>_*. This is what stops an
+# EXNESS LIVE run from silently using the DERIV demo account.
+if [ -z "$ACCOUNT_ID" ] && [ "$BROKER" = "DERIV" ]; then
   if [ "$MODE" = "LIVE" ]; then
     [ -n "$LOGIN" ] || LOGIN="${MT5_LIVE_LOGIN:-}"
     [ -n "$SERVER" ] || SERVER="${MT5_LIVE_SERVER:-}"
@@ -148,11 +140,6 @@ if [ -z "$ACCOUNT_ID" ]; then
     [ -n "$LOGIN" ] || LOGIN="${MT5_DEMO_LOGIN:-}"
     [ -n "$SERVER" ] || SERVER="${MT5_DEMO_SERVER:-}"
     [ -n "$PASSWORD" ] || PASSWORD="${MT5_DEMO_PASSWORD:-}"
-  fi
-  if [ "$_same_mode" = "1" ]; then
-    [ -n "$LOGIN" ] || LOGIN="${MT5_LOGIN:-}"
-    [ -n "$SERVER" ] || SERVER="${MT5_SERVER:-}"
-    [ -n "$PASSWORD" ] || PASSWORD="${MT5_PASSWORD:-}"
   fi
 fi
 # The Bridge helper prints MT5_LOGIN / MT5_SERVER / MT5_PASSWORD for the
@@ -270,24 +257,47 @@ fi
 # C:\Program, so read Program/logs as well as the resolved folder and
 # AppData. The old code read only $TERMINAL_DIR/logs and missed the proof.
 login_log_files() {
-  local d f
+  local d sub f base
   {
-    for d in "$TERMINAL_DIR" "$WINEPREFIX/drive_c/Program" "$WINEPREFIX/drive_c/Program Files"/*; do
-      for sub in logs MQL5/logs; do
+    # Only this broker's terminal. Reading every Program/logs file made a
+    # stale HFM MetaEditor log look like the current DERIV terminal log.
+    for d in "$TERMINAL_DIR"; do
+      for sub in logs Logs MQL5/logs MQL5/Logs; do
         [ -d "$d/$sub" ] || continue
-        for f in "$d/$sub"/*.log; do [ -f "$f" ] && printf '%s\n' "$f"; done
+        for f in "$d/$sub"/*.log; do
+          [ -f "$f" ] || continue
+          base="$(basename "$f" | tr 'A-Z' 'a-z')"
+          case "$base" in *metaeditor*|*compile*) continue ;; esac
+          printf '%s\n' "$f"
+        done
       done
-    done
-    for f in "$WINEPREFIX"/drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log; do
-      [ -f "$f" ] && printf '%s\n' "$f"
     done
   } | awk '!seen[$0]++'
 }
 
-login_log_text() {
+LOG_BASELINE=""
+record_log_baseline() {
   local f
+  LOG_BASELINE=""
   while IFS= read -r f; do
     [ -f "$f" ] || continue
+    LOG_BASELINE="${LOG_BASELINE}${LOG_BASELINE:+$'\n'}$(stat -c%s "$f" 2>/dev/null || echo 0)$'\t'$f"
+  done <<EOF
+$(login_log_files)
+EOF
+}
+login_log_text() {
+  local f off
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    if [ -n "$LOG_BASELINE" ]; then
+      off="$(printf '%s\n' "$LOG_BASELINE" | awk -F'\t' -v f="$f" '$2==f{print $1; exit}')"
+      # Only bytes written after this run's terminal start count as proof.
+      if [ -n "$off" ] && [ "$(stat -c%s "$f" 2>/dev/null || echo 0)" -ge "$off" ]; then
+        tail -c "+$((off + 1))" "$f" 2>/dev/null | tr -d '\0' || true
+        continue
+      fi
+    fi
     # MT5 writes UTF-16LE (ASCII chars separated by NUL). Remove the NULs
     # before grep; UTF-8 logs pass through unchanged.
     tr -d '\0' < "$f" 2>/dev/null || true
@@ -381,6 +391,17 @@ ensure_analyzer_running() {
   fi
 }
 
+enable_algo_trading_if_needed() {
+  command -v xdotool >/dev/null 2>&1 || return 0
+  local wid
+  wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name "$LOGIN - $SERVER" 2>/dev/null | head -1 || true)"
+  [ -n "$wid" ] || wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
+  [ -n "$wid" ] || return 0
+  echo "EA ATTACH: retrying with Algo Trading toggle (Ctrl+E) on window $wid"
+  DISPLAY="${DISPLAY:-:1}" xdotool windowactivate --sync "$wid" key ctrl+e 2>/dev/null || true
+  sleep 5
+}
+
 # Fast path: the terminal is already logged in. Do not kill it, do not
 # restart it, and do not wait 180s x2. The real MT5 log already proves it.
 _existing_text="$(login_log_text)"
@@ -401,7 +422,10 @@ if [ "${MT5_RESTART:-0}" != "1" ] && { [ -n "$_existing_proof" ] || [ -n "$_exis
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
 
   ensure_analyzer_running
-  ea_attach_proof || true
+  if ! ea_attach_proof; then
+    enable_algo_trading_if_needed
+    ea_attach_proof || true
+  fi
   exit 0
 fi
 
@@ -473,9 +497,17 @@ EA_SCAN_ONLY="${MT5_SCAN_ONLY:-0}"
 # same authenticated heartbeat and Market Watch quotes, but Place() refuses
 # every order. Falling back to AnalyzerMarketFeedEA here left the Bot profile
 # OFFLINE on LIVE accounts.
+# Compile our EA every start, in this broker's own MQL5/Experts folder.
+# Skipping because an old .ex5 existed left a stale/broken binary attached.
 if [ -x "$ROOT/scripts/lightning/ensure_trader_ea.sh" ]; then
-  "$ROOT/scripts/lightning/ensure_trader_ea.sh" --broker "$BROKER" --terminal-dir "$TERMINAL_DIR" --label "$BROKER-$MODE" || \
-    echo "WARNING: DestinedFXTraderEA compile/install failed; see the log above." >&2
+  if ! MT5_EA_FORCE_COMPILE=1 "$ROOT/scripts/lightning/ensure_trader_ea.sh"       --broker "$BROKER" --terminal-dir "$TERMINAL_DIR" --label "$BROKER-$MODE"; then
+    echo "EA COMPILE FAILED: DestinedFXTraderEA.ex5 was not rebuilt for $BROKER $MODE." >&2
+    echo "  terminal: $TERMINAL_DIR" >&2
+    echo "  source:   $ROOT/mt5-ea/DestinedFXTraderEA.mq5" >&2
+    echo "  expected: $TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" >&2
+    echo "  log:      $LOGS/trader-ea-compile-$BROKER-$MODE.log" >&2
+    exit 1
+  fi
 fi
 EA_LOGIN="${MT5_EA_EXPECTED_LOGIN:-$LOGIN}"
 EA_SERVER="${MT5_EA_EXPECTED_SERVER:-$SERVER}"
@@ -571,6 +603,9 @@ else
   kill_other_broker_terminals
 fi
 kill_broker_terminal
+# Every proof below must come from this launch, not an authorization line
+# left in the same day's log by an earlier terminal.
+record_log_baseline
 
 LOG_DIR="$TERMINAL_DIR/logs"
 if [ ! -d "$LOG_DIR" ] && [ -d "$WINEPREFIX/drive_c/Program/logs" ]; then
@@ -656,7 +691,10 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
 
   ensure_analyzer_running
-  ea_attach_proof || true
+  if ! ea_attach_proof; then
+    enable_algo_trading_if_needed
+    ea_attach_proof || true
+  fi
   exit 0
 fi
 

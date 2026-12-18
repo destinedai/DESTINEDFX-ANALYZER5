@@ -17,11 +17,11 @@
 #   DERIV  https://deriv.com/trading-platforms/deriv-mt5
 #   XS     https://www.xs.com/en/platforms/metatrader-5-desktop/
 # Never swap these for a guessed URL.
-mt5_broker_list() { printf '%s\n' FBS EXNESS HFM DERIV XS; }
+mt5_broker_list() { printf '%s\n' FBS EXNESS ICMARKETS HFM DERIV XS; }
 
 mt5_broker_known() {
   case "$(printf '%s' "${1:-}" | tr 'a-z' 'A-Z')" in
-    FBS|EXNESS|HFM|DERIV|XS) return 0 ;;
+    FBS|EXNESS|ICMARKETS|HFM|DERIV|XS) return 0 ;;
   esac
   return 1
 }
@@ -37,6 +37,7 @@ mt5_broker_dir_name() {
   case "$1" in
     FBS) printf 'FBS MT5\n' ;;
     EXNESS) printf 'Exness MT5\n' ;;
+    ICMARKETS) printf 'ICMarkets MT5\n' ;;
     HFM) printf 'HFM MT5\n' ;;
     DERIV) printf 'Deriv MT5\n' ;;
     XS) printf 'XS MT5\n' ;;
@@ -48,6 +49,7 @@ mt5_broker_installer_url() {
   case "$1" in
     FBS) printf 'https://download.mql5.com/cdn/web/fbs.markets.inc/mt5/fbs5setup.exe\n' ;;
     EXNESS) printf 'https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe\n' ;;
+    ICMARKETS) printf 'https://www.icmarkets.com/en/trading-platforms/metatrader-5\n' ;;
     HFM) printf 'https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe\n' ;;
     DERIV) printf 'https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe\n' ;;
     XS) printf 'https://download.mql5.com/cdn/web/xs.fintech.ltd/mt5/xsfintech5setup.exe\n' ;;
@@ -84,6 +86,7 @@ mt5_broker_server_prefix() {
   case "$1" in
     FBS) printf 'FBS\n' ;;
     EXNESS) printf 'Exness\n' ;;
+    ICMARKETS) printf 'ICMarkets\n' ;;
     HFM) printf 'HFMarkets\n' ;;
     DERIV) printf 'Deriv\n' ;;
     XS) printf 'XS\n' ;;
@@ -355,6 +358,7 @@ EOF
     case "$broker" in
       FBS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *FBS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
       EXNESS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *EXNESS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
+      ICMARKETS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *ICMARKETS*|*IC\ MARKETS*|*IC_MARKETS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
       HFM) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *HFM*|*HOTFOREX*) printf '%s\n' "$dir"; return 0 ;; esac ;;
       DERIV) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *DERIV*) printf '%s\n' "$dir"; return 0 ;; esac ;;
       XS) case "$(printf '%s' "$name" | tr 'a-z' 'A-Z')" in *XS*) printf '%s\n' "$dir"; return 0 ;; esac ;;
@@ -569,7 +573,7 @@ mt5_secret_broker() {
   if [ -n "$hint" ] && mt5_broker_known "$hint"; then mt5_broker_norm "$hint"; return 0; fi
   name="$(basename "$file" | tr 'a-z' 'A-Z')"
   val="$(mt5_secret_value "$file" SERVER || true)"
-  for b in FBS EXNESS HFM DERIV XS; do
+  for b in FBS EXNESS ICMARKETS HFM DERIV XS; do
     case "$name" in
       *"$b"*) mt5_broker_norm "$b"; return 0 ;;
     esac
@@ -578,6 +582,7 @@ mt5_secret_broker() {
   case "$(printf '%s' "$val" | tr 'a-z' 'A-Z')" in
     FBS*) printf 'FBS\n'; return 0 ;;
     EXNESS*) printf 'EXNESS\n'; return 0 ;;
+    ICMARKETS*|IC\ MARKETS*) printf 'ICMARKETS\n'; return 0 ;;
     HFMARKETS*|HFM*) printf 'HFM\n'; return 0 ;;
     DERIV*) printf 'DERIV\n'; return 0 ;;
     XS*) printf 'XS\n'; return 0 ;;
