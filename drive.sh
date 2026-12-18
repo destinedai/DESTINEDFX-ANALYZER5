@@ -131,17 +131,23 @@ fi
 # and keep the three login values in step with it.
 if [ -n "$MODE_ARG" ]; then
   export MT5_MODE="$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z')"
-  if [ "$MODE_UP" = "LIVE" ]; then
-    MT5_LOGIN="${MT5_LIVE_LOGIN:-}"; MT5_SERVER="${MT5_LIVE_SERVER:-}"; MT5_PASSWORD="${MT5_LIVE_PASSWORD:-}"
+  if mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" >/dev/null 2>&1; then
+    # The broker/mode file is the account this run must use. A stale
+    # MT5_DEMO_LOGIN in .env must never replace it with another account.
+    unset MT5_LOGIN MT5_SERVER MT5_PASSWORD
   else
-    MT5_LOGIN="${MT5_DEMO_LOGIN:-}"; MT5_SERVER="${MT5_DEMO_SERVER:-}"; MT5_PASSWORD="${MT5_DEMO_PASSWORD:-}"
+    if [ "$MODE_UP" = "LIVE" ]; then
+      MT5_LOGIN="${MT5_LIVE_LOGIN:-}"; MT5_SERVER="${MT5_LIVE_SERVER:-}"; MT5_PASSWORD="${MT5_LIVE_PASSWORD:-}"
+    else
+      MT5_LOGIN="${MT5_DEMO_LOGIN:-}"; MT5_SERVER="${MT5_DEMO_SERVER:-}"; MT5_PASSWORD="${MT5_DEMO_PASSWORD:-}"
+    fi
+    # Deriv is the only brand with a known default server name. Other brokers
+    # must supply Server= in their secret file; a Deriv server would be wrong.
+    if [ -z "$MT5_SERVER" ] && [ "$BROKER" = "DERIV" ]; then
+      [ "$MODE_UP" = "LIVE" ] && MT5_SERVER="Deriv-Live" || MT5_SERVER="Deriv-Demo"
+    fi
+    export MT5_LOGIN MT5_SERVER MT5_PASSWORD
   fi
-  # Deriv is the only brand with a known default server name. Other brokers
-  # must supply Server= in their secret file; a Deriv server would be wrong.
-  if [ -z "$MT5_SERVER" ] && [ "$BROKER" = "DERIV" ]; then
-    [ "$MODE_UP" = "LIVE" ] && MT5_SERVER="Deriv-Live" || MT5_SERVER="Deriv-Demo"
-  fi
-  export MT5_LOGIN MT5_SERVER MT5_PASSWORD
 fi
 export MT5_BROKER="$BROKER"
 # A zero-balance LIVE account must never place an order. The EA still scans

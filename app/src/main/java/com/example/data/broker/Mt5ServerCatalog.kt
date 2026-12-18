@@ -34,6 +34,7 @@ object Mt5ServerCatalog {
             demo("Deriv-Demo", DERIV_HELP),
             demo("DerivBVI-Demo", DERIV_HELP),
             live("Deriv-Server", DERIV_HELP),
+            live("Deriv-Server-02", DERIV_HELP),
             live("DerivBVI-Server", DERIV_HELP),
             live("DerivBVI-Server-02", DERIV_HELP),
             live("DerivBVI-Server-03", DERIV_HELP),

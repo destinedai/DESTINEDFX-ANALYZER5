@@ -4,9 +4,9 @@
 #   ./scripts/lightning/mt5_login.sh --broker DERIV          (default)
 #
 # Credentials come from, in this order:
-#   1. env: MT5_<BROKER>_<MODE>_LOGIN / _SERVER / _PASSWORD
-#   2. .data/secrets/<file>.ini for that broker and mode (Broker= and Mode=,
+#   1. .data/secrets/<file>.ini for that broker and mode (Broker= and Mode=,
 #      or the brand and demo/live in the file name, or the server name)
+#   2. env: MT5_<BROKER>_<MODE>_LOGIN / _SERVER / _PASSWORD (fallback only)
 # The password is never printed and never written to a log.
 #
 # Why this refuses sometimes (proven failure):
@@ -110,10 +110,20 @@ if [ -z "$EA_PAIRING_CODE" ] && [ ! -s "$_ea_token_file" ] && [ -s "$SECRETS/WOR
   unset _host_token _pair_json
 fi
 if [ -f "$SECRET_FILE" ]; then
-  [ -n "$LOGIN" ] || LOGIN="$(mt5_secret_value_any "$SECRET_FILE" LOGIN MT5_LOGIN ACCOUNT USER || true)"
-  [ -n "$SERVER" ] || SERVER="$(mt5_secret_value_any "$SECRET_FILE" SERVER MT5_SERVER || true)"
-  [ -n "$PASSWORD" ] || PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" PASSWORD MT5_PASSWORD PASS || true)"
-  [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" CERTPASSWORD CERT_PASSWORD || true)"
+  if [ -z "$ACCOUNT_ID" ]; then
+    # A normal broker/mode run uses the file for that exact broker and mode.
+    # Env is only a fallback when the file omits a field, so a stale
+    # MT5_DEMO_LOGIN in .env cannot log in a different account.
+    LOGIN="$(mt5_secret_value_any "$SECRET_FILE" LOGIN MT5_LOGIN ACCOUNT USER || printf '%s' "$LOGIN")"
+    SERVER="$(mt5_secret_value_any "$SECRET_FILE" SERVER MT5_SERVER || printf '%s' "$SERVER")"
+    PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" PASSWORD MT5_PASSWORD PASS || printf '%s' "$PASSWORD")"
+    CERT_PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" CERTPASSWORD CERT_PASSWORD || printf '%s' "$CERT_PASSWORD")"
+  else
+    [ -n "$LOGIN" ] || LOGIN="$(mt5_secret_value_any "$SECRET_FILE" LOGIN MT5_LOGIN ACCOUNT USER || true)"
+    [ -n "$SERVER" ] || SERVER="$(mt5_secret_value_any "$SECRET_FILE" SERVER MT5_SERVER || true)"
+    [ -n "$PASSWORD" ] || PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" PASSWORD MT5_PASSWORD PASS || true)"
+    [ -n "$CERT_PASSWORD" ] || CERT_PASSWORD="$(mt5_secret_value_any "$SECRET_FILE" CERTPASSWORD CERT_PASSWORD || true)"
+  fi
 fi
 # A single generic value in .env is accepted only when nothing else supplied
 # it, and only for the mode it belongs to. The old code used MT5_LOGIN and
