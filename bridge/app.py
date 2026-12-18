@@ -47,6 +47,14 @@ except ImportError:
 
 DB_PATH=os.getenv('BRIDGE_DB_PATH','/data/bridge.sqlite3')
 HOST_CONTROL_DIR=os.getenv('DESTINEDFX_HOST_CONTROL_DIR',os.path.join(os.path.dirname(os.path.abspath(DB_PATH)),'runtime'))
+PAIRING_STATE_DIR=os.path.join(os.path.dirname(os.path.abspath(DB_PATH)),'pairing')
+PAIRING_STATE_FILE=os.path.join(PAIRING_STATE_DIR,'pairing.json')
+PUBLIC_URL_FILE=os.path.join(os.path.dirname(os.path.abspath(DB_PATH)),'bridge_public_url.txt')
+AUTO_PAIRING_ENABLED=os.getenv('AUTO_PAIRING','true').strip().lower() in ('1','true','yes','on')
+AUTO_PAIR_TOKEN_TTL_SECONDS=max(3600,int(os.getenv('AUTO_PAIR_TOKEN_TTL_SECONDS','86400')))
+AUTO_PAIR_GRACE_SECONDS=max(60,min(7200,int(os.getenv('AUTO_PAIR_ROTATE_GRACE_SECONDS','3600'))))
+AUTO_PAIRING_STATE={}
+PAIRING_VAULT_STATUS='UNKNOWN'
 
 
 def secret_value(name):
@@ -778,6 +786,14 @@ def db():
     c.row_factory=sqlite3.Row
     c.execute('PRAGMA journal_mode=WAL'); c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA busy_timeout=10000')
     c.executescript('''        CREATE TABLE IF NOT EXISTS pairings(id TEXT PRIMARY KEY, code_hash TEXT NOT NULL, app_hash TEXT NOT NULL, terminal_hash TEXT, expires REAL NOT NULL, consumed INTEGER NOT NULL DEFAULT 0, terminal_id TEXT, instance_id TEXT, account TEXT, heartbeat TEXT, created REAL NOT NULL, live_authorized_until REAL, live_authorized_login TEXT, live_authorized_server TEXT, heartbeat_seq INTEGER NOT NULL DEFAULT 0, owner_subject TEXT, owner_tenant TEXT, revocation_pending INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS auto_pairings(
+        owner_subject TEXT NOT NULL, owner_tenant TEXT NOT NULL,
+        device_id TEXT NOT NULL, profile_key TEXT NOT NULL,
+        pairing_id TEXT NOT NULL UNIQUE REFERENCES pairings(id) ON DELETE CASCADE,
+        app_token_enc TEXT NOT NULL, pairing_code_enc TEXT NOT NULL,
+        created REAL NOT NULL, updated REAL NOT NULL,
+        PRIMARY KEY(owner_subject,owner_tenant,device_id,profile_key)
+    );
     CREATE TABLE IF NOT EXISTS commands(id INTEGER PRIMARY KEY AUTOINCREMENT, pairing_id TEXT NOT NULL REFERENCES pairings(id), request_id TEXT NOT NULL, action TEXT NOT NULL, config TEXT NOT NULL, ack TEXT, expires_at REAL, request_config TEXT, host_generation TEXT, UNIQUE(pairing_id,request_id));
     CREATE TABLE IF NOT EXISTS host_control(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS close_all_confirmations(token_hash TEXT PRIMARY KEY, pairing_id TEXT NOT NULL REFERENCES pairings(id) ON DELETE CASCADE, account_mode TEXT NOT NULL, login TEXT NOT NULL, server TEXT NOT NULL, expires_at REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0);
@@ -892,8 +908,106 @@ def tx(immediate=False):
     except: c.rollback(); raise
     finally: c.close()
 
+def _write_private_text(path,text):
+    directory=os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory,exist_ok=True)
+    try:
+        os.chmod(directory,0o700)
+    except OSError:
+        pass
+    temporary=path+'.tmp'
+    fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|getattr(os,'O_NOFOLLOW',0),0o600)
+    with os.fdopen(fd,'w',encoding='utf-8') as stream:
+        stream.write(text)
+    os.replace(temporary,path)
+
+def _read_pairing_state():
+    try:
+        with open(PAIRING_STATE_FILE,'r',encoding='utf-8') as stream:
+            data=json.load(stream)
+        return data if isinstance(data,dict) else {}
+    except (OSError,ValueError):
+        return {}
+
+def bridge_public_url():
+    for name in ('BRIDGE_PUBLIC_URL','LIGHTNING_PUBLIC_URL'):
+        value=os.getenv(name,'').strip()
+        if value:
+            return value.rstrip('/')
+    try:
+        with open(PUBLIC_URL_FILE,'r',encoding='utf-8') as stream:
+            value=stream.read().strip()
+        return value.rstrip('/') if value.startswith(('http://','https://')) else ''
+    except OSError:
+        return ''
+
+def ensure_auto_pairing(force=False):
+    """Create or rotate the host pairing token; keep the old token for one grace window."""
+    global AUTO_PAIRING_STATE
+    if not AUTO_PAIRING_ENABLED:
+        raise RuntimeError('AUTO_PAIRING_DISABLED')
+    if PAIRING_VAULT_STATUS!='READY':
+        raise RuntimeError('AUTO_PAIRING_VAULT_%s'%PAIRING_VAULT_STATUS)
+    raw_key=secret_value('CREDENTIALS_FERNET_KEY')
+    try:
+        fernet=Fernet(raw_key.encode('ascii'))
+    except Exception as exc:
+        raise RuntimeError('AUTO_PAIR_KEY_INVALID') from exc
+    now=time.time()
+    with tx(True) as c:
+        c.execute('''CREATE TABLE IF NOT EXISTS pairing_token_grace(
+            app_hash TEXT PRIMARY KEY, pairing_id TEXT NOT NULL, expires REAL NOT NULL)''')
+        c.execute('DELETE FROM pairing_token_grace WHERE expires<=?',(now,))
+        state=_read_pairing_state()
+        pairing_id=str(state.get('pairing_id') or '')
+        row=c.execute('SELECT * FROM pairings WHERE id=?',(pairing_id,)).fetchone() if pairing_id else None
+        token_value=''
+        if row is not None and state.get('token_enc'):
+            try:
+                token_value=fernet.decrypt(str(state['token_enc']).encode('ascii')).decode('ascii')
+            except Exception:
+                token_value=''
+        if token_value and not hmac.compare_digest(digest(token_value),str(row['app_hash'] or '')):
+            token_value=''
+        if row is None:
+            pairing_id=str(uuid.uuid4())
+            token_value=token()
+            c.execute('INSERT INTO pairings(id,code_hash,app_hash,expires,created) VALUES(?,?,?,?,?)',
+                      (pairing_id,digest(secrets.token_urlsafe(12)),digest(token_value),now+600.0,now))
+            expires=now+AUTO_PAIR_TOKEN_TTL_SECONDS
+            created=now
+        elif not token_value or force or float(state.get('expires_at') or 0)<=now:
+            old_hash=str(row['app_hash'] or '')
+            if old_hash:
+                c.execute('INSERT OR REPLACE INTO pairing_token_grace(app_hash,pairing_id,expires) VALUES(?,?,?)',
+                          (old_hash,pairing_id,now+AUTO_PAIR_GRACE_SECONDS))
+            token_value=token()
+            c.execute('UPDATE pairings SET app_hash=? WHERE id=?',(digest(token_value),pairing_id))
+            expires=now+AUTO_PAIR_TOKEN_TTL_SECONDS
+            created=float(state.get('created') or now)
+        else:
+            expires=float(state.get('expires_at') or 0)
+            created=float(state.get('created') or now)
+    _write_private_text(PAIRING_STATE_FILE,json.dumps({
+        'pairing_id':pairing_id,
+        'token_enc':fernet.encrypt(token_value.encode()).decode('ascii'),
+        'created':created,'rotated_at':now,'expires_at':expires,
+    }))
+    AUTO_PAIRING_STATE={'paired':True,'pairing_id':pairing_id,'expires_at':expires}
+    return {'pairing_id':pairing_id,'pairing_token':token_value,'expires_at':expires}
+
+def auto_pairing_health():
+    state=AUTO_PAIRING_STATE or _read_pairing_state()
+    expires=float(state.get('expires_at') or 0)
+    return {
+        'auto_pairing':'ENABLED' if AUTO_PAIRING_ENABLED and PAIRING_VAULT_STATUS=='READY' else 'DISABLED',
+        'paired_app':bool(expires),
+        'pairing_expires_at':iso(datetime.fromtimestamp(expires,timezone.utc)) if expires else '',
+    }
+
 def auto_pair_on_boot():
     """Initialize the encrypted pairing vault on Codespaces Main only."""
+    global PAIRING_VAULT_STATUS
     if BRIDGE_ROLE!='MAIN':
         return False
     if os.getenv('AUTO_PAIR_ON_BOOT','true').strip().lower() not in ('1','true','yes','on'):
@@ -908,6 +1022,8 @@ def auto_pair_on_boot():
         raise RuntimeError('AUTO_PAIR_ENCRYPTION_KEY_INVALID') from exc
     with tx(True) as c:
         ensure_auto_pairing_vault(c,fernet,time.time())
+    PAIRING_VAULT_STATUS='READY'
+    ensure_auto_pairing(force=False)
     return True
 
 
@@ -2928,8 +3044,65 @@ def health():
         'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
         'auto_sleep_idle_seconds':max(120,min(86400,int(os.getenv('DESTINEDFX_AUTO_SLEEP_IDLE_SECONDS','1200')))),
         'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,
+        **auto_pairing_health(),
         **host_lifecycle_state(),
     }
+
+@app.get('/v1/pairing/auto')
+def auto_pairing_endpoint():
+    """Hand the owner app the host pairing token; no copy-paste step.
+
+    Disabled on a public deployment: there the token must be supplied by the
+    owner through the normal account flow, never by an open GET.
+    """
+    if BRIDGE_ROLE!='MAIN':
+        raise HTTPException(409,detail={'code':'AUTO_PAIRING_MAIN_ONLY',
+            'message':'Automatic pairing exists on the Main Bridge only'})
+    if PUBLIC_EXPOSURE:
+        raise HTTPException(403,detail={'code':'AUTO_PAIRING_PUBLIC_MODE_BLOCKED',
+            'message':'Automatic pairing is disabled on a public deployment'})
+    if not AUTO_PAIRING_ENABLED:
+        raise HTTPException(503,detail={'code':'AUTO_PAIRING_DISABLED',
+            'message':'Automatic pairing is turned off on this host'})
+    if PAIRING_VAULT_STATUS!='READY':
+        raise HTTPException(503,detail={'code':'PAIRING_VAULT_'+PAIRING_VAULT_STATUS,
+            'message':'The pairing vault is not ready; manual pairing still works'})
+    try:
+        info=ensure_auto_pairing(force=False)
+    except Exception as exc:
+        raise HTTPException(503,detail={'code':'AUTO_PAIRING_UNAVAILABLE',
+            'message':'Automatic pairing failed: '+str(exc)[:120]}) from exc
+    return JSONResponse({
+        'paired':True,'auto_pairing':'ENABLED','bridge_role':BRIDGE_ROLE,
+        'bridge_url':bridge_public_url(),'pairing_id':info['pairing_id'],
+        'pairing_token':info['pairing_token'],
+        'expires_at':iso(datetime.fromtimestamp(info['expires_at'],timezone.utc)),
+        'expires_epoch':info['expires_at'],
+    },headers={'Cache-Control':'no-store','Pragma':'no-cache'})
+
+@app.post('/v1/pairing/rotate')
+def rotate_auto_pairing(authorization:str|None=Header(default=None)):
+    """Rotate the host token. The previous token keeps a short grace window."""
+    if BRIDGE_ROLE!='MAIN':
+        raise HTTPException(409,detail={'code':'AUTO_PAIRING_MAIN_ONLY',
+            'message':'Automatic pairing exists on the Main Bridge only'})
+    auth(authorization,'app')
+    if PAIRING_VAULT_STATUS!='READY':
+        raise HTTPException(503,detail={'code':'PAIRING_VAULT_'+PAIRING_VAULT_STATUS,
+            'message':'The pairing vault is not ready; rotation is blocked'})
+    try:
+        info=ensure_auto_pairing(force=True)
+    except Exception as exc:
+        raise HTTPException(503,detail={'code':'AUTO_PAIRING_UNAVAILABLE',
+            'message':'Automatic pairing failed: '+str(exc)[:120]}) from exc
+    return JSONResponse({
+        'rotated':True,'auto_pairing':'ENABLED','bridge_url':bridge_public_url(),
+        'pairing_id':info['pairing_id'],'pairing_token':info['pairing_token'],
+        'expires_at':iso(datetime.fromtimestamp(info['expires_at'],timezone.utc)),
+        'expires_epoch':info['expires_at'],
+        'previous_token_grace_seconds':AUTO_PAIR_GRACE_SECONDS,
+    },headers={'Cache-Control':'no-store','Pragma':'no-cache'})
+
 @app.get('/health/config')
 def configuration_health():
     # Render Support remains queryable on Free ephemeral storage; readiness and
@@ -4364,7 +4537,7 @@ def _host_pairing_code(profile: str, pairing_id: str | None = None) -> dict:
     now_epoch = time.time()
     with tx(True) as c:
         if pairing_id:
-            row = c.execute('SELECT id AS pairing_id FROM pairings WHERE id=? AND revocation_pending=0',
+            row = c.execute('SELECT id AS pairing_id, terminal_hash FROM pairings WHERE id=? AND revocation_pending=0',
                             (pairing_id,)).fetchone()
         else:
             row = c.execute(
@@ -4374,12 +4547,19 @@ def _host_pairing_code(profile: str, pairing_id: str | None = None) -> dict:
                    ORDER BY a.updated DESC LIMIT 1""",
                 (parts[0] + '_' + parts[1],),
             ).fetchone()
-            if row and row['terminal_hash']:
-                raise HTTPException(409, detail={'code': 'TERMINAL_ALREADY_CLAIMED',
-                    'message': 'This pairing already has a terminal token; use the app START button to force a fresh claim'})
+            if not row:
+                host_pairing_id = str(_read_pairing_state().get('pairing_id') or '')
+                if host_pairing_id:
+                    row = c.execute(
+                        'SELECT id AS pairing_id, terminal_hash FROM pairings WHERE id=? AND revocation_pending=0',
+                        (host_pairing_id,),
+                    ).fetchone()
         if not row:
             raise HTTPException(404, detail={'code': 'AUTO_PAIRING_NOT_FOUND',
                 'message': 'Open the app, connect this broker/mode once, then retry'})
+        if row['terminal_hash']:
+            raise HTTPException(409, detail={'code': 'TERMINAL_ALREADY_CLAIMED',
+                'message': 'This pairing already has a terminal token; use the app START button to force a fresh claim'})
         code = secrets.token_urlsafe(12)
         expires = now_epoch + 600.0
         c.execute('UPDATE pairings SET code_hash=?,expires=?,consumed=0,terminal_hash=NULL,terminal_id=NULL,instance_id=NULL,account=NULL,heartbeat=NULL WHERE id=?',

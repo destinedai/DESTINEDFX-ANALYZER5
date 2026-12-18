@@ -118,6 +118,25 @@ def test_bridge_tests_use_a_process_isolated_database():
     assert app.DB_PATH != '/tmp/destinedfx-bridge-test.sqlite3'
 
 
+def test_lightning_auto_pairing_feeds_app_and_ea(monkeypatch, tmp_path):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY', AUTO_PAIR_TEST_FERNET_KEY)
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN', 'bootstrap-secret-for-lightning-auto-pairing-2026')
+    monkeypatch.setattr(app, 'PAIRING_STATE_FILE', str(tmp_path / 'pairing.json'))
+    monkeypatch.setattr(app, 'AUTO_PAIRING_STATE', {})
+    assert app.auto_pair_on_boot() is True
+    response = client.get('/v1/pairing/auto')
+    assert response.status_code == 200
+    assert response.json()['pairing_token']
+    local = TestClient(app.app, base_url='https://testserver', client=('127.0.0.1', 50000))
+    ea = local.post(
+        '/v1/host/ea-pairing',
+        headers={'X-DestinedFX-Host-Token': os.environ['WORKER_BOOTSTRAP_TOKEN']},
+        json={'profile': 'DERIV_DEMO'},
+    )
+    assert ea.status_code == 200
+    assert ea.json()['pairing_code']
+
+
 def test_mt5_server_catalog_returns_only_terminal_reported_labels(monkeypatch):
     calls=[]
     def fake_catalog(broker, mode, query):
