@@ -115,6 +115,24 @@ HOST_MAX_LIFETIME_SECONDS=max(300,min(43200,int(os.getenv('HOST_MAX_LIFETIME_SEC
 HOST_WARNING_SECONDS=max(60,min(HOST_MAX_LIFETIME_SECONDS,int(os.getenv('HOST_WARNING_SECONDS','3600'))))
 HOST_EMERGENCY_STOP_LEAD_SECONDS=max(60,min(1800,int(os.getenv('HOST_EMERGENCY_STOP_LEAD_SECONDS','600'))))
 LIFECYCLE_LOG=logging.getLogger('destinedfx.bridge.host-lifecycle')
+_EA_LAST_CONNECTED_LOG={}
+_EA_CONNECTED_LOG_LOCK=threading.Lock()
+
+def log_ea_connected(source, login, server, mode, state='', force=False):
+    """Print one visible EA CONNECTED line to bridge.log per connection.
+
+    Heartbeats repeat every few seconds; a log line on every beat is noise.
+    Re-log after a 60-second gap so a reconnect is visible.
+    """
+    key=(str(source), str(login), str(server), str(mode))
+    now=time.time()
+    with _EA_CONNECTED_LOG_LOCK:
+        last=_EA_LAST_CONNECTED_LOG.get(key, 0)
+        if not force and now-last < 60:
+            return
+        _EA_LAST_CONNECTED_LOG[key]=now
+    print(f"EA CONNECTED login={login or '?'} server={server or '?'} mode={mode or '?'} "
+          f"source={source} state={state or 'UNKNOWN'}", flush=True)
 
 def host_lifecycle_state(now_epoch=None):
     """Describe the absolute Codespaces lifetime separately from resettable idle timeout."""
@@ -4207,6 +4225,8 @@ def analyzer_market_heartbeat(x:AnalyzerMarketHeartbeat, request:Request):
                                         'message':'Market data must be published by the local MT5 terminal'})
     now_ms=int(time.time()*1000)
     quote_count,candle_count=_apply_analyzer_market_heartbeat(x,now_ms)
+    if x.terminal_connected:
+        log_ea_connected('analyzer', x.account_login, x.account_server, x.account_mode, 'READY')
     return {'accepted':True,'received_at_ms':now_ms,
             'quote_count':quote_count,'candle_count':candle_count}
 
@@ -4523,13 +4543,14 @@ def _host_profile_parts(profile: str) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
-def _host_pairing_code(profile: str, pairing_id: str | None = None) -> dict:
+def _host_pairing_code(profile: str, pairing_id: str | None = None, force: bool = False) -> dict:
     """Return a fresh one-use claim code for this app pairing.
 
     Host-local only: the caller must present WORKER_BOOTSTRAP_TOKEN. The app
     keeps its existing app token; this only lets the local EA claim the same
     pairing without copying a code from the phone. When the app calls the
     START endpoint, its exact pairing_id is used, so manual pairings work too.
+    force=True replaces a stale terminal token after a Wine/MT5 restart.
     """
     parts = _host_profile_parts(profile)
     if parts is None:
@@ -4557,7 +4578,7 @@ def _host_pairing_code(profile: str, pairing_id: str | None = None) -> dict:
         if not row:
             raise HTTPException(404, detail={'code': 'AUTO_PAIRING_NOT_FOUND',
                 'message': 'Open the app, connect this broker/mode once, then retry'})
-        if row['terminal_hash']:
+        if row['terminal_hash'] and not force:
             raise HTTPException(409, detail={'code': 'TERMINAL_ALREADY_CLAIMED',
                 'message': 'This pairing already has a terminal token; use the app START button to force a fresh claim'})
         code = secrets.token_urlsafe(12)
@@ -4574,7 +4595,7 @@ def host_ea_pairing(body: dict, request: Request,
         raise HTTPException(403, detail={'code': 'HOST_LOCAL_ONLY', 'message': 'Host provisioning is loopback only'})
     if not _host_token_ok(request, x_destinedfx_host_token):
         raise HTTPException(401, detail={'code': 'HOST_TOKEN_REQUIRED', 'message': 'A valid host token is required'})
-    return _host_pairing_code(str(body.get('profile', '')))
+    return _host_pairing_code(str(body.get('profile', '')), force=bool(body.get('force')))
 
 
 @app.get('/v1/host/state')
@@ -5718,6 +5739,7 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
             c.execute("UPDATE worker_jobs SET status='FAILED',error_code='TERMINAL_IDENTITY_MISMATCH',error_message='Terminal identity or account mode changed' WHERE pairing_id=? AND kind='PROVISION' AND status='READY'",(p['id'],))
         raise HTTPException(409,'Terminal account identity or mode mismatch')
     payload=x.model_dump(); payload['account']=x.account.model_dump(); payload['open_positions']=[v.model_dump() for v in x.open_positions]; payload['closed_deals']=[v.model_dump() for v in x.closed_deals]; payload['timestamp']=iso(dt.astimezone(timezone.utc))
+    log_ea_connected('terminal', x.account.login, x.account.server, x.account.account_mode, x.state)
     # The Bot EA heartbeat already carries the same verified Market Watch
     # quotes/candles. Mirror them into the read-only Analyzer feed so the
     # Analyzer works when only DestinedFXTraderEA is attached.

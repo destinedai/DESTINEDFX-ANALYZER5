@@ -4035,3 +4035,33 @@ def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeyp
     response = client.get('/account/live', headers={'Authorization': 'Bearer not-used'})
     assert response.status_code == 403
     assert response.json()['detail']['code'] == 'SUPPORT_DISCOVERY_ONLY'
+
+
+def test_ea_connected_is_printed_once_per_connection(capsys):
+    app._EA_LAST_CONNECTED_LOG.clear()
+    app.log_ea_connected('terminal', '202946319', 'Deriv-Demo', 'DEMO', 'READY')
+    first = capsys.readouterr().out
+    app.log_ea_connected('terminal', '202946319', 'Deriv-Demo', 'DEMO', 'READY')
+    second = capsys.readouterr().out
+    assert 'EA CONNECTED login=202946319 server=Deriv-Demo mode=DEMO source=terminal state=READY' in first
+    assert second == ''
+
+
+def test_host_pairing_force_replaces_a_stale_terminal_token(monkeypatch, tmp_path):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY', AUTO_PAIR_TEST_FERNET_KEY)
+    monkeypatch.setenv('WORKER_BOOTSTRAP_TOKEN', 'bootstrap-secret-for-lightning-auto-pairing-2026')
+    monkeypatch.setattr(app, 'PAIRING_STATE_FILE', str(tmp_path / 'pairing.json'))
+    monkeypatch.setattr(app, 'AUTO_PAIRING_STATE', {})
+    assert app.auto_pair_on_boot() is True
+    local = TestClient(app.app, base_url='https://testserver', client=('127.0.0.1', 50000))
+    headers = {'X-DestinedFX-Host-Token': os.environ['WORKER_BOOTSTRAP_TOKEN']}
+    first = local.post('/v1/host/ea-pairing', headers=headers, json={'profile': 'DERIV_DEMO'})
+    assert first.status_code == 200
+    pairing_id = first.json()['pairing_id']
+    with app.tx(True) as c:
+        c.execute('UPDATE pairings SET terminal_hash=? WHERE id=?', ('stale-terminal-hash', pairing_id))
+    blocked = local.post('/v1/host/ea-pairing', headers=headers, json={'profile': 'DERIV_DEMO'})
+    assert blocked.status_code == 409
+    forced = local.post('/v1/host/ea-pairing', headers=headers, json={'profile': 'DERIV_DEMO', 'force': True})
+    assert forced.status_code == 200
+    assert forced.json()['pairing_code']

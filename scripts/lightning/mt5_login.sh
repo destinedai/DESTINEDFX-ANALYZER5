@@ -99,11 +99,14 @@ SECRET_FILE="$(mt5_secret_file_for "$BROKER" "$MODE" "$ROOT" || true)"
 # without printing it. A code supplied by the Bridge START endpoint wins.
 EA_PAIRING_CODE="${MT5_EA_PAIRING_CODE:-}"
 _ea_token_file="$(mt5_broker_installed_dir "$BROKER" 2>/dev/null || true)/MQL5/Files/DestinedFX_terminal_token.txt"
-if [ -z "$EA_PAIRING_CODE" ] && [ ! -s "$_ea_token_file" ] && [ -s "$SECRETS/WORKER_BOOTSTRAP_TOKEN" ]; then
+if [ -z "$EA_PAIRING_CODE" ] && [ -s "$SECRETS/WORKER_BOOTSTRAP_TOKEN" ]; then
   _host_token="$(tr -d ' \r\n' < "$SECRETS/WORKER_BOOTSTRAP_TOKEN")"
+  # Force a fresh one-use code on every start. A token left in MQL5\Files
+  # after a Wine/DB restore can be stale; reusing it makes the EA send a 401,
+  # revoke itself, and never reconnect because it has no new pairing code.
   _pair_json="$(curl -s -m 5 -X POST "http://127.0.0.1:${BRIDGE_PORT:-8000}/v1/host/ea-pairing" \
     -H "X-DestinedFX-Host-Token: $_host_token" -H 'Content-Type: application/json' \
-    -d "{\"profile\":\"${BROKER}_${MODE}\"}" 2>/dev/null || true)"
+    -d "{\"profile\":\"${BROKER}_${MODE}\",\"force\":true}" 2>/dev/null || true)"
   if [ -n "$_pair_json" ]; then
     EA_PAIRING_CODE="$(printf '%s' "$_pair_json" | "${PYTHON_BIN:-python3}" -c 'import json,sys; print(json.load(sys.stdin).get("pairing_code",""))' 2>/dev/null || true)"
   fi
@@ -325,6 +328,28 @@ terminal_alive() {
   pgrep -f 'terminal64\.exe' >/dev/null 2>&1
 }
 
+ea_attach_proof() {
+  local cfg ea line i text
+  cfg="$WINEPREFIX/drive_c/destinedfx-$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z').ini"
+  [ -f "$cfg" ] || return 0
+  ea="$(grep -aiE '^Expert=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+  [ -n "$ea" ] || { echo "EA ATTACH: no [StartUp] Expert in $cfg" >&2; return 1; }
+  for i in $(seq 1 30); do
+    text="$(login_log_text)"
+    line="$(printf '%s\n' "$text" | grep -aE "${ea} (OnInit|CLAIMED|HEARTBEAT OK)" | tail -n 1 || true)"
+    if [ -n "$line" ]; then
+      echo "EA ATTACHED: $(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "EA ATTACH: NOT CONFIRMED - $ea did not write OnInit/CLAIMED/HEARTBEAT OK to the MT5 log." >&2
+  echo "  config: $(grep -aE '^(Symbol|Period|Expert|ExpertParameters)=' "$cfg" | tr '\n' ' ')" >&2
+  echo "  binary: $TERMINAL_DIR/MQL5/Experts/$ea.ex5 ($(stat -c%s "$TERMINAL_DIR/MQL5/Experts/$ea.ex5" 2>/dev/null || echo 0) bytes)" >&2
+  echo "  log: $TERMINAL_DIR/logs (and $WINEPREFIX/drive_c/Program/logs)" >&2
+  return 1
+}
+
 ensure_analyzer_running() {
   [ "${MT5_SCAN_ONLY:-0}" = "1" ] || return 0
   [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ] || return 0
@@ -376,6 +401,7 @@ if [ "${MT5_RESTART:-0}" != "1" ] && { [ -n "$_existing_proof" ] || [ -n "$_exis
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
 
   ensure_analyzer_running
+  ea_attach_proof || true
   exit 0
 fi
 
@@ -459,8 +485,12 @@ EA_LOGIN="${MT5_EA_EXPECTED_LOGIN:-$LOGIN}"
 EA_SERVER="${MT5_EA_EXPECTED_SERVER:-$SERVER}"
 EA_MODE="${MT5_EA_EXPECTED_MODE:-$MODE}"
 SET_NAME="destinedfx-$LOWER-$MODE.set"
-SET_DIR="$TERMINAL_DIR/MQL5/Profiles/Tester"
-mkdir -p "$SET_DIR"
+# MT5 /config: [StartUp] ExpertParameters is read from MQL5\Presets, not
+# MQL5\Profiles\Tester. A wrong folder silently drops the EA parameters, so
+# the EA starts with empty expected login/server and never claims the Bridge.
+SET_DIR="$TERMINAL_DIR/MQL5/Presets"
+TESTER_SET_DIR="$TERMINAL_DIR/MQL5/Profiles/Tester"
+mkdir -p "$SET_DIR" "$TERMINAL_DIR/MQL5/presets" "$TESTER_SET_DIR"
 {
   printf 'InpExpectedLogin=%s\r\n' "$EA_LOGIN"
   printf 'InpExpectedServer=%s\r\n' "$EA_SERVER"
@@ -472,8 +502,10 @@ mkdir -p "$SET_DIR"
   printf 'InpTickScanSeconds=5\r\n'
   printf 'InpStrategy=ict-silver-bullet\r\n'
 } > "$SET_DIR/$SET_NAME"
+cp "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/MQL5/presets/$SET_NAME" 2>/dev/null || true
+cp "$SET_DIR/$SET_NAME" "$TESTER_SET_DIR/$SET_NAME" 2>/dev/null || true
 cp "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
-chmod 600 "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
+chmod 600 "$SET_DIR/$SET_NAME" "$TERMINAL_DIR/MQL5/presets/$SET_NAME" "$TESTER_SET_DIR/$SET_NAME" "$TERMINAL_DIR/$SET_NAME" 2>/dev/null || true
 if [ -z "$EA_PAIRING_CODE" ] && [ ! -s "$_ea_token_file" ]; then
   echo "WARNING: no EA pairing code. Bridge auto-pairing did not return one; run ./scripts/lightning/proof.sh." >&2
 fi
@@ -491,29 +523,40 @@ umask 077
   printf 'NewsEnable=0\r\n'
   printf '\r\n[StartUp]\r\n'
   printf 'NewsEnable=0\r\n'
-  # A LIVE scan-only terminal must host the read-only Analyzer feed EA: the
-  # trading EA does not publish /v1/analyzer/market-heartbeat, so attaching it
-  # here silently starves the Analyzer. DEMO or explicit trading keeps the Bot.
+  # A LIVE scan-only terminal hosts the read-only Analyzer feed EA. In DEMO
+  # the Bot EA also carries Market Watch quotes/candles, and the Bridge mirrors
+  # its authenticated heartbeat into the Analyzer feed.
+  EA_NAME=""
+  EA_PERIOD=""
   if [ "$EA_SCAN_ONLY" = "1" ] && [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
-    printf 'Symbol=EURUSD\r\n'
-    printf 'Period=H1\r\n'
-    printf 'Expert=AnalyzerMarketFeedEA\r\n'
+    EA_NAME="AnalyzerMarketFeedEA"
+    EA_PERIOD="H1"
   elif [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]; then
-    if ! find "$TERMINAL_DIR/MQL5/Profiles/Charts" -type f -name '*.chr' 2>/dev/null | grep -q .; then
-      printf 'Symbol=EURUSD\r\n'
-    fi
-    printf 'Period=M15\r\n'
-    printf 'Expert=DestinedFXTraderEA\r\n'
-    printf 'ExpertParameters=%s\r\n' "$SET_NAME"
+    # MT5 only attaches [StartUp] Expert to the chart named by Symbol. Omitting
+    # Symbol makes it use the first profile chart, or start no EA when the
+    # profile has no charts. Always open a fresh chart for the EA.
+    EA_NAME="DestinedFXTraderEA"
+    EA_PERIOD="M15"
   elif [ -s "$TERMINAL_DIR/MQL5/Experts/AnalyzerMarketFeedEA.ex5" ]; then
+    EA_NAME="AnalyzerMarketFeedEA"
+    EA_PERIOD="H1"
+  fi
+  if [ -n "$EA_NAME" ]; then
     printf 'Symbol=EURUSD\r\n'
-    printf 'Period=H1\r\n'
-    printf 'Expert=AnalyzerMarketFeedEA\r\n'
+    printf 'Period=%s\r\n' "$EA_PERIOD"
+    printf 'Expert=%s\r\n' "$EA_NAME"
+    if [ "$EA_NAME" = "DestinedFXTraderEA" ]; then
+      printf 'ExpertParameters=%s\r\n' "$SET_NAME"
+    fi
   fi
   printf '\r\n[Experts]\r\n'
   printf 'AllowLiveTrading=1\r\n'
   printf 'AllowDllImport=1\r\n'
   printf 'Enabled=1\r\n'
+  # Do not disable the EA after a broker account or profile change. The
+  # startup config logs in and opens the EA chart in the same launch.
+  printf 'Account=0\r\n'
+  printf 'Profile=0\r\n'
 } > "$CONFIG_LINUX"
 chmod 600 "$CONFIG_LINUX" 2>/dev/null || true
 umask 022
@@ -522,6 +565,13 @@ if [ ! -s "$CONFIG_LINUX" ] || ! grep -q $'\r' "$CONFIG_LINUX"; then
   exit 1
 fi
 echo "Login config (CRLF, no spaces): $CONFIG_WIN"
+if [ -n "$EA_NAME" ]; then
+  echo "EA attach: Expert=$EA_NAME Symbol=EURUSD Period=$EA_PERIOD"
+  echo "EA binary: $TERMINAL_DIR/MQL5/Experts/$EA_NAME.ex5 ($(stat -c%s "$TERMINAL_DIR/MQL5/Experts/$EA_NAME.ex5" 2>/dev/null || echo 0) bytes)"
+  [ "$EA_NAME" = "DestinedFXTraderEA" ] && echo "EA preset: $SET_DIR/$SET_NAME"
+else
+  echo "EA attach: NO .ex5 FOUND in $TERMINAL_DIR/MQL5/Experts" >&2
+fi
 
 # PIDs of THIS broker's terminal only. All brokers share one Wine prefix and
 # one terminal64.exe name, so a plain process match is not enough.
@@ -671,6 +721,7 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
 
   ensure_analyzer_running
+  ea_attach_proof || true
   exit 0
 fi
 

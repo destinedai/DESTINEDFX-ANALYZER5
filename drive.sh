@@ -216,6 +216,15 @@ EOF
   fi
   return 1
 }
+ea_host_state() {
+  local token_file token
+  token_file="$ROOT/.data/secrets/WORKER_BOOTSTRAP_TOKEN"
+  [ -s "$token_file" ] || return 1
+  token="$(tr -d ' \r\n' < "$token_file")"
+  curl -s -m 5 -H "X-DestinedFX-Host-Token: $token" \
+    "http://127.0.0.1:$BRIDGE_PORT/v1/host/state?profile=${BROKER}_${MODE_UP}" 2>/dev/null || true
+}
+
 broker_secret_field() {
   local file field
   file="$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" || true)"
@@ -665,9 +674,30 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
 fi
 
+_EA_OK=1
+if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
+  _EA_OK=0
+  _EA_STATE=""
+  for _try in $(seq 1 12); do
+    _EA_STATE="$(ea_host_state || true)"
+    case "$_EA_STATE" in *'"connected":true'*) _EA_OK=1; break ;; esac
+    sleep 5
+  done
+  if [ "$_EA_OK" = "1" ]; then
+    _EA_LOGIN="$(printf '%s' "$_EA_STATE" | grep -o '"login":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    _EA_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    printf 'EA CONNECTED login=%s server=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}"
+  else
+    printf 'EA ATTACH: NOT CONNECTED - MT5 is logged in, but the Bridge has no fresh EA heartbeat.\n'
+    printf '  Check: MT5 log for DestinedFXTraderEA OnInit/claim failed, bridge.log for EA CONNECTED, and the WebRequest allowlist for http://127.0.0.1:8000.\n'
+  fi
+fi
+
 printf '\n'
 if [ "$_MT5_LOGIN_OK" != "1" ]; then
   printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the FAILED line above.\n'
+elif [ "$_EA_OK" != "1" ]; then
+  printf 'NOT READY: MT5 is logged in but the EA did not connect to the Bridge. See the EA ATTACH line above.\n'
 elif [ "${PUBLIC_VALID:-0}" = "1" ]; then
   printf 'READY — Open this link: %s · App: open DestinedFX, tap Trade, it auto-connects.\n' "$NOVNC_PUBLIC"
   if [ -n "${NOVNC_DIRECT:-}" ]; then
