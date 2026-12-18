@@ -4039,11 +4039,11 @@ def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeyp
 
 def test_ea_connected_is_printed_once_per_connection(capsys):
     app._EA_LAST_CONNECTED_LOG.clear()
-    app.log_ea_connected('terminal', '202946319', 'Deriv-Demo', 'DEMO', 'READY')
+    app.log_ea_connected('terminal', '202946319', 'Deriv-Demo', 'DEMO', 'READY', 'DERIV')
     first = capsys.readouterr().out
-    app.log_ea_connected('terminal', '202946319', 'Deriv-Demo', 'DEMO', 'READY')
+    app.log_ea_connected('terminal', '202946319', 'Deriv-Demo', 'DEMO', 'READY', 'DERIV')
     second = capsys.readouterr().out
-    assert 'EA CONNECTED login=202946319 server=Deriv-Demo mode=DEMO source=terminal state=READY' in first
+    assert 'EA CONNECTED login=202946319 server=Deriv-Demo mode=DEMO broker=DERIV source=terminal state=READY' in first
     assert second == ''
 
 

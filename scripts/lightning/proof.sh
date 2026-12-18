@@ -157,8 +157,8 @@ try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     print("host state: unreadable"); raise SystemExit
-print("connected=%s ea_state=%s trade_allowed=%s heartbeat_age_s=%s" % (
-    d.get("connected"), d.get("ea_state"), d.get("trade_allowed"), d.get("heartbeat_age_seconds")))
+print("connected=%s ea_state=%s trade_allowed=%s heartbeat_age_s=%s broker=%s" % (
+    d.get("connected"), d.get("ea_state"), d.get("trade_allowed"), d.get("heartbeat_age_seconds"), d.get("broker")))
 print("login=%s server=%s mode=%s balance=%s equity=%s" % (
     d.get("login"), d.get("server"), d.get("account_mode"), d.get("balance"), d.get("equity")))
 print("scan_symbols=%s scan_only=%s open_positions=%s last_error=%s" % (

@@ -130,6 +130,9 @@ def test_mt5_login_credentials_and_mode_are_passed_through_to_the_same_terminal(
     assert "InpExpectedLogin={account['login']}" in WORKER
     assert "InpExpectedServer={account['server']}" in WORKER
     assert "InpExpectedAccountMode={expected_mode}" in WORKER
+    assert "[Common]" in WORKER and "[Inputs]" in WORKER
+    assert "InpBridgeURL={bridge_url}" in WORKER
+    assert "ExpertParameters=DestinedFXTraderEA.set" in WORKER
     assert "AccountIdentityMatches()" in EA and "BrokerAccountMode()" in EA
 
 

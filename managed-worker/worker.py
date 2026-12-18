@@ -263,7 +263,9 @@ def restart_ini_contents(record: dict[str, Any]) -> str:
             f"Login={login}\r\nServer={server}\r\nKeepPrivate=1\r\nNewsEnable=0\r\nProxyEnable=0\r\n"
             f"\r\n[Experts]\r\nAllowLiveTrading={allow_trade}\r\nAllowDllImport=0\r\nEnabled=1\r\nAccount=1\r\nProfile=1\r\n"
             "\r\n[StartUp]\r\nExpert=DestinedFXTraderEA\r\nSymbol=EURUSD\r\nPeriod=M5\r\n"
-            "ExpertParameters=DestinedFXTraderEA.set\r\n")
+            "ExpertParameters=DestinedFXTraderEA.set\r\n"
+            "\r\n[Expert]\r\nAllowLive=true\r\nAllowImport=false\r\nAllowWebRequest=true\r\n"
+            "\r\n[WebRequest]\r\nAllowWebRequest=true\r\nURL=http://127.0.0.1:8000\r\nURL1=http://localhost:8000\r\n")
 
 
 def supervise_terminals(settings: dict, base: str | None = None, token: str | None = None,
@@ -784,9 +786,17 @@ def make_set_file(bridge_url: str, pairing_code: str, account: dict) -> str:
     if mode not in ("DEMO", "LIVE", "UNVERIFIED", ""):
         raise ProvisionError("INVALID_ACCOUNT_MODE")
     expected_mode = mode if mode in ("DEMO", "LIVE") else ""
-    # Codespaces Main is exposed to every managed terminal through the fixed loopback adapter.
-    # Keep bridge_url in the helper signature for compatibility, but never write a URL into EA inputs.
-    return (f"InpPairingCode={pairing_code}\n"
+    # A .set file is an INI with [Common] and [Inputs]. A raw list of Inp...
+    # lines is silently rejected by MT5, which then never starts the EA.
+    return ("; DestinedFX managed startup preset\n"
+            "[Common]\n"
+            "Expert=DestinedFXTraderEA\n"
+            "Symbol=EURUSD\n"
+            "Period=M5\n"
+            "\n[Inputs]\n"
+            f"InpPairingCode={pairing_code}\n"
+            f"InpBroker={account.get('broker_brand', '')}\n"
+            f"InpBridgeURL={bridge_url}\n"
             f"InpExpectedLogin={account['login']}\nInpExpectedServer={account['server']}\n"
             f"InpExpectedAccountMode={expected_mode}\n"
             "InpSymbols=EURUSD\nInpTimeframes=M5\nInpRiskPercent=0.25\n"
@@ -807,7 +817,9 @@ def ini_text(job: dict, access_type: str, symbol: str) -> str:
             "\r\n[Experts]\r\n"
             f"AllowLiveTrading={allow_trade}\r\nAllowDllImport=0\r\nEnabled=1\r\nAccount=1\r\nProfile=1\r\n"
             "\r\n[StartUp]\r\nExpert=DestinedFXTraderEA\r\n"
-            f"Symbol={symbol}\r\nPeriod=M5\r\nExpertParameters=DestinedFXTraderEA.set\r\n")
+            f"Symbol={symbol}\r\nPeriod=M5\r\nExpertParameters=DestinedFXTraderEA.set\r\n"
+            "\r\n[Expert]\r\nAllowLive=true\r\nAllowImport=false\r\nAllowWebRequest=true\r\n"
+            "\r\n[WebRequest]\r\nAllowWebRequest=true\r\nURL=http://127.0.0.1:8000\r\nURL1=http://localhost:8000\r\n")
 
 
 def compile_ea(metaeditor: Path, source: Path, output: Path, cwd: Path) -> None:

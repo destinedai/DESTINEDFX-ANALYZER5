@@ -257,9 +257,12 @@ class WorkerTests(unittest.TestCase):
             text = worker.ini_text(self.job, "MASTER", "EURUSD")
         self.assertIn("AllowLiveTrading=1", text)
 
-    def test_set_uses_pairing_identity_without_any_bridge_url_input(self):
+    def test_set_uses_pairing_identity_and_bridge_url_in_a_valid_ini(self):
         text = worker.make_set_file("https://bridge.destinedfx.internal", "abcdefgh1234", self.job["account"])
-        self.assertNotIn("InpBridgeBaseURL=", text)
+        self.assertIn("[Common]", text)
+        self.assertIn("Expert=DestinedFXTraderEA", text)
+        self.assertIn("[Inputs]", text)
+        self.assertIn("InpBridgeURL=https://bridge.destinedfx.internal", text)
         self.assertIn("InpPairingCode=abcdefgh1234", text)
         self.assertIn("InpExpectedLogin=123456", text)
         self.assertIn("InpExpectedServer=Demo-Server", text)

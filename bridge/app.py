@@ -118,13 +118,13 @@ LIFECYCLE_LOG=logging.getLogger('destinedfx.bridge.host-lifecycle')
 _EA_LAST_CONNECTED_LOG={}
 _EA_CONNECTED_LOG_LOCK=threading.Lock()
 
-def log_ea_connected(source, login, server, mode, state='', force=False):
+def log_ea_connected(source, login, server, mode, state='', broker='', force=False):
     """Print one visible EA CONNECTED line to bridge.log per connection.
 
     Heartbeats repeat every few seconds; a log line on every beat is noise.
     Re-log after a 60-second gap so a reconnect is visible.
     """
-    key=(str(source), str(login), str(server), str(mode))
+    key=(str(source), str(login), str(server), str(mode), str(broker))
     now=time.time()
     with _EA_CONNECTED_LOG_LOCK:
         last=_EA_LAST_CONNECTED_LOG.get(key, 0)
@@ -132,7 +132,7 @@ def log_ea_connected(source, login, server, mode, state='', force=False):
             return
         _EA_LAST_CONNECTED_LOG[key]=now
     print(f"EA CONNECTED login={login or '?'} server={server or '?'} mode={mode or '?'} "
-          f"source={source} state={state or 'UNKNOWN'}", flush=True)
+          f"broker={broker or '?'} source={source} state={state or 'UNKNOWN'}", flush=True)
 
 def host_lifecycle_state(now_epoch=None):
     """Describe the absolute Codespaces lifetime separately from resettable idle timeout."""
@@ -4640,6 +4640,7 @@ def host_state(request: Request, profile: str = Query(default='FBS_LIVE'),
         age = -1
     return {
         'profile': profile,
+        'broker': parts[0],
         'connected': bool(beat.get('terminal_connected')),
         'ea_state': str(beat.get('state', 'UNKNOWN')),
         'trade_allowed': bool(beat.get('trade_allowed')),
@@ -5739,7 +5740,10 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
             c.execute("UPDATE worker_jobs SET status='FAILED',error_code='TERMINAL_IDENTITY_MISMATCH',error_message='Terminal identity or account mode changed' WHERE pairing_id=? AND kind='PROVISION' AND status='READY'",(p['id'],))
         raise HTTPException(409,'Terminal account identity or mode mismatch')
     payload=x.model_dump(); payload['account']=x.account.model_dump(); payload['open_positions']=[v.model_dump() for v in x.open_positions]; payload['closed_deals']=[v.model_dump() for v in x.closed_deals]; payload['timestamp']=iso(dt.astimezone(timezone.utc))
-    log_ea_connected('terminal', x.account.login, x.account.server, x.account.account_mode, x.state)
+    with tx() as c:
+        _broker_row=c.execute('SELECT broker_brand FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+    log_ea_connected('terminal', x.account.login, x.account.server, x.account.account_mode, x.state,
+                     _broker_row['broker_brand'] if _broker_row else '')
     # The Bot EA heartbeat already carries the same verified Market Watch
     # quotes/candles. Mirror them into the read-only Analyzer feed so the
     # Analyzer works when only DestinedFXTraderEA is attached.

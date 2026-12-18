@@ -189,6 +189,51 @@ broker_log_files() {
   } | awk '!seen[$0]++'
 }
 
+ea_attach_failure_detail() {
+  local dir cfg ea sym per par ex5 setf logf mt5_last bridge_last
+  dir="$(broker_terminal_dir)"
+  cfg="$WINEPREFIX/drive_c/destinedfx-$LOWER_SUB.ini"
+  ea=""; sym=""; per=""; par=""
+  if [ -f "$cfg" ]; then
+    ea="$(grep -aiE '^Expert=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+    sym="$(grep -aiE '^Symbol=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+    per="$(grep -aiE '^Period=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+    par="$(grep -aiE '^ExpertParameters=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
+  fi
+  ex5="$dir/MQL5/Experts/${ea:-DestinedFXTraderEA}.ex5"
+  setf="$dir/MQL5/Presets/${par:-destinedfx-$LOWER_SUB-$MODE_UP.set}"
+  logf="$(broker_log_files "$dir" | tail -n 1)"
+  mt5_last=""
+  [ -n "$logf" ] && [ -f "$logf" ] && mt5_last="$(tr -d '\0' < "$logf" 2>/dev/null | grep -aE "${ea:-DestinedFXTraderEA}|OnInit|claim failed|WebRequest|Expert|cannot load" | tail -n 3 || true)"
+  bridge_last="$(grep -aE 'EA CONNECTED|/v1/terminal/claim|claim failed' "$LOGS/bridge.log" 2>/dev/null | tail -n 3 || true)"
+
+  printf 'EA ATTACH FAILED: '
+  if [ ! -s "$ex5" ]; then
+    printf 'EA FILE MISSING OR EMPTY - %s\n' "$ex5"
+  elif [ -z "$ea" ]; then
+    printf 'CONFIG MISSING [StartUp] Expert - %s\n' "$cfg"
+  elif [ -z "$mt5_last" ]; then
+    printf 'EA DID NOT RUN - no OnInit/claim line in the MT5 log; chart/EA did not load\n'
+  elif printf '%s\n' "$mt5_last" | grep -qai 'claim failed'; then
+    printf 'CLAIM FAILED - %s\n' "$(printf '%s' "$mt5_last" | grep -ai 'claim failed' | tail -n 1 | sed 's/^[[:space:]]*//' | cut -c1-300)"
+  elif printf '%s\n' "$mt5_last" | grep -qai 'OnInit'; then
+    printf 'EA RAN BUT DID NOT HEARTBEAT - OnInit exists, no authenticated heartbeat\n'
+  else
+    printf 'NO FRESH HEARTBEAT - MT5 has no matching EA OnInit/claim line\n'
+  fi
+  printf '  config: %s\n' "$cfg"
+  printf '  chart: Symbol=%s Period=%s Expert=%s ExpertParameters=%s\n' "${sym:-?}" "${per:-?}" "${ea:-?}" "${par:-?}"
+  printf '  preset: %s (%s bytes)\n' "$setf" "$(stat -c%s "$setf" 2>/dev/null || echo 0)"
+  printf '  ea: %s (%s bytes)\n' "$ex5" "$(stat -c%s "$ex5" 2>/dev/null || echo 0)"
+  printf '  mt5_log: %s\n' "${logf:-none}"
+  [ -n "$mt5_last" ] && printf '  mt5_last: %s\n' "$(printf '%s' "$mt5_last" | tr '\n' ' ' | cut -c1-500)"
+  [ -n "$bridge_last" ] && printf '  bridge_last: %s\n' "$(printf '%s' "$bridge_last" | tr '\n' ' ' | cut -c1-500)"
+  if printf '%s\n' "$mt5_last" | grep -qaiE '4060|WebRequest'; then
+    printf '  WebRequest fix: MT5 > Tools > Options > Expert Advisors > Allow WebRequest for listed URL, add http://127.0.0.1:8000 and http://localhost:8000, then run the same command again.\n'
+  fi
+  printf '  next: %s\n' "if mt5_last is empty, the chart/EA never loaded; if claim failed, that reason is the exact blocker."
+}
+
 broker_login_proof() {
   local dir login server f id title
   dir="$(broker_terminal_dir)"
@@ -686,10 +731,11 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
   if [ "$_EA_OK" = "1" ]; then
     _EA_LOGIN="$(printf '%s' "$_EA_STATE" | grep -o '"login":"[^"]*"' | head -1 | cut -d'"' -f4)"
     _EA_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server":"[^"]*"' | head -1 | cut -d'"' -f4)"
-    printf 'EA CONNECTED login=%s server=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}"
+    _EA_MODE="$(printf '%s' "$_EA_STATE" | grep -o '"account_mode":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    _EA_BROKER="$(printf '%s' "$_EA_STATE" | grep -o '"broker":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    printf 'EA CONNECTED login=%s server=%s mode=%s broker=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}" "${_EA_MODE:-$MODE_UP}" "${_EA_BROKER:-$BROKER}"
   else
-    printf 'EA ATTACH: NOT CONNECTED - MT5 is logged in, but the Bridge has no fresh EA heartbeat.\n'
-    printf '  Check: MT5 log for DestinedFXTraderEA OnInit/claim failed, bridge.log for EA CONNECTED, and the WebRequest allowlist for http://127.0.0.1:8000.\n'
+    ea_attach_failure_detail
   fi
 fi
 
