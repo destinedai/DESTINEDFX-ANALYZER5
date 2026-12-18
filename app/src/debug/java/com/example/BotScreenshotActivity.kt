@@ -30,7 +30,6 @@ class BotScreenshotActivity : ComponentActivity() {
                     ui = sample,
                     initialTab = tabState.value,
                     initialShowTicket = ticketState.value,
-                    previewBanner = "EMULATOR UI PREVIEW · TEST DATA — NOT A LIVE ACCOUNT",
                     onRefreshHistory = { sample.history },
                     onClosePosition = { "Close is disabled in this screenshot preview." },
                     onPlaceOrder = { _, _, _, _ -> "Order is disabled in this screenshot preview." },
