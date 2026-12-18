@@ -135,7 +135,10 @@ class BridgeNotificationPoller(
         val text = describe(name, body)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_TARGET, if (name.startsWith("trade.")) "TRADES" else "TERMINAL")
+            putExtra(
+                com.example.autobot.AutoBotRuntime.EXTRA_TARGET,
+                if (name.startsWith("trade.")) "TRADE_REVIEW" else "BOT",
+            )
         }
         val pending = PendingIntent.getActivity(
             context, event.optInt("id", 0),
@@ -183,7 +186,6 @@ class BridgeNotificationPoller(
     }
 
     companion object {
-        const val EXTRA_OPEN_TARGET = "destinedfx_open_target"
         private const val KEY_LAST_EVENT_ID = "last_event_id"
     }
 }

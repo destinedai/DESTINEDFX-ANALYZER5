@@ -215,11 +215,15 @@ class NotificationService(private val okHttpClient: OkHttpClient) {
     suspend fun sendTelegramMessage(botToken: String, chatId: String, message: String): Boolean =
         sendTelegramMessageDetailed(botToken, chatId, message).ok
 
-    suspend fun sendWhatsAppMessage(apiKey: String, phoneNumber: String, message: String): Boolean {
-        return withContext(Dispatchers.IO) {
-            try {
-                if (apiKey.isBlank() || phoneNumber.isBlank()) return@withContext false
+    suspend fun sendWhatsAppMessage(apiKey: String, phoneNumber: String, message: String): Boolean =
+        sendWhatsAppMessageDetailed(apiKey, phoneNumber, message).ok
 
+    suspend fun sendWhatsAppMessageDetailed(apiKey: String, phoneNumber: String, message: String): TelegramSendResult {
+        return withContext(Dispatchers.IO) {
+            if (apiKey.isBlank() || phoneNumber.isBlank()) {
+                return@withContext TelegramSendResult(false, "WhatsApp API key and phone number are required.")
+            }
+            try {
                 val cleanPhone = phoneNumber.replace("+", "").replace(" ", "")
                 val encodedMsg = URLEncoder.encode(message, "UTF-8")
                 val url = "https://api.callmebot.com/whatsapp.php?phone=$cleanPhone&text=$encodedMsg&apikey=$apiKey"
@@ -230,13 +234,14 @@ class NotificationService(private val okHttpClient: OkHttpClient) {
                     .build()
 
                 okHttpClient.newCall(request).execute().use { response ->
-                    response.isSuccessful
+                    if (response.isSuccessful) TelegramSendResult(true, "WhatsApp message delivered.")
+                    else TelegramSendResult(false, "WhatsApp API error (HTTP ${response.code}).")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("DestinedFX_Notification", "WhatsApp API error: ${e.javaClass.simpleName}")
-                false
+                TelegramSendResult(false, "WhatsApp network error: ${redactSecrets(e.message, apiKey).ifBlank { e.javaClass.simpleName }}")
             }
         }
     }

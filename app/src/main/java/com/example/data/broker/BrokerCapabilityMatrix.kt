@@ -96,6 +96,19 @@ object BrokerCapabilityMatrix {
                 cap("reconciliation", CapabilityStatus.NOT_VERIFIED, "Requires provider-confirmed order and fill evidence."),
             ),
         ),
+        BrokerCapabilityProfile(
+            BrokerType.XS,
+            listOf(
+                cap("market_data", CapabilityStatus.NOT_VERIFIED, "Uses the managed MT5 terminal route; provider feed is not verified here."),
+                cap("authentication", CapabilityStatus.NOT_VERIFIED, "Requires a genuine XS MT5 terminal login and fresh EA heartbeat."),
+                cap("account_verification", CapabilityStatus.NOT_VERIFIED, "Requires exact XS account, server and company identity evidence."),
+                cap("demo_orders", CapabilityStatus.NOT_VERIFIED, "Requires a genuine XS DEMO terminal and provider-side reconciliation."),
+                cap("live_orders", CapabilityStatus.BLOCKED, "LIVE execution is not enabled by this application."),
+                cap("stop_close", CapabilityStatus.NOT_VERIFIED, "Requires provider-confirmed managed-terminal state."),
+                cap("trade_history", CapabilityStatus.NOT_VERIFIED, "Requires terminal-reported history evidence."),
+                cap("reconciliation", CapabilityStatus.NOT_VERIFIED, "Requires provider-confirmed order and fill evidence."),
+            ),
+        ),
     )
 
     fun forBroker(broker: BrokerType): BrokerCapabilityProfile =

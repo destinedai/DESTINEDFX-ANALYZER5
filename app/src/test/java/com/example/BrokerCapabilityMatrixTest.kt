@@ -10,7 +10,7 @@ import org.junit.Test
 class BrokerCapabilityMatrixTest {
     @Test
     fun everyBrokerHasExplicitExecutionVerdicts() {
-        assertEquals(setOf(BrokerType.DERIV, BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM),
+        assertEquals(setOf(BrokerType.DERIV, BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS),
             BrokerCapabilityMatrix.profiles.map { it.broker }.toSet())
         BrokerCapabilityMatrix.profiles.forEach { profile ->
             assertTrue(profile.capability("demo_orders")?.evidence.orEmpty().isNotBlank())

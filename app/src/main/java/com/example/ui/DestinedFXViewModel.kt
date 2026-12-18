@@ -2495,31 +2495,43 @@ open class DestinedFXViewModel(
         }
     }
 
-    fun sendTestNotification(): Boolean {
+    suspend fun sendTestNotification(): String {
         val label = "🔔 *DestinedFX Gateway Validation* 🔔\n" +
                 "This is a test notification payload to verify WhatsApp and Telegram routing channels.\n" +
                 "Status: Active and Secure ✅"
-        
-        val delivered = com.example.autobot.AutoBotRuntime.post(
+
+        val localDelivered = com.example.autobot.AutoBotRuntime.post(
             NotificationCategory.SYSTEM,
             NotificationTone.INFO,
             "Test notification",
             "DestinedFX notifications are working on this phone.",
             NotificationTarget.BOT,
         )
-        viewModelScope.launch {
-            if (telegramNotificationEnabled.value) {
-                Log.d("DestinedFX_Notification", "Sending test to Telegram...")
-                notificationService.sendTelegramMessage(telegramBotToken.value, telegramChatId.value, label)
-            }
-            if (whatsappNotificationEnabled.value) {
-                Log.d("DestinedFX_Notification", "Sending test to WhatsApp...")
-                notificationService.sendWhatsAppMessage(whatsappApiKey.value, whatsappPhoneNumber.value, label)
-            }
+        val lines = mutableListOf(
+            if (localDelivered) "Phone notification delivered"
+            else "Phone notification BLOCKED: allow notifications for DestinedFX in Android settings"
+        )
+        if (telegramNotificationEnabled.value) {
+            Log.d("DestinedFX_Notification", "Sending test to Telegram...")
+            val result = notificationService.sendTelegramMessageDetailed(
+                telegramBotToken.value, telegramChatId.value, label,
+            )
+            lines += if (result.ok) "Telegram delivered"
+            else "Telegram FAILED: ${result.detail ?: "unknown error"}"
         }
-        return delivered
+        if (whatsappNotificationEnabled.value) {
+            Log.d("DestinedFX_Notification", "Sending test to WhatsApp...")
+            val result = notificationService.sendWhatsAppMessageDetailed(
+                whatsappApiKey.value, whatsappPhoneNumber.value, label,
+            )
+            lines += if (result.ok) "WhatsApp delivered"
+            else "WhatsApp FAILED: ${result.detail ?: "unknown error"}"
+        }
+        if (!telegramNotificationEnabled.value && !whatsappNotificationEnabled.value) {
+            lines += "Telegram/WhatsApp are not enabled"
+        }
+        return lines.joinToString(" · ")
     }
-
 
     fun connectToMT5Credentials(
         login: String,

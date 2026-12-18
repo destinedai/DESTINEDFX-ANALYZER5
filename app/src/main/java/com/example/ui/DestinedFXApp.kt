@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.destinedfx.core.analysis.SignalState
 import com.destinedfx.core.instrument.SpecRegistry
 import com.destinedfx.core.strategy.StrategyRegistry
@@ -1127,6 +1128,7 @@ internal fun BotSettingsDialog(
         mutableStateOf(if (viewModel.isPreview) "" else viewModel.app.secretsManager.getManagedMT5ServiceUrl())
     }
     var status by remember { mutableStateOf("") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = DarkSurface,
@@ -1150,8 +1152,10 @@ internal fun BotSettingsDialog(
                 ) { Text("SAVE BRIDGE URL") }
                 OutlinedButton(
                     onClick = {
-                        status = if (viewModel.sendTestNotification()) "Test notification sent"
-                        else "Notification was not sent. Allow notifications for DestinedFX, then try again."
+                        scope.launch {
+                            status = "Sending test notification..."
+                            status = viewModel.sendTestNotification()
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().testTag("settings_test_notification"),
                 ) { Text("SEND TEST NOTIFICATION") }
@@ -1159,7 +1163,8 @@ internal fun BotSettingsDialog(
                 Text("$broker · $mode", color = TextMuted, fontSize = 11.sp)
                 if (status.isNotBlank()) Text(
                     status,
-                    color = if (status.contains("not sent", true) || status.contains("not saved", true)) LossRed else ElectricCyan,
+                    color = if (status.contains("failed", true) || status.contains("blocked", true) ||
+                        status.contains("not sent", true) || status.contains("not saved", true)) LossRed else ElectricCyan,
                     fontSize = 11.sp,
                     modifier = Modifier.testTag("settings_status"),
                 )

@@ -94,10 +94,15 @@ const val XS_HOME = "https://www.xs.com/"
         "HFM" to listOf("HFM", "HF Markets", "HF Markets (SV) Ltd", "HF Markets (Seychelles) Ltd"),
         "XS" to listOf("XS", "XS.com", "XS Markets"),
     )
-    private fun mt5Servers(): List<ServerSuggestion> {
-        // MT5 server names are account-issued values. Never prefill or suggest guessed names.
-        return emptyList()
-    }
+    private fun mt5Servers(brand: String): List<ServerSuggestion> =
+        Mt5ServerCatalog.forBroker(brand).map { entry ->
+            ServerSuggestion(
+                value = entry.label,
+                source = if (entry.official) ServerSuggestionSource.OFFICIAL_PAGE
+                else ServerSuggestionSource.USER_SUPPLIED_REFERENCE,
+                sourceUrl = entry.sourceUrl,
+            )
+        }
     private fun mt5Aliases(brand: String): List<String> = mt5Aliases[brand].orEmpty()
     private val noServers = emptyList<ServerSuggestion>()
     private val noAliases = listOf("Deriv", "cTrader", "Spotware")
@@ -129,7 +134,7 @@ const val XS_HOME = "https://www.xs.com/"
             fields = mt5Fields, fieldLabels = mt5Labels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
             connectedEvidence = setOf("fresh EA heartbeat", "exact login", "exact server", "company alias match", "terminal mode match"),
             demoSignupUrl = DERIV_SIGNUP, realAccountUrl = DERIV_LOGIN, passwordRecoveryUrl = DERIV_LOGIN, sourceUrls = listOf(DERIV_SIGNUP, DERIV_LOGIN, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
-            serverSuggestions = mt5Servers(), companyAliases = mt5Aliases("DERIV"),
+            serverSuggestions = mt5Servers("DERIV"), companyAliases = mt5Aliases("DERIV"),
             capabilityRow = "Owner-hosted genuine MT5 terminal; Android does not log into MT5 directly.",
         ),
         BrokerLoginSpec(
@@ -137,7 +142,7 @@ const val XS_HOME = "https://www.xs.com/"
             fields = mt5Fields, fieldLabels = mt5Labels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
             connectedEvidence = setOf("fresh EA heartbeat", "exact login", "exact server", "company alias match", "terminal mode match"),
             demoSignupUrl = FBS_SIGNUP, realAccountUrl = FBS_HOME, passwordRecoveryUrl = FBS_LOGIN, sourceUrls = listOf(FBS_HOME, FBS_SIGNUP, FBS_LOGIN, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
-            serverSuggestions = mt5Servers(), companyAliases = mt5Aliases("FBS"),
+            serverSuggestions = mt5Servers("FBS"), companyAliases = mt5Aliases("FBS"),
             capabilityRow = "Owner-hosted genuine MT5 terminal; exact broker-issued server is required and never guessed.",
         ),
         BrokerLoginSpec(
@@ -145,7 +150,7 @@ const val XS_HOME = "https://www.xs.com/"
             fields = mt5Fields, fieldLabels = mt5Labels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
             connectedEvidence = setOf("fresh EA heartbeat", "exact login", "exact server", "company alias match", "terminal mode match"),
             demoSignupUrl = EXNESS_SIGNUP, realAccountUrl = EXNESS_HOME, passwordRecoveryUrl = EXNESS_LOGIN, sourceUrls = listOf(EXNESS_HOME, EXNESS_SIGNUP, EXNESS_LOGIN, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
-            serverSuggestions = mt5Servers(), companyAliases = mt5Aliases("EXNESS"),
+            serverSuggestions = mt5Servers("EXNESS"), companyAliases = mt5Aliases("EXNESS"),
             capabilityRow = "Owner-hosted genuine MT5 terminal; Exness API is not substituted for the MT5 route.",
         ),
         BrokerLoginSpec(
@@ -153,7 +158,7 @@ const val XS_HOME = "https://www.xs.com/"
             fields = mt5Fields, fieldLabels = mt5Labels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
             connectedEvidence = setOf("fresh EA heartbeat", "exact login", "exact server", "company alias match", "terminal mode match"),
             demoSignupUrl = HFM_SIGNUP, realAccountUrl = HFM_HOME, passwordRecoveryUrl = HFM_LOGIN, sourceUrls = listOf(HFM_HOME, HFM_SIGNUP, HFM_LOGIN, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
-            serverSuggestions = mt5Servers(), companyAliases = mt5Aliases("HFM"),
+            serverSuggestions = mt5Servers("HFM"), companyAliases = mt5Aliases("HFM"),
             capabilityRow = "Owner-hosted genuine MT5 terminal; exact broker-issued server and company identity are required.",
         ),
         BrokerLoginSpec(
@@ -161,7 +166,7 @@ const val XS_HOME = "https://www.xs.com/"
             fields = mt5Fields, fieldLabels = mt5Labels, modes = setOf(LoginMode.DEMO, LoginMode.LIVE), investorAccess = true,
             connectedEvidence = setOf("fresh EA heartbeat", "exact login", "exact server", "company alias match", "terminal mode match"),
             demoSignupUrl = XS_HOME, realAccountUrl = XS_REAL_ACCOUNT, passwordRecoveryUrl = XS_HOME, sourceUrls = listOf(XS_HOME, XS_REAL_ACCOUNT, MT5_PYTHON_INIT, MT5_PYTHON_LOGIN),
-            serverSuggestions = mt5Servers(), companyAliases = mt5Aliases("XS"),
+            serverSuggestions = mt5Servers("XS"), companyAliases = mt5Aliases("XS"),
             capabilityRow = "Owner-hosted genuine XS MT5 terminal; exact broker-issued server is required and never guessed.",
         ),
         BrokerLoginSpec(

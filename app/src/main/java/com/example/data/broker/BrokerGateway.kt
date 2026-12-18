@@ -14,10 +14,22 @@ enum class BrokerType {
     MT5,
     FBS,
     EXNESS,
-    HFM;
+    HFM,
+    XS;
 
     val usesManagedMt5Terminal: Boolean
-        get() = this == MT5 || this == FBS || this == EXNESS || this == HFM
+        get() = this == MT5 || this == FBS || this == EXNESS || this == HFM || this == XS
+
+    companion object {
+        fun forBrand(brand: String): BrokerType = when (brand.trim().uppercase()) {
+            "DERIV" -> DERIV
+            "FBS" -> FBS
+            "EXNESS" -> EXNESS
+            "HFM" -> HFM
+            "XS" -> XS
+            else -> MT5
+        }
+    }
 }
 
 enum class BrokerConnectionStatus {

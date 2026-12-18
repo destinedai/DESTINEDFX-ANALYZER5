@@ -165,20 +165,16 @@ sealed interface ServerOption {
 }
 
 object OfflineMt5ServerCatalog {
-    private val serversByBroker = linkedMapOf(
-        "DERIV" to listOf("Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real"),
-        "EXNESS" to listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3", "Exness-Real"),
-        "FBS" to listOf("FBS-Demo", "FBS-Real"),
-        "HFM" to listOf("HFM-Demo", "HFM-Real"),
-        "XS" to listOf("XS-Demo", "XS-Real"),
-    )
+    fun forBroker(brand: String): List<String> =
+        com.example.data.broker.Mt5ServerCatalog.forBroker(brand).map { it.label }
 
-    fun forBroker(brand: String): List<String> = serversByBroker[brand.trim().uppercase()].orEmpty()
+    fun forBroker(brand: String, mode: LoginMode): List<String> =
+        com.example.data.broker.Mt5ServerCatalog.labelsForMode(brand, mode)
 
     fun search(mode: LoginMode, query: String): List<String> {
         val needle = query.trim().lowercase()
         if (needle.length < 2) return emptyList()
-        val source = serversByBroker.values.flatten()
+        val source = com.example.data.broker.Mt5ServerCatalog.allLabels()
         val prefixMatches = source.filter { it.startsWith(needle, ignoreCase = true) }
         val matches = prefixMatches.ifEmpty { source.filter { it.contains(needle, ignoreCase = true) } }
         return matches.sortedWith(
@@ -193,14 +189,17 @@ object OfflineMt5ServerCatalog {
         )
     }
 
-    fun all(): List<String> = serversByBroker.values.flatten().distinct()
+    fun all(): List<String> = com.example.data.broker.Mt5ServerCatalog.allLabels()
+
+    fun contains(brand: String, server: String): Boolean =
+        com.example.data.broker.Mt5ServerCatalog.contains(brand, server)
 }
 
 object ServerOptions {
     /** Exact account-issued instructions shown below each MT5 server field. */
-    fun fieldHint(spec: BrokerLoginSpec): String {
-        return "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo"
-    }
+    fun fieldHint(spec: BrokerLoginSpec): String =
+        "Select the exact server shown in your broker dashboard > MT5 > Server. " +
+            "Use the list first; enter a custom label only when your entity is not listed."
 
     /** Owner history and host-reported server entries only; never guess a provider server name. */
     fun build(spec: BrokerLoginSpec, ownerHistory: List<String>, hostReported: List<String>): List<ServerOption> {

@@ -533,36 +533,53 @@ fun MetaTraderBrokerFlow(
                     LoginInput("Password", form.password, { form = form.copy(password = it) },
                         KeyboardType.Password, true, ImeAction.Next, enabled = mt5CredentialFieldsEnabled)
                     var serverMenu by remember { mutableStateOf(false) }
+                    var serverManualMode by remember(spec.id, form.mode) { mutableStateOf(false) }
                     OutlinedTextField(
                         value = if (serverSelectionVerified) form.server else serverSearch,
                         onValueChange = { value ->
+                            if (!serverManualMode) return@OutlinedTextField
                             serverSearch = value
                             form = form.copy(server = value)
                             val typed = value.trim()
-                            serverSelectionVerified = typed.isNotBlank() &&
-                                (typed == secrets.getManagedMT5AccountServer(activeMt5ProfileKey) ||
-                                    OfflineMt5ServerCatalog.forBroker(spec.id.removeSuffix("_MT5"))
-                                        .any { it.equals(typed, ignoreCase = true) })
+                            serverSelectionVerified = typed.length >= 4
                             serverResults = emptyList()
                             serverSearchError = ""
                             serverSaveStatus = ""
-                            serverMenu = typed.length >= 2
                         },
                         modifier = Modifier.fillMaxWidth().testTag("server_field"),
                         enabled = mt5CredentialFieldsEnabled,
+                        readOnly = !serverManualMode,
                         trailingIcon = {
                             TextButton(enabled = mt5CredentialFieldsEnabled, onClick = {
+                                serverManualMode = false
                                 if (serverSearch.isBlank()) serverSearch = spec.id.removeSuffix("_MT5")
                                 serverMenu = true
                             }) { Text("SELECT") }
                         },
                         label = { Text("Server") },
-                        placeholder = { Text("Select or type the broker server") },
+                        placeholder = { Text(if (serverManualMode) "Type the exact server from your broker dashboard" else "Select the broker server") },
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 16.sp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Search),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { serverMenu = true }),
                     )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(
+                            enabled = mt5CredentialFieldsEnabled,
+                            onClick = {
+                                serverManualMode = !serverManualMode
+                                if (serverManualMode) {
+                                    serverSelectionVerified = form.server.trim().length >= 4
+                                    serverSaveStatus = "Custom server: it must match your broker dashboard exactly."
+                                } else {
+                                    serverSearch = ""
+                                    serverSelectionVerified = false
+                                    serverMenu = true
+                                }
+                            },
+                            modifier = Modifier.testTag("server_manual_toggle"),
+                        ) { Text(if (serverManualMode) "CHOOSE FROM LIST" else "CAN'T FIND? ENTER EXACT SERVER", fontSize = 9.sp) }
+                    }
                     LaunchedEffect(serverMenu, spec.id, form.mode, serverSearch) {
                         val searchText = serverSearch.trim()
                         if (!serverMenu || searchText.length < 2) {
@@ -576,7 +593,7 @@ fun MetaTraderBrokerFlow(
                         // The real catalogue / saved servers only refine the list in the
                         // background. The typed text is kept exactly as the user wrote it.
                         val brand = spec.id.removeSuffix("_MT5")
-                        val local = OfflineMt5ServerCatalog.forBroker(brand)
+                        val local = OfflineMt5ServerCatalog.forBroker(brand, form.mode)
                             .filter { it.contains(searchText, ignoreCase = true) }
                             .sortedWith(compareBy<String> { value ->
                                 val demo = value.contains("demo", true) || value.contains("trial", true)
@@ -696,7 +713,7 @@ fun MetaTraderBrokerFlow(
                     DropdownMenu(serverMenu, { serverMenu = false }) {
                         if (serverResults.isEmpty()) {
                             Text(
-                                "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
+                                "No matching published server. Use CAN'T FIND? ENTER EXACT SERVER only for the exact label in your broker dashboard.",
                                 color = TextSecondary,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(12.dp).testTag("server_search_empty")
@@ -707,6 +724,7 @@ fun MetaTraderBrokerFlow(
                                 onClick = {
                                     form = form.copy(server = serverName, type = AccessType.TRADE)
                                     serverSearch = serverName
+                                    serverManualMode = false
                                     serverSelectionVerified = true
                                     serverMenu = false
                                     serverSaveStatus = ""

@@ -36,6 +36,7 @@ object BrokerEndpointVerifier {
     const val FBS_SOURCE = "https://fbs.com/fbs-academy/trading-tutorials/how-to-video-guides/three-steps-to-start-trading-on-your-desktop"
     const val EXNESS_SOURCE = "https://get.exness.help/hc/en-us/articles/360012578619-Trading-account-login-and-server-details"
     const val DERIV_SOURCE = "https://deriv.com/help-centre-question/how-to-log-in-to-deriv-mt5-account"
+    const val XS_SOURCE = "https://www.xs.com/en/platforms/metatrader-5-desktop/"
 
     private val hfmEndpoints = listOf(
         OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live1", "LIVE", "mt5-global.dcglobalfarm.com", 1951, HFM_SOURCE),
@@ -79,6 +80,7 @@ object BrokerEndpointVerifier {
         "FBS" -> "FBS-Real is an official example; use the exact account server from FBS Trader Area. No universal DNS host:port map is published."
         "EXNESS" -> "Use the fixed server shown on this trading account card in Exness Personal Area; it is account-specific."
         "DERIV" -> "Use the company and server shown for this account in Deriv Trader's Hub; it varies by Deriv entity."
+        "XS" -> "Use the exact server shown for this account in the XS client area. XS publishes XSFintech and XSMarkets server families; the entity varies by account."
         else -> "No official MT5 endpoint reference is configured for this broker."
     }
 
@@ -98,6 +100,7 @@ object BrokerEndpointVerifier {
                     "FBS" -> "FBS documents an account-issued server name (FBS-Real is an official example); its public help does not publish a DNS host:port map. No guessed DNS lookup was attempted."
                     "EXNESS" -> "Exness says the server is shown on each account card in Personal Area. The account-specific MT5 server label is not a published universal DNS hostname. No guessed DNS lookup was attempted."
                     "DERIV" -> "Deriv says to use the server and company shown in Trader's Hub. It varies by account entity. No guessed DNS lookup was attempted."
+                    "XS" -> "XS shows the server on each account in the client area. The account-specific label is not a published universal DNS hostname. No guessed DNS lookup was attempted."
                     else -> "No official public MT5 hostname mapping is available for this broker."
                 }
                 return@withContext BrokerEndpointVerification(
@@ -165,6 +168,7 @@ object BrokerEndpointVerifier {
         "FBS" -> FBS_SOURCE
         "EXNESS" -> EXNESS_SOURCE
         "DERIV" -> DERIV_SOURCE
+        "XS" -> XS_SOURCE
         else -> ""
     }
 }

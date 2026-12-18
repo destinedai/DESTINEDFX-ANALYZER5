@@ -20,7 +20,9 @@ default_server() {
     FBS:DEMO) printf 'FBS-Demo\n' ;;
     FBS:LIVE) printf 'FBS-Real\n' ;;
     EXNESS:DEMO) printf 'Exness-MT5Trial5\n' ;;
-    EXNESS:LIVE) printf 'Exness-Real\n' ;;
+    EXNESS:LIVE) printf 'Exness-MT5Real3\n' ;;
+    XS:DEMO) printf 'XSFintech-DEMO\n' ;;
+    XS:LIVE) printf 'XSFintech-REAL-1\n' ;;
   esac
 }
 
@@ -30,6 +32,10 @@ for broker in FBS EXNESS HFM DERIV XS; do
     file="$SECRETS/$lower-$(printf '%s' "$mode" | tr 'A-Z' 'a-z').ini"
     if [ -e "$file" ]; then
       printf 'keep %s (a real or earlier file is already there)\n' "$file"
+      if grep -qiE '^Server=(Exness-Real|Exness-MT5Real|Exness-MT5Demo|HFM-Demo|HFM-Real|XS-Demo|XS-Real|Deriv-Real|Deriv-Demo-02)[[:space:]]*$' "$file" 2>/dev/null; then
+        printf 'WARNING: %s has a stub server label. Change Server= to the exact label from your broker dashboard.\n' "$file"
+        printf '         Official choices: %s\n' "$(case "$broker:$mode" in DERIV:DEMO) echo 'Deriv-Demo, DerivBVI-Demo' ;; DERIV:LIVE) echo 'Deriv-Server, DerivBVI-Server, DerivBVI-Server-02, DerivBVI-Server-03' ;; FBS:DEMO) echo 'FBS-Demo, FBSTradestone-Demo, FBSTradingSeychelles-Demo, FBSOceania-Demo' ;; FBS:LIVE) echo 'FBS-Real, FBSTradestone-Real, FBSTradingSeychelles-Real, FBSOceania-Real' ;; EXNESS:DEMO) echo 'Exness-MT5Trial, Exness-MT5Trial5, Exness-MT5Trial9, Exness-MT5Trial11, Exness-MT5Trial12' ;; EXNESS:LIVE) echo 'Exness-MT5Real3, Exness-MT5Real7, Exness-MT5Real8, Exness-MT5Real10, Exness-MT5Real14' ;; HFM:DEMO) echo 'HFMarketsGlobal-Demo, HFMarketsGlobal-Demo3, HFMarketsGlobal-Demo4' ;; HFM:LIVE) echo 'HFMarketsGlobal-Live1, HFMarketsGlobal-Live3 ... Live20' ;; XS:DEMO) echo 'XSFintech-DEMO, XSMarkets-DEMO' ;; XS:LIVE) echo 'XSFintech-REAL-1, XSFintech-REAL-2, XSFintech-REAL-3, XSMarkets-REAL-1' ;; esac)"
+      fi
       continue
     fi
     umask 077

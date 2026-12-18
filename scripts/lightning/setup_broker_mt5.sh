@@ -926,23 +926,6 @@ say "== $BROKER MT5 install (one audit, three methods, one try each, no delete) 
 say "Prefix: $WINEPREFIX"
 say "Log: $LOG_FILE"
 
-if [ "$BROKER" = "XS" ]; then
-  XS_INSTALLED_DIR="$(mt5_broker_installed_dir XS 2>/dev/null || true)"
-  if [ -z "$XS_INSTALLED_DIR" ] && [ "$BRANDED_LOCAL" != "1" ]; then
-    err "XS MT5 has no public direct installer link."
-    err "Download the official XS MT5 Windows installer from your XS client area, then run:"
-    err "  XS_MT5_SETUP=/path/to/xs5setup.exe ./drivesh --broker XS"
-    err "Do not reuse an FBS/Exness/Deriv terminal for XS."
-    exit 2
-  fi
-  if [ -n "$XS_INSTALLED_DIR" ] && [ "$BRANDED_LOCAL" != "1" ] && ! mt5_broker_has_servers XS; then
-    err "XS terminal exists but its servers.dat has no XS server list."
-    err "Run the official XS installer once so it writes the XS servers:"
-    err "  XS_MT5_SETUP=/path/to/xs5setup.exe ./drivesh --broker XS"
-    exit 2
-  fi
-  unset XS_INSTALLED_DIR
-fi
 
 stop_old_mt5 || exit 1
 disk_check || exit 1

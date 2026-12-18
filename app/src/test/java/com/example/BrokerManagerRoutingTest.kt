@@ -18,6 +18,7 @@ class BrokerManagerRoutingTest {
         assertSame(mt5, manager.getGateway(BrokerType.FBS))
         assertSame(mt5, manager.getGateway(BrokerType.EXNESS))
         assertSame(mt5, manager.getGateway(BrokerType.HFM))
+        assertSame(mt5, manager.getGateway(BrokerType.XS))
 
         manager.selectBroker(BrokerType.DERIV)
         assertSame(deriv, manager.activeBroker.value)

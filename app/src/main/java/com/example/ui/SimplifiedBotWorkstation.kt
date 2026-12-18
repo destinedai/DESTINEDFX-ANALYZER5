@@ -661,7 +661,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 return@selection
             }
             selectedMt5Broker = brand; mt5Mode = mode
-            broker = BrokerType.FBS; viewModel.selectBroker(BrokerType.FBS)
+            broker = BrokerType.forBrand(brand); viewModel.selectBroker(BrokerType.forBrand(brand))
             message = if (mode == "LIVE") {
                 "REAL MT5 selected. Log in to the REAL account, then press CONFIRM REAL TRADE."
             } else null
@@ -749,7 +749,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
     val connected = when (broker) {
-        in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM) -> mt5Snapshot?.let {
+        in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS) -> mt5Snapshot?.let {
             isVerifiedMt5Connection(
                 snapshotConnected = it.connected,
                 workerReady = it.workerStatus == "READY",
@@ -771,7 +771,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         else -> connectionStatus == com.example.data.broker.BrokerConnectionStatus.CONNECTED
     }
     val running = when (broker) {
-        in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM) -> mt5Snapshot?.state in setOf("RUNNING", "PAUSED")
+        in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS) -> mt5Snapshot?.state in setOf("RUNNING", "PAUSED")
         BrokerType.DERIV -> derivBotServiceState in setOf("RUNNING", "PAUSED")
         else -> botActive
     }

@@ -18,12 +18,12 @@ class BrokerManager(
         _selectedBrokerType.value = type
         _activeBroker.value = when (type) {
             BrokerType.DERIV -> derivGateway
-            BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM -> mt5Gateway
+            BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS -> mt5Gateway
         }
     }
 
     fun getGateway(type: BrokerType): BrokerGateway = when (type) {
         BrokerType.DERIV -> derivGateway
-        BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM -> mt5Gateway
+        BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS -> mt5Gateway
     }
 }

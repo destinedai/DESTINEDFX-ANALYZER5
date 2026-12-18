@@ -346,11 +346,7 @@ fun BotTradingDashboard(
             Button(
                 onClick = {
                     scope.launch {
-                        val result = onStartBot()
-                        if (!result.contains("BLOCKED", true) && !result.contains("failed", true) && !result.contains("did not accept", true)) {
-                            localBotState = "RUNNING"
-                        }
-                        actionMessage = result
+                        actionMessage = onStartBot()
                     }
                 },
                 enabled = !busy && localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
@@ -361,11 +357,7 @@ fun BotTradingDashboard(
             Button(
                 onClick = {
                     scope.launch {
-                        val result = onStopBot()
-                        if (!result.contains("BLOCKED", true) && !result.contains("failed", true) && !result.contains("did not accept", true)) {
-                            localBotState = "STOPPED"
-                        }
-                        actionMessage = result
+                        actionMessage = onStopBot()
                     }
                 },
                 enabled = !busy && localBotState in setOf("RUNNING", "PAUSED"),
@@ -376,11 +368,7 @@ fun BotTradingDashboard(
             OutlinedButton(
                 onClick = {
                     scope.launch {
-                        val result = onContinueBot()
-                        if (!result.contains("BLOCKED", true) && !result.contains("failed", true) && !result.contains("did not accept", true)) {
-                            localBotState = "RUNNING"
-                        }
-                        actionMessage = result
+                        actionMessage = onContinueBot()
                     }
                 },
                 enabled = !busy && localBotState == "PAUSED",

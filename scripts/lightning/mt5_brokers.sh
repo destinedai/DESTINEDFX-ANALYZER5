@@ -15,6 +15,7 @@
 #   EXNESS https://exness.com/en/metatrader-5
 #   HFM    https://www.hfm.com/int/en/platforms/mt5-terminal
 #   DERIV  https://deriv.com/trading-platforms/deriv-mt5
+#   XS     https://www.xs.com/en/platforms/metatrader-5-desktop/
 # Never swap these for a guessed URL.
 mt5_broker_list() { printf '%s\n' FBS EXNESS HFM DERIV XS; }
 
@@ -49,7 +50,7 @@ mt5_broker_installer_url() {
     EXNESS) printf 'https://download.metatrader.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe\n' ;;
     HFM) printf 'https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe\n' ;;
     DERIV) printf 'https://download.mql5.com/cdn/web/deriv.com.limited/mt5/deriv5setup.exe\n' ;;
-    XS) return 1 ;;
+    XS) printf 'https://download.mql5.com/cdn/web/xs.fintech.ltd/mt5/xsfintech5setup.exe\n' ;;
     *) return 1 ;;
   esac
 }
