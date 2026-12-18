@@ -95,7 +95,6 @@ case "$MODE_UP" in
   LIVE|REAL) MODE_UP="LIVE" ;;
   *) echo "ERROR: mode must be DEMO or LIVE." >&2; exit 2 ;;
 esac
-echo "MODE FLOW: drive.sh BROKER=$BROKER MODE_UP=$MODE_UP"
 if [ "${BROKER_ARG:-}" = "auto" ]; then
   BROKER=""
   for _b in FBS EXNESS ICMARKETS HFM DERIV XS; do
@@ -126,6 +125,7 @@ else
     exit 2
   fi
 fi
+echo "MODE FLOW: drive.sh BROKER=$BROKER MODE_UP=$MODE_UP"
 # The mode of this run is the mode for every child (Bridge, login, worker).
 # --mode LIVE used to leave MT5_MODE=demo, so the demo login stayed exported
 # and the Live run tried the demo account with the demo server. Set the mode

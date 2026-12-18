@@ -21,6 +21,23 @@ for f in drive.sh drivesh start_bridge_lightning.sh on_studio_start.sh scripts/l
 done
 chmod +x drive.sh drivesh start_bridge_lightning.sh on_studio_start.sh scripts/lightning/*.sh 2>/dev/null || true
 
+BROKER="${BROKER:-DERIV}"
+MODE="${MODE:-DEMO}"
+_prev=""
+for _arg in "$@"; do
+  case "$_prev" in
+    --broker) BROKER="$_arg" ;;
+    --mode) MODE="$_arg" ;;
+  esac
+  case "$_arg" in
+    --broker=*) BROKER="${_arg#--broker=}" ;;
+    --mode=*) MODE="${_arg#--mode=}" ;;
+  esac
+  _prev="$_arg"
+done
+unset _prev _arg
+export BROKER MODE
+
 echo "The fix is already in this checkout; no external patch was downloaded."
 echo "Starting Bridge + MT5 with drive.sh ..."
-exec ./drive.sh "$@"
+exec ./drive.sh --broker "$BROKER" --mode "$MODE" "$@"
