@@ -301,6 +301,15 @@ if [ "$LIST_BROKERS" = "1" ]; then
   exit 0
 fi
 
+# Never start a terminal with the known stranger account, whatever the broker or mode.
+_guard_login="$(broker_secret_field LOGIN || true)"
+case "$_guard_login" in
+  202933884)
+    echo "ERROR: refusing blocked login $_guard_login. Put the owner's login in .data/secrets/$LOWER_SUB-$(printf '%s' "$MODE_UP" | tr 'A-Z' 'a-z').ini." >&2
+    exit 2 ;;
+esac
+unset _guard_login
+
 # FBS LIVE must come from the owner's file, never from a hard-coded account.
 # Reject the two known stranger logins before any Bridge or MT5 process starts.
 if [ "$BROKER" = "FBS" ] && [ "$MODE_UP" = "LIVE" ]; then
