@@ -91,6 +91,9 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
     }
 
     var showExportDialog by remember { mutableStateOf(false) }
+    var showBotSettings by remember { mutableStateOf(false) }
+    val botBroker by viewModel.selectedMt5BrokerBrand.collectAsStateWithLifecycle()
+    val botMode by viewModel.selectedMt5Mode.collectAsStateWithLifecycle()
     val dynamicAnalysis by viewModel.currentDynamicAnalysis.collectAsStateWithLifecycle()
     val tickers by viewModel.tickers.collectAsStateWithLifecycle()
     val marketDataStatus by viewModel.marketDataStatus.collectAsStateWithLifecycle()
@@ -114,10 +117,9 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
         else -> "Waiting for live feed"
     }
     val cdaHeader = when (selectedScreen) {
-        DestinedFXScreen.Home -> "CDA CONTROL"
-        DestinedFXScreen.Brokers -> "BROKERS"
-        DestinedFXScreen.Settings -> "SETTINGS"
-        DestinedFXScreen.Bot -> "TRADE"
+        DestinedFXScreen.Analyzer -> "ANALYZER"
+        DestinedFXScreen.Bot -> "BOT"
+        DestinedFXScreen.TradeReview -> "TRADE REVIEW"
         else -> ""
     }
 
@@ -160,65 +162,26 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                             )
                         }
                     }
-                    LanguageButton()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selectedScreen == DestinedFXScreen.Bot) {
+                            IconButton(
+                                onClick = { showBotSettings = true },
+                                modifier = Modifier.testTag("bot_settings_gear"),
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = "Bot settings", tint = TextSecondary)
+                            }
+                        }
+                        LanguageButton()
+                    }
                 }
             }
         },
         bottomBar = {
-            Surface(
-                color = DarkSurface,
-                tonalElevation = 0.dp,
-                shadowElevation = 12.dp,
-                modifier = Modifier.fillMaxWidth()
-                    .navigationBarsPadding()
-                    .border(BorderStroke(1.dp, CardBorder.copy(alpha = 0.8f)))
-            ) {
-                // Keep the four CDA workspaces visible without opening another menu.
-                val bottomSelectedScreen = selectedScreen.takeIf { it in DestinedFXScreen.primaryScreens }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DestinedFXScreen.primaryScreens.forEach { screen ->
-                        val isSelected = bottomSelectedScreen == screen
-                        Column(
-                            modifier = Modifier.weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) ElectricCyan.copy(alpha = 0.12f) else Color.Transparent)
-                                .border(
-                                    BorderStroke(1.dp, if (isSelected) ElectricCyan.copy(alpha = 0.7f) else Color.Transparent),
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.Tab,
-                                    onClick = { viewModel.selectScreen(screen) }
-                                )
-                                .testTag(screen.tag)
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = 2.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                screen.icon,
-                                contentDescription = localizedScreenTitle(screen),
-                                tint = if (isSelected) ElectricCyan else TextSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Text(
-                                text = localizedScreenTitle(screen),
-                                maxLines = 1,
-                                fontSize = 10.sp,
-                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium,
-                                color = if (isSelected) ElectricCyan else TextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-        }
+            DestinedFXBottomBar(
+                selectedScreen = selectedScreen.takeIf { it in DestinedFXScreen.primaryScreens },
+                onSelect = { viewModel.selectScreen(it) },
+            )
+        },
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -235,16 +198,6 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     }
                 }
                 when (selectedScreen) {
-                    DestinedFXScreen.Home -> CdaHomeTab(
-                        viewModel,
-                        onOpenBrokers = { viewModel.selectScreen(DestinedFXScreen.Brokers) },
-                        onOpenTrade = { viewModel.selectScreen(DestinedFXScreen.Bot) },
-                    )
-                    DestinedFXScreen.Brokers -> CdaBrokersTab(
-                        viewModel,
-                        onOpenTrade = { viewModel.selectScreen(DestinedFXScreen.Bot) },
-                    )
-                    DestinedFXScreen.Settings -> CdaSettingsTab(viewModel)
                     DestinedFXScreen.Quotes -> QuotesTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.Charts -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.Analyzer -> SimplifiedAnalyzerTab(viewModel, onExportAnalysis = { showExportDialog = true }, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
@@ -252,7 +205,7 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)
                     DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
-                    DestinedFXScreen.TradeReview -> HistoryTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
+                    DestinedFXScreen.TradeReview -> TradeReviewTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.More -> MoreTab(viewModel)
                     DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
                     DestinedFXScreen.Risk -> RiskManagementTab(viewModel)
@@ -260,6 +213,26 @@ fun DestinedFXApp(viewModel: DestinedFXViewModel) {
                     DestinedFXScreen.Contact -> ContactWorkstationTab()
                 }
             }
+        }
+
+        if (showBotSettings) {
+            BotSettingsDialog(
+                viewModel = viewModel,
+                broker = botBroker,
+                mode = botMode,
+                onDismiss = { showBotSettings = false },
+                onLogout = {
+                    viewModel.clearManagedMt5BridgeMonitor()
+                    if (!viewModel.isPreview) {
+                        val profile = "${botBroker}_${botMode}"
+                        viewModel.app.secretsManager.clearMT5BridgeAccountAppToken(profile)
+                        viewModel.app.secretsManager.clearMT5BridgeAccountPendingCommand(profile)
+                        viewModel.app.secretsManager.clearMT5BridgeAccountSafetyStop(profile)
+                    }
+                    showBotSettings = false
+                    viewModel.selectScreen(DestinedFXScreen.Bot)
+                },
+            )
         }
 
         val currentAnalysis = dynamicAnalysis
@@ -1125,4 +1098,59 @@ private fun PythonQuantitativeAnalysisPanel(result: com.example.domain.model.Pyt
         if (result.conflict) Text("Automated execution is blocked until the configured engine-agreement policy resolves this conflict.",
             fontSize = 10.sp, color = LossRed, lineHeight = 15.sp)
     }
+}
+
+
+@Composable
+private fun BotSettingsDialog(
+    viewModel: DestinedFXViewModel,
+    broker: String,
+    mode: String,
+    onDismiss: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    var bridgeUrl by remember {
+        mutableStateOf(if (viewModel.isPreview) "" else viewModel.app.secretsManager.getManagedMT5ServiceUrl())
+    }
+    var status by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DarkSurface,
+        title = { Text("Bot settings", color = TextPrimary, fontWeight = FontWeight.Black) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = bridgeUrl,
+                    onValueChange = { bridgeUrl = it },
+                    label = { Text("Bridge URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_bridge_url"),
+                )
+                Button(
+                    onClick = {
+                        status = if (viewModel.isPreview) "Preview only" else
+                            if (viewModel.app.secretsManager.saveManagedMT5ServiceUrl(bridgeUrl))
+                                "Bridge URL saved" else "Bridge URL was not saved"
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_save_bridge_url"),
+                ) { Text("SAVE BRIDGE URL") }
+                OutlinedButton(
+                    onClick = {
+                        viewModel.sendTestNotification()
+                        status = "Test notification sent"
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_test_notification"),
+                ) { Text("SEND TEST NOTIFICATION") }
+                Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = TextSecondary, fontSize = 12.sp)
+                Text("$broker · $mode", color = TextMuted, fontSize = 11.sp)
+                if (status.isNotBlank()) Text(status, color = ElectricCyan, fontSize = 11.sp, modifier = Modifier.testTag("settings_status"))
+                OutlinedButton(
+                    onClick = onLogout,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_logout"),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LossRed),
+                ) { Text("LOGOUT") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("CLOSE") } },
+    )
 }

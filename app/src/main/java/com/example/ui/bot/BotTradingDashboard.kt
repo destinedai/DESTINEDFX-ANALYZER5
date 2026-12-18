@@ -260,6 +260,10 @@ fun BotTradingDashboard(
     onClosePosition: suspend (String) -> String = { "Close is unavailable." },
     onPlaceOrder: suspend (side: String, volume: Double, stopLoss: Double, takeProfit: Double) -> String =
         { _, _, _, _ -> "Order is unavailable." },
+    botState: String = "STOPPED",
+    onStartBot: suspend () -> String = { "START is unavailable." },
+    onStopBot: suspend () -> String = { "STOP is unavailable." },
+    onContinueBot: suspend () -> String = { "CONTINUE is unavailable." },
     onLogout: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
 ) {
@@ -273,6 +277,8 @@ fun BotTradingDashboard(
     var selectedHistory by remember { mutableStateOf<BotHistoryUi?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmSwitch by remember { mutableStateOf(false) }
+    var localBotState by remember { mutableStateOf(botState.uppercase()) }
+    LaunchedEffect(botState) { localBotState = botState.uppercase() }
 
     LaunchedEffect(ui.account.login, ui.account.connected) {
         if (!ui.account.connected) return@LaunchedEffect
@@ -305,9 +311,13 @@ fun BotTradingDashboard(
             Column(Modifier.weight(1f)) {
                 Text("BOT · LIVE TRADING", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 15.sp)
                 Text(
-                    "${ui.account.mode.ifBlank { "—" }} · ${ui.account.server.ifBlank { "Not connected" }}",
+                    "${ui.account.broker.ifBlank { "MT5" }} • ${ui.account.mode.ifBlank { "—" }} • ${ui.account.login.ifBlank { "—" }} • ${ui.account.server.ifBlank { "Not connected" }}",
                     color = if (ui.account.connected) ProfitGreen else LossRed,
                     fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    "Equity ${money(ui.account.equity, ui.account.currency)} • Balance ${money(ui.account.balance, ui.account.currency)}",
+                    color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                 )
             }
             Text(
@@ -315,6 +325,63 @@ fun BotTradingDashboard(
                 color = if (ui.account.connected) ProfitGreen else LossRed,
                 fontSize = 10.sp, fontWeight = FontWeight.Black,
             )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "BOT STATUS: $localBotState",
+                color = if (localBotState == "RUNNING") ProfitGreen else if (localBotState == "PAUSED") WarningAmber else TextSecondary,
+                fontSize = 11.sp, fontWeight = FontWeight.Black,
+                modifier = Modifier.weight(1f).testTag("bot_status"),
+            )
+            Button(
+                onClick = {
+                    scope.launch {
+                        val result = onStartBot()
+                        if (!result.contains("BLOCKED", true) && !result.contains("failed", true) && !result.contains("did not accept", true)) {
+                            localBotState = "RUNNING"
+                        }
+                        actionMessage = result
+                    }
+                },
+                enabled = !busy && localBotState == "STOPPED",
+                modifier = Modifier.height(36.dp).testTag("bot_start"),
+                colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
+                shape = RoundedCornerShape(8.dp),
+            ) { Text("START", fontSize = 10.sp, fontWeight = FontWeight.Black) }
+            Button(
+                onClick = {
+                    scope.launch {
+                        val result = onStopBot()
+                        if (!result.contains("BLOCKED", true) && !result.contains("failed", true) && !result.contains("did not accept", true)) {
+                            localBotState = "STOPPED"
+                        }
+                        actionMessage = result
+                    }
+                },
+                enabled = !busy && localBotState in setOf("RUNNING", "PAUSED"),
+                modifier = Modifier.height(36.dp).testTag("bot_stop"),
+                colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White),
+                shape = RoundedCornerShape(8.dp),
+            ) { Text("STOP", fontSize = 10.sp, fontWeight = FontWeight.Black) }
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val result = onContinueBot()
+                        if (!result.contains("BLOCKED", true) && !result.contains("failed", true) && !result.contains("did not accept", true)) {
+                            localBotState = "RUNNING"
+                        }
+                        actionMessage = result
+                    }
+                },
+                enabled = !busy && localBotState == "PAUSED",
+                modifier = Modifier.height(36.dp).testTag("bot_continue"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+                shape = RoundedCornerShape(8.dp),
+            ) { Text("CONTINUE", fontSize = 10.sp, fontWeight = FontWeight.Black) }
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

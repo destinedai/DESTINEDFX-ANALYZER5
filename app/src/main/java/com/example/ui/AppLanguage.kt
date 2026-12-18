@@ -30,13 +30,10 @@ fun tr(en: String, fr: String, es: String): String = when (AppLanguageState.curr
 }
 
 fun localizedScreenTitle(screen: DestinedFXScreen): String = when (screen) {
-    DestinedFXScreen.Home -> tr("Home", "Accueil", "Inicio")
-    DestinedFXScreen.Brokers -> tr("Brokers", "Courtiers", "Brókers")
-    DestinedFXScreen.Settings -> tr("Settings", "Réglages", "Ajustes")
     DestinedFXScreen.Quotes -> tr("Quotes", "Cotations", "Cotizaciones")
     DestinedFXScreen.Charts -> tr("Charts", "Graphiques", "Gráficos")
-    DestinedFXScreen.Bot -> tr("Trade", "Trade", "Operar")
-    DestinedFXScreen.TradeReview -> tr("History", "Historique", "Historial")
+    DestinedFXScreen.Bot -> tr("Bot", "Bot", "Bot")
+    DestinedFXScreen.TradeReview -> tr("Trade Review", "Revue", "Revisión")
     else -> screen.title
 }
 

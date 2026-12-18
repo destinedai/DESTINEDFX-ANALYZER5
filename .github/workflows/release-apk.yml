@@ -36,12 +36,15 @@ jobs:
           tag_version="${GITHUB_REF_NAME#v}"
           tag_version="${tag_version%%-*}"
           gradle_version="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
+          gradle_code="$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts | head -1)"
           test -n "$gradle_version"
+          test -n "$gradle_code"
           if [[ "$tag_version" != "$gradle_version" ]]; then
             echo "::error::Tag version $tag_version does not match app versionName $gradle_version."
             exit 1
           fi
           echo "VERSION=$gradle_version" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$gradle_code" >> "$GITHUB_ENV"
           echo "Tag $GITHUB_REF_NAME matches versionName $gradle_version." >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare build inputs
         shell: bash
@@ -122,14 +125,14 @@ jobs:
           echo "RELEASE_ASSET=$release_asset" >> "$GITHUB_ENV"
           badging="$("$aapt2" dump badging "$out/$release_asset")"
           grep -Fq "versionName='$version'" <<<"$badging"
-          grep -Fq "versionCode='32'" <<<"$badging"
+          grep -Fq "versionCode='$VERSION_CODE'" <<<"$badging"
           sha256sum "$out"/*.apk | tee "$out/SHA256SUMS.txt"
           {
             echo "## DestinedFX $version release APK"
             echo ""
             echo "Signing: $signing"
             echo "Version: $version"
-            echo "Version code: 32"
+            echo "Version code: $VERSION_CODE"
             echo "Tag: $GITHUB_REF_NAME"
             echo "Commit: $GITHUB_SHA"
             echo ""

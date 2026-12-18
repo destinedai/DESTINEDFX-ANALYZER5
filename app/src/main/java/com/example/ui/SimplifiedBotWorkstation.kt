@@ -805,6 +805,44 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             "Connection ready. Continue with your MT5 login."
     }
 
+    suspend fun runBotCommand(action: String): String {
+        val client = bridge ?: return "BLOCKED: no Bridge client for $selectedMt5Broker $mt5Mode."
+        if (!client.hasPairing()) return "BLOCKED: Bridge is not paired. Open Bot and log in again."
+        val snapshot = mt5Snapshot
+        if (snapshot == null || !snapshot.connected || !snapshot.terminalOnline) {
+            return "BLOCKED: MT5 terminal is not running."
+        }
+        val command = if (action == "CONTINUE") "RESUME" else action
+        val config = if (command == "START") {
+            val bot = runCatching { viewModel.findBestBotOpportunity() }.getOrElse {
+                return "START_BLOCKED: ${it.message ?: "Bot configuration is not ready."}"
+            }
+            JSONObject()
+                .put("strategy", bot.strategyId)
+                .put("symbols", botStartSymbols(bot.symbol, snapshot.brokerQuotes.orEmpty().map { it.symbol }))
+                .put("timeframes", botStartTimeframes(bot.timeframe))
+                .put("risk_percent", bot.riskPercent)
+                .put("initial_volume", bot.lot)
+                .put("max_volume", bot.lot)
+                .put("scaling_enabled", false)
+                .put("max_daily_loss_percent", 5.0)
+                .put("max_concurrent_positions", 2)
+                // START only arms the bot. No order is sent from this tap.
+                .put("scan_only", true)
+        } else JSONObject()
+        val result = client.command(UUID.randomUUID().toString(), command, config)
+        runCatching { client.state() }.getOrNull()?.let {
+            mt5Snapshot = it
+            mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+        }
+        return when {
+            !result.queued -> "MT5 did not accept $command."
+            command == "START" -> "Bot armed. No order was sent. Confirm trades in Trade Review."
+            command == "RESUME" -> "Bot continued. No order was sent by this tap."
+            else -> "Bot stopped."
+        }
+    }
+
     if (!connected) {
         MetaTraderBrokerFlow(
             secrets = secrets,
@@ -1494,6 +1532,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         }.getOrElse { "Order rejected: ${it.message ?: "unknown error"}" }
                     }
                 },
+                botState = mt5Snapshot?.state ?: "STOPPED",
+                onStartBot = { runBotCommand("START") },
+                onStopBot = { runBotCommand("STOP") },
+                onContinueBot = { runBotCommand("CONTINUE") },
                 onLogout = {
                     scope.launch {
                         busy = true

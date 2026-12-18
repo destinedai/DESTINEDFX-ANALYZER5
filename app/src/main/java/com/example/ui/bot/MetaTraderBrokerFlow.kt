@@ -1277,6 +1277,7 @@ private fun LoginInput(
     secret: Boolean = false,
     imeAction: ImeAction = ImeAction.Next,
     enabled: Boolean = true,
+    tag: String? = null,
 ) {
     OutlinedTextField(
         value = value,
@@ -1284,7 +1285,7 @@ private fun LoginInput(
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().height(56.dp)
             .testTag(
-                when {
+                tag ?: when {
                     label == "Password" || label == "Master Password" -> "field_password"
                     label.startsWith("Login") -> "field_login"
                     else -> "field_${label.replace(" ", "_").lowercase()}"

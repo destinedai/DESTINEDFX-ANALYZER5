@@ -489,9 +489,8 @@ private fun ReadyContent(state: ModeState.Ready) {
         (row.open || (row.closedAtEpochSec ?: 0L) >= cutoff) &&
             (symbolFilter == "ALL" || row.symbol.equals(symbolFilter, true)) &&
             when (resultFilter) {
-                "WIN" -> !row.open && row.profit > 0.0
-                "LOSS" -> !row.open && row.profit < 0.0
                 "OPEN" -> row.open
+                "CLOSED" -> !row.open
                 else -> true
             }
     }
@@ -509,7 +508,7 @@ private fun ReadyContent(state: ModeState.Ready) {
                         FilterChip(
                             selected = symbolFilter == option,
                             onClick = { symbolFilter = option },
-                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "WIN" -> "WINS"; "LOSS" -> "LOSSES"; else -> "OPEN" }, when (option) { "ALL" -> "TOUT"; "WIN" -> "GAINS"; "LOSS" -> "PERTES"; else -> "OUVERTS" }, when (option) { "ALL" -> "TODO"; "WIN" -> "GANANCIAS"; "LOSS" -> "PÉRDIDAS"; else -> "ABIERTAS" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "OPEN" -> "OPEN"; else -> "CLOSED" }, when (option) { "ALL" -> "TOUT"; "OPEN" -> "OUVERT"; else -> "FERMÉ" }, when (option) { "ALL" -> "TODO"; "OPEN" -> "ABIERTA"; else -> "CERRADA" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GoldPrimary,
                                 selectedLabelColor = DarkBackground,
@@ -522,11 +521,11 @@ private fun ReadyContent(state: ModeState.Ready) {
                 }
                 Text(tr("RESULT", "RÉSULTAT", "RESULTADO"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("ALL", "WIN", "LOSS", "OPEN").forEach { option ->
+                    listOf("ALL", "OPEN", "CLOSED").forEach { option ->
                         FilterChip(
                             selected = resultFilter == option,
                             onClick = { resultFilter = option },
-                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "WIN" -> "WINS"; "LOSS" -> "LOSSES"; else -> "OPEN" }, when (option) { "ALL" -> "TOUT"; "WIN" -> "GAINS"; "LOSS" -> "PERTES"; else -> "OUVERTS" }, when (option) { "ALL" -> "TODO"; "WIN" -> "GANANCIAS"; "LOSS" -> "PÉRDIDAS"; else -> "ABIERTAS" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "OPEN" -> "OPEN"; else -> "CLOSED" }, when (option) { "ALL" -> "TOUT"; "OPEN" -> "OUVERT"; else -> "FERMÉ" }, when (option) { "ALL" -> "TODO"; "OPEN" -> "ABIERTA"; else -> "CERRADA" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GoldPrimary,
                                 selectedLabelColor = DarkBackground,
@@ -599,7 +598,9 @@ private fun ReadyContent(state: ModeState.Ready) {
         if (s.rows.isEmpty()) {
             item {
                 Text(
-                    tr("No trades match these filters", "Aucun trade pour ces filtres", "Ninguna operación con estos filtros"),
+                    if (state.allSummary.rows.isEmpty())
+                        "No trades yet. Start Bot in Bot tab."
+                    else tr("No trades match these filters", "Aucun trade pour ces filtres", "Ninguna operación con estos filtros"),
                     color = TextSecondary,
                     fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("trade_review_no_trades")
@@ -626,7 +627,9 @@ private fun ReadyContent(state: ModeState.Ready) {
                     StatRow(tr("Entry", "Entrée", "Entrada"), price(row.entry), TextPrimary)
                     StatRow(if (row.open) tr("Current", "Actuel", "Actual") else tr("Exit", "Sortie", "Salida"), price(row.exitOrCurrent), TextPrimary)
                     StatRow(tr("Stop Loss", "Stop Loss", "Stop Loss"), price(row.stopLoss), TextPrimary)
-                    StatRow(tr("Take Profit", "Take Profit", "Take Profit"), price(row.takeProfit), TextPrimary)
+                    StatRow("TP1", price(tradeLevels(row).tp1), TextPrimary)
+                    StatRow("TP2", price(tradeLevels(row).tp2), TextPrimary)
+                    StatRow("Risk : Reward", tradeLevels(row).rewardRisk?.let { String.format(Locale.US, "1:%.2f", it) } ?: "-", TextPrimary)
                     StatRow(tr("Commission", "Commission", "Comisión"), row.commission?.let { money(it, cur) } ?: "-", TextPrimary)
                     StatRow(tr("Swap", "Swap", "Swap"), row.swap?.let { money(it, cur) } ?: "-", TextPrimary)
                     StatRow(tr("Fees", "Frais", "Cargos"), row.fees?.let { money(it, cur) } ?: "-", TextPrimary)
@@ -703,5 +706,23 @@ private fun TradeRowCard(row: TradeReviewRow, currency: String, onClick: () -> U
                 fontSize = 11.sp
             )
         }
+        val levels = tradeLevels(row)
+        Text(
+            "SL ${price(row.stopLoss)} · TP1 ${price(levels.tp1)} · TP2 ${price(levels.tp2)} · R:R ${levels.rewardRisk?.let { String.format(Locale.US, "1:%.2f", it) } ?: "-"}",
+            color = TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+        )
     }
+}
+
+private data class TradeLevels(val tp1: Double?, val tp2: Double?, val rewardRisk: Double?)
+
+private fun tradeLevels(row: TradeReviewRow): TradeLevels {
+    val entry = row.entry ?: return TradeLevels(null, row.takeProfit, null)
+    val stop = row.stopLoss
+    val tp = row.takeProfit?.takeIf { it > 0.0 }
+    val risk = if (stop != null && stop > 0.0) kotlin.math.abs(entry - stop) else 0.0
+    val buy = row.direction.contains("BUY", ignoreCase = true)
+    val tp1 = if (risk > 0.0) (if (buy) entry + risk else entry - risk) else null
+    val rr = if (risk > 0.0 && tp != null) kotlin.math.abs(tp - entry) / risk else null
+    return TradeLevels(tp1, tp, rr)
 }

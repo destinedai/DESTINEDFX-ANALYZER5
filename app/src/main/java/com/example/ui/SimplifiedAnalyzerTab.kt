@@ -410,6 +410,9 @@ fun SimplifiedAnalyzerTab(
     // MT5 quote first when logged in, public live feed otherwise. The chart uses the
     // same broker-first source so Quotes, Chart and Trade do not disagree.
     val publicTickers by viewModel.tickers.collectAsStateWithLifecycle()
+    val analyzerBroker by viewModel.selectedAnalyzerMt5BrokerBrand.collectAsStateWithLifecycle()
+    val analyzerMode by viewModel.selectedAnalyzerMt5Mode.collectAsStateWithLifecycle()
+    val mt5Snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
 
     val selectedPair by viewModel.selectedTicker.collectAsStateWithLifecycle()
     val topTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
@@ -458,6 +461,25 @@ fun SimplifiedAnalyzerTab(
     val displayedPrice = mid ?: bid ?: ask
     val marketClosed = analyzerMarketState(ticker) == "closed"
     val higher = analyzerHigherTimeframe(timeframe)
+    var waitingSinceMs by remember { mutableStateOf(0L) }
+    LaunchedEffect(live, bars.size, displayedPrice) {
+        if (live && bars.isNotEmpty() && displayedPrice != null) waitingSinceMs = 0L
+        else if (waitingSinceMs == 0L) waitingSinceMs = System.currentTimeMillis()
+    }
+    val profile = "${analyzerBroker}_${analyzerMode}"
+    val secretPresent = if (viewModel.isPreview) false else
+        viewModel.app.secretsManager.getManagedMT5AccountLogin(profile).isNotBlank()
+    val bridgeConfigured = if (viewModel.isPreview) false else
+        viewModel.app.secretsManager.getManagedMT5ServiceUrl().isNotBlank()
+    val feedReason = when {
+        bridgeConfigured.not() -> "Bridge offline"
+        secretPresent.not() -> "No secret for $analyzerBroker $analyzerMode"
+        mt5Snapshot == null -> "Bridge offline"
+        mt5Snapshot?.terminalOnline != true -> "Terminal not running"
+        else -> "Bridge offline"
+    }
+    val showFeedReason = !live || bars.isEmpty() || displayedPrice == null
+    val waitingTooLong = waitingSinceMs > 0L && nowMs - waitingSinceMs > 10_000L
 
     LaunchedEffect(symbol, timeframe) {
         bars = emptyList()
@@ -544,6 +566,71 @@ fun SimplifiedAnalyzerTab(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("BROKER", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = {
+                        bars = emptyList()
+                        plan = null
+                        message = "Reconnecting to $analyzerBroker $analyzerMode..."
+                        scope.launch {
+                            val refreshed = runCatching {
+                                viewModel.app.marketDataRepository.refreshSymbol(symbol)
+                            }.getOrNull()
+                            message = if (refreshed != null) "Reconnect requested. Loading live feed."
+                            else feedReason
+                        }
+                    },
+                    modifier = Modifier.testTag("analyzer_reconnect"),
+                ) { Text("REFRESH / RECONNECT", color = ElectricCyan, fontSize = 9.sp, fontWeight = FontWeight.Black) }
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf("FBS", "DERIV", "HFM", "EXNESS", "XS").forEach { brand ->
+                    val active = brand == analyzerBroker
+                    Text(
+                        brand,
+                        color = if (active) TextPrimary else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                        modifier = Modifier
+                            .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
+                            .clickable {
+                                if (brand != analyzerBroker) {
+                                    viewModel.selectAnalyzerMt5AccountProfile(brand, analyzerMode)
+                                    bars = emptyList()
+                                    plan = null
+                                    message = "Broker changed to $brand $analyzerMode. Reloading feed."
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("analyzer_broker_$brand")
+                    )
+                }
+                listOf("DEMO", "LIVE").forEach { mode ->
+                    val active = mode == analyzerMode
+                    Text(
+                        mode,
+                        color = if (active) TextPrimary else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                        modifier = Modifier
+                            .background(if (active) (if (mode == "LIVE") LossRed else MT5Blue) else DarkSurfaceVariant, RoundedCornerShape(4.dp))
+                            .clickable {
+                                if (mode != analyzerMode) {
+                                    viewModel.selectAnalyzerMt5AccountProfile(analyzerBroker, mode)
+                                    bars = emptyList()
+                                    plan = null
+                                    message = "Mode changed to $mode. Reloading feed."
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("analyzer_mode_$mode")
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("PAIR", "PAIRE", "PAR"), color = TextMuted, fontSize = 10.sp, modifier = Modifier.weight(1f))
                 Box(Modifier.size(6.dp).background(if (live) ProfitGreen else WarningAmber, CircleShape))
                 Spacer(Modifier.width(5.dp))
@@ -560,6 +647,15 @@ fun SimplifiedAnalyzerTab(
                         else -> WarningAmber
                     },
                     fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+            }
+            if (showFeedReason && waitingTooLong) {
+                Text(
+                    feedReason,
+                    color = LossRed,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("analyzer_feed_reason"),
                 )
             }
             Row(

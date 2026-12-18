@@ -95,6 +95,12 @@ make_token() {
   chmod 600 "$path"
 }
 
+# A non-empty vault without its key cannot be recovered by generating a new key.
+if [ -s "$BRIDGE_DB_PATH" ] && [ ! -s "$CREDENTIALS_FERNET_KEY_FILE" ]; then
+  echo "ERROR: $BRIDGE_DB_PATH exists but $CREDENTIALS_FERNET_KEY_FILE is missing." >&2
+  echo "Restore the Fernet key from backup. Generating a new key would make the vault unreadable." >&2
+  exit 1
+fi
 make_key "$CREDENTIALS_FERNET_KEY_FILE"
 make_token "$WORKER_BOOTSTRAP_TOKEN_FILE"
 

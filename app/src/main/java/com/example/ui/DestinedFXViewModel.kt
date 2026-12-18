@@ -320,7 +320,7 @@ open class DestinedFXViewModel(
     val botLot = MutableStateFlow(if (isPreview) 0.01 else app.secretsManager.getBotLot())
     val scanProgressStage = MutableStateFlow("")
     val riskPercent = MutableStateFlow(0.25)
-    val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Home)
+    val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)
     val selectedMt5Mode = MutableStateFlow(if (isPreview) "DEMO" else app.secretsManager.getSelectedMT5Mode())
     val selectedMt5BrokerBrand = MutableStateFlow(if (isPreview) "FBS" else app.secretsManager.getSelectedMT5BrokerBrand())
     // Analyzer follows the most recently identity-verified MT5 login without changing the Bot's
@@ -2479,6 +2479,13 @@ open class DestinedFXViewModel(
                 "This is a test notification payload to verify WhatsApp and Telegram routing channels.\n" +
                 "Status: Active and Secure ✅"
         
+        com.example.autobot.AutoBotRuntime.post(
+            NotificationCategory.SYSTEM,
+            NotificationTone.INFO,
+            "Test notification",
+            "DestinedFX notifications are working on this phone.",
+            NotificationTarget.BOT,
+        )
         viewModelScope.launch {
             if (telegramNotificationEnabled.value) {
                 Log.d("DestinedFX_Notification", "Sending test to Telegram...")

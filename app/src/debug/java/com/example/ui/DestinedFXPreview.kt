@@ -305,17 +305,6 @@ fun PreviewRiskManagementTab() {
     }
 }
 
-@Preview(name = "6. Settings Tab", showBackground = true, widthDp = 380, heightDp = 800)
-@Composable
-fun PreviewSettingsTab() {
-    DestinedFXTheme {
-        Surface(modifier = Modifier.fillMaxSize(), color = DarkBackground) {
-            val vm = rememberPreviewViewModel()
-            SettingsTab(viewModel = vm)
-        }
-    }
-}
-
 @Preview(name = "7. Full DestinedFX App Terminal", showBackground = true, widthDp = 380, heightDp = 800)
 @Composable
 fun PreviewDestinedFXFullApp() {
