@@ -284,6 +284,58 @@ PY_CLAIM
   printf 'exists=YES path=%s age=%ss content=%s' "$path" "$age" "${content:-unreadable}"
 }
 
+claim_file_facts() {
+  local path="$1"
+  "${PYTHON_BIN:-python3}" - "$path" 2>/dev/null <<'PY_CLAIM_FACTS'
+import json, sys, time
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+try:
+    age = int(time.time() - float(d.get("ts", 0)))
+except (TypeError, ValueError):
+    raise SystemExit(1)
+print("%s|%s|%s|%s|%s|%d" % (
+    str(d.get("login", "")).strip(),
+    str(d.get("server", "")).strip(),
+    str(d.get("mode", "")).strip().upper(),
+    str(d.get("broker", "")).strip().upper(),
+    str(d.get("trade_allowed", "")).strip().lower(),
+    age,
+))
+PY_CLAIM_FACTS
+}
+
+claim_file_is_fresh_match() {
+  local path="$1" expected_login="$2" expected_server="$3" expected_mode="$4" expected_broker="$5"
+  local facts login server mode broker trade age
+  facts="$(claim_file_facts "$path" 2>/dev/null || true)"
+  [ -n "$facts" ] || return 1
+  IFS='|' read -r login server mode broker trade age <<EOF
+$facts
+EOF
+  case "$age" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$age" -ge -5 ] && [ "$age" -le 15 ] || return 1
+  [ "$login" = "$expected_login" ] || return 1
+  [ "$server" = "$expected_server" ] || return 1
+  [ "$mode" = "$expected_mode" ] || return 1
+  [ "$broker" = "$expected_broker" ] || return 1
+  printf '%s|%s|%s|%s|%s\n' "$login" "$server" "$mode" "$broker" "$trade"
+}
+
+apply_claim_connection_fallback() {
+  local match
+  match="$(claim_file_is_fresh_match "$_EA_CLAIM_PATH" "${_login:-}" "${_server:-}" "$MODE_UP" "$BROKER" 2>/dev/null || true)"
+  [ -n "$match" ] || return 1
+  IFS='|' read -r _EA_LOGIN _EA_SERVER _EA_MODE _EA_BROKER _EA_TRADE_ALLOWED <<EOF
+$match
+EOF
+  _EA_OK=1
+  _BRIDGE_STATE_STALE=1
+  return 0
+}
+
 ea_claim_failure_reason() {
   local claim="$1" state="$2" age="$3" err="$4" login="$5" server="$6" via="$7" expected_login="$8" expected_server="$9" connected="${10:-}"
   if [ -z "$state" ]; then
@@ -436,6 +488,64 @@ broker_secret_field() {
   esac
   [ -n "$field" ] || return 1
   printf '%s\n' "$field"
+}
+
+bridge_restart_for_run() {
+  local terminal claim command login server head pid launcher
+  terminal="$(broker_terminal_dir 2>/dev/null || true)"
+  claim="$terminal/MQL5/Files/destinedfx_claim.json"
+  command="$terminal/MQL5/Files/destinedfx_command.json"
+  login="$(broker_secret_field LOGIN || true)"
+  server="$(broker_secret_field SERVER || true)"
+  head="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+  stop_bridge_by_port
+  # Do not let a late listener keep the old process alive.
+  pid="$(bridge_pid_on_port)"
+  if [ -n "$pid" ]; then
+    kill -9 "$pid" 2>/dev/null || true
+    sleep 1
+  fi
+  nohup env \
+    BROKER="$BROKER" MODE="$MODE_UP" \
+    CLAIM_FILE_PATH="$claim" COMMAND_FILE_PATH="$command" \
+    EXPECTED_LOGIN="$login" EXPECTED_SERVER="$server" \
+    DESTINEDFX_FILE_BRIDGE_PROFILE="$DATA/runtime/ea_file_bridge.json" \
+    "$ROOT/start_bridge_lightning.sh" >> "$LOGS/bridge.log" 2>&1 &
+  launcher=$!
+  write_pid bridge "$launcher"
+  for _ in $(seq 1 60); do
+    bridge_ok && break
+    sleep 1
+  done
+  bridge_ok || return 1
+  pid="$(bridge_pid_on_port)"
+  if [ -z "$pid" ]; then
+    echo "ERROR: the Bridge answered but its listener PID could not be verified." >&2
+    return 1
+  fi
+  _code_mtime="$(stat -c %Y "$ROOT/bridge/file_bridge.py" 2>/dev/null || echo 0)"
+  _pid_start="$(stat -c %Y "/proc/$pid" 2>/dev/null || echo 0)"
+  if [ "$_pid_start" -gt 0 ] && [ "$_pid_start" -lt "$_code_mtime" ]; then
+    echo "ERROR: Bridge pid $pid started before the current file_bridge.py; refusing to report it as restarted." >&2
+    return 1
+  fi
+  if [ -r "/proc/$pid/environ" ]; then
+    _proc_env="$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null || true)"
+    for _want in "BROKER=$BROKER" "MODE=$MODE_UP" "CLAIM_FILE_PATH=$claim" \
+                 "COMMAND_FILE_PATH=$command" "EXPECTED_LOGIN=$login" \
+                 "EXPECTED_SERVER=$server"; do
+      if ! printf '%s\n' "$_proc_env" | grep -qxF "$_want"; then
+        echo "ERROR: Bridge pid $pid is missing env $_want; refusing to report it as restarted." >&2
+        return 1
+      fi
+    done
+  fi
+  write_pid bridge "$pid"
+  printf 'BRIDGE RESTARTED pid=%s broker=%s mode=%s claim=%s head=%s\n' \
+    "$pid" "$BROKER" "$MODE_UP" "$claim" "$head"
+  printf 'pid=%s broker=%s mode=%s claim=%s head=%s\n' \
+    "$pid" "$BROKER" "$MODE_UP" "$claim" "$head" > "$DATA/runtime/bridge.active"
+  return 0
 }
 
 if [ "$LIST_BROKERS" = "1" ]; then
@@ -664,7 +774,7 @@ case "$FREE_KB" in
     fi
     ;;
 esac
-if start_bridge_bg; then
+if bridge_restart_for_run; then
   ok "Bridge answers on $BRIDGE_PORT"
 else
   echo "ERROR: the Bridge did not start. Last log lines:" >&2
@@ -921,6 +1031,7 @@ _EA_STATE_SERVER=""
 _EA_CONNECTED=""
 _EA_VIA=""
 _EA_TRADE_ALLOWED=""
+_BRIDGE_STATE_STALE=0
 _EA_LOGIN=""
 _EA_SERVER=""
 _EA_MODE=""
@@ -954,8 +1065,16 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
   done
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"
-  else
+  elif ! apply_claim_connection_fallback; then
     ea_attach_failure_detail
+  fi
+  if [ "$_EA_OK" = "1" ] && [ -z "$_EA_TRADE_ALLOWED" ]; then
+    _CLAIM_FACTS="$(claim_file_facts "$_EA_CLAIM_PATH" 2>/dev/null || true)"
+    if [ -n "$_CLAIM_FACTS" ]; then
+      IFS='|' read -r _ _ _ _ _EA_TRADE_ALLOWED _ <<EOF
+$_CLAIM_FACTS
+EOF
+    fi
   fi
 fi
 
@@ -993,6 +1112,9 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     fi
   else
     printf 'EA_ATTACHED=NO reason=no DestinedFXTraderEA OnInit/claim line in this launch (%s)\n' "${_ALGO_SEARCHED:-no baseline logs}"
+  fi
+  if [ "$_BRIDGE_STATE_STALE" = "1" ]; then
+    printf 'BRIDGE_STATE_STALE via=%s claim_file_fresh=YES\n' "${_EA_VIA:-none}"
   fi
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA_CONNECTED=YES reason=EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"

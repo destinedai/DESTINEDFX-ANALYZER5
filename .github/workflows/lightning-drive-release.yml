@@ -35,7 +35,7 @@ jobs:
       - name: Run the Bridge tests
         run: python -m pytest -q bridge
       - name: Run Lightning startup and EA contract tests
-        run: python -m pytest -q scripts/test_lightning_mt5_startup.py scripts/test_lightning_mt5_algo_diff.py mt5-ea/test_ea_source.py
+        run: python -m pytest -q scripts/test_lightning_mt5_startup.py scripts/test_lightning_mt5_algo_diff.py scripts/test_lightning_bridge_restart.py mt5-ea/test_ea_source.py
 
   debug-apk:
     name: Build debug APK

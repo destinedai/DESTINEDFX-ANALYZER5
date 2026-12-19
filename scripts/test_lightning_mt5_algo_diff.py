@@ -135,3 +135,25 @@ def test_drive_keeps_connected_and_trade_allowed_separate() -> None:
     algo_block = text[text.index('_ALGO_DISABLED_LINE="$(algo_disabled_line'):]
     algo_block = algo_block[: algo_block.index("printf 'CLAIM_FILE:")]
     assert "_EA_OK=0" not in algo_block
+
+
+def test_mt5_login_step5b_ignores_old_disabled_line(tmp_path: Path) -> None:
+    text = (Path(__file__).resolve().parent / "lightning" / "mt5_login.sh").read_text()
+    start = text.index("algo_disabled_after_launch() {")
+    end = text.index("\n}\n", start) + 3
+    function = text[start:end]
+    launch = tmp_path / "mt5_launch_hms"
+    launch.write_text("14:00:00\n")
+    shell = f"""
+set -u
+LAUNCH_HMS_FILE={launch}
+login_log_text() {{
+  printf '%s\\n' 'PK 0 13:42:16.465 Experts automated trading is disabled'
+  printf '%s\\n' 'PK 0 14:07:41.984 Experts automated trading is disabled'
+}}
+{function}
+algo_disabled_after_launch
+"""
+    result = subprocess.run(["bash", "-c", shell], check=True, text=True, capture_output=True)
+    assert "13:42" not in result.stdout
+    assert "14:07:41.984" in result.stdout

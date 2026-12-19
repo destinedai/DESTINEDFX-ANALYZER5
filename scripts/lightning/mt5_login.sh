@@ -23,6 +23,7 @@ SECRETS="$DATA/secrets"
 LOGS="$DATA/logs"
 LOG_BASELINE_FILE="$DATA/runtime/mt5_log_baseline"
 LAUNCH_EPOCH_FILE="$DATA/runtime/mt5_launch_epoch"
+LAUNCH_HMS_FILE="$DATA/runtime/mt5_launch_hms"
 mkdir -p "$SECRETS" "$LOGS" "$DATA/runtime"
 chmod 700 "$SECRETS" 2>/dev/null || true
 
@@ -310,6 +311,18 @@ login_log_text() {
   done <<EOF
 $(login_log_files)
 EOF
+}
+
+algo_disabled_after_launch() {
+  local launch line ts
+  launch="$(cat "$LAUNCH_HMS_FILE" 2>/dev/null || true)"
+  [ -n "$launch" ] || return 0
+  login_log_text | grep -aiE 'automated trading is disabled|automated trading disabled|autotrading disabled' | while IFS= read -r line; do
+    ts="$(printf '%s' "$line" | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -1 || true)"
+    if [ -z "$launch" ] || [ -z "$ts" ] || [[ "$ts" > "$launch" || "$ts" = "$launch" ]]; then
+      printf '%s\n' "$line"
+    fi
+  done | tail -n 1
 }
 
 login_proof_line() {
@@ -679,6 +692,7 @@ LAUNCH_LOG="$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5.log"
 echo "Launcher log: $LAUNCH_LOG"
 echo "Starting $BROKER MT5 for login $LOGIN on $SERVER (password hidden)"
 date +%s > "$LAUNCH_EPOCH_FILE"
+date +%H:%M:%S > "$LAUNCH_HMS_FILE"
 date -u +%FT%TZ > "$DATA/runtime/mt5_launch_iso"
 nohup "$WINE_BIN" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" \
   >> "$LAUNCH_LOG" 2>&1 &
@@ -744,7 +758,7 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
   fi
   [ -n "$SYNC" ] && echo "Sync (MT5 log): $(printf '%s' "$SYNC" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
-  _algo_disabled="$(login_log_text | grep -aiE 'automated trading is disabled' | tail -n 1 || true)"
+  _algo_disabled="$(algo_disabled_after_launch || true)"
   if [ -n "$_algo_disabled" ]; then
     echo "ALGO TRADING: automated_trading=DISABLED source=$(printf '%s' "$_algo_disabled" | sed 's/^[[:space:]]*//')"
     echo "WARNING: MT5 still reports automated trading disabled; check $CONFIG_LINUX and $TERMINAL_DIR/Config/terminal.ini" >&2
