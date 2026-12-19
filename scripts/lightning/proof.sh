@@ -45,10 +45,18 @@ else
 fi
 echo
 echo "== MT5 window =="
-if command -v xdotool >/dev/null 2>&1; then
-  WID="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+  WID="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
+  [ -z "$WID" ] && WID="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name 'MetaTrader' 2>/dev/null | head -1 || true)"
+  if [ -n "$WID" ]; then
+    _WT="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$WID" WM_NAME 2>/dev/null || true)"
+    case "$_WT" in *"Default IME"*|*"default ime"*) WID="" ;; esac
+  fi
   if [ -z "$WID" ]; then
     for C in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --onlyvisible '' 2>/dev/null || true); do
+      _WT="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$C" WM_NAME 2>/dev/null || true)"
+      case "$_WT" in *"Default IME"*|*"default ime"*) continue ;; esac
+      case "$_WT" in *MetaTrader*) ;; *) continue ;; esac
       G="$(DISPLAY="${DISPLAY:-:1}" xdotool "$C" getwindowgeometry 2>/dev/null || true)"
       WH="$(printf '%s\n' "$G" | grep -oE '[0-9]+x[0-9]+' | head -1 || true)"
       W="${WH%%x*}"; H="${WH##*x}"
@@ -64,10 +72,10 @@ if command -v xdotool >/dev/null 2>&1; then
     DISPLAY="${DISPLAY:-:1}" xwd -silent -id "$WID" -out "$LOGS/mt5-window.xwd" 2>/dev/null || true
     echo "capture=$LOGS/mt5-window.xwd ($(stat -c%s "$LOGS/mt5-window.xwd" 2>/dev/null || echo 0) bytes)"
   else
-    echo "window: none >400x200 with MetaTrader title found"
+    echo "window: none (Default IME ignored; no MetaTrader/login window yet)"
   fi
 else
-  echo "window: xdotool missing"
+  echo "window: xdotool/xprop missing"
 fi
 echo "mt5_log=$LOGS/mt5.log ($(stat -c%s "$LOGS/mt5.log" 2>/dev/null || echo 0) bytes)"
 tail -n 8 "$LOGS/mt5.log" 2>/dev/null | grep -vE 'wine_owned_bin: command not found|ERROR: no wine-staging found|Run ./drivesh first' | tail -n 5 || true
@@ -104,6 +112,7 @@ if [ -z "$_PROOF_MODE" ] && [ -s "$RUN/active_mode" ]; then
 fi
 _PROOF_MODE="$(printf '%s' "${_PROOF_MODE:-${MT5_MODE:-demo}}" | tr 'a-z' 'A-Z')"
 _PROOF_SECRET="$(mt5_secret_file_for "$_PROOF_BROKER" "$_PROOF_MODE" "$ROOT" 2>/dev/null || true)"
+_PROOF_WINDOW_LINE=""
 _PROOF_LOGIN="${_PROOF_LOGIN:-}"
 _PROOF_SERVER="${_PROOF_SERVER:-}"
 if [ -f "$_PROOF_SECRET" ]; then
@@ -114,6 +123,15 @@ if [ -f "$_PROOF_SECRET" ]; then
   echo "source=$_PROOF_SECRET mode=$(printf '%s' "${_PROOF_FILE_MODE:-$_PROOF_MODE}" | tr 'A-Z' 'a-z') login_set=$([ -n "$_PROOF_LOGIN" ] && echo yes || echo no) login=${_PROOF_LOGIN:-unset} server=${_PROOF_SERVER:-unset} password_set=$([ -n "$_PROOF_PASSWORD" ] && echo yes || echo no)"
 else
   echo "source=environment mode=$MT5_MODE login_set=$([ -n "${MT5_LOGIN:-}" ] && echo yes || echo no) login=${MT5_LOGIN:-unset} server=${MT5_SERVER:-unset} password_set=$([ -n "${MT5_PASSWORD:-}" ] && echo yes || echo no)"
+fi
+# The MT5 window title is a valid login proof when the log is buffered.
+if [ -n "$_PROOF_LOGIN" ] && [ -n "$_PROOF_SERVER" ] && command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
+  for _wid in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name "$_PROOF_LOGIN - $_PROOF_SERVER" 2>/dev/null) \
+              $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
+    _wt="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$_wid" WM_NAME 2>/dev/null || true)"
+    case "$_wt" in *"Default IME"*|*"default ime"*) continue ;; esac
+    case "$_wt" in *"$_PROOF_LOGIN"*"$_PROOF_SERVER"*) _PROOF_WINDOW_LINE="$_wt"; break ;; esac
+  done
 fi
 echo
 echo "== Analyzer feed EA =="
@@ -175,54 +193,103 @@ echo
 echo "== EA attach proof =="
 _PROOF_LOGIN_LINE=""
 _PROOF_ATTACH_LINE=""
+_PROOF_ATTACH_FILE=""
 _PROOF_LOG_TEXT=""
+_PROOF_SEARCHED=""
 _PROOF_RUN_EPOCH=0
 [ -s "$RUN/active_mode" ] && _PROOF_RUN_EPOCH="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
 if [ -n "$_EA_TERMINAL" ]; then
-  _PROOF_LOG_TEXT="$(
-    for _d in "$_EA_TERMINAL"; do
-      for _sub in logs Logs MQL5/logs MQL5/Logs; do
-        [ -d "$_d/$_sub" ] || continue
-        for _f in "$_d/$_sub"/*.log; do
-          [ -f "$_f" ] || continue
-          case "$(basename "$_f" | tr 'A-Z' 'a-z')" in *metaeditor*|*compile*) continue ;; esac
-          # Ignore a line left by an earlier terminal run.
-          [ "$(stat -c %Y "$_f" 2>/dev/null || echo 0)" -ge "$_PROOF_RUN_EPOCH" ] || continue
-          tr -d '\0' < "$_f" 2>/dev/null || true
-        done
+  for _d in "$_EA_TERMINAL"; do
+    for _sub in logs Logs MQL5/logs MQL5/Logs; do
+      [ -d "$_d/$_sub" ] || continue
+      for _f in "$_d/$_sub"/*.log; do
+        [ -f "$_f" ] || continue
+        case "$(basename "$_f" | tr 'A-Z' 'a-z')" in *metaeditor*|*compile*) continue ;; esac
+        # Ignore a line left by an earlier terminal run.
+        [ "$(stat -c %Y "$_f" 2>/dev/null || echo 0)" -ge "$_PROOF_RUN_EPOCH" ] || continue
+        _PROOF_SEARCHED="${_PROOF_SEARCHED}${_PROOF_SEARCHED:+,}$_f"
+        _text="$(tr -d '\0' < "$_f" 2>/dev/null || true)"
+        _PROOF_LOG_TEXT="${_PROOF_LOG_TEXT}${_text}"$'\n'
+        _line="$(printf '%s\n' "$_text" | grep -aE 'DestinedFXTraderEA|FILE BRIDGE|OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim' | tail -n 1 || true)"
+        if [ -n "$_line" ]; then _PROOF_ATTACH_FILE="$_f"; _PROOF_ATTACH_LINE="$_line"; fi
       done
     done
-  )"
+  done
   if [ -n "$_PROOF_LOGIN" ] && [ -n "$_PROOF_SERVER" ]; then
     _PROOF_LOGIN_LINE="$(printf '%s\n' "$_PROOF_LOG_TEXT" | grep -aiF "authorized on $_PROOF_SERVER" | grep -F "$_PROOF_LOGIN" | tail -n 1 || true)"
+    [ -n "$_PROOF_LOGIN_LINE" ] || _PROOF_LOGIN_LINE="$(printf '%s\n' "$_PROOF_LOG_TEXT" | grep -aiF "$_PROOF_LOGIN - $_PROOF_SERVER" | tail -n 1 || true)"
   fi
-  _PROOF_ATTACH_LINE="$(printf '%s\n' "$_PROOF_LOG_TEXT" | grep -aE 'DestinedFXTraderEA (OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim)' | tail -n 1 || true)"
 fi
-if [ -n "$_PROOF_LOGIN_LINE" ]; then
+if [ -n "$_PROOF_LOGIN_LINE" ] || [ -n "$_PROOF_WINDOW_LINE" ]; then
   echo "MT5_LOGIN=YES login=$_PROOF_LOGIN server=$_PROOF_SERVER mode=$_PROOF_MODE"
 else
-  echo "MT5_LOGIN=NO reason=no authorization line for $_PROOF_LOGIN @ $_PROOF_SERVER in $_EA_TERMINAL/logs"
+  echo "MT5_LOGIN=NO reason=no authorization line or matching window title for $_PROOF_LOGIN @ $_PROOF_SERVER in ${_PROOF_SEARCHED:-$_EA_TERMINAL/logs}"
 fi
+_P_CLAIM=""
+_PROFILE="$DATA/runtime/ea_file_bridge.json"
+if [ -s "$_PROFILE" ]; then
+  _P_CLAIM="$(grep -o '"claim_path": *"[^"]*"' "$_PROFILE" 2>/dev/null | head -1 | cut -d'"' -f4 || true)"
+fi
+[ -n "$_P_CLAIM" ] || _P_CLAIM="${_EA_TERMINAL:-}/MQL5/Files/destinedfx_claim.json"
 if [ -n "$_PROOF_ATTACH_LINE" ]; then
-  echo "EA_ATTACHED=YES reason=$(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+  echo "EA_ATTACHED=YES reason=${_PROOF_ATTACH_FILE}: $(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+elif [ -s "$_P_CLAIM" ]; then
+  _PROOF_CLAIM_AGE=$(( $(date +%s) - $(stat -c %Y "$_P_CLAIM" 2>/dev/null || echo 0) ))
+  if [ "$_PROOF_CLAIM_AGE" -le 15 ]; then
+    echo "EA_ATTACHED=YES reason=claim file $_P_CLAIM written age=${_PROOF_CLAIM_AGE}s"
+  else
+    echo "EA_ATTACHED=NO reason=claim file stale age=${_PROOF_CLAIM_AGE}s at $_P_CLAIM"
+  fi
 else
-  _WHY="no DestinedFXTraderEA OnInit/claim line in $_EA_TERMINAL/logs"
+  _WHY="no DestinedFXTraderEA OnInit/claim line in ${_PROOF_SEARCHED:-$_EA_TERMINAL/logs}"
   [ -s "$_BOT_EX5" ] || _WHY="DestinedFXTraderEA.ex5 missing at $_BOT_EX5"
   [ -f "$_EA_CFG" ] || _WHY="startup config missing at $_EA_CFG"
   echo "EA_ATTACHED=NO reason=$_WHY"
 fi
-if [ -s "$LOGS/proof-host-state.json" ] && grep -q '"connected": *true' "$LOGS/proof-host-state.json" 2>/dev/null; then
-  _P_LOGIN="$(grep -o '"login": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
-  _P_SERVER="$(grep -o '"server": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
-  _P_MODE="$(grep -o '"account_mode": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
-  _P_BROKER="$(grep -o '"broker": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
-  _P_VIA="$(grep -o '"via": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
-  echo "EA_CONNECTED=YES reason=EA CONNECTED login=${_P_LOGIN:-?} server=${_P_SERVER:-?} mode=${_P_MODE:-?} broker=${_P_BROKER:-?} via=${_P_VIA:-heartbeat}"
+_P_JSON="$LOGS/proof-host-state.json"
+if [ ! -s "$_P_JSON" ] || ! grep -q '"connected"' "$_P_JSON" 2>/dev/null; then
+  if [ -s "$_P_CLAIM" ]; then
+    _P_MTIME="$(stat -c %Y "$_P_CLAIM" 2>/dev/null || echo 0)"
+    _P_CLAIM_AGE=$(( $(date +%s) - _P_MTIME ))
+    if [ "$_P_CLAIM_AGE" -gt 15 ]; then
+      echo "EA_CONNECTED=NO reason=claim file stale age=${_P_CLAIM_AGE}s at $_P_CLAIM"
+    else
+      echo "EA_CONNECTED=NO reason=no host state; claim file age=${_P_CLAIM_AGE}s at $_P_CLAIM"
+    fi
+  else
+    echo "EA_CONNECTED=NO reason=no claim file at $_P_CLAIM"
+  fi
 else
-  echo "EA_CONNECTED=NO reason=$(grep -o '"last_error": *"[^"]*"' "$LOGS/proof-host-state.json" 2>/dev/null | head -1 | cut -d'"' -f4)"
+  _P_LOGIN="$(grep -o '"login": *"[^"]*"' "$_P_JSON" | head -1 | cut -d'"' -f4)"
+  _P_SERVER="$(grep -o '"server": *"[^"]*"' "$_P_JSON" | head -1 | cut -d'"' -f4)"
+  _P_MODE="$(grep -o '"account_mode": *"[^"]*"' "$_P_JSON" | head -1 | cut -d'"' -f4)"
+  _P_BROKER="$(grep -o '"broker": *"[^"]*"' "$_P_JSON" | head -1 | cut -d'"' -f4)"
+  _P_VIA="$(grep -o '"via": *"[^"]*"' "$_P_JSON" | head -1 | cut -d'"' -f4)"
+  _P_CONNECTED="$(grep -o '"connected": *[a-z]*' "$_P_JSON" | head -1 | sed 's/.*: *//')"
+  _P_ERR="$(grep -o '"last_error": *"[^"]*"' "$_P_JSON" | head -1 | cut -d'"' -f4)"
+  _P_AGE="$(grep -o '"heartbeat_age_seconds": *[-0-9]*' "$_P_JSON" | head -1 | sed 's/.*: *//')"
+  case "$_P_AGE" in ''|*[!0-9]*) _P_AGE=9999 ;; esac
+  if [ "$_P_CONNECTED" = "true" ] && [ "$_P_VIA" = "file" ] && [ "$_P_AGE" -le 15 ] && [ -z "$_P_ERR" ] \
+     && [ -n "$_P_LOGIN" ] && [ -n "$_P_SERVER" ] \
+     && [ "$_P_LOGIN" = "${_PROOF_LOGIN:-}" ] && [ "$_P_SERVER" = "${_PROOF_SERVER:-}" ]; then
+    echo "EA_CONNECTED=YES reason=EA CONNECTED login=$_P_LOGIN server=$_P_SERVER mode=$_P_MODE broker=$_P_BROKER via=file"
+  elif [ "$_P_VIA" != "file" ]; then
+    echo "EA_CONNECTED=NO reason=stale heartbeat cleared, no fresh claim file at $_P_CLAIM (via=${_P_VIA:-none})"
+  elif [ -n "$_P_ERR" ]; then
+    echo "EA_CONNECTED=NO reason=$_P_ERR"
+  elif [ "$_P_AGE" -gt 15 ]; then
+    echo "EA_CONNECTED=NO reason=claim file stale age=${_P_AGE}s at $_P_CLAIM"
+  elif [ -z "$_P_LOGIN" ] || [ -z "$_P_SERVER" ]; then
+    echo "EA_CONNECTED=NO reason=stale heartbeat cleared, no fresh claim file at $_P_CLAIM (login/server empty)"
+  elif [ "$_P_LOGIN" != "${_PROOF_LOGIN:-}" ] || [ "$_P_SERVER" != "${_PROOF_SERVER:-}" ]; then
+    echo "EA_CONNECTED=NO reason=claim mismatch expected=login=${_PROOF_LOGIN:-?} server=${_PROOF_SERVER:-?} actual=login=$_P_LOGIN server=$_P_SERVER at $_P_CLAIM"
+  else
+    echo "EA_CONNECTED=NO reason=no fresh claim file at $_P_CLAIM"
+  fi
 fi
 [ -n "$_PROOF_LOGIN_LINE" ] && printf 'MT5 proof: %s\n' "$(printf '%s' "$_PROOF_LOGIN_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
-[ -n "$_PROOF_ATTACH_LINE" ] && printf 'EA proof: %s\n' "$(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+[ -z "$_PROOF_LOGIN_LINE" ] && [ -n "$_PROOF_WINDOW_LINE" ] && printf 'MT5 proof (window): %s\n' "$(printf '%s' "$_PROOF_WINDOW_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+[ -n "$_PROOF_ATTACH_LINE" ] && printf 'EA proof: %s: %s\n' "$_PROOF_ATTACH_FILE" "$(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
 if [ -s "$LOGS/bridge.log" ]; then
   grep -a 'EA CONNECTED' "$LOGS/bridge.log" | tail -n 5 || true
 fi
