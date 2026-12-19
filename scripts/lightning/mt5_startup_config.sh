@@ -110,6 +110,7 @@ write_mt5_startup_config() {
     printf '\r\n[WebRequest]\r\n'
     printf 'AllowWebRequest=1\r\n'
     printf 'URL=http://127.0.0.1:8000\r\n'
+    printf 'URL0=http://127.0.0.1:8000\r\n'
     printf 'URL1=http://localhost:8000\r\n'
   } > "$config_linux"
   chmod 600 "$config_linux" 2>/dev/null || true
@@ -156,8 +157,10 @@ for i, line in enumerate(lines):
 urls = ['http://127.0.0.1:8000', 'http://localhost:8000']
 if start is None:
     lines += ['', '[WebRequest]', 'AllowWebRequest=1']
-    for n, url in enumerate(urls):
-        lines.append(('URL' if n == 0 else f'URL{n}') + '=' + url)
+    lines.append('URL=' + urls[0])
+    lines.append('URL0=' + urls[0])
+    for n, url in enumerate(urls[1:], start=1):
+        lines.append(f'URL{n}=' + url)
 else:
     section = lines[start + 1:end]
     allowed = False
@@ -175,6 +178,8 @@ else:
             while any(x.strip().lower().startswith(f'url{n}=') for x in section):
                 n += 1
             section.append(f'URL{n}={url}')
+    if not any(x.strip().lower().startswith('url0=') for x in section):
+        section.append('URL0=' + urls[0])
     lines = lines[:start + 1] + section + lines[end:]
 p.write_bytes(('\r\n'.join(lines) + '\r\n').encode('utf-8'))
 PY_WEBREQUEST
