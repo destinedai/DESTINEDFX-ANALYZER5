@@ -103,12 +103,13 @@ write_mt5_startup_config() {
     printf 'Enabled=1\r\n'
     printf 'Account=0\r\n'
     printf 'Profile=0\r\n'
+    printf 'AllowWebRequest=true\r\n'
     printf '\r\n[Expert]\r\n'
     printf 'AllowLive=true\r\n'
     printf 'AllowImport=true\r\n'
     printf 'AllowWebRequest=true\r\n'
     printf '\r\n[WebRequest]\r\n'
-    printf 'AllowWebRequest=1\r\n'
+    printf 'AllowWebRequest=true\r\n'
     printf 'URL=http://127.0.0.1:8000\r\n'
     printf 'URL0=http://127.0.0.1:8000\r\n'
     printf 'URL1=http://localhost:8000\r\n'
@@ -174,7 +175,7 @@ else:
 text = text.replace('\r\n', '\n')
 lines = text.splitlines()
 if p.name.lower() == 'experts.ini' and not any(x.strip().lower() == '[experts]' for x in lines):
-    lines = ['[Experts]', 'AllowLiveTrading=1', 'AllowDllImport=1', 'Enabled=1', 'Account=0', 'Profile=0'] + lines
+    lines = ['[Experts]', 'AllowLiveTrading=1', 'AllowDllImport=1', 'Enabled=1', 'Account=0', 'Profile=0', 'AllowWebRequest=true'] + lines
 start = None
 end = len(lines)
 for i, line in enumerate(lines):
@@ -187,7 +188,7 @@ for i, line in enumerate(lines):
         break
 urls = ['http://127.0.0.1:8000', 'http://localhost:8000']
 if start is None:
-    lines += ['', '[WebRequest]', 'AllowWebRequest=1']
+    lines += ['', '[WebRequest]', 'AllowWebRequest=true']
     lines.append('URL=' + urls[0])
     lines.append('URL0=' + urls[0])
     for n, url in enumerate(urls[1:], start=1):
@@ -197,11 +198,11 @@ else:
     allowed = False
     for idx, line in enumerate(section):
         if line.strip().lower().startswith('allowwebrequest='):
-            section[idx] = 'AllowWebRequest=1'
+            section[idx] = 'AllowWebRequest=true'
             allowed = True
             break
     if not allowed:
-        section.insert(0, 'AllowWebRequest=1')
+        section.insert(0, 'AllowWebRequest=true')
     existing_urls = [x.split('=', 1)[1].strip() for x in section
                      if x.strip().lower().startswith('url') and '=' in x]
     ordered = []

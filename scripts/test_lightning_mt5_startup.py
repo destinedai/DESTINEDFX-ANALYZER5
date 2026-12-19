@@ -95,7 +95,7 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
 
     common = (terminal / "Config" / "common.ini").read_text(encoding="utf-8")
     assert common.count("[WebRequest]") == 1
-    assert "AllowWebRequest=1" in common
+    assert "AllowWebRequest=true" in common
     assert "http://127.0.0.1:8000" in common
     assert "http://localhost:8000" in common
 
@@ -142,7 +142,7 @@ def test_webrequest_urls_are_added_to_an_existing_section(tmp_path):
         text=True,
     )
     common = (terminal / "config" / "common.ini").read_text(encoding="utf-8")
-    assert "AllowWebRequest=1" in common
+    assert "AllowWebRequest=true" in common
     assert "http://example.test" in common
     assert "http://127.0.0.1:8000" in common
     assert "http://localhost:8000" in common
