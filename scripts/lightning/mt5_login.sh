@@ -347,7 +347,10 @@ ea_attach_proof() {
   [ -n "$ea" ] || { echo "EA ATTACH: no [StartUp] Expert in $cfg" >&2; return 1; }
   for i in $(seq 1 30); do
     text="$(login_log_text)"
-    line="$(printf '%s\n' "$text" | grep -aE "${ea} (OnInit|CLAIMED|HEARTBEAT OK)" | tail -n 1 || true)"
+    # MT5 can flush an older buffered line after the byte baseline. Only a
+    # line stamped with the current minute proves this launch attached.
+    now_hm="$(date +%H:%M)"
+    line="$(printf '%s\n' "$text" | grep -aE "${ea} (OnInit|CLAIMED|HEARTBEAT OK)" | grep -aE "[[:space:]]${now_hm}:" | tail -n 1 || true)"
     if [ -n "$line" ]; then
       echo "EA ATTACHED: $(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-220)"
       return 0
