@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -125,6 +126,21 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     assert "name=DestinedFXTraderEA" in template_text
     assert "path=Experts\\DestinedFXTraderEA.ex5" in template_text
     assert f"InpExpectedAccountMode={mode}" in template_text
+
+    common_path = terminal / "Config" / "common.ini"
+    common_path.write_text(
+        common_path.read_text(encoding="utf-8").replace("Enabled=1", "Enabled=0").replace("AllowLiveTrading=1", "AllowLiveTrading=0"),
+        encoding="utf-8",
+    )
+    ensured = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/lightning/mt5_algo_diff.py"),
+         "ensure", str(terminal), str(prefix)],
+        check=True, capture_output=True, text=True,
+    )
+    assert "ALGO_CONFIG_KEY:" in ensured.stdout
+    assert "key=Enabled value=1" in ensured.stdout
+    assert "key=AllowLiveTrading value=1" in ensured.stdout
+    assert "ALGO_CONFIG_ENSURE: files=" in ensured.stdout
 
 
 def test_webrequest_urls_are_added_to_an_existing_section(tmp_path):

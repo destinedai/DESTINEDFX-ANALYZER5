@@ -18,6 +18,14 @@ SECTION_KEYS = {
     "trade": {"allowlivetrading"},
 }
 DISABLED = {"0", "false", "no", "off", "disabled"}
+ENSURE_INI = (
+    ("Experts", "Enabled", "1"),
+    ("Experts", "AllowLiveTrading", "1"),
+    ("Experts", "AllowDllImport", "1"),
+    ("Experts", "Account", "0"),
+    ("Experts", "Profile", "0"),
+    ("Common", "AllowAlgoTrading", "1"),
+)
 
 
 def is_disabled(value: str) -> bool:
@@ -247,6 +255,49 @@ def diff(before_path: Path, after_path: Path, apply: bool) -> int:
     return 0
 
 
+def _algo_ini(path: Path) -> bool:
+    name = path.name.lower()
+    return path.suffix.lower() == ".ini" and (
+        name in {"common.ini", "terminal.ini", "experts.ini"}
+        or name.startswith("destinedfx-")
+    )
+
+
+def ensure(roots: list[Path]) -> int:
+    """Write the documented Algo Trading keys to real terminal INIs.
+
+    `[Experts] Enabled=1` is the terminal's Algo Trading toolbar state;
+    `AllowLiveTrading=1` is the EA trade permission. `Account=0` and
+    `Profile=0` stop a login/profile restore from turning Algo Trading off.
+    """
+    files: set[Path] = set()
+    for root in roots:
+        if root.is_file():
+            candidates = [root]
+        elif root.is_dir():
+            candidates = list(root.rglob("*.ini"))
+        else:
+            continue
+        for path in candidates:
+            if path.is_file() and _algo_ini(path):
+                files.add(path.resolve())
+    changed = 0
+    for path in sorted(files):
+        for section, key, value in ENSURE_INI:
+            values = parse(read_text(path)[0])
+            current = values.get((section.lower(), key.lower()))
+            if current is not None and current[2].strip().lower() == value.lower():
+                continue
+            set_key(path, section, key, value)
+            changed += 1
+            print(
+                f"ALGO_CONFIG_KEY: file={path} section={section} "
+                f"key={key} value={value}"
+            )
+    print(f"ALGO_CONFIG_ENSURE: files={len(files)} changed={changed}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -257,10 +308,14 @@ def main() -> int:
     compare.add_argument("before", type=Path)
     compare.add_argument("after", type=Path)
     compare.add_argument("--apply", action="store_true")
+    enforce = sub.add_parser("ensure")
+    enforce.add_argument("roots", nargs="+", type=Path)
     args = parser.parse_args()
     if args.command == "snapshot":
         snapshot(args.roots, args.output)
         return 0
+    if args.command == "ensure":
+        return ensure(args.roots)
     return diff(args.before, args.after, args.apply)
 
 

@@ -69,6 +69,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "equity": None,
         "connected": False,
         "ea_state": "OFFLINE",
+        "trading_enabled": False,
         "trade_allowed": False,
         "heartbeat_age_seconds": None,
         "open_positions": 0,
@@ -120,7 +121,8 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "equity": claim.get("equity"),
         "connected": True,
         "ea_state": "ONLINE",
-        "trade_allowed": bool(claim.get("trade_allowed", True)),
+        "trading_enabled": bool(claim.get("trading_enabled", False)),
+        "trade_allowed": bool(claim.get("trade_allowed", False)),
         "last_error": "",
     })
     return base

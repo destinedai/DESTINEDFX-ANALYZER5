@@ -78,6 +78,7 @@ int QuoteFreshnessSeconds(string sym){
 bool QuoteFresh(string sym,MqlTick &q){return q.time>0&&TimeCurrent()>=q.time&&TimeCurrent()-q.time<=QuoteFreshnessSeconds(sym);}
 string g_state="READY",g_terminalToken="",g_terminalId="",g_lastSignal="",g_lastReason="Not started",g_lastError="";
 bool g_fileBridge=false;
+bool g_tradingEnabled=false;
 bool g_stopCloseoutPending=false; datetime g_lastStopCloseoutAttemptUtc=0;
 string g_eaInstanceId="";
 long g_eaStartedAtMs=0;
@@ -1485,9 +1486,12 @@ bool WriteClaimFile(){
    if(symbol=="")symbol=Symbol();
    string period=ActiveChartTimeframeLabel();
    double balance=AccountInfoDouble(ACCOUNT_BALANCE),equity=AccountInfoDouble(ACCOUNT_EQUITY);
-   bool tradeAllowed=MQLInfoInteger(MQL_TRADE_ALLOWED)&&AccountInfoInteger(ACCOUNT_TRADE_ALLOWED);
-   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"actual_mode\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"trade_allowed\":%s}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,(long)TimeGMT(),Esc(BrokerAccountMode()),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),tradeAllowed?"true":"false");
+   bool terminalTradeAllowed=TerminalInfoInteger(TERMINAL_TRADE_ALLOWED);
+   bool mqlTradeAllowed=MQLInfoInteger(MQL_TRADE_ALLOWED);
+   bool accountTradeAllowed=AccountInfoInteger(ACCOUNT_TRADE_ALLOWED);
+   bool tradeAllowed=g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed;
+   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"actual_mode\":\"%s\",\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"trade_allowed\":%s}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,(long)TimeGMT(),Esc(BrokerAccountMode()),Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",tradeAllowed?"true":"false");
    bool ok=AtomicWrite(InpFileClaim,body);
    if(ok){g_lastHeartbeatAcceptedUtc=TimeGMT();g_lastAuthenticatedBridgeUtc=TimeGMT();}
    return ok;
@@ -1502,7 +1506,21 @@ void PollFileCommand(){
    FileDelete(InpFileCommand);
    string action=JStr(body,"action");
    if(action=="")return;
-   PrintFormat("DestinedFXTraderEA FILE COMMAND action=%s",action);
+   string requested=JStr(body,"trading_enabled","");
+   if(action=="START"||action=="RESUME"||action=="ENABLE_TRADING"){
+      g_tradingEnabled=(requested!="false");
+      if(g_tradingEnabled&&TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)&&MQLInfoInteger(MQL_TRADE_ALLOWED)&&AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)&&(action=="START"||action=="RESUME"))g_state="RUNNING";
+   }else if(action=="STOP"||action=="EMERGENCY_STOP"){
+      g_tradingEnabled=false;
+      g_state="STOPPED";
+   }else if(action=="PAUSE"){
+      g_tradingEnabled=false;
+      g_state="PAUSED";
+   }
+   PrintFormat("DestinedFXTraderEA FILE COMMAND action=%s trading_enabled=%s internal_trading_enabled=%s state=%s terminal_trade_allowed=%d mql_trade_allowed=%d",
+      action,requested!=""?requested:"<none>",g_tradingEnabled?"true":"false",g_state,
+      (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),(int)MQLInfoInteger(MQL_TRADE_ALLOWED));
+   WriteClaimFile();
 }
 void Heartbeat(){
    if(g_fileBridge){WriteClaimFile();return;}

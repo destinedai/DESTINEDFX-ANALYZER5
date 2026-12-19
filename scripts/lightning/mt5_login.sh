@@ -665,6 +665,8 @@ sleep 2
 snapshot_mt5_configs "$_ALGO_AFTER"
 write_mt5_configs
 algo_config_diff
+"${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_algo_diff.py" ensure \
+  "$TERMINAL_DIR" "$WINEPREFIX/drive_c" "$CONFIG_LINUX" || true
 write_file_bridge_profile
 echo "ALGO TRADING: broker=$BROKER mode=$MODE enabled=1 config=$CONFIG_LINUX"
 if ! grep -aq '^AllowAlgoTrading=1' "$CONFIG_LINUX" || ! grep -aq '^AllowLiveTrading=1' "$CONFIG_LINUX"; then

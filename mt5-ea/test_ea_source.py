@@ -603,6 +603,19 @@ def test_ea_has_file_bridge_claim_and_command_files():
     assert "if(g_fileBridge){WriteClaimFile();return;}" in source
 
 
+def test_ea_requires_internal_enable_and_real_terminal_flags():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    claim = source[source.index("bool WriteClaimFile(){") : source.index("void PollFileCommand(){")]
+    assert "bool g_tradingEnabled=false;" in source
+    assert "g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed" in claim
+    assert '\\"trading_enabled\\":%s' in claim
+    assert '\\"terminal_trade_allowed\\":%s' in claim
+    assert '\\"mql_trade_allowed\\":%s' in claim
+    assert 'action=="ENABLE_TRADING"' in source
+    assert "g_tradingEnabled=(requested!=\"false\")" in source
+    assert "FileDelete(InpFileCommand)" in source
+
+
 def test_oninit_writes_claim_before_any_validation_return():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     init = source[source.index("int OnInit()") : source.index("void OnDeinit(")]

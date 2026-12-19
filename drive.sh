@@ -221,6 +221,72 @@ ea_claim_path() {
   printf '%s\n' "$dir/MQL5/Files/destinedfx_claim.json"
 }
 
+ea_command_path() {
+  local dir profile command
+  profile="$DATA/runtime/ea_file_bridge.json"
+  if [ -s "$profile" ]; then
+    command="$(grep -o '"command_path": *"[^"]*"' "$profile" 2>/dev/null | head -1 | cut -d'"' -f4 || true)"
+    [ -n "$command" ] && { printf '%s\n' "$command"; return 0; }
+  fi
+  dir="$(broker_terminal_dir)"
+  [ -n "$dir" ] || return 1
+  printf '%s\n' "$dir/MQL5/Files/destinedfx_command.json"
+}
+
+claim_trade_fields() {
+  local path="$1"
+  "${PYTHON_BIN:-python3}" - "$path" 2>/dev/null <<'PY_CLAIM_TRADE'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+def flag(key):
+    value = d.get(key)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value).strip().lower() if value is not None else "unknown"
+print("%s|%s|%s|%s" % (
+    flag("trading_enabled"), flag("trade_allowed"),
+    flag("terminal_trade_allowed"), flag("mql_trade_allowed")))
+PY_CLAIM_TRADE
+}
+
+ea_queue_trading_enable() {
+  local command="$1"
+  mkdir -p "$(dirname "$command")" 2>/dev/null || return 1
+  "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/ea_trade_enable.py" "$command"
+}
+
+ea_wait_trading_enabled() {
+  local claim="$1" timeout="${EA_TRADING_ENABLE_TIMEOUT:-30}" deadline fields
+  local enabled allowed terminal mql
+  deadline=$(( $(date +%s) + timeout ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    fields="$(claim_trade_fields "$claim" 2>/dev/null || true)"
+    if [ -n "$fields" ]; then
+      IFS='|' read -r enabled allowed terminal mql <<EOF
+$fields
+EOF
+      if [ "$enabled" = "true" ] && [ "$allowed" = "true" ]; then
+        printf 'EA_TRADING_ENABLE: acknowledged trading_enabled=true trade_allowed=true terminal_trade_allowed=%s mql_trade_allowed=%s\n' "$terminal" "$mql"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  fields="$(claim_trade_fields "$claim" 2>/dev/null || true)"
+  enabled="unknown"; allowed="unknown"; terminal="unknown"; mql="unknown"
+  if [ -n "$fields" ]; then
+    IFS='|' read -r enabled allowed terminal mql <<EOF
+$fields
+EOF
+  fi
+  printf 'EA_TRADING_ENABLE: NO acknowledgement trading_enabled=%s trade_allowed=%s terminal_trade_allowed=%s mql_trade_allowed=%s\n' \
+    "$enabled" "$allowed" "$terminal" "$mql"
+  return 1
+}
+
 run_log_text() {
   local baseline="$DATA/runtime/mt5_log_baseline" f off size
   [ -s "$baseline" ] || return 0
@@ -1031,6 +1097,9 @@ _EA_STATE_SERVER=""
 _EA_CONNECTED=""
 _EA_VIA=""
 _EA_TRADE_ALLOWED=""
+_EA_TRADE_ENABLED=""
+_EA_TERMINAL_TRADE_ALLOWED=""
+_EA_MQL_TRADE_ALLOWED=""
 _BRIDGE_STATE_STALE=0
 _EA_LOGIN=""
 _EA_SERVER=""
@@ -1068,12 +1137,25 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
   elif ! apply_claim_connection_fallback; then
     ea_attach_failure_detail
   fi
-  if [ "$_EA_OK" = "1" ] && [ -z "$_EA_TRADE_ALLOWED" ]; then
-    _CLAIM_FACTS="$(claim_file_facts "$_EA_CLAIM_PATH" 2>/dev/null || true)"
-    if [ -n "$_CLAIM_FACTS" ]; then
-      IFS='|' read -r _ _ _ _ _EA_TRADE_ALLOWED _ <<EOF
+  if [ "$_EA_OK" = "1" ]; then
+    _EA_COMMAND_PATH="$(ea_command_path 2>/dev/null || true)"
+    if [ -n "$_EA_COMMAND_PATH" ] && ea_queue_trading_enable "$_EA_COMMAND_PATH"; then
+      ea_wait_trading_enabled "$_EA_CLAIM_PATH" || true
+    else
+      printf 'EA_TRADING_ENABLE: NO queued reason=command path unavailable\n'
+    fi
+    _CLAIM_TRADE_FIELDS="$(claim_trade_fields "$_EA_CLAIM_PATH" 2>/dev/null || true)"
+    if [ -n "$_CLAIM_TRADE_FIELDS" ]; then
+      IFS='|' read -r _EA_TRADE_ENABLED _EA_TRADE_ALLOWED _EA_TERMINAL_TRADE_ALLOWED _EA_MQL_TRADE_ALLOWED <<EOF
+$_CLAIM_TRADE_FIELDS
+EOF
+    elif [ -z "$_EA_TRADE_ALLOWED" ]; then
+      _CLAIM_FACTS="$(claim_file_facts "$_EA_CLAIM_PATH" 2>/dev/null || true)"
+      if [ -n "$_CLAIM_FACTS" ]; then
+        IFS='|' read -r _ _ _ _ _EA_TRADE_ALLOWED _ <<EOF
 $_CLAIM_FACTS
 EOF
+      fi
     fi
   fi
 fi
@@ -1125,7 +1207,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   if [ "$_EA_OK" = "1" ]; then
     case "$_EA_TRADE_ALLOWED" in
       true) printf 'TRADE_ALLOWED=YES reason=claim trade_allowed=true\n' ;;
-      false) printf 'TRADE_ALLOWED=NO reason=MT5 automated trading is disabled; EA is connected via=file\n' ;;
+      false) printf 'TRADE_ALLOWED=NO reason=claim trade_allowed=false trading_enabled=%s terminal_trade_allowed=%s mql_trade_allowed=%s\n' \
+        "${_EA_TRADE_ENABLED:-unknown}" "${_EA_TERMINAL_TRADE_ALLOWED:-unknown}" "${_EA_MQL_TRADE_ALLOWED:-unknown}" ;;
       *) printf 'TRADE_ALLOWED=UNKNOWN reason=claim trade_allowed missing\n' ;;
     esac
   else

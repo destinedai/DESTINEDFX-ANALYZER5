@@ -63,11 +63,66 @@ def test_no_diff_prints_none(tmp_path: Path) -> None:
     assert "ALGO_CONFIG_DIFF: file=<none>" in result.stdout
 
 
+def test_ensure_writes_documented_algo_keys(tmp_path: Path) -> None:
+    terminal = tmp_path / "terminal"
+    config = terminal / "Config"
+    config.mkdir(parents=True)
+    common = config / "common.ini"
+    common.write_text("[Common]\r\nLogin=1\r\n\r\n[Experts]\r\nEnabled=0\r\n", encoding="utf-8")
+    terminal_ini = config / "terminal.ini"
+    terminal_ini.write_text("[Common]\r\nLogin=1\r\n", encoding="utf-8")
+    result = run("ensure", str(terminal))
+    assert "ALGO_CONFIG_KEY:" in result.stdout
+    assert "key=Enabled value=1" in result.stdout
+    assert "key=AllowLiveTrading value=1" in result.stdout
+    assert "ALGO_CONFIG_ENSURE: files=2 changed=" in result.stdout
+    repaired = common.read_text(encoding="utf-8")
+    assert "Enabled=1" in repaired
+    assert "AllowLiveTrading=1" in repaired
+    assert "Account=0" in repaired
+    assert "Profile=0" in repaired
+    assert "AllowAlgoTrading=1" in repaired
+
+
 def _drive_function(name: str) -> str:
     text = (Path(__file__).resolve().parent.parent / "drive.sh").read_text()
     start = text.index(f"{name}() {{")
     end = text.index("\n}\n", start) + 3
     return text[start:end]
+
+
+def test_drive_queues_exact_enable_command(tmp_path: Path) -> None:
+    command = tmp_path / "destinedfx_command.json"
+    helper = Path(__file__).resolve().parent / "lightning" / "ea_trade_enable.py"
+    result = subprocess.run(
+        [sys.executable, str(helper), str(command)],
+        check=True, text=True, capture_output=True,
+    )
+    assert "EA_TRADING_ENABLE: queued action=ENABLE_TRADING" in result.stdout
+    payload = json.loads(command.read_text(encoding="utf-8"))
+    assert payload["action"] == "ENABLE_TRADING"
+    assert payload["trading_enabled"] is True
+    assert payload["source"] == "drive.sh"
+
+
+def test_drive_waits_for_claim_trade_enable(tmp_path: Path) -> None:
+    claim = tmp_path / "destinedfx_claim.json"
+    claim.write_text(json.dumps({
+        "trading_enabled": True,
+        "trade_allowed": True,
+        "terminal_trade_allowed": True,
+        "mql_trade_allowed": True,
+    }), encoding="utf-8")
+    shell = f"""
+set -u
+PYTHON_BIN={sys.executable}
+EA_TRADING_ENABLE_TIMEOUT=1
+{_drive_function('claim_trade_fields')}
+{_drive_function('ea_wait_trading_enabled')}
+ea_wait_trading_enabled {claim}
+"""
+    result = subprocess.run(["bash", "-c", shell], check=True, text=True, capture_output=True)
+    assert "EA_TRADING_ENABLE: acknowledged trading_enabled=true trade_allowed=true" in result.stdout
 
 
 def test_log_window_ignores_previous_launch_disabled_line(tmp_path: Path) -> None:
