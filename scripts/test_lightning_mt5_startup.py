@@ -14,8 +14,8 @@ def write_config(tmp_path, broker, mode, scan_only):
     terminal = tmp_path / "terminal"
     (terminal / "MQL5" / "Experts").mkdir(parents=True)
     (terminal / "MQL5" / "Experts" / "DestinedFXTraderEA.ex5").write_bytes(b"fake-ea")
-    (terminal / "config").mkdir()
-    (terminal / "config" / "common.ini").write_text("[Common]\r\nLogin=1\r\n", encoding="utf-8")
+    (terminal / "Config").mkdir()
+    (terminal / "Config" / "common.ini").write_text("[Common]\r\nLogin=1\r\n", encoding="utf-8")
     env = dict(os.environ)
     env["MT5_CONFIG_PASSWORD"] = "fake-password"
     env["MT5_CONFIG_CERT_PASSWORD"] = "fake-cert"
@@ -93,8 +93,9 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     assert "pairing_code=pair-code-123" in ea_text
     assert f"scan_only={scan_only}" in ea_text
 
-    common = (terminal / "config" / "common.ini").read_text(encoding="utf-8")
+    common = (terminal / "Config" / "common.ini").read_text(encoding="utf-8")
     assert common.count("[WebRequest]") == 1
+    assert "AllowWebRequest=1" in common
     assert "http://127.0.0.1:8000" in common
     assert "http://localhost:8000" in common
 
@@ -141,6 +142,7 @@ def test_webrequest_urls_are_added_to_an_existing_section(tmp_path):
         text=True,
     )
     common = (terminal / "config" / "common.ini").read_text(encoding="utf-8")
+    assert "AllowWebRequest=1" in common
     assert "http://example.test" in common
     assert "http://127.0.0.1:8000" in common
     assert "http://localhost:8000" in common

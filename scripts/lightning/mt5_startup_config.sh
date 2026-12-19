@@ -115,11 +115,19 @@ write_mt5_startup_config() {
   chmod 600 "$config_linux" 2>/dev/null || true
   umask 022
 
-  # MT5 keeps the persistent WebRequest allowlist in config/common.ini.
-  # Always write both local origins, even when the file already has a
-  # [WebRequest] section with other URLs.
-  local common
-  for common in "$terminal_dir/config/common.ini" "$prefix/drive_c/Program/config/common.ini"; do
+  # MT5 keeps the persistent WebRequest allowlist in Config/common.ini.
+  # Linux is case-sensitive: the terminal uses "Config", so writing only
+  # "config" left WebRequest disabled and the EA claim failed with 4014.
+  local common base
+  local -a common_paths=()
+  for base in "$terminal_dir" "$prefix/drive_c/Program"; do
+    [ -d "$base/Config" ] && common_paths+=("$base/Config/common.ini")
+    [ -d "$base/config" ] && common_paths+=("$base/config/common.ini")
+    if [ ! -d "$base/Config" ] && [ ! -d "$base/config" ]; then
+      common_paths+=("$base/Config/common.ini")
+    fi
+  done
+  for common in "${common_paths[@]}"; do
     mkdir -p "$(dirname "$common")" 2>/dev/null || true
     [ -f "$common" ] || : > "$common"
     if command -v "${PYTHON_BIN:-python3}" >/dev/null 2>&1; then
@@ -142,13 +150,19 @@ for i, line in enumerate(lines):
         break
 urls = ['http://127.0.0.1:8000', 'http://localhost:8000']
 if start is None:
-    lines += ['', '[WebRequest]', 'AllowWebRequest=true']
+    lines += ['', '[WebRequest]', 'AllowWebRequest=1']
     for n, url in enumerate(urls):
         lines.append(('URL' if n == 0 else f'URL{n}') + '=' + url)
 else:
     section = lines[start + 1:end]
-    if not any(x.strip().lower().startswith('allowwebrequest=') for x in section):
-        section.insert(0, 'AllowWebRequest=true')
+    allowed = False
+    for idx, line in enumerate(section):
+        if line.strip().lower().startswith('allowwebrequest='):
+            section[idx] = 'AllowWebRequest=1'
+            allowed = True
+            break
+    if not allowed:
+        section.insert(0, 'AllowWebRequest=1')
     existing = {x.split('=', 1)[1].strip() for x in section if x.strip().lower().startswith('url') and '=' in x}
     for url in urls:
         if url not in existing:
@@ -161,7 +175,7 @@ p.write_bytes(('\r\n'.join(lines) + '\r\n').encode('utf-8'))
 PY_WEBREQUEST
     else
       cp "$common" "$common.destinedfx.bak" 2>/dev/null || true
-      printf '\r\n[WebRequest]\r\nAllowWebRequest=true\r\nURL=http://127.0.0.1:8000\r\nURL1=http://localhost:8000\r\n' >> "$common"
+      printf '\r\n[WebRequest]\r\nAllowWebRequest=1\r\nURL=http://127.0.0.1:8000\r\nURL1=http://localhost:8000\r\n' >> "$common"
     fi
   done
 
