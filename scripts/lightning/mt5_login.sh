@@ -524,6 +524,13 @@ write_mt5_configs() {
       "$EA_LOGIN" "$EA_SERVER" "$EA_PAIRING_CODE" \
       "$([ "$EA_SCAN_ONLY" = "1" ] && echo true || echo false)"
 }
+
+# Final allowlist pass, after the old terminal and wineserver have exited and
+# after write_mt5_configs has written the startup config.
+write_mt5_webrequest_allowlist() {
+  "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_allowlist.py" \
+    --broker "$BROKER" --terminal-dir "$TERMINAL_DIR" --prefix "$WINEPREFIX" --mode "$MODE"
+}
 write_mt5_configs
 CONFIG_LINUX="$MT5_CONFIG_LINUX"
 CONFIG_WIN="$MT5_CONFIG_WIN"
@@ -618,6 +625,7 @@ if [ -x "$(dirname "$WINE_BIN")/wineserver" ]; then
 fi
 sleep 2
 write_mt5_configs
+write_mt5_webrequest_allowlist
 # Every proof below must come from this launch, not an authorization line
 # left in the same day's log by an earlier terminal.
 record_log_baseline
