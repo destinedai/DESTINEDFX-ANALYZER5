@@ -123,8 +123,15 @@ write_mt5_startup_config() {
   local -a common_paths=()
   for base in "$terminal_dir" "$prefix/drive_c/Program"; do
     mkdir -p "$base/Config" "$base/config" 2>/dev/null || true
+    # Never leave a WebRequest-only Config/common.ini beside the real
+    # config/common.ini. Windows is case-insensitive and can pick the empty
+    # copy, losing [Common] and the terminal profile.
+    if [ -f "$base/config/common.ini" ] && { [ ! -f "$base/Config/common.ini" ] || ! tr -d '\000' < "$base/Config/common.ini" | grep -aq '\[Common\]'; }; then
+      cp "$base/config/common.ini" "$base/Config/common.ini"
+    fi
     common_paths+=("$base/Config/common.ini" "$base/config/common.ini")
-    for name in experts.ini terminal.ini; do
+    common_paths+=("$base/Config/experts.ini" "$base/config/experts.ini")
+    for name in terminal.ini; do
       [ -f "$base/Config/$name" ] && common_paths+=("$base/Config/$name")
       [ -f "$base/config/$name" ] && common_paths+=("$base/config/$name")
     done
@@ -166,6 +173,8 @@ else:
     text = raw.decode(enc, 'ignore')
 text = text.replace('\r\n', '\n')
 lines = text.splitlines()
+if p.name.lower() == 'experts.ini' and not any(x.strip().lower() == '[experts]' for x in lines):
+    lines = ['[Experts]', 'AllowLiveTrading=1', 'AllowDllImport=1', 'Enabled=1', 'Account=0', 'Profile=0'] + lines
 start = None
 end = len(lines)
 for i, line in enumerate(lines):
