@@ -55,7 +55,7 @@ def test_ea_source_contract_and_balanced_delimiters():
     heartbeat = source[source.index("void Heartbeat()") : source.index("int OnInit()")]
     checks = {
         "heartbeat cadence 5s": "InpHeartbeatSeconds=5" in source,
-        "poll cadence 5s": "InpPollSeconds=5" in source,
+        "poll cadence 2s": "InpPollSeconds=2" in source and "EventSetTimer(g_fileBridge?2:" in source,
         "revoked token fails closed": "code==401||code==403" in source and "RevokeSession" in source and 'g_state="STOPPED"' in source and 'FileDelete("DestinedFX_terminal_token.txt")' in source and 'g_terminalToken=""' in source,
         "stale heartbeat fails closed": "HEARTBEAT_STALE_SECONDS 15" in source and "TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS" in source and "No accepted heartbeat within HEARTBEAT_STALE_SECONDS=15" in source,
         "trade gate requires fresh accepted heartbeat": "g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS" in source and 'if(g_state!="RUNNING"' in source,
@@ -637,3 +637,29 @@ def test_oninit_writes_claim_before_any_validation_return():
     assert "trade_allowed=%s ea_trade_allowed=%s claim_written=%s" in init
     assert "claimWritten=WriteClaimFile();" in init
     assert "if(g_fileBridge){PollFileCommand();WriteClaimFile();}" in source
+
+
+def test_file_claim_is_rewritten_fresh_on_timer_and_trade_events():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    writer = source[source.index("bool WriteClaimFile(){"):source.index("void PollFileCommand(){")]
+    timer = source[source.index("void OnTimer()"):source.index("void OnTick()")]
+    trade_event = source[source.index("void OnTradeTransaction("):source.index("void OnTimer()")]
+
+    assert "EventSetTimer(g_fileBridge?2:MathMax(1,InpPollSeconds));" in source
+    assert "WriteClaimFile();" in timer
+    assert "if(g_fileBridge)WriteClaimFile();" in trade_event
+    assert "tick_count" in writer and "nextTick=g_claimTick+1" in writer and "g_claimTick=nextTick" in writer
+    assert "claim_ts" in writer and "(long)TimeCurrent()" in writer
+    for fresh in [
+        "TerminalInfoInteger(TERMINAL_CONNECTED)",
+        "AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)",
+        "AccountInfoInteger(ACCOUNT_TRADE_EXPERT)",
+        "TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)",
+        "MQLInfoInteger(MQL_TRADE_ALLOWED)",
+        "g_tradingEnabled",
+        "modeMatch=AccountModeMatches()",
+        "Esc(BrokerAccountMode())",
+        "trade_allowed",
+    ]:
+        assert fresh in writer, fresh
+    assert "CLAIM_REFRESH connected=%s account_trade_allowed=%s account_trade_expert=%s" in source

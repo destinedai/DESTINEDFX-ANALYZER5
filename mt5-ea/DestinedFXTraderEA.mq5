@@ -31,7 +31,7 @@ input double InpInitialVolume=0.01;
 input double InpMaxVolume=0.01;
 input bool InpScalingEnabled=false;
 input int InpScalingMinClosedTrades=20;
-input int InpPollSeconds=5;
+input int InpPollSeconds=2;
 input int InpScanSeconds=10;
 input int InpHeartbeatSeconds=5;
 input int InpNewsFreshnessSeconds=120;
@@ -78,6 +78,8 @@ int QuoteFreshnessSeconds(string sym){
 bool QuoteFresh(string sym,MqlTick &q){return q.time>0&&TimeCurrent()>=q.time&&TimeCurrent()-q.time<=QuoteFreshnessSeconds(sym);}
 string g_state="READY",g_terminalToken="",g_terminalId="",g_lastSignal="",g_lastReason="Not started",g_lastError="";
 bool g_fileBridge=false;
+long g_claimTick=0;
+bool g_claimLogInit=false,g_claimLogConnected=false,g_claimLogAccount=false,g_claimLogExpert=false,g_claimLogTrade=false;
 bool g_tradingEnabled=false;
 bool g_stopCloseoutPending=false; datetime g_lastStopCloseoutAttemptUtc=0;
 string g_eaInstanceId="";
@@ -1248,7 +1250,7 @@ void ProcessCommands(){if(g_fileBridge){PollFileCommand();return;}if(g_terminalT
  if(c>g_cursor){int previousCursor=g_cursor;g_cursor=c;if(!SaveCursor()){g_cursor=previousCursor;g_state="STOPPED";g_lastError="Command cursor persistence failed; cursor retained and new entries stopped";}}}
 void ReconcileOrder(){if(g_sigOrder==""||g_sigRequestedVolume<=0)return;ulong order=(ulong)StringToInteger(g_sigOrder),position=0;double executed=0,weightedEntry=0;datetime openedAt=0;bool closed=false;if(HistorySelect(TimeCurrent()-86400*30,TimeCurrent())){for(int i=HistoryDealsTotal()-1;i>=0;i--){ulong d=HistoryDealGetTicket(i);if(!d||(ulong)HistoryDealGetInteger(d,DEAL_MAGIC)!=(ulong)InpMagic||HistoryDealGetString(d,DEAL_SYMBOL)!=g_sigSymbol)continue;ulong dealOrder=(ulong)HistoryDealGetInteger(d,DEAL_ORDER);ulong dealPosition=(ulong)HistoryDealGetInteger(d,DEAL_POSITION_ID);if(dealOrder!=order&&!(g_sigPosition!=""&&dealPosition==(ulong)StringToInteger(g_sigPosition)))continue;long entry=HistoryDealGetInteger(d,DEAL_ENTRY);if(entry==DEAL_ENTRY_IN){double dv=HistoryDealGetDouble(d,DEAL_VOLUME),dp=HistoryDealGetDouble(d,DEAL_PRICE);if(!Finite(dv)||dv<=0||!Finite(dp)||dp<=0)continue;executed+=dv;weightedEntry+=dp*dv;if(position==0)position=dealPosition;datetime dt=(datetime)HistoryDealGetInteger(d,DEAL_TIME);if(openedAt==0||dt<openedAt)openedAt=dt;}else if(entry==DEAL_ENTRY_INOUT){closed=true;}if(entry==DEAL_ENTRY_OUT||entry==DEAL_ENTRY_OUT_BY)closed=true;}}g_sigExecutedVolume=executed;if(executed>0){g_sigActualEntry=weightedEntry/executed;g_sigOpenedAt=openedAt;}if(position>0)g_sigPosition=(string)position;if(executed>0&&executed+0.0000001<g_sigRequestedVolume){g_sigExecutionState="PARTIALLY_FILLED";g_sigRationale="Cumulative broker deals reconciled; partial fill";}else if(executed+0.0000001>=g_sigRequestedVolume){bool positionFound=false;for(int i=PositionsTotal()-1;i>=0;i--){ulong ticket=PositionGetTicket(i);if(ticket>0&&(ulong)PositionGetInteger(POSITION_IDENTIFIER)==position&&(ulong)PositionGetInteger(POSITION_MAGIC)==(ulong)InpMagic){positionFound=true;double actualSl=PositionGetDouble(POSITION_SL),actualTp=PositionGetDouble(POSITION_TP);if((g_sigSL>0&&MathAbs(actualSl-g_sigSL)>SymbolInfoDouble(g_sigSymbol,SYMBOL_POINT)*2)||(g_sigTP>0&&MathAbs(actualTp-g_sigTP)>SymbolInfoDouble(g_sigSymbol,SYMBOL_POINT)*2)){g_sigExecutionState="POSITION_RECONCILED_SLTP_UNVERIFIED";g_sigRationale="Fill reconciled but broker SL/TP differs from requested protection";}else{g_sigExecutionState="POSITION_RECONCILED_SLTP_VERIFIED";g_sigRationale="Fill and broker position protection reconciled";}break;}}if(!positionFound)g_sigExecutionState=closed?"CLOSED_DEAL_RECONCILED":"FILLED_POSITION_NOT_FOUND";}else if(HistoryOrderSelect(order)){ENUM_ORDER_STATE os=(ENUM_ORDER_STATE)HistoryOrderGetInteger(order,ORDER_STATE);if(os==ORDER_STATE_CANCELED||os==ORDER_STATE_EXPIRED)g_sigExecutionState="CANCELLED_OR_EXPIRED";else if(os==ORDER_STATE_REJECTED)g_sigExecutionState="REJECTED";else if(os==ORDER_STATE_PLACED||os==ORDER_STATE_PARTIAL)g_sigExecutionState="ORDER_SUBMITTED";else g_sigExecutionState="UNKNOWN_REQUIRES_RECONCILIATION";}else g_sigExecutionState="UNKNOWN_REQUIRES_RECONCILIATION";}
 void CancelNewsBlockedPendingOrders(){for(int i=OrdersTotal()-1;i>=0;i--){ulong ticket=OrderGetTicket(i);if(!ticket||OrderGetInteger(ORDER_MAGIC)!=(long)InpMagic)continue;string sym=OrderGetString(ORDER_SYMBOL);if(NewsClear(sym)){continue;}long typ=OrderGetInteger(ORDER_TYPE);if(typ!=ORDER_TYPE_BUY_LIMIT&&typ!=ORDER_TYPE_SELL_LIMIT&&typ!=ORDER_TYPE_BUY_STOP&&typ!=ORDER_TYPE_SELL_STOP&&typ!=ORDER_TYPE_BUY_STOP_LIMIT&&typ!=ORDER_TYPE_SELL_STOP_LIMIT)continue;if(trade.OrderDelete(ticket)){if(HistoryOrderSelect(ticket)){ENUM_ORDER_STATE state=(ENUM_ORDER_STATE)HistoryOrderGetInteger(ticket,ORDER_STATE);if(state!=ORDER_STATE_CANCELED&&state!=ORDER_STATE_EXPIRED)g_lastError="News blackout cancellation was not confirmed in broker history";}}else g_lastError="News blackout pending-order cancellation request failed";}}
-void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result){if(trans.order>0&&(g_sigOrder==""||(ulong)StringToInteger(g_sigOrder)==trans.order)){if(g_sigOrder=="")g_sigOrder=(string)trans.order;ReconcileOrder();if(!PersistOrderState()){g_sigExecutionState="SUBMISSION_UNKNOWN";g_sigRationale="Trade event received but journal write failed; outcome UNKNOWN";g_state="STOPPED";g_lastError=g_sigRationale;}}}
+void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result){if(g_fileBridge)WriteClaimFile();if(trans.order>0&&(g_sigOrder==""||(ulong)StringToInteger(g_sigOrder)==trans.order)){if(g_sigOrder=="")g_sigOrder=(string)trans.order;ReconcileOrder();if(!PersistOrderState()){g_sigExecutionState="SUBMISSION_UNKNOWN";g_sigRationale="Trade event received but journal write failed; outcome UNKNOWN";g_state="STOPPED";g_lastError=g_sigRationale;}}}
  string StateJson(){string state=g_state;if(g_state=="RUNNING"&&(!AccountIdentityMatches()||!TerminalInfoInteger(TERMINAL_CONNECTED)||!MQLInfoInteger(MQL_TRADE_ALLOWED)||!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)||!AccountInfoInteger(ACCOUNT_TRADE_EXPERT)))state="ERROR";return state;}
 string PositionsJson(){string a="[";bool first=true;for(int i=PositionsTotal()-1;i>=0;i--){ulong ticket=PositionGetTicket(i);if(!ticket)continue;if(!first)a+=",";first=false;ulong pid=(ulong)PositionGetInteger(POSITION_IDENTIFIER);bool managed=(ulong)PositionGetInteger(POSITION_MAGIC)==(ulong)InpMagic;a+=StringFormat("{\"ticket\":\"%I64u\",\"position_id\":\"%I64u\",\"managed_by_ea\":%s,\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%.4f,\"open_price\":%.10f,\"stop_loss\":%.10f,\"take_profit\":%.10f,\"floating_profit\":%.2f,\"commission\":null,\"swap\":%.2f,\"fees\":null}",ticket,pid,managed?"true":"false",Esc(PositionGetString(POSITION_SYMBOL)),PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY?"BUY":"SELL",PositionGetDouble(POSITION_VOLUME),PositionGetDouble(POSITION_PRICE_OPEN),PositionGetDouble(POSITION_SL),PositionGetDouble(POSITION_TP),PositionGetDouble(POSITION_PROFIT),PositionGetDouble(POSITION_SWAP));}return a+"]";}
 string OrdersJson(){string a="[";bool first=true;for(int i=OrdersTotal()-1;i>=0;i--){ulong ticket=OrderGetTicket(i);if(!ticket)continue;if(!first)a+=",";first=false;long typ=OrderGetInteger(ORDER_TYPE);bool managed=OrderGetInteger(ORDER_MAGIC)==(long)InpMagic;string dir=(typ==ORDER_TYPE_SELL||typ==ORDER_TYPE_SELL_LIMIT||typ==ORDER_TYPE_SELL_STOP||typ==ORDER_TYPE_SELL_STOP_LIMIT)?"SELL":"BUY";a+=StringFormat("{\"ticket\":\"%I64u\",\"position_id\":\"%I64d\",\"managed_by_ea\":%s,\"symbol\":\"%s\",\"direction\":\"%s\",\"state\":\"PENDING\",\"volume\":%.4f,\"remaining_volume\":%.4f,\"open_price\":%.10f,\"stop_loss\":%.10f,\"take_profit\":%.10f}",ticket,OrderGetInteger(ORDER_POSITION_ID),managed?"true":"false",Esc(OrderGetString(ORDER_SYMBOL)),dir,OrderGetDouble(ORDER_VOLUME_INITIAL),OrderGetDouble(ORDER_VOLUME_CURRENT),OrderGetDouble(ORDER_PRICE_OPEN),OrderGetDouble(ORDER_SL),OrderGetDouble(ORDER_TP));}return a+"]";}
@@ -1488,6 +1490,12 @@ bool BotProfitToday(double &netProfit){
    return Finite(netProfit);
 }
 
+void LogClaimRefresh(bool connected,bool accountAllowed,bool accountExpert,bool tradeAllowed,long claimTs,long tickCount){
+   if(g_claimLogInit&&connected==g_claimLogConnected&&accountAllowed==g_claimLogAccount&&accountExpert==g_claimLogExpert&&tradeAllowed==g_claimLogTrade)return;
+   g_claimLogInit=true;g_claimLogConnected=connected;g_claimLogAccount=accountAllowed;g_claimLogExpert=accountExpert;g_claimLogTrade=tradeAllowed;
+   PrintFormat("CLAIM_REFRESH connected=%s account_trade_allowed=%s account_trade_expert=%s trade_allowed=%s claim_ts=%I64d tick_count=%I64d",
+      connected?"true":"false",accountAllowed?"true":"false",accountExpert?"true":"false",tradeAllowed?"true":"false",claimTs,tickCount);
+}
 bool WriteClaimFile(){
    if(!g_fileBridge)return false;
    string symbol=ActiveChartSymbol();
@@ -1503,10 +1511,18 @@ bool WriteClaimFile(){
    bool modeMatch=AccountModeMatches();
    long symbolTradeMode=(long)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE);
    bool tradeAllowed=g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&modeMatch;
-   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,(long)TimeGMT(),Esc(BrokerAccountMode()),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false");
+   long claimTs=(long)TimeCurrent();
+   long claimTsGmt=(long)TimeGMT();
+   long tsLocal=(long)TimeLocal();
+   long nextTick=g_claimTick+1;
+   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"claim_ts\":%I64d,\"claim_ts_gmt\":%I64d,\"tick_count\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(BrokerAccountMode()),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false");
    bool ok=AtomicWrite(InpFileClaim,body);
-   if(ok){g_lastHeartbeatAcceptedUtc=TimeGMT();g_lastAuthenticatedBridgeUtc=TimeGMT();}
+   if(ok){
+      g_claimTick=nextTick;
+      LogClaimRefresh(connected,accountTradeAllowed,accountTradeExpert,tradeAllowed,claimTs,nextTick);
+      g_lastHeartbeatAcceptedUtc=claimTsGmt;g_lastAuthenticatedBridgeUtc=claimTsGmt;
+   }
    return ok;
 }
 void PollFileCommand(){
@@ -1611,7 +1627,7 @@ int OnInit(){
       PrintFormat("DestinedFXTraderEA CLAIM START login=%I64d server=%s mode=%s actual_mode=%s broker=%s",(long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,BrokerAccountMode(),g_broker);
       Claim();
    }
-   EventSetTimer(MathMax(1,InpPollSeconds));
+   EventSetTimer(g_fileBridge?2:MathMax(1,InpPollSeconds));
    RefreshMainDiscovery();
    g_lastReason="Initialized; Main discovery, broker synchronization and persisted-journal reconciliation required before START/RESUME or new orders";
    return INIT_SUCCEEDED;

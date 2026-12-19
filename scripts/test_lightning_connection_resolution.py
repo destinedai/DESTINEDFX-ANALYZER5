@@ -134,9 +134,22 @@ def test_drive_waits_120s_polls_and_retries_once() -> None:
 def test_mt5_login_requires_connection_log_or_claim() -> None:
     source = (LIGHTNING / "mt5_login.sh").read_text()
     assert "MT5_CONNECTION:" in source
+    assert "MT5_CONNECTION_TS=" in source
     assert "MT5_LOGIN=YES" in source
     assert "ea_claim_connected_after_launch" in source
     assert "login_window_proof" not in source
+
+
+def test_drive_separates_stale_claim_from_fresh_account_gate() -> None:
+    source = (ROOT / "drive.sh").read_text()
+    assert "CLAIM_STALE:" in source
+    assert "claim age ${_EA_AGE}s > 10s" in source
+    assert "claim mtime" in source
+    assert "tick_count and claim_ts did not change" in source
+    assert "CLAIM_FRESH: connected=true" in source
+    assert "reason=fresh-account-gate" in source
+    assert "EA_TRADING_ENABLE: SKIP reason=fresh-claim-account-gate" in source
+    assert "fresh EA claim proves the account gate" in source
 
 
 def test_claim_fallback_rejects_disconnected_claim(tmp_path: Path) -> None:

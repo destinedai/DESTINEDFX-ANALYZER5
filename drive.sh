@@ -917,6 +917,7 @@ fi
 _MT5_LOGIN_PROVEN=0
 _MT5_LOGIN_PROOF_TEXT=""
 _MT5_CONNECTION_TEXT=""
+_MT5_AUTH_TS=""
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   step "5b/8 MT5 auto-login ($BROKER $MODE_UP)"
   if [ -n "$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" || true)" ] || { [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; }; then
@@ -925,6 +926,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
       _MT5_LOGIN_PROVEN=1
       _MT5_LOGIN_PROOF_TEXT="$(grep -m1 '^MT5 LOGGED IN' "$_mt5_login_log" 2>/dev/null || true)"
       _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_mt5_login_log" 2>/dev/null || true)"
+      _MT5_AUTH_TS="$(grep -m1 '^MT5_CONNECTION_TS=' "$_mt5_login_log" 2>/dev/null | cut -d= -f2 || true)"
+      case "$_MT5_AUTH_TS" in ''|*[!0-9]*) _MT5_AUTH_TS="$(date +%s)" ;; esac
       [ -n "$_MT5_LOGIN_PROOF_TEXT" ] || _MT5_LOGIN_PROOF_TEXT="mt5_login.sh exit 0 for $BROKER $MODE_UP"
       printf '%s\n' "$_MT5_LOGIN_PROOF_TEXT" > "$RUN/mt5_login.proof"
       ok "MT5 LOGGED IN: $(broker_secret_field LOGIN || printf '%s' "${MT5_LOGIN:-?}") @ $(broker_secret_field SERVER || printf '%s' "${MT5_SERVER:-?}") [$BROKER]"
@@ -1145,6 +1148,11 @@ _EA_EA_TRADE_ALLOWED=""
 _EA_TERMINAL_CONNECTED=""
 _EA_MODE_MATCH=""
 _EA_ACTUAL_MODE=""
+_EA_CLAIM_FRESH_GATE=0
+_EA_CLAIM_STALE_REASON=""
+_EA_CLAIM_FRESH_LINE=""
+_EA_LAST_TICK=""
+_EA_LAST_CLAIM_TS=""
 _BRIDGE_STATE_STALE=0
 _EA_LOGIN=""
 _EA_SERVER=""
@@ -1171,10 +1179,43 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
       _EA_CONNECTED="$(printf '%s' "$_EA_STATE" | grep -o '"connected": *[a-z]*' | head -1 | sed 's/.*: *//')"
       _EA_VIA="$(printf '%s' "$_EA_STATE" | grep -o '"via": *"[^"]*"' | head -1 | cut -d'"' -f4)"
       _EA_TRADE_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_CLAIM_TS="$(printf '%s' "$_EA_STATE" | grep -o '"claim_ts": *[-0-9]*' | head -1 | sed 's/.*: *//')"
+      _EA_CLAIM_TS_GMT="$(printf '%s' "$_EA_STATE" | grep -o '"claim_ts_gmt": *[-0-9]*' | head -1 | sed 's/.*: *//')"
+      _EA_TICK="$(printf '%s' "$_EA_STATE" | grep -o '"tick_count": *[-0-9]*' | head -1 | sed 's/.*: *//')"
+      _EA_ACCOUNT_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"account_trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_ACCOUNT_EXPERT="$(printf '%s' "$_EA_STATE" | grep -o '"account_trade_expert": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_TERMINAL_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"terminal_trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_MQL_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"mql_trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_MODE_MATCH="$(printf '%s' "$_EA_STATE" | grep -o '"mode_match": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_ACTUAL_MODE="$(printf '%s' "$_EA_STATE" | grep -o '"actual_mode": *"[^"]*"' | head -1 | cut -d'"' -f4)"
       case "$_EA_AGE" in ''|*[!0-9]*) _EA_AGE=9999 ;; esac
-      printf 'CLAIM_POLL: attempt=%s connected=%s login=%s server=%s age=%ss via=%s\n' \
-        "$_try" "${_EA_CONNECTED:-unknown}" "${_EA_STATE_LOGIN:-none}" "${_EA_STATE_SERVER:-none}" "$_EA_AGE" "${_EA_VIA:-none}"
-      if [ "$_EA_CONNECTED" = "true" ] && [ "$_EA_VIA" = "file" ] && [ "$_EA_AGE" -le 15 ] && [ -z "$_EA_ERR" ] \
+      case "$_EA_CLAIM_TS" in ''|*[!0-9]*) _EA_CLAIM_TS="" ;; esac
+      case "$_EA_CLAIM_TS_GMT" in ''|*[!0-9]*) _EA_CLAIM_TS_GMT="" ;; esac
+      case "$_EA_TICK" in ''|*[!0-9]*) _EA_TICK="" ;; esac
+      _EA_CLAIM_MTIME=0
+      [ -n "$_EA_CLAIM_PATH" ] && _EA_CLAIM_MTIME="$(stat -c %Y "$_EA_CLAIM_PATH" 2>/dev/null || echo 0)"
+      case "$_EA_CLAIM_MTIME" in ''|*[!0-9]*) _EA_CLAIM_MTIME=0 ;; esac
+      _EA_STALE=""
+      if [ -z "$_EA_STATE" ]; then
+        _EA_STALE="no host state"
+      elif [ "$_EA_AGE" -gt 10 ]; then
+        _EA_STALE="claim age ${_EA_AGE}s > 10s"
+      elif [ -z "$_EA_CLAIM_TS" ]; then
+        _EA_STALE="claim_ts missing"
+      elif [ -z "$_EA_TICK" ] || [ "$_EA_TICK" = "0" ]; then
+        _EA_STALE="tick_count missing"
+      elif [ -n "${_MT5_AUTH_TS:-}" ] && [ "$_EA_CLAIM_MTIME" -lt $((_MT5_AUTH_TS - 5)) ]; then
+        _EA_STALE="claim mtime $_EA_CLAIM_MTIME is older than authorization ${_MT5_AUTH_TS}"
+      elif [ -n "$_EA_LAST_TICK" ] && [ "$_EA_TICK" = "$_EA_LAST_TICK" ] && [ "$_EA_CLAIM_TS" = "$_EA_LAST_CLAIM_TS" ]; then
+        _EA_STALE="tick_count and claim_ts did not change"
+      fi
+      if [ -n "$_EA_STALE" ]; then
+        _EA_CLAIM_STALE_REASON="$_EA_STALE"
+        printf 'CLAIM_STALE: %s claim=%s mtime=%s auth_ts=%s\n' "$_EA_STALE" "${_EA_CLAIM_PATH:-none}" "$_EA_CLAIM_MTIME" "${_MT5_AUTH_TS:-none}"
+      fi
+      printf 'CLAIM_POLL: attempt=%s connected=%s account_trade_allowed=%s account_trade_expert=%s trade_allowed=%s tick_count=%s claim_ts=%s age=%ss via=%s stale=%s\n' \
+        "$_try" "${_EA_CONNECTED:-unknown}" "${_EA_ACCOUNT_ALLOWED:-unknown}" "${_EA_ACCOUNT_EXPERT:-unknown}" "${_EA_TRADE_ALLOWED:-unknown}" "${_EA_TICK:-none}" "${_EA_CLAIM_TS:-none}" "$_EA_AGE" "${_EA_VIA:-none}" "${_EA_STALE:-no}"
+      if [ -z "$_EA_STALE" ] && [ "$_EA_CONNECTED" = "true" ] && [ "$_EA_VIA" = "file" ] \
          && [ -n "$_EA_STATE_LOGIN" ] && [ -n "$_EA_STATE_SERVER" ] \
          && [ "$_EA_STATE_LOGIN" = "${_login:-}" ] && [ "$_EA_STATE_SERVER" = "${_server:-}" ]; then
         _EA_OK=1
@@ -1182,7 +1223,19 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
         _EA_SERVER="$_EA_STATE_SERVER"
         _EA_MODE="$(printf '%s' "$_EA_STATE" | grep -o '"account_mode": *"[^"]*"' | head -1 | cut -d'"' -f4)"
         _EA_BROKER="$(printf '%s' "$_EA_STATE" | grep -o '"broker": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+        if [ "$_EA_ACCOUNT_ALLOWED" != "true" ] || [ "$_EA_ACCOUNT_EXPERT" != "true" ]; then
+          _EA_CLAIM_FRESH_GATE=1
+          _EA_CLAIM_FRESH_LINE="CLAIM_FRESH: connected=true account_trade_allowed=${_EA_ACCOUNT_ALLOWED:-unknown} account_trade_expert=${_EA_ACCOUNT_EXPERT:-unknown} claim_ts=${_EA_CLAIM_TS:-none} tick_count=${_EA_TICK:-none} login=${_EA_STATE_LOGIN} server=${_EA_STATE_SERVER}"
+          printf '%s\n' "$_EA_CLAIM_FRESH_LINE"
+        fi
         break
+      fi
+      if [ -n "$_EA_STALE" ]; then
+        _EA_LAST_TICK=""
+        _EA_LAST_CLAIM_TS=""
+      else
+        _EA_LAST_TICK="$_EA_TICK"
+        _EA_LAST_CLAIM_TS="$_EA_CLAIM_TS"
       fi
       [ "$_try" -lt "$_EA_POLL_ATTEMPTS" ] && sleep "$_EA_POLL_SECONDS"
     done
@@ -1194,6 +1247,11 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
         _MT5_LOGIN_PROVEN=1
         _MT5_LOGIN_PROOF_TEXT="$(grep -m1 '^MT5 LOGGED IN' "$_retry_log" 2>/dev/null || true)"
         _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_retry_log" 2>/dev/null || true)"
+        _MT5_AUTH_TS="$(grep -m1 '^MT5_CONNECTION_TS=' "$_retry_log" 2>/dev/null | cut -d= -f2 || true)"
+        case "$_MT5_AUTH_TS" in ''|*[!0-9]*) _MT5_AUTH_TS="$(date +%s)" ;; esac
+        _EA_LAST_TICK=""
+        _EA_LAST_CLAIM_TS=""
+        _EA_CLAIM_STALE_REASON=""
       else
         _MT5_LOGIN_PROVEN=0
         _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_retry_log" 2>/dev/null || true)"
@@ -1207,7 +1265,9 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
   if [ "$_EA_OK" = "1" ]; then
     _EA_COMMAND_PATH="$(ea_command_path 2>/dev/null || true)"
-    if [ -n "$_EA_COMMAND_PATH" ] && ea_queue_trading_enable "$_EA_COMMAND_PATH"; then
+    if [ "$_EA_CLAIM_FRESH_GATE" = "1" ]; then
+      printf 'EA_TRADING_ENABLE: SKIP reason=fresh-claim-account-gate account_trade_allowed=%s account_trade_expert=%s\n' "${_EA_ACCOUNT_ALLOWED:-unknown}" "${_EA_ACCOUNT_EXPERT:-unknown}"
+    elif [ -n "$_EA_COMMAND_PATH" ] && ea_queue_trading_enable "$_EA_COMMAND_PATH"; then
       ea_wait_trading_enabled "$_EA_CLAIM_PATH" || true
     else
       printf 'EA_TRADING_ENABLE: NO queued reason=command path unavailable\n'
@@ -1269,6 +1329,7 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA_CONNECTED=YES reason=EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"
   else
+    [ -n "$_EA_CLAIM_STALE_REASON" ] && printf 'CLAIM_STALE: %s claim=%s auth_ts=%s\n' "$_EA_CLAIM_STALE_REASON" "${_EA_CLAIM_PATH:-none}" "${_MT5_AUTH_TS:-none}"
     _EA_WHY="$(ea_claim_failure_reason "$_EA_CLAIM_PATH" "$_EA_STATE" "$_EA_AGE" "$_EA_ERR" "$_EA_STATE_LOGIN" "$_EA_STATE_SERVER" "$_EA_VIA" "${_login:-}" "${_server:-}" "$_EA_CONNECTED")"
     printf 'EA_CONNECTED=NO reason=%s\n' "$_EA_WHY"
   fi
@@ -1276,9 +1337,15 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     case "$_EA_TRADE_ALLOWED" in
       true) printf 'TRADE_ALLOWED=YES reason=claim trade_allowed=true trading_enabled=true terminal=true mql=true account=true expert=true\n' ;;
       false)
-        trade_block_reason
-        printf 'TRADE_ALLOWED=NO reason=%s server=%s flags=%s fix=%s\n' \
-          "${_TRADE_FALSE_FLAGS:-trade_allowed=false}" "${_EA_SERVER:-${_server:-unknown}}" "$_TRADE_FLAGS" "$_TRADE_FIX"
+        if [ "$_EA_CLAIM_FRESH_GATE" = "1" ]; then
+          printf '%s\n' "$_EA_CLAIM_FRESH_LINE"
+          printf 'TRADE_ALLOWED=NO reason=fresh-account-gate account_trade_allowed=%s account_trade_expert=%s claim_ts=%s tick_count=%s server=%s\n' \
+            "${_EA_ACCOUNT_ALLOWED:-unknown}" "${_EA_ACCOUNT_EXPERT:-unknown}" "${_EA_CLAIM_TS:-none}" "${_EA_TICK:-none}" "${_EA_SERVER:-${_server:-unknown}}"
+        else
+          trade_block_reason
+          printf 'TRADE_ALLOWED=NO reason=%s server=%s flags=%s fix=%s\n' \
+            "${_TRADE_FALSE_FLAGS:-trade_allowed=false}" "${_EA_SERVER:-${_server:-unknown}}" "$_TRADE_FLAGS" "$_TRADE_FIX"
+        fi
         ;;
       *) printf 'TRADE_ALLOWED=UNKNOWN reason=claim trade_allowed missing flags=%s\n' \
         "trading_enabled=${_EA_TRADE_ENABLED:-unknown} terminal=${_EA_TERMINAL_TRADE_ALLOWED:-unknown} mql=${_EA_MQL_TRADE_ALLOWED:-unknown} account=${_EA_ACCOUNT_TRADE_ALLOWED:-unknown} expert=${_EA_ACCOUNT_TRADE_EXPERT:-unknown}" ;;
@@ -1293,7 +1360,15 @@ printf '\n'
 if [ "$_MT5_LOGIN_OK" != "1" ]; then
   printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the MT5_CONNECTION line above.\n'
 elif [ "${_ATTACHED_OK:-0}" != "1" ] || [ "$_EA_OK" != "1" ]; then
-  printf 'NOT READY: MT5 is connected but the EA claim is not connected. See CLAIM_POLL/EA_CONNECTED above.\n'
+  if [ -n "$_EA_CLAIM_STALE_REASON" ]; then
+    printf 'NOT READY: MT5 is connected but the EA claim is stale: %s. See CLAIM_STALE above.\n' "$_EA_CLAIM_STALE_REASON"
+  else
+    printf 'NOT READY: MT5 is connected but the EA claim is not connected. See CLAIM_POLL/EA_CONNECTED above.\n'
+  fi
+elif [ "$_EA_TRADE_ALLOWED" = "false" ] && [ "$_EA_CLAIM_FRESH_GATE" = "1" ]; then
+  printf '%s\n' "$_EA_CLAIM_FRESH_LINE"
+  printf 'NOT READY: fresh EA claim proves the account gate; account_trade_allowed=%s account_trade_expert=%s claim_ts=%s tick_count=%s. No stale-claim retry is claimed.\n' \
+    "${_EA_ACCOUNT_ALLOWED:-unknown}" "${_EA_ACCOUNT_EXPERT:-unknown}" "${_EA_CLAIM_TS:-none}" "${_EA_TICK:-none}"
 elif [ "$_EA_TRADE_ALLOWED" = "false" ]; then
   trade_block_reason
   printf 'NOT READY: trade blocked: %s server=%s fix=%s\n' \

@@ -71,6 +71,15 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "ea_state": "OFFLINE",
         "trading_enabled": False,
         "trade_allowed": False,
+        "terminal_trade_allowed": False,
+        "mql_trade_allowed": False,
+        "account_trade_allowed": False,
+        "account_trade_expert": False,
+        "mode_match": False,
+        "actual_mode": "",
+        "claim_ts": None,
+        "claim_ts_gmt": None,
+        "tick_count": 0,
         "heartbeat_age_seconds": None,
         "open_positions": 0,
         "scan_symbols": 0,
@@ -113,16 +122,33 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         base["last_error"] = f"claim failed via=file expected={expected} actual={actual}"
         return base
 
+    connected = claim.get("connected")
+    if connected is None:
+        connected = True
+    connected = bool(connected)
+    try:
+        tick_count = int(claim.get("tick_count", 0) or 0)
+    except (TypeError, ValueError):
+        tick_count = 0
     base.update({
         "login": _text(claim.get("login")),
         "server": _text(claim.get("server")),
         "account_mode": _text(claim.get("mode")).upper(),
         "balance": claim.get("balance"),
         "equity": claim.get("equity"),
-        "connected": True,
-        "ea_state": "ONLINE",
-        "trading_enabled": bool(claim.get("trading_enabled", False)),
-        "trade_allowed": bool(claim.get("trade_allowed", False)),
+        "connected": connected,
+        "ea_state": "ONLINE" if connected else "DEGRADED",
+        "trading_enabled": connected and bool(claim.get("trading_enabled", False)),
+        "trade_allowed": connected and bool(claim.get("trade_allowed", False)),
+        "terminal_trade_allowed": bool(claim.get("terminal_trade_allowed", False)),
+        "mql_trade_allowed": bool(claim.get("mql_trade_allowed", False)),
+        "account_trade_allowed": bool(claim.get("account_trade_allowed", False)),
+        "account_trade_expert": bool(claim.get("account_trade_expert", False)),
+        "mode_match": bool(claim.get("mode_match", False)),
+        "actual_mode": _text(claim.get("actual_mode")),
+        "claim_ts": claim.get("claim_ts"),
+        "claim_ts_gmt": claim.get("claim_ts_gmt"),
+        "tick_count": tick_count,
         "last_error": "",
     })
     return base

@@ -63,6 +63,36 @@ def test_fresh_file_claim_is_connected(tmp_path, broker, login, server, mode):
     assert state["last_error"] == ""
 
 
+def test_fresh_claim_exposes_tick_and_account_gate_fields(tmp_path):
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim, connected=True, terminal_trade_allowed=True,
+                mql_trade_allowed=True, account_trade_allowed=False,
+                account_trade_expert=False, trading_enabled=True,
+                trade_allowed=False, mode_match=True, actual_mode="DEMO",
+                claim_ts=1700000000, claim_ts_gmt=1700000000, tick_count=42)
+    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
+    assert state["connected"] is True
+    assert state["claim_ts"] == 1700000000
+    assert state["claim_ts_gmt"] == 1700000000
+    assert state["tick_count"] == 42
+    assert state["account_trade_allowed"] is False
+    assert state["account_trade_expert"] is False
+    assert state["terminal_trade_allowed"] is True
+    assert state["mql_trade_allowed"] is True
+    assert state["trade_allowed"] is False
+
+
+def test_fresh_claim_with_connected_false_is_not_connected(tmp_path):
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim, connected=False, trading_enabled=True, trade_allowed=True,
+                account_trade_allowed=True, account_trade_expert=True,
+                tick_count=1, claim_ts=1700000000)
+    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
+    assert state["connected"] is False
+    assert state["ea_state"] == "DEGRADED"
+    assert state["trade_allowed"] is False
+
+
 def test_missing_trade_flags_are_not_trusted(tmp_path):
     profile_path, claim, _ = write_profile(tmp_path)
     write_claim(claim)

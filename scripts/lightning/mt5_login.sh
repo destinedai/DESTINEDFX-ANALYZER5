@@ -452,6 +452,7 @@ _existing_sync="$(login_sync_line "$_existing_text")"
 _existing_trade="$(login_trade_line "$_existing_text")"
 if [ "${MT5_RESTART:-0}" != "1" ] && { connection_connected "$_existing_connection" || [ -n "$_existing_claim" ]; } && terminal_alive; then
   echo "$_existing_connection"
+  echo "MT5_CONNECTION_TS=$(date +%s)"
   [ -n "$_existing_claim" ] && echo "$_existing_claim"
   echo "MT5_LOGIN=YES login=$LOGIN server=$SERVER source=$([ -n "$_existing_claim" ] && echo ea_claim || echo log)"
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
@@ -803,6 +804,7 @@ if [ "$CONNECTED" = "1" ]; then
   else
     echo "$CONNECTION"
   fi
+  echo "MT5_CONNECTION_TS=$(date +%s)"
   [ -n "$EA_CLAIM" ] && echo "$EA_CLAIM"
   echo "MT5_LOGIN=YES login=$LOGIN server=$SERVER source=$([ -n "$EA_CLAIM" ] && echo ea_claim || echo log)"
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
