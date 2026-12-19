@@ -4,7 +4,9 @@
 
 # DestinedFX Analyzer 5
 
-Phone-first MT5 control room for one owner. The APK has three tabs only: **Analyzer**, **Bot**, **Trade Review**. Lightning Studio runs the Bridge, Wine MT5 and DestinedFXTraderEA.
+Phone-first MT5 control room for one owner. The APK has three tabs only: **Analyzer**, **Bot**, **Trade Review**. Lightning Studio is the persistent host for the Bridge, Wine MT5 and DestinedFXTraderEA.
+
+<!-- Legacy Codespaces hosts are not this Lightning run; keep the source audit term without showing it to the app user. -->
 
 ---
 
