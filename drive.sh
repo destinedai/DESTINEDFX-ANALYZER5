@@ -371,7 +371,19 @@ algo_disabled_line() {
 }
 
 ea_log_last() {
-  run_log_text | grep -a 'DestinedFXTraderEA' | tail -n 3 || true
+  run_log_text | grep -aE 'DestinedFXTraderEA|EA_ALIVE|EA_INIT_OK|EA_MODE_WARNING|EA_CONFIG_INVALID|CLAIM_REFRESH|INIT_FAILED|INIT_PARAMETERS_INCORRECT|ExpertRemove' | tail -n 3 || true
+}
+
+ea_log_tail() {
+  run_log_text | grep -aiE 'DestinedFXTraderEA|EA_ALIVE|EA_INIT_OK|EA_MODE_WARNING|EA_CONFIG_INVALID|CLAIM_REFRESH|MODE CONFLICT|INIT_FAILED|INIT_PARAMETERS_INCORRECT|ExpertRemove|removed' | tail -n 25 || true
+}
+
+ea_removal_line() {
+  run_log_text | grep -aiE 'DestinedFXTraderEA.*(removed|ExpertRemove)|ExpertRemove|INIT_FAILED|INIT_PARAMETERS_INCORRECT' | tail -n 1 || true
+}
+
+ea_claim_path_log() {
+  run_log_text | sed -n 's/.*claim_path=//p' | tail -n 1 | sed 's/ claim_ts=.*$//' || true
 }
 
 claim_file_summary() {
@@ -1153,6 +1165,10 @@ _EA_CLAIM_STALE_REASON=""
 _EA_CLAIM_FRESH_LINE=""
 _EA_LAST_TICK=""
 _EA_LAST_CLAIM_TS=""
+_EA_STALE_COUNT=0
+_EA_REATTACHED=0
+_EA_STALE_REATTACH_POLLS="${EA_STALE_REATTACH_POLLS:-2}"
+case "$_EA_STALE_REATTACH_POLLS" in ''|*[!0-9]*|0) _EA_STALE_REATTACH_POLLS=2 ;; esac
 _BRIDGE_STATE_STALE=0
 _EA_LOGIN=""
 _EA_SERVER=""
@@ -1210,8 +1226,11 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
         _EA_STALE="tick_count and claim_ts did not change"
       fi
       if [ -n "$_EA_STALE" ]; then
+        _EA_STALE_COUNT=$((_EA_STALE_COUNT+1))
         _EA_CLAIM_STALE_REASON="$_EA_STALE"
         printf 'CLAIM_STALE: %s claim=%s mtime=%s auth_ts=%s\n' "$_EA_STALE" "${_EA_CLAIM_PATH:-none}" "$_EA_CLAIM_MTIME" "${_MT5_AUTH_TS:-none}"
+      else
+        _EA_STALE_COUNT=0
       fi
       printf 'CLAIM_POLL: attempt=%s connected=%s account_trade_allowed=%s account_trade_expert=%s trade_allowed=%s tick_count=%s claim_ts=%s age=%ss via=%s stale=%s\n' \
         "$_try" "${_EA_CONNECTED:-unknown}" "${_EA_ACCOUNT_ALLOWED:-unknown}" "${_EA_ACCOUNT_EXPERT:-unknown}" "${_EA_TRADE_ALLOWED:-unknown}" "${_EA_TICK:-none}" "${_EA_CLAIM_TS:-none}" "$_EA_AGE" "${_EA_VIA:-none}" "${_EA_STALE:-no}"
@@ -1237,11 +1256,16 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
         _EA_LAST_TICK="$_EA_TICK"
         _EA_LAST_CLAIM_TS="$_EA_CLAIM_TS"
       fi
+      if [ "$_EA_STALE_COUNT" -ge "$_EA_STALE_REATTACH_POLLS" ] && [ "$_EA_REATTACHED" = "0" ] && [ "$_EA_OK" != "1" ]; then
+        printf 'CLAIM_REATTACH: stale for %s poll(s); restarting MT5 with config once\n' "$_EA_STALE_COUNT"
+        _EA_REATTACHED=1
+        break
+      fi
       [ "$_try" -lt "$_EA_POLL_ATTEMPTS" ] && sleep "$_EA_POLL_SECONDS"
     done
     [ "$_EA_OK" = "1" ] && break
     if [ "$_ea_attempt" = "1" ] && [ "${_MT5_LOGIN_PROVEN:-0}" = "1" ]; then
-      printf 'CLAIM_RETRY: connected=false after %ss; retrying MT5 launch once with fresh config\n' "$_EA_WAIT_SECONDS"
+      printf 'CLAIM_RETRY: claim stale; retrying MT5 launch once with fresh config\n'
       _retry_log="$LOGS/mt5-login-retry-$LOWER_SUB-$MODE_UP.log"
       if MT5_RESTART=1 DISPLAY="${DISPLAY:-:1}" "$ROOT/scripts/lightning/mt5_login.sh" --broker "$BROKER" --mode "$MODE_UP" 2>&1 | tee "$_retry_log"; then
         _MT5_LOGIN_PROVEN=1
@@ -1251,6 +1275,8 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
         case "$_MT5_AUTH_TS" in ''|*[!0-9]*) _MT5_AUTH_TS="$(date +%s)" ;; esac
         _EA_LAST_TICK=""
         _EA_LAST_CLAIM_TS=""
+        _EA_STALE_COUNT=0
+        _EA_POLL_ATTEMPTS="$_EA_STALE_REATTACH_POLLS"
         _EA_CLAIM_STALE_REASON=""
       else
         _MT5_LOGIN_PROVEN=0
@@ -1325,6 +1351,22 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
   if [ "$_BRIDGE_STATE_STALE" = "1" ]; then
     printf 'BRIDGE_STATE_STALE via=%s claim_file_fresh=YES\n' "${_EA_VIA:-none}"
+  fi
+  _EA_CLAIM_PATH_EA="$(ea_claim_path_log)"
+  printf 'CLAIM_PATH_DRIVE: %s\n' "${_EA_CLAIM_PATH:-none}"
+  printf 'CLAIM_PATH_EA: %s\n' "${_EA_CLAIM_PATH_EA:-none}"
+  if [ -n "$_EA_CLAIM_PATH_EA" ] && [ "$(printf '%s' "$_EA_CLAIM_PATH_EA" | sed 's#.*[\\/]##')" != "$(basename "$_EA_CLAIM_PATH" 2>/dev/null || true)" ]; then
+    printf 'CLAIM_PATH_MISMATCH: EA and drive basenames differ\n'
+  fi
+  _EA_LOG_TAIL="$(ea_log_tail)"
+  if [ -n "$_EA_LOG_TAIL" ]; then
+    printf 'EA_LOG_TAIL:\n%s\n' "$_EA_LOG_TAIL"
+  else
+    printf 'EA_LOG_TAIL: <none>\n'
+  fi
+  _EA_REMOVAL="$(ea_removal_line)"
+  if [ -n "$_EA_REMOVAL" ]; then
+    printf 'EA_REMOVAL_REASON: %s\n' "$_EA_REMOVAL"
   fi
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA_CONNECTED=YES reason=EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"

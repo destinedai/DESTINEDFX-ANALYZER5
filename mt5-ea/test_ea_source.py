@@ -180,7 +180,7 @@ def test_quote_freshness_is_conservative_and_instrument_aware():
     assert "StringFind(u,\"XAU\")" in source
     assert "StringFind(u,\"BTC\")" in source
     assert "!QuoteFresh(sym,q)" in source
-    assert "InpQuoteFreshnessSeconds>120" in source
+    assert "InpQuoteFreshnessSeconds<=120" in source
 
 
 def test_news_block_is_checked_before_signal_is_consumed():
@@ -442,7 +442,7 @@ def test_real_terminal_fixes_are_fail_closed_and_telemetry_is_authoritative():
     assert "input int InpQuoteFreshnessSeconds=15;" in source
     assert "QuoteFresh(sym,q)" in source
     assert "QuoteFresh(syms[si],tq)" in source
-    assert "InpQuoteFreshnessSeconds<1||InpQuoteFreshnessSeconds>120" in source
+    assert "InpQuoteFreshnessSeconds>=1&&InpQuoteFreshnessSeconds<=120" in source
     place = source[source.index("bool Place("):source.index("\nvoid SetWait", source.index("bool Place("))]
     assert place.index("if(!NewsClear(sym))") < place.index("if(!Remember(key))")
     assert "g_sigEntry=entry;g_sigSL=sl;g_sigTP=tp;" in place
@@ -617,26 +617,25 @@ def test_ea_requires_internal_enable_and_real_terminal_flags():
     assert '\\"ea_trade_allowed\\":%s' in claim
     assert '\\"connected\\":%s' in claim
     assert '\\"mode_match\\":%s' in claim
-    assert "bool modeMatch=AccountModeMatches();" in claim
-    assert "actual==g_expectedAccountMode&&(serverMode" in source
+    assert "bool modeMatch=ClaimModeMatches();" in claim
+    assert "string actualMode=ClaimActualMode();" in claim
     assert 'action=="ENABLE_TRADING"' in source
     assert "g_tradingEnabled=(requested!=\"false\")" in source
     assert "FileDelete(InpFileCommand)" in source
 
 
-def test_oninit_writes_claim_before_any_validation_return():
+def test_oninit_writes_claim_and_never_removes_ea():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     init = source[source.index("int OnInit()") : source.index("void OnDeinit(")]
     claim_write = init.index("WriteClaimFile();")
-    first_return = min(
-        init.index(token)
-        for token in ("return INIT_PARAMETERS_INCORRECT", "return INIT_FAILED")
-        if token in init
-    )
-    assert claim_write < first_return, "the file claim must exist even when OnInit validation fails"
+    assert "return INIT_PARAMETERS_INCORRECT" not in init
+    assert "return INIT_FAILED" not in init
+    assert "ExpertRemove" not in init
+    assert claim_write < init.index("return INIT_SUCCEEDED;")
     assert "trade_allowed=%s ea_trade_allowed=%s claim_written=%s" in init
     assert "claimWritten=WriteClaimFile();" in init
     assert "if(g_fileBridge){PollFileCommand();WriteClaimFile();}" in source
+    assert "if(g_fileBridge)LogEaAlive();" in source
 
 
 def test_file_claim_is_rewritten_fresh_on_timer_and_trade_events():
@@ -657,9 +656,32 @@ def test_file_claim_is_rewritten_fresh_on_timer_and_trade_events():
         "TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)",
         "MQLInfoInteger(MQL_TRADE_ALLOWED)",
         "g_tradingEnabled",
-        "modeMatch=AccountModeMatches()",
-        "Esc(BrokerAccountMode())",
+        "modeMatch=ClaimModeMatches()",
+        "Esc(actualMode)",
         "trade_allowed",
     ]:
         assert fresh in writer, fresh
     assert "CLAIM_REFRESH connected=%s account_trade_allowed=%s account_trade_expert=%s" in source
+
+
+def test_ea_stays_alive_on_mode_conflict_and_logs_heartbeat():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    oninit = source[source.index("int OnInit(){"):source.index("void OnDeinit(")]
+    assert "return INIT_PARAMETERS_INCORRECT" not in oninit
+    assert "INIT_FAILED" not in source
+    assert "ExpertRemove" not in source
+    assert "EA_MODE_WARNING" in oninit and "warning only, EA stays alive" in oninit
+    assert "EA_CONFIG_INVALID" in oninit and "EA_STAYS_ALIVE" in oninit
+    assert "return INIT_SUCCEEDED;" in oninit
+    assert "LogEaAlive();" in oninit
+    assert "EventSetTimer(g_fileBridge?2:" in oninit
+    assert "EA_ALIVE tick_count=%I64d" in source
+    assert "claim_path=%s" in source
+    assert "string ClaimActualMode()" in source
+    assert "if(!TerminalInfoInteger(TERMINAL_CONNECTED))return g_expectedAccountMode;" in source
+    assert "if(serverMode!=\"\")return serverMode;" in source
+    assert "bool ClaimModeMatches()" in source
+    writer = source[source.index("bool WriteClaimFile(){"):source.index("void PollFileCommand(){")]
+    assert "bool modeMatch=ClaimModeMatches();" in writer
+    assert "string actualMode=ClaimActualMode();" in writer
+    assert "g_configValid" in writer

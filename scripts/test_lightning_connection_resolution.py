@@ -150,6 +150,12 @@ def test_drive_separates_stale_claim_from_fresh_account_gate() -> None:
     assert "reason=fresh-account-gate" in source
     assert "EA_TRADING_ENABLE: SKIP reason=fresh-claim-account-gate" in source
     assert "fresh EA claim proves the account gate" in source
+    assert "CLAIM_REATTACH:" in source
+    assert "EA_LOG_TAIL:" in source
+    assert "EA_REMOVAL_REASON:" in source
+    assert "CLAIM_PATH_DRIVE:" in source
+    assert "CLAIM_PATH_EA:" in source
+    assert "EA_ALIVE" in source
 
 
 def test_claim_fallback_rejects_disconnected_claim(tmp_path: Path) -> None:

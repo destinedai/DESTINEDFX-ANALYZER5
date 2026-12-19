@@ -78,7 +78,9 @@ int QuoteFreshnessSeconds(string sym){
 bool QuoteFresh(string sym,MqlTick &q){return q.time>0&&TimeCurrent()>=q.time&&TimeCurrent()-q.time<=QuoteFreshnessSeconds(sym);}
 string g_state="READY",g_terminalToken="",g_terminalId="",g_lastSignal="",g_lastReason="Not started",g_lastError="";
 bool g_fileBridge=false;
+bool g_configValid=true;
 long g_claimTick=0;
+datetime g_lastAliveLog=0;
 bool g_claimLogInit=false,g_claimLogConnected=false,g_claimLogAccount=false,g_claimLogExpert=false,g_claimLogTrade=false;
 bool g_tradingEnabled=false;
 bool g_stopCloseoutPending=false; datetime g_lastStopCloseoutAttemptUtc=0;
@@ -267,6 +269,24 @@ bool SaveToken(string s){return AtomicWrite("DestinedFX_terminal_token.txt",s);}
 string Identity(){return StringFormat("%I64d|%s|%s",AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),TerminalInfoString(TERMINAL_DATA_PATH));}
 string BrokerAccountMode(){long mode=AccountInfoInteger(ACCOUNT_TRADE_MODE);if(mode==ACCOUNT_TRADE_MODE_DEMO)return "DEMO";if(mode==ACCOUNT_TRADE_MODE_REAL)return "LIVE";return "";}
 string ServerAccountMode(){string s=AccountInfoString(ACCOUNT_SERVER);StringToUpper(s);if(StringFind(s,"DEMO")>=0||StringFind(s,"TRIAL")>=0)return "DEMO";if(StringFind(s,"LIVE")>=0||StringFind(s,"REAL")>=0)return "LIVE";return "";}
+// Before authorization ACCOUNT_TRADE_MODE can report the terminal default
+// (often REAL) while the selected server is Deriv-Demo. The server name is
+// authoritative when it names a mode; otherwise use the terminal enum only
+// after a real connection.
+string ClaimActualMode(){
+   if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE")return BrokerAccountMode();
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))return g_expectedAccountMode;
+   string serverMode=ServerAccountMode();
+   if(serverMode!="")return serverMode;
+   string actual=BrokerAccountMode();
+   return actual!=""?actual:g_expectedAccountMode;
+}
+bool ClaimModeMatches(){
+   if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE")return false;
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))return true;
+   string actual=ClaimActualMode();
+   return actual==""||actual==g_expectedAccountMode;
+}
 string SymbolTradeModeText(long mode){
    if(mode==SYMBOL_TRADE_MODE_DISABLED)return "DISABLED";
    if(mode==SYMBOL_TRADE_MODE_LONGONLY)return "LONGONLY";
@@ -275,7 +295,7 @@ string SymbolTradeModeText(long mode){
    if(mode==SYMBOL_TRADE_MODE_FULL)return "FULL";
    return "UNKNOWN";
 }
-bool AccountModeMatches(){if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE")return false;if(!TerminalInfoInteger(TERMINAL_CONNECTED))return true;string serverMode=ServerAccountMode();string actual=BrokerAccountMode();if(actual!="")return actual==g_expectedAccountMode&&(serverMode==""||serverMode==g_expectedAccountMode);return serverMode!=""&&serverMode==g_expectedAccountMode;}
+bool AccountModeMatches(){return ClaimModeMatches();}
 bool LoadEaConfigFile(){
    int h=FileOpen(InpConfigFile,FILE_READ|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE){
@@ -1490,6 +1510,22 @@ bool BotProfitToday(double &netProfit){
    return Finite(netProfit);
 }
 
+string EaClaimAbsolutePath(){
+   string data=TerminalInfoString(TERMINAL_DATA_PATH);
+   StringReplace(data,"/","\\");
+   return data+"\\MQL5\\Files\\"+InpFileClaim;
+}
+void LogEaAlive(){
+   datetime now=TimeLocal();
+   if(g_lastAliveLog>0&&now-g_lastAliveLog<10)return;
+   g_lastAliveLog=now;
+   bool connected=TerminalInfoInteger(TERMINAL_CONNECTED);
+   bool accountAllowed=AccountInfoInteger(ACCOUNT_TRADE_ALLOWED);
+   bool accountExpert=AccountInfoInteger(ACCOUNT_TRADE_EXPERT);
+   bool tradeAllowed=g_tradingEnabled&&g_configValid&&connected&&TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)&&MQLInfoInteger(MQL_TRADE_ALLOWED)&&accountAllowed&&accountExpert&&ClaimModeMatches();
+   PrintFormat("EA_ALIVE tick_count=%I64d connected=%s account_trade_allowed=%s account_trade_expert=%s trade_allowed=%s claim_path=%s claim_ts=%I64d",
+      g_claimTick,connected?"true":"false",accountAllowed?"true":"false",accountExpert?"true":"false",tradeAllowed?"true":"false",EaClaimAbsolutePath(),(long)TimeCurrent());
+}
 void LogClaimRefresh(bool connected,bool accountAllowed,bool accountExpert,bool tradeAllowed,long claimTs,long tickCount){
    if(g_claimLogInit&&connected==g_claimLogConnected&&accountAllowed==g_claimLogAccount&&accountExpert==g_claimLogExpert&&tradeAllowed==g_claimLogTrade)return;
    g_claimLogInit=true;g_claimLogConnected=connected;g_claimLogAccount=accountAllowed;g_claimLogExpert=accountExpert;g_claimLogTrade=tradeAllowed;
@@ -1508,15 +1544,16 @@ bool WriteClaimFile(){
    bool accountTradeExpert=AccountInfoInteger(ACCOUNT_TRADE_EXPERT);
    bool eaTradeAllowed=terminalTradeAllowed&&mqlTradeAllowed;
    bool connected=TerminalInfoInteger(TERMINAL_CONNECTED);
-   bool modeMatch=AccountModeMatches();
+   bool modeMatch=ClaimModeMatches();
+   string actualMode=ClaimActualMode();
    long symbolTradeMode=(long)SymbolInfoInteger(symbol,SYMBOL_TRADE_MODE);
-   bool tradeAllowed=g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&modeMatch;
+   bool tradeAllowed=g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&modeMatch&&g_configValid;
    long claimTs=(long)TimeCurrent();
    long claimTsGmt=(long)TimeGMT();
    long tsLocal=(long)TimeLocal();
    long nextTick=g_claimTick+1;
    string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"claim_ts\":%I64d,\"claim_ts_gmt\":%I64d,\"tick_count\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(BrokerAccountMode()),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false");
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(actualMode),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false");
    bool ok=AtomicWrite(InpFileClaim,body);
    if(ok){
       g_claimTick=nextTick;
@@ -1542,6 +1579,7 @@ void PollFileCommand(){
    bool accountTradeExpert=AccountInfoInteger(ACCOUNT_TRADE_EXPERT);
    if(action=="START"||action=="RESUME"||action=="ENABLE_TRADING"){
       g_tradingEnabled=(requested!="false");
+      if(!g_configValid)g_tradingEnabled=false;
       if(g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&(action=="START"||action=="RESUME"))g_state="RUNNING";
    }else if(action=="STOP"||action=="EMERGENCY_STOP"){
       g_tradingEnabled=false;
@@ -1582,8 +1620,8 @@ int OnInit(){
    LoadEaConfigFile();
    StringToUpper(g_expectedAccountMode);
    // The file claim is the Bridge's only liveness proof. Write it before any
-   // validation return so a disabled Algo Trading flag is reported by the
-   // Bridge as trade_allowed=false, not as a missing claim file.
+   // validation so a disabled Algo Trading flag is reported as trade_allowed=false,
+   // not as a missing claim file. A mode conflict never removes the EA.
    g_fileBridge=InpFileBridge;
    bool claimWritten=false;
    if(g_fileBridge){
@@ -1595,41 +1633,58 @@ int OnInit(){
    }
    PrintFormat("DestinedFXTraderEA OnInit mode=%s trade_allowed=%s ea_trade_allowed=%s claim_written=%s claim=%s",
       g_expectedAccountMode,TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)?"true":"false",MQLInfoInteger(MQL_TRADE_ALLOWED)?"true":"false",claimWritten?"true":"false",InpFileClaim);
-   if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE"){PrintFormat("DestinedFXTraderEA MODE missing in ExpertParameters/config: InpExpectedAccountMode='%s' config='%s'",InpExpectedAccountMode,g_expectedAccountMode);return INIT_PARAMETERS_INCORRECT;}
-   if(BrokerAccountMode()!=g_expectedAccountMode)PrintFormat("DestinedFXTraderEA MODE CONFLICT expected=%s actual_mode=%s server=%s server_mode=%s using=%s",g_expectedAccountMode,BrokerAccountMode(),AccountInfoString(ACCOUNT_SERVER),ServerAccountMode(),g_expectedAccountMode);
+   if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE"){
+      string fallback=ServerAccountMode();
+      if(fallback!="DEMO"&&fallback!="LIVE")fallback=BrokerAccountMode();
+      if(fallback!="DEMO"&&fallback!="LIVE")fallback="DEMO";
+      PrintFormat("EA_CONFIG_INVALID MODE missing in ExpertParameters/config: InpExpectedAccountMode='%s' config='%s' fallback=%s trading_enabled=false EA_STAYS_ALIVE",
+         InpExpectedAccountMode,g_expectedAccountMode,fallback);
+      g_expectedAccountMode=fallback;
+      g_configValid=false;
+   }
+   string actualMode=ClaimActualMode();
+   if(actualMode!=g_expectedAccountMode)PrintFormat("EA_MODE_WARNING expected=%s actual_mode=%s raw_mode=%s server=%s server_mode=%s; warning only, EA stays alive, trading_enabled=false",
+      g_expectedAccountMode,actualMode,BrokerAccountMode(),AccountInfoString(ACCOUNT_SERVER),ServerAccountMode());
    PrintFormat("DestinedFXTraderEA OnInit login=%I64d server=%s mode=%s actual_mode=%s broker=%s bridge=%s token=%s pairing=%s scan_only=%s algo=%d mql_trade=%d",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,BrokerAccountMode(),g_broker,g_bridgeBaseURL,
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,actualMode,g_broker,g_bridgeBaseURL,
       g_terminalToken!=""?"yes":"no",g_pairingCode!=""?"yes":"no",g_scanOnly?"true":"false",
       (int)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED),(int)MQLInfoInteger(MQL_TRADE_ALLOWED));
    g_eaStartedAtMs=(long)TimeGMT()*1000;
    g_eaInstanceId=StringFormat("%I64d-%I64d-%d",(long)AccountInfoInteger(ACCOUNT_LOGIN),(long)GetMicrosecondCount(),(int)MathRand());
-   if(InpStrategy!="smc-confluence-1.0.0"&&InpStrategy!="ict-silver-bullet"&&InpStrategy!="wyckoff-schematics"&&InpStrategy!="supply-and-demand"&&InpStrategy!="breakout-momentum"&&InpStrategy!="mean-reversion"&&InpStrategy!="trend-following"&&InpStrategy!="liquidity-stop-hunts"){
-      Print("Unsupported strategy identifier");return INIT_PARAMETERS_INCORRECT;
-   }
+   bool strategyOk=InpStrategy=="smc-confluence-1.0.0"||InpStrategy=="ict-silver-bullet"||InpStrategy=="wyckoff-schematics"||InpStrategy=="supply-and-demand"||InpStrategy=="breakout-momentum"||InpStrategy=="mean-reversion"||InpStrategy=="trend-following"||InpStrategy=="liquidity-stop-hunts";
+   if(!strategyOk){PrintFormat("EA_CONFIG_INVALID unsupported strategy=%s trading_enabled=false EA_STAYS_ALIVE",InpStrategy);g_configValid=false;}
    g_strategy=InpStrategy;
-   if(InpNewsFreshnessSeconds<1||InpNewsFreshnessSeconds>120||InpQuoteFreshnessSeconds<1||InpQuoteFreshnessSeconds>120||InpSlippageAllowancePoints<1||InpSlippageAllowancePoints>1000||!Finite(InpInitialVolume)||!Finite(InpMaxVolume)||InpInitialVolume<=0||InpMaxVolume<InpInitialVolume||InpScalingMinClosedTrades<20)return INIT_PARAMETERS_INCORRECT;
-   g_initialVolume=InpInitialVolume;g_maxVolume=InpMaxVolume;
-   g_scalingEnabled=InpScalingEnabled;g_scalingMinClosedTrades=InpScalingMinClosedTrades;
-   if(!g_scanOnly&&!CostConfigurationValid()){Print("Cost model requires representative observed history or positive operator-verified cost plus evidence");return INIT_PARAMETERS_INCORRECT;}
-   if(!Finite(InpRiskPercent)||InpRiskPercent<=0||InpRiskPercent>1||!Finite(InpMaxDailyLossPercent)||InpMaxDailyLossPercent<=0||InpMaxDailyLossPercent>2.0||InpMaxConcurrentPositions<1)return INIT_PARAMETERS_INCORRECT;
+   bool inputOk=InpNewsFreshnessSeconds>=1&&InpNewsFreshnessSeconds<=120&&InpQuoteFreshnessSeconds>=1&&InpQuoteFreshnessSeconds<=120&&InpSlippageAllowancePoints>=1&&InpSlippageAllowancePoints<=1000&&Finite(InpInitialVolume)&&InpInitialVolume>0&&Finite(InpMaxVolume)&&InpMaxVolume>=InpInitialVolume&&InpScalingMinClosedTrades>=20;
+   if(!inputOk){PrintFormat("EA_CONFIG_INVALID numeric inputs news=%d quote=%d slippage=%d initial=%.4f max=%.4f scaling=%d trading_enabled=false EA_STAYS_ALIVE",InpNewsFreshnessSeconds,InpQuoteFreshnessSeconds,InpSlippageAllowancePoints,InpInitialVolume,InpMaxVolume,InpScalingMinClosedTrades);g_configValid=false;}
+   g_initialVolume=(Finite(InpInitialVolume)&&InpInitialVolume>0)?InpInitialVolume:0.01;
+   g_maxVolume=(Finite(InpMaxVolume)&&InpMaxVolume>=g_initialVolume)?InpMaxVolume:g_initialVolume;
+   g_scalingEnabled=InpScalingEnabled;g_scalingMinClosedTrades=InpScalingMinClosedTrades>=20?InpScalingMinClosedTrades:20;
+   if(!g_scanOnly&&!CostConfigurationValid()){PrintFormat("EA_CONFIG_INVALID cost model=%s commission=%.8f evidence_len=%d trading_enabled=false EA_STAYS_ALIVE",InpCostModel,InpCommissionPerLot,StringLen(Trim(InpCostEvidence)));g_configValid=false;}
+   bool riskOk=Finite(InpRiskPercent)&&InpRiskPercent>0&&InpRiskPercent<=1&&Finite(InpMaxDailyLossPercent)&&InpMaxDailyLossPercent>0&&InpMaxDailyLossPercent<=2.0&&InpMaxConcurrentPositions>=1;
+   if(!riskOk){PrintFormat("EA_CONFIG_INVALID risk=%.4f daily=%.4f concurrent=%d trading_enabled=false EA_STAYS_ALIVE",InpRiskPercent,InpMaxDailyLossPercent,InpMaxConcurrentPositions);g_configValid=false;}
+   g_riskPercent=(Finite(InpRiskPercent)&&InpRiskPercent>0&&InpRiskPercent<=1)?InpRiskPercent:0.25;
+   g_dailyLossPercent=(Finite(InpMaxDailyLossPercent)&&InpMaxDailyLossPercent>0&&InpMaxDailyLossPercent<=2.0)?InpMaxDailyLossPercent:2.0;
+   g_maxConcurrent=InpMaxConcurrentPositions>=1?InpMaxConcurrentPositions:2;
    SplitCsv(InpSymbols,g_symbols);SplitCsv(InpTimeframes,g_tfs);
    string autoWhy="";
-   if(!ExpandMarketWatchSymbols(g_symbols,autoWhy)){Print(autoWhy);ArrayResize(g_symbols,0);}
-   g_riskPercent=InpRiskPercent;g_dailyLossPercent=InpMaxDailyLossPercent;g_maxConcurrent=InpMaxConcurrentPositions;
+   if(!ExpandMarketWatchSymbols(g_symbols,autoWhy)){PrintFormat("EA_CONFIG_INVALID symbols=%s reason=%s trading_enabled=false EA_STAYS_ALIVE",InpSymbols,autoWhy);ArrayResize(g_symbols,0);g_configValid=false;}
    LoadState();
    if(g_fileBridge){
       WriteClaimFile();
-      PrintFormat("DestinedFXTraderEA FILE BRIDGE claim=%s command=%s",InpFileClaim,InpFileCommand);
+      PrintFormat("DestinedFXTraderEA FILE BRIDGE claim=%s command=%s claim_abs=%s",InpFileClaim,InpFileCommand,EaClaimAbsolutePath());
    }
    g_stopCloseoutPending=GlobalVariableCheck(StopCloseoutKey())&&GlobalVariableGet(StopCloseoutKey())>0.5;
    if(g_stopCloseoutPending){g_state="STOPPED";g_lastError="Persisted Bot STOP close-out is pending; retries will continue while MT5 is connected";g_lastReason=g_lastError;}
    if(!g_fileBridge&&(g_terminalToken==""||g_pairingCode!="")){
-      PrintFormat("DestinedFXTraderEA CLAIM START login=%I64d server=%s mode=%s actual_mode=%s broker=%s",(long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,BrokerAccountMode(),g_broker);
+      PrintFormat("DestinedFXTraderEA CLAIM START login=%I64d server=%s mode=%s actual_mode=%s broker=%s",(long)AccountInfoInteger(ACCOUNT_LOGIN),AccountInfoString(ACCOUNT_SERVER),g_expectedAccountMode,actualMode,g_broker);
       Claim();
    }
    EventSetTimer(g_fileBridge?2:MathMax(1,InpPollSeconds));
    RefreshMainDiscovery();
-   g_lastReason="Initialized; Main discovery, broker synchronization and persisted-journal reconciliation required before START/RESUME or new orders";
+   g_lastReason=g_configValid?"Initialized; Main discovery, broker synchronization and persisted-journal reconciliation required before START/RESUME or new orders":"EA alive with invalid config; trading_enabled=false until config is fixed";
+   PrintFormat("EA_INIT_OK config_valid=%s mode=%s actual_mode=%s mode_match=%s claim=%s timer=%ds EA_STAYS_ALIVE",
+      g_configValid?"true":"false",g_expectedAccountMode,actualMode,ClaimModeMatches()?"true":"false",EaClaimAbsolutePath(),g_fileBridge?2:MathMax(1,InpPollSeconds));
+   LogEaAlive();
    return INIT_SUCCEEDED;
 }
 void OnDeinit(const int reason){EventKillTimer();}
@@ -1650,6 +1705,7 @@ bool StartupBrokerSnapshotReady(){
 }
 void OnTimer(){
    if(g_fileBridge){PollFileCommand();WriteClaimFile();}
+   if(g_fileBridge)LogEaAlive();
    if(g_lastMainDiscoveryCheck==0||TimeGMT()-g_lastMainDiscoveryCheck>=20)RefreshMainDiscovery();
    if(!g_startupRecoveryReady)g_startupRecoveryReady=StartupBrokerSnapshotReady();
    RetryPendingStopCloseout();
