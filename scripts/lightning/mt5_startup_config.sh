@@ -136,13 +136,34 @@ write_mt5_startup_config() {
   for common in "${common_paths[@]}"; do
     mkdir -p "$(dirname "$common")" 2>/dev/null || true
     [ -f "$common" ] || : > "$common"
-    if command -v "${PYTHON_BIN:-python3}" >/dev/null 2>&1; then
-      "${PYTHON_BIN:-python3}" - "$common" <<'PY_WEBREQUEST'
+    py="${PYTHON_BIN:-}"
+    [ -n "$py" ] && [ -x "$py" ] || py="$(command -v python3 2>/dev/null || true)"
+    if [ -n "$py" ]; then
+      "$py" - "$common" <<'PY_WEBREQUEST'
 import sys
 from pathlib import Path
 p = Path(sys.argv[1])
 raw = p.read_bytes() if p.exists() else b''
-text = raw.decode('utf-8', 'ignore').replace('\r\n', '\n')
+bom = b''
+if raw.startswith(b'\xff\xfe'):
+    enc, bom, raw = 'utf-16-le', b'\xff\xfe', raw[2:]
+elif raw.startswith(b'\xfe\xff'):
+    enc, bom, raw = 'utf-16-be', b'\xfe\xff', raw[2:]
+elif b'\x00' in raw[:200]:
+    enc = 'utf-16-le'
+else:
+    enc = 'utf-8'
+# Older fallback code appended UTF-8 to a UTF-16 file. Repair that mixed
+# file instead of decoding the UTF-8 tail as UTF-16 garbage.
+if enc.startswith('utf-16'):
+    marker = raw.find(b'\r\n[WebRequest]')
+    if marker >= 0:
+        text = raw[:marker].decode(enc, 'ignore') + raw[marker:].decode('utf-8', 'ignore')
+    else:
+        text = raw.decode(enc, 'ignore')
+else:
+    text = raw.decode(enc, 'ignore')
+text = text.replace('\r\n', '\n')
 lines = text.splitlines()
 start = None
 end = len(lines)
@@ -171,21 +192,23 @@ else:
             break
     if not allowed:
         section.insert(0, 'AllowWebRequest=1')
-    existing = {x.split('=', 1)[1].strip() for x in section if x.strip().lower().startswith('url') and '=' in x}
-    for url in urls:
-        if url not in existing:
-            n = 0
-            while any(x.strip().lower().startswith(f'url{n}=') for x in section):
-                n += 1
-            section.append(f'URL{n}={url}')
-    if not any(x.strip().lower().startswith('url0=') for x in section):
-        section.append('URL0=' + urls[0])
+    existing_urls = [x.split('=', 1)[1].strip() for x in section
+                     if x.strip().lower().startswith('url') and '=' in x]
+    ordered = []
+    for url in urls + existing_urls:
+        if url and url not in ordered:
+            ordered.append(url)
+    section = [x for x in section if not x.strip().lower().startswith('url')]
+    section.append('URL=' + ordered[0])
+    section.append('URL0=' + ordered[0])
+    for n, url in enumerate(ordered[1:], start=1):
+        section.append(f'URL{n}=' + url)
     lines = lines[:start + 1] + section + lines[end:]
-p.write_bytes(('\r\n'.join(lines) + '\r\n').encode('utf-8'))
+out = ('\r\n'.join(lines) + '\r\n')
+p.write_bytes(bom + out.encode(enc))
 PY_WEBREQUEST
     else
-      cp "$common" "$common.destinedfx.bak" 2>/dev/null || true
-      printf '\r\n[WebRequest]\r\nAllowWebRequest=1\r\nURL=http://127.0.0.1:8000\r\nURL1=http://localhost:8000\r\n' >> "$common"
+      echo "WARNING: no Python to update $common; MT5 WebRequest may stay disabled" >&2
     fi
   done
 
