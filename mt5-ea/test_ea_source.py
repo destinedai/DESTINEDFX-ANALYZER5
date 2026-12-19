@@ -607,10 +607,18 @@ def test_ea_requires_internal_enable_and_real_terminal_flags():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     claim = source[source.index("bool WriteClaimFile(){") : source.index("void PollFileCommand(){")]
     assert "bool g_tradingEnabled=false;" in source
-    assert "g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed" in claim
+    assert "g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert" in claim
     assert '\\"trading_enabled\\":%s' in claim
     assert '\\"terminal_trade_allowed\\":%s' in claim
     assert '\\"mql_trade_allowed\\":%s' in claim
+    assert '\\"account_trade_allowed\\":%s' in claim
+    assert '\\"account_trade_expert\\":%s' in claim
+    assert '\\"symbol_trade_mode\\":%d' in claim
+    assert '\\"ea_trade_allowed\\":%s' in claim
+    assert '\\"connected\\":%s' in claim
+    assert '\\"mode_match\\":%s' in claim
+    assert "bool modeMatch=AccountModeMatches();" in claim
+    assert "actual==g_expectedAccountMode&&(serverMode" in source
     assert 'action=="ENABLE_TRADING"' in source
     assert "g_tradingEnabled=(requested!=\"false\")" in source
     assert "FileDelete(InpFileCommand)" in source
@@ -628,4 +636,4 @@ def test_oninit_writes_claim_before_any_validation_return():
     assert claim_write < first_return, "the file claim must exist even when OnInit validation fails"
     assert "trade_allowed=%s ea_trade_allowed=%s claim_written=%s" in init
     assert "claimWritten=WriteClaimFile();" in init
-    assert "if(g_fileBridge){WriteClaimFile();PollFileCommand();}" in source
+    assert "if(g_fileBridge){PollFileCommand();WriteClaimFile();}" in source

@@ -85,7 +85,7 @@ MT5 LOGGED IN - DERIV DEMO - <login> @ <server>
 READY — Open this link: <url> · App: open DestinedFX, tap Trade, it auto-connects.
 ```
 
-If the EA is connected but trading is off, the line is `READY (EA connected, algo trading OFF - enable to trade)`; do not call that ready to trade.
+If trading is blocked, the line names the exact false flag, for example `NOT READY: trade blocked: account_trade_expert=false server=Deriv-Demo fix=...`; do not call that ready to trade. `ACCOUNT_TRADE_EXPERT` is a server-side EA permission, not a local AutoTrading toggle.
 
 ---
 

@@ -246,9 +246,13 @@ def flag(key):
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value).strip().lower() if value is not None else "unknown"
-print("%s|%s|%s|%s" % (
+print("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % (
     flag("trading_enabled"), flag("trade_allowed"),
-    flag("terminal_trade_allowed"), flag("mql_trade_allowed")))
+    flag("terminal_trade_allowed"), flag("mql_trade_allowed"),
+    flag("account_trade_allowed"), flag("account_trade_expert"),
+    str(d.get("symbol_trade_mode", "unknown")), flag("ea_trade_allowed"),
+    flag("connected"), flag("mode_match"),
+    str(d.get("actual_mode", "unknown")).strip().upper() or "unknown"))
 PY_CLAIM_TRADE
 }
 
@@ -258,32 +262,81 @@ ea_queue_trading_enable() {
   "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/ea_trade_enable.py" "$command"
 }
 
+trade_block_reason() {
+  _TRADE_FALSE_FLAGS=""
+  _TRADE_FIX=""
+  _trade_add_false() {
+    [ "$1" = "false" ] || return 0
+    _TRADE_FALSE_FLAGS="${_TRADE_FALSE_FLAGS:+$_TRADE_FALSE_FLAGS,}$2=false"
+  }
+  _trade_add_fix() {
+    case "$_TRADE_FIX" in
+      *"$1"*) ;;
+      *) _TRADE_FIX="${_TRADE_FIX:+$_TRADE_FIX; }$1" ;;
+    esac
+  }
+  _trade_add_false "$_EA_TRADE_ENABLED" trading_enabled
+  _trade_add_false "$_EA_TERMINAL_TRADE_ALLOWED" terminal_trade_allowed
+  _trade_add_false "$_EA_MQL_TRADE_ALLOWED" mql_trade_allowed
+  _trade_add_false "$_EA_ACCOUNT_TRADE_ALLOWED" account_trade_allowed
+  _trade_add_false "$_EA_ACCOUNT_TRADE_EXPERT" account_trade_expert
+  _trade_add_false "$_EA_MODE_MATCH" mode_match
+  case "$_TRADE_FALSE_FLAGS" in
+    *trading_enabled=false*) _trade_add_fix "send ENABLE_TRADING (drive.sh does this)" ;;
+  esac
+  case "$_TRADE_FALSE_FLAGS" in
+    *terminal_trade_allowed=false*) _trade_add_fix "click AutoTrading in MT5 so the terminal trade button is green" ;;
+  esac
+  case "$_TRADE_FALSE_FLAGS" in
+    *mql_trade_allowed=false*) _trade_add_fix "enable AutoTrading and Expert Advisors in MT5" ;;
+  esac
+  case "$_TRADE_FALSE_FLAGS" in
+    *account_trade_allowed=false*) _trade_add_fix "check MT5 connection; if connected, use a trade-enabled account (not an investor password) and ask the broker to re-enable trading" ;;
+  esac
+  case "$_TRADE_FALSE_FLAGS" in
+    *account_trade_expert=false*) _trade_add_fix "ask the broker to enable automated trading for this account at the trade server (server-side); a local AutoTrading toggle cannot change ACCOUNT_TRADE_EXPERT" ;;
+  esac
+  if [ "$_EA_TERMINAL_CONNECTED" = "false" ]; then
+    _trade_add_fix "wait for MT5 to connect to the broker (connected=false)"
+  fi
+  case "$_TRADE_FALSE_FLAGS" in
+    *mode_match=false*) _trade_add_fix "use the matching DEMO/LIVE login and server; actual_mode=${_EA_ACTUAL_MODE:-unknown}" ;;
+  esac
+  [ -n "$_TRADE_FALSE_FLAGS" ] || _TRADE_FIX="trade_allowed=false but all named flags are true; inspect the EA claim formula"
+  _TRADE_FLAGS="trading_enabled=${_EA_TRADE_ENABLED:-unknown} terminal=${_EA_TERMINAL_TRADE_ALLOWED:-unknown} mql=${_EA_MQL_TRADE_ALLOWED:-unknown} account=${_EA_ACCOUNT_TRADE_ALLOWED:-unknown} expert=${_EA_ACCOUNT_TRADE_EXPERT:-unknown} mode_match=${_EA_MODE_MATCH:-unknown} actual_mode=${_EA_ACTUAL_MODE:-unknown} symbol_trade_mode=${_EA_SYMBOL_TRADE_MODE:-unknown} ea_trade_allowed=${_EA_EA_TRADE_ALLOWED:-unknown} connected=${_EA_TERMINAL_CONNECTED:-unknown}"
+}
+
 ea_wait_trading_enabled() {
-  local claim="$1" timeout="${EA_TRADING_ENABLE_TIMEOUT:-30}" deadline fields
-  local enabled allowed terminal mql
+  local claim="$1" timeout="${EA_TRADING_ENABLE_TIMEOUT:-30}" deadline fields attempt=0
+  local enabled allowed terminal mql account expert symbol_mode ea_allowed connected mode_match actual_mode
   deadline=$(( $(date +%s) + timeout ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
+    attempt=$((attempt + 1))
     fields="$(claim_trade_fields "$claim" 2>/dev/null || true)"
     if [ -n "$fields" ]; then
-      IFS='|' read -r enabled allowed terminal mql <<EOF
+      IFS='|' read -r enabled allowed terminal mql account expert symbol_mode ea_allowed connected mode_match actual_mode <<EOF
 $fields
 EOF
+      printf 'EA_TRADING_ENABLE: poll attempt=%d trading_enabled=%s trade_allowed=%s terminal_trade_allowed=%s mql_trade_allowed=%s account_trade_allowed=%s account_trade_expert=%s symbol_trade_mode=%s ea_trade_allowed=%s connected=%s\n' \
+        "$attempt" "$enabled" "$allowed" "$terminal" "$mql" "$account" "$expert" "$symbol_mode" "$ea_allowed" "$connected"
       if [ "$enabled" = "true" ] && [ "$allowed" = "true" ]; then
-        printf 'EA_TRADING_ENABLE: acknowledged trading_enabled=true trade_allowed=true terminal_trade_allowed=%s mql_trade_allowed=%s\n' "$terminal" "$mql"
         return 0
       fi
+    else
+      printf 'EA_TRADING_ENABLE: poll attempt=%d claim=unreadable\n' "$attempt"
     fi
     sleep 1
   done
   fields="$(claim_trade_fields "$claim" 2>/dev/null || true)"
   enabled="unknown"; allowed="unknown"; terminal="unknown"; mql="unknown"
+  account="unknown"; expert="unknown"; symbol_mode="unknown"; ea_allowed="unknown"; connected="unknown"; mode_match="unknown"; actual_mode="unknown"
   if [ -n "$fields" ]; then
-    IFS='|' read -r enabled allowed terminal mql <<EOF
+    IFS='|' read -r enabled allowed terminal mql account expert symbol_mode ea_allowed connected mode_match actual_mode <<EOF
 $fields
 EOF
   fi
-  printf 'EA_TRADING_ENABLE: NO acknowledgement trading_enabled=%s trade_allowed=%s terminal_trade_allowed=%s mql_trade_allowed=%s\n' \
-    "$enabled" "$allowed" "$terminal" "$mql"
+  printf 'EA_TRADING_ENABLE: NO acknowledgement after %d polls trading_enabled=%s trade_allowed=%s terminal_trade_allowed=%s mql_trade_allowed=%s account_trade_allowed=%s account_trade_expert=%s symbol_trade_mode=%s ea_trade_allowed=%s connected=%s\n' \
+    "$attempt" "$enabled" "$allowed" "$terminal" "$mql" "$account" "$expert" "$symbol_mode" "$ea_allowed" "$connected"
   return 1
 }
 
@@ -339,12 +392,19 @@ try:
 except Exception:
     print("unreadable")
     raise SystemExit
-allowed = d.get("trade_allowed", "?")
-if isinstance(allowed, bool):
-    allowed = "true" if allowed else "false"
-print("login=%s server=%s mode=%s broker=%s trade_allowed=%s" % (
+def flag(key):
+    value = d.get(key, "?")
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value).strip().lower() if value is not None else "unknown"
+print("login=%s server=%s mode=%s actual_mode=%s mode_match=%s broker=%s trade_allowed=%s trading_enabled=%s terminal_trade_allowed=%s mql_trade_allowed=%s account_trade_allowed=%s account_trade_expert=%s symbol_trade_mode=%s symbol_trade_mode_text=%s ea_trade_allowed=%s connected=%s" % (
     d.get("login", "?"), d.get("server", "?"), d.get("mode", "?"),
-    d.get("broker", "?"), allowed))
+    d.get("actual_mode", "?"), flag("mode_match"), d.get("broker", "?"),
+    flag("trade_allowed"), flag("trading_enabled"),
+    flag("terminal_trade_allowed"), flag("mql_trade_allowed"),
+    flag("account_trade_allowed"), flag("account_trade_expert"),
+    d.get("symbol_trade_mode", "?"), d.get("symbol_trade_mode_text", "?"),
+    flag("ea_trade_allowed"), flag("connected")))
 PY_CLAIM
 )"
   printf 'exists=YES path=%s age=%ss content=%s' "$path" "$age" "${content:-unreadable}"
@@ -1100,6 +1160,13 @@ _EA_TRADE_ALLOWED=""
 _EA_TRADE_ENABLED=""
 _EA_TERMINAL_TRADE_ALLOWED=""
 _EA_MQL_TRADE_ALLOWED=""
+_EA_ACCOUNT_TRADE_ALLOWED=""
+_EA_ACCOUNT_TRADE_EXPERT=""
+_EA_SYMBOL_TRADE_MODE=""
+_EA_EA_TRADE_ALLOWED=""
+_EA_TERMINAL_CONNECTED=""
+_EA_MODE_MATCH=""
+_EA_ACTUAL_MODE=""
 _BRIDGE_STATE_STALE=0
 _EA_LOGIN=""
 _EA_SERVER=""
@@ -1146,7 +1213,7 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
     fi
     _CLAIM_TRADE_FIELDS="$(claim_trade_fields "$_EA_CLAIM_PATH" 2>/dev/null || true)"
     if [ -n "$_CLAIM_TRADE_FIELDS" ]; then
-      IFS='|' read -r _EA_TRADE_ENABLED _EA_TRADE_ALLOWED _EA_TERMINAL_TRADE_ALLOWED _EA_MQL_TRADE_ALLOWED <<EOF
+      IFS='|' read -r _EA_TRADE_ENABLED _EA_TRADE_ALLOWED _EA_TERMINAL_TRADE_ALLOWED _EA_MQL_TRADE_ALLOWED _EA_ACCOUNT_TRADE_ALLOWED _EA_ACCOUNT_TRADE_EXPERT _EA_SYMBOL_TRADE_MODE _EA_EA_TRADE_ALLOWED _EA_TERMINAL_CONNECTED _EA_MODE_MATCH _EA_ACTUAL_MODE <<EOF
 $_CLAIM_TRADE_FIELDS
 EOF
     elif [ -z "$_EA_TRADE_ALLOWED" ]; then
@@ -1206,10 +1273,14 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
   if [ "$_EA_OK" = "1" ]; then
     case "$_EA_TRADE_ALLOWED" in
-      true) printf 'TRADE_ALLOWED=YES reason=claim trade_allowed=true\n' ;;
-      false) printf 'TRADE_ALLOWED=NO reason=claim trade_allowed=false trading_enabled=%s terminal_trade_allowed=%s mql_trade_allowed=%s\n' \
-        "${_EA_TRADE_ENABLED:-unknown}" "${_EA_TERMINAL_TRADE_ALLOWED:-unknown}" "${_EA_MQL_TRADE_ALLOWED:-unknown}" ;;
-      *) printf 'TRADE_ALLOWED=UNKNOWN reason=claim trade_allowed missing\n' ;;
+      true) printf 'TRADE_ALLOWED=YES reason=claim trade_allowed=true trading_enabled=true terminal=true mql=true account=true expert=true\n' ;;
+      false)
+        trade_block_reason
+        printf 'TRADE_ALLOWED=NO reason=%s server=%s flags=%s fix=%s\n' \
+          "${_TRADE_FALSE_FLAGS:-trade_allowed=false}" "${_EA_SERVER:-${_server:-unknown}}" "$_TRADE_FLAGS" "$_TRADE_FIX"
+        ;;
+      *) printf 'TRADE_ALLOWED=UNKNOWN reason=claim trade_allowed missing flags=%s\n' \
+        "trading_enabled=${_EA_TRADE_ENABLED:-unknown} terminal=${_EA_TERMINAL_TRADE_ALLOWED:-unknown} mql=${_EA_MQL_TRADE_ALLOWED:-unknown} account=${_EA_ACCOUNT_TRADE_ALLOWED:-unknown} expert=${_EA_ACCOUNT_TRADE_EXPERT:-unknown}" ;;
     esac
   else
     printf 'TRADE_ALLOWED=UNKNOWN reason=EA is not connected\n'
@@ -1222,7 +1293,9 @@ if [ "$_MT5_LOGIN_OK" != "1" ]; then
 elif [ "${_ATTACHED_OK:-0}" != "1" ] || [ "$_EA_OK" != "1" ]; then
   printf 'NOT READY: MT5 is logged in but the EA did not connect to the Bridge. See the EA ATTACH line above.\n'
 elif [ "$_EA_TRADE_ALLOWED" = "false" ]; then
-  printf 'READY (EA connected, algo trading OFF - enable to trade)\n'
+  trade_block_reason
+  printf 'NOT READY: trade blocked: %s server=%s fix=%s\n' \
+    "${_TRADE_FALSE_FLAGS:-trade_allowed=false}" "${_EA_SERVER:-${_server:-unknown}}" "$_TRADE_FIX"
 elif [ "${PUBLIC_VALID:-0}" = "1" ]; then
   printf 'READY — Open this link: %s · App: open DestinedFX, tap Trade, it auto-connects.\n' "$NOVNC_PUBLIC"
   if [ -n "${NOVNC_DIRECT:-}" ]; then

@@ -112,6 +112,13 @@ def test_drive_waits_for_claim_trade_enable(tmp_path: Path) -> None:
         "trade_allowed": True,
         "terminal_trade_allowed": True,
         "mql_trade_allowed": True,
+        "account_trade_allowed": True,
+        "account_trade_expert": True,
+        "symbol_trade_mode": 4,
+        "ea_trade_allowed": True,
+        "connected": True,
+        "mode_match": True,
+        "actual_mode": "DEMO",
     }), encoding="utf-8")
     shell = f"""
 set -u
@@ -122,7 +129,32 @@ EA_TRADING_ENABLE_TIMEOUT=1
 ea_wait_trading_enabled {claim}
 """
     result = subprocess.run(["bash", "-c", shell], check=True, text=True, capture_output=True)
-    assert "EA_TRADING_ENABLE: acknowledged trading_enabled=true trade_allowed=true" in result.stdout
+    assert "EA_TRADING_ENABLE: poll attempt=1 trading_enabled=true trade_allowed=true" in result.stdout
+    assert "account_trade_allowed=true" in result.stdout
+    assert "account_trade_expert=true" in result.stdout
+    assert "symbol_trade_mode=4" in result.stdout
+
+
+def test_drive_names_exact_false_trade_flag() -> None:
+    shell = f"""
+set -u
+_EA_TRADE_ENABLED=true
+_EA_TERMINAL_TRADE_ALLOWED=true
+_EA_MQL_TRADE_ALLOWED=true
+_EA_ACCOUNT_TRADE_ALLOWED=true
+_EA_ACCOUNT_TRADE_EXPERT=false
+_EA_SYMBOL_TRADE_MODE=4
+_EA_EA_TRADE_ALLOWED=true
+_EA_TERMINAL_CONNECTED=true
+_EA_MODE_MATCH=true
+_EA_ACTUAL_MODE=DEMO
+{_drive_function('trade_block_reason')}
+trade_block_reason
+printf 'FALSE=%s\nFIX=%s\n' "$_TRADE_FALSE_FLAGS" "$_TRADE_FIX"
+"""
+    result = subprocess.run(["bash", "-c", shell], check=True, text=True, capture_output=True)
+    assert "FALSE=account_trade_expert=false" in result.stdout
+    assert "ask the broker to enable automated trading for this account" in result.stdout
 
 
 def test_log_window_ignores_previous_launch_disabled_line(tmp_path: Path) -> None:
@@ -186,7 +218,9 @@ def test_drive_keeps_connected_and_trade_allowed_separate() -> None:
     text = (Path(__file__).resolve().parent.parent / "drive.sh").read_text()
     assert "TRADE_ALLOWED=YES" in text
     assert "TRADE_ALLOWED=NO" in text
-    assert "READY (EA connected, algo trading OFF - enable to trade)" in text
+    assert "NOT READY: trade blocked:" in text
+    assert "account_trade_expert=false" in text
+    assert "READY (EA connected, algo trading OFF" not in text
     algo_block = text[text.index('_ALGO_DISABLED_LINE="$(algo_disabled_line'):]
     algo_block = algo_block[: algo_block.index("printf 'CLAIM_FILE:")]
     assert "_EA_OK=0" not in algo_block
