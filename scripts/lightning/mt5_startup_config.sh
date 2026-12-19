@@ -26,6 +26,9 @@ write_mt5_startup_config() {
     printf '; DestinedFX startup preset; generated for %s %s\r\n' "$broker" "$mode_up"
     printf 'InpBroker=%s\r\n' "$broker"
     printf 'InpBridgeURL=http://127.0.0.1:8000\r\n'
+    printf 'InpFileBridge=true\r\n'
+    printf 'InpFileClaim=destinedfx_claim.json\r\n'
+    printf 'InpFileCommand=destinedfx_command.json\r\n'
     printf 'InpPairingCode=%s\r\n' "$pairing"
     printf 'InpExpectedLogin=%s\r\n' "$login"
     printf 'InpExpectedServer=%s\r\n' "$server"
@@ -62,6 +65,9 @@ write_mt5_startup_config() {
     printf '<inputs>\r\n'
     printf 'InpBroker=%s\r\n' "$broker"
     printf 'InpBridgeURL=http://127.0.0.1:8000\r\n'
+    printf 'InpFileBridge=true\r\n'
+    printf 'InpFileClaim=destinedfx_claim.json\r\n'
+    printf 'InpFileCommand=destinedfx_command.json\r\n'
     printf 'InpPairingCode=%s\r\n' "$pairing"
     printf 'InpExpectedLogin=%s\r\n' "$login"
     printf 'InpExpectedServer=%s\r\n' "$server"

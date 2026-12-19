@@ -1,6 +1,5 @@
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -78,6 +77,9 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     assert preset_text.splitlines()[0].startswith(";")
     assert f"InpBroker={broker}" in preset_text
     assert "InpBridgeURL=http://127.0.0.1:8000" in preset_text
+    assert "InpFileBridge=true" in preset_text
+    assert "InpFileClaim=destinedfx_claim.json" in preset_text
+    assert "InpFileCommand=destinedfx_command.json" in preset_text
     assert "InpExpectedLogin=202946319" in preset_text
     assert "InpExpectedServer=Deriv-Demo" in preset_text
     assert f"InpExpectedAccountMode={mode}" in preset_text
@@ -231,114 +233,3 @@ def test_unknown_login_mode_is_not_guessed_as_demo(tmp_path):
         text=True,
     ).stdout.strip()
     assert out == "NONE"
-
-
-ALLOWLIST = ROOT / "scripts/lightning/mt5_allowlist.py"
-
-
-def _allowlist_fixture(tmp_path):
-    terminal = tmp_path / "terminal"
-    prefix = tmp_path / "prefix"
-    (terminal / "Config").mkdir(parents=True)
-    (terminal / "config").mkdir(parents=True)
-    (terminal / "Config" / "common.ini").write_bytes(
-        b"\r\n[WebRequest]\r\nAllowWebRequest=1\r\n"
-    )
-    (terminal / "config" / "common.ini").write_bytes(
-        b"\xff\xfe" + "[Common]\r\nEnvironment=ABC\r\n\r\n[WebRequest]\r\nAllowWebRequest=1\r\nURL=http://example.test\r\n".encode("utf-16-le")
-    )
-    (terminal / "config" / "terminal.ini").write_bytes(
-        b"\xff\xfe" + "[Common]\r\nLogin=1\r\n\r\n[Experts]\r\nAllowLiveTrading=0\r\n".encode("utf-16-le")
-    )
-    (terminal / "Config" / "terminal.ini").write_bytes(
-        b"\xff\xfe" + "[Common]\r\nLogin=1\r\n\r\n[Experts]\r\nAllowLiveTrading=0\r\n".encode("utf-16-le")
-    )
-    return terminal, prefix
-
-
-def _read_ini(path):
-    raw = path.read_bytes()
-    if raw.startswith(b"\xff\xfe"):
-        return raw[2:].decode("utf-16-le"), True
-    return raw.decode("utf-8"), False
-
-
-def _run_allowlist(terminal, prefix, broker, mode="DEMO"):
-    return subprocess.run(
-        [
-            sys.executable,
-            str(ALLOWLIST),
-            "--broker", broker,
-            "--terminal-dir", str(terminal),
-            "--prefix", str(prefix),
-            "--mode", mode,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-@pytest.mark.parametrize("broker", BROKERS)
-@pytest.mark.parametrize("mode", ["DEMO", "LIVE"])
-def test_webrequest_allowlist_for_every_broker_and_mode(tmp_path, broker, mode):
-    terminal, prefix = _allowlist_fixture(tmp_path)
-    first = _run_allowlist(terminal, prefix, broker, mode)
-    assert f"WEBREQUEST ALLOWLIST: broker={broker} " in first.stdout
-    assert "file=" in first.stdout
-    assert "urls=http://127.0.0.1:8000,http://localhost:8000" in first.stdout
-
-    expected = [
-        terminal / "Config" / "common.ini",
-        terminal / "config" / "common.ini",
-        terminal / "Config" / "experts.ini",
-        terminal / "config" / "experts.ini",
-        terminal / "config" / "terminal.ini",
-        terminal / "Config" / "terminal.ini",
-    ]
-    before = {path: path.read_bytes() for path in expected}
-    for path in expected:
-        text, is_utf16 = _read_ini(path)
-        assert is_utf16, path
-        assert "AllowWebRequest=true" in text, path
-        assert text.count("URL=http://127.0.0.1:8000") == 1, path
-        assert text.count("URL0=http://127.0.0.1:8000") == 1, path
-        assert text.count("URL1=http://localhost:8000") == 1, path
-        if path.name == "common.ini":
-            assert "http://example.test" in text, path
-        if path.name in {"experts.ini", "terminal.ini"}:
-            assert "AllowLiveTrading=1" in text, path
-            assert "AllowDllImport=1" in text, path
-            assert "Enabled=1" in text, path
-    assert "[Common]" in _read_ini(terminal / "Config" / "common.ini")[0]
-
-    second = _run_allowlist(terminal, prefix, broker, mode)
-    assert f"WEBREQUEST ALLOWLIST: broker={broker} " in second.stdout
-    for path in expected:
-        assert path.read_bytes() == before[path], f"{path} changed on second run"
-
-
-def test_allowlist_does_not_write_deriv_program_for_other_brokers(tmp_path):
-    terminal, prefix = _allowlist_fixture(tmp_path)
-    program = prefix / "drive_c" / "Program" / "config"
-    program.mkdir(parents=True)
-    untouched = program / "common.ini"
-    untouched.write_bytes(b"[Common]\r\nLogin=9\r\n")
-    _run_allowlist(terminal, prefix, "FBS", "DEMO")
-    assert untouched.read_bytes() == b"[Common]\r\nLogin=9\r\n"
-
-    _run_allowlist(terminal, prefix, "DERIV", "DEMO")
-    assert "AllowWebRequest=true" in _read_ini(untouched)[0]
-
-
-def test_allowlist_creates_missing_config_folder(tmp_path):
-    terminal = tmp_path / "terminal"
-    (terminal / "Config").mkdir(parents=True)
-    (terminal / "Config" / "common.ini").write_bytes(
-        b"\xff\xfe" + "[Common]\r\nLogin=1\r\n".encode("utf-16-le")
-    )
-    prefix = tmp_path / "prefix"
-    _run_allowlist(terminal, prefix, "EXNESS", "DEMO")
-    assert (terminal / "config" / "common.ini").is_file()
-    assert "AllowWebRequest=true" in _read_ini(terminal / "config" / "common.ini")[0]
-    assert "AllowWebRequest=true" in _read_ini(terminal / "Config" / "experts.ini")[0]

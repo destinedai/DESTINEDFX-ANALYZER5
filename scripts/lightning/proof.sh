@@ -160,8 +160,8 @@ try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     print("host state: unreadable"); raise SystemExit
-print("connected=%s ea_state=%s trade_allowed=%s heartbeat_age_s=%s broker=%s" % (
-    d.get("connected"), d.get("ea_state"), d.get("trade_allowed"), d.get("heartbeat_age_seconds"), d.get("broker")))
+print("connected=%s ea_state=%s trade_allowed=%s heartbeat_age_s=%s broker=%s via=%s" % (
+    d.get("connected"), d.get("ea_state"), d.get("trade_allowed"), d.get("heartbeat_age_seconds"), d.get("broker"), d.get("via")))
 print("login=%s server=%s mode=%s balance=%s equity=%s" % (
     d.get("login"), d.get("server"), d.get("account_mode"), d.get("balance"), d.get("equity")))
 print("scan_symbols=%s scan_only=%s open_positions=%s last_error=%s" % (
@@ -212,7 +212,12 @@ else
   echo "EA_ATTACHED=NO reason=$_WHY"
 fi
 if [ -s "$LOGS/proof-host-state.json" ] && grep -q '"connected": *true' "$LOGS/proof-host-state.json" 2>/dev/null; then
-  echo "EA_CONNECTED=YES reason=authenticated host-state heartbeat"
+  _P_LOGIN="$(grep -o '"login": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
+  _P_SERVER="$(grep -o '"server": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
+  _P_MODE="$(grep -o '"account_mode": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
+  _P_BROKER="$(grep -o '"broker": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
+  _P_VIA="$(grep -o '"via": *"[^"]*"' "$LOGS/proof-host-state.json" | head -1 | cut -d'"' -f4)"
+  echo "EA_CONNECTED=YES reason=EA CONNECTED login=${_P_LOGIN:-?} server=${_P_SERVER:-?} mode=${_P_MODE:-?} broker=${_P_BROKER:-?} via=${_P_VIA:-heartbeat}"
 else
   echo "EA_CONNECTED=NO reason=$(grep -o '"last_error": *"[^"]*"' "$LOGS/proof-host-state.json" 2>/dev/null | head -1 | cut -d'"' -f4)"
 fi

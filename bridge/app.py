@@ -38,6 +38,7 @@ from mt5_server_catalog import search_mt5_servers
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
 from biquote_client import router as biquote_router
 from discovery import router as discovery_router
+import file_bridge
 import notifications
 try:
     import notifications
@@ -566,6 +567,52 @@ _ANALYZER_FEED_STATE={
     'broker_candles':[],
 }
 _ANALYZER_MARKET_SELECTION={'symbol':'','timeframe':'M15'}
+_FILE_EA_STATE={}
+_FILE_EA_STATE_LOCK=threading.Lock()
+_FILE_BRIDGE_TASK=None
+_FILE_BRIDGE_PROFILE_PATH=os.getenv('DESTINEDFX_FILE_BRIDGE_PROFILE',os.path.join(HOST_CONTROL_DIR,'ea_file_bridge.json'))
+_FILE_CLAIM_LOG={}
+_FILE_CLAIM_LOG_LOCK=threading.Lock()
+
+def _file_claim_log(key, line, interval=30):
+    now=time.time()
+    with _FILE_CLAIM_LOG_LOCK:
+        if now-_FILE_CLAIM_LOG.get(key,0) < interval:
+            return
+        _FILE_CLAIM_LOG[key]=now
+    print(line, flush=True)
+
+def _file_bridge_tick():
+    profiles=file_bridge.load_profiles(_FILE_BRIDGE_PROFILE_PATH)
+    next_state={}
+    for profile in profiles:
+        state=file_bridge.claim_state(profile)
+        next_state[profile['profile']]=state
+        if state.get('connected'):
+            _file_claim_log(
+                ('ok',state['login'],state['server'],state['account_mode'],state['broker']),
+                f"EA CONNECTED login={state['login']} server={state['server']} "
+                f"mode={state['account_mode']} broker={state['broker']} via=file",
+                interval=60,
+            )
+        elif state.get('last_error'):
+            _file_claim_log(('fail',state['last_error']), state['last_error'], interval=30)
+    with _FILE_EA_STATE_LOCK:
+        _FILE_EA_STATE.clear()
+        _FILE_EA_STATE.update(next_state)
+
+def _file_state_for_profile(profile):
+    with _FILE_EA_STATE_LOCK:
+        state=_FILE_EA_STATE.get(profile)
+        return dict(state) if state else None
+
+async def _file_bridge_guard():
+    while True:
+        try:
+            await asyncio.to_thread(_file_bridge_tick)
+        except Exception:
+            pass
+        await asyncio.sleep(1)
 
 async def _host_lifecycle_guard():
     """Queue an idempotent safety stop before an EPHEMERAL host reaches its hard limit."""
@@ -581,7 +628,9 @@ async def _host_lifecycle_guard():
 
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
-    global _HOST_LIFECYCLE_TASK
+    global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK
+    if _FILE_BRIDGE_TASK is None:
+        _FILE_BRIDGE_TASK=asyncio.create_task(_file_bridge_guard())
     if BRIDGE_ROLE!='MAIN':
         return
     try:
@@ -594,13 +643,21 @@ async def _start_host_lifecycle_guard():
 
 @app.on_event('shutdown')
 async def _stop_host_lifecycle_guard():
-    global _HOST_LIFECYCLE_TASK
+    global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK
     task=_HOST_LIFECYCLE_TASK
     _HOST_LIFECYCLE_TASK=None
     if task is not None:
         task.cancel()
         try:
             await task
+        except asyncio.CancelledError:
+            pass
+    file_task=_FILE_BRIDGE_TASK
+    _FILE_BRIDGE_TASK=None
+    if file_task is not None:
+        file_task.cancel()
+        try:
+            await file_task
         except asyncio.CancelledError:
             pass
 
@@ -2512,7 +2569,7 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
     fernet,worker_secret=managed_config()
     if not x.consent or x.access_type not in ('MASTER','INVESTOR') or x.account_mode not in (None,'DEMO','LIVE') or not x.login.isdigit() or not 1 <= len(x.login) <= 20 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',x.server) or any(ord(ch)<32 or ord(ch)==127 for ch in x.password): raise HTTPException(422,'Consent, account number, exact server name, account mode, and valid access_type are required')
     brand=x.broker_brand.strip().upper()
-    if brand not in ('FBS','EXNESS','HFM','DERIV','XS'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
+    if brand not in ('FBS','EXNESS','ICMARKETS','HFM','DERIV','XS'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -3288,7 +3345,7 @@ def auto_pair_app(request:Request, body:dict,
     brand=str(body.get('broker_brand','')).strip().upper()
     mode=str(body.get('account_mode','')).strip().upper()
     device_id=str(body.get('device_id','')).strip().lower()
-    if brand not in ('FBS','EXNESS','HFM','DERIV','XS') or mode not in ('DEMO','LIVE'):
+    if brand not in ('FBS','EXNESS','ICMARKETS','HFM','DERIV','XS') or mode not in ('DEMO','LIVE'):
         raise HTTPException(422,detail={'code':'PROFILE_INVALID','message':'A supported broker and account mode are required'})
     ip=client_ip(request)
     timestamp=time.time()
@@ -4540,7 +4597,7 @@ def _host_token_ok(request: Request, supplied: str | None) -> bool:
 
 
 def _host_profile_parts(profile: str) -> tuple[str, str] | None:
-    match = re.fullmatch(r'(FBS|EXNESS|HFM|DERIV|XS)_(DEMO|LIVE)', str(profile or '').strip().upper())
+    match = re.fullmatch(r'(FBS|EXNESS|ICMARKETS|HFM|DERIV|XS)_(DEMO|LIVE)', str(profile or '').strip().upper())
     return (match.group(1), match.group(2)) if match else None
 
 
@@ -4609,6 +4666,9 @@ def host_state(request: Request, profile: str = Query(default='FBS_LIVE'),
     parts = _host_profile_parts(profile)
     if parts is None:
         raise HTTPException(422, detail={'code': 'PROFILE_INVALID', 'message': 'A supported broker and mode are required'})
+    file_state = _file_state_for_profile(parts[0] + '_' + parts[1])
+    if file_state is not None:
+        return file_state
     with tx() as c:
         row = c.execute(
             """SELECT p.heartbeat, p.heartbeat_seq, m.broker_brand, m.account_mode
@@ -4658,6 +4718,27 @@ def host_state(request: Request, profile: str = Query(default='FBS_LIVE'),
     }
 
 
+@app.post('/v1/host/ea-command')
+def host_ea_command(body: dict, request: Request,
+                    x_destinedfx_host_token: str | None = Header(default=None)):
+    """Queue one command for the file-bridge EA. Loopback and host token only."""
+    if (request.client.host if request.client else '') not in ('127.0.0.1', '::1', 'localhost'):
+        raise HTTPException(403, detail={'code': 'HOST_LOCAL_ONLY', 'message': 'Host commands are loopback only'})
+    if not _host_token_ok(request, x_destinedfx_host_token):
+        raise HTTPException(401, detail={'code': 'HOST_TOKEN_REQUIRED', 'message': 'A valid host token is required'})
+    parts = _host_profile_parts(str(body.get('profile', '')))
+    command = body.get('command')
+    if parts is None or not isinstance(command, dict) or not command:
+        raise HTTPException(422, detail={'code': 'COMMAND_INVALID', 'message': 'A supported profile and a command object are required'})
+    check_json(command)
+    key = parts[0] + '_' + parts[1]
+    profile = next((p for p in file_bridge.load_profiles(_FILE_BRIDGE_PROFILE_PATH) if p['profile'] == key), None)
+    if not profile or not profile.get('command_path'):
+        raise HTTPException(404, detail={'code': 'FILE_BRIDGE_PROFILE_NOT_FOUND', 'message': 'The active MT5 profile has no file-bridge command path'})
+    file_bridge.write_command(profile['command_path'], command)
+    return {'accepted': True, 'profile': key, 'command_path': profile['command_path']}
+
+
 @app.post('/v1/app/host/mt5/start')
 def app_start_mt5_host(body: dict, authorization: str | None = Header(default=None)):
     """Boot this host's MT5 terminal, auto-login the saved account, and attach the EA.
@@ -4669,7 +4750,7 @@ def app_start_mt5_host(body: dict, authorization: str | None = Header(default=No
     p = auth(authorization, 'app')
     brand = str(body.get('broker', '')).strip().upper()
     mode = str(body.get('mode', '')).strip().upper()
-    if brand not in ('FBS', 'EXNESS', 'HFM', 'DERIV', 'XS') or mode not in ('DEMO', 'LIVE'):
+    if brand not in ('FBS', 'EXNESS', 'ICMARKETS', 'HFM', 'DERIV', 'XS') or mode not in ('DEMO', 'LIVE'):
         raise HTTPException(422, detail={'code': 'PROFILE_INVALID', 'message': 'A supported broker and mode are required'})
     with tx() as c:
         managed = c.execute(

@@ -588,3 +588,16 @@ def test_ea_mode_comes_from_the_provisioned_preset_and_is_never_guessed_live():
     assert 'Esc(g_expectedAccountMode));' in source
     assert 'Esc(g_expectedAccountMode),bal' in source
     assert 'g_expectedAccountMode,BrokerAccountMode(),g_broker,g_lastReason' in source
+
+
+def test_ea_has_file_bridge_claim_and_command_files():
+    source = (Path(__file__).resolve().parents[1] / "mt5-ea" / "DestinedFXTraderEA.mq5").read_text(encoding="utf-8")
+    assert "InpFileBridge" in source
+    assert "InpFileClaim" in source
+    assert "InpFileCommand" in source
+    assert "WriteClaimFile()" in source
+    assert "AtomicWrite(InpFileClaim,body)" in source
+    assert "PollFileCommand()" in source
+    assert "DestinedFXTraderEA FILE BRIDGE" in source
+    assert "if(g_fileBridge)return \"\"" in source
+    assert "if(g_fileBridge){WriteClaimFile();return;}" in source

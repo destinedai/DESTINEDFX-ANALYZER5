@@ -1,0 +1,141 @@
+"""Local EA-to-Bridge file transport.
+
+WebRequest is blocked by MT5 under Wine with error 4014. The EA writes a fresh
+claim file every poll; this module validates it against the profile that
+drive.sh wrote before MT5 started and returns the same state shape as
+/v1/host/state.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+FRESH_SECONDS = 15
+
+
+def read_json(path: str | Path) -> dict | None:
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def load_profiles(path: str | Path) -> list[dict]:
+    value = read_json(path)
+    if not value:
+        return []
+    profiles = value.get("profiles") if isinstance(value.get("profiles"), list) else [value]
+    clean: list[dict] = []
+    for profile in profiles:
+        if not isinstance(profile, dict):
+            continue
+        broker = str(profile.get("broker", "")).strip().upper()
+        mode = str(profile.get("mode", "")).strip().upper()
+        login = str(profile.get("login", "")).strip()
+        server = str(profile.get("server", "")).strip()
+        claim_path = str(profile.get("claim_path", "")).strip()
+        command_path = str(profile.get("command_path", "")).strip()
+        if broker and mode in ("DEMO", "LIVE") and login and server and claim_path:
+            clean.append({
+                "profile": broker + "_" + mode,
+                "broker": broker,
+                "mode": mode,
+                "login": login,
+                "server": server,
+                "claim_path": claim_path,
+                "command_path": command_path,
+            })
+    return clean
+
+
+def _text(value) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def claim_state(profile: dict, now: float | None = None) -> dict:
+    now = time.time() if now is None else float(now)
+    claim_path = str(profile.get("claim_path", ""))
+    base = {
+        "profile": profile.get("profile", ""),
+        "broker": profile.get("broker", ""),
+        "mode": profile.get("mode", ""),
+        "login": "",
+        "server": "",
+        "account_mode": "",
+        "balance": None,
+        "equity": None,
+        "connected": False,
+        "ea_state": "OFFLINE",
+        "trade_allowed": False,
+        "heartbeat_age_seconds": None,
+        "open_positions": 0,
+        "scan_symbols": 0,
+        "scan_only": False,
+        "last_error": "",
+        "via": "file",
+    }
+    claim = read_json(claim_path)
+    if claim is None:
+        base["last_error"] = f"claim failed via=file reason=claim file missing or invalid path={claim_path}"
+        return base
+
+    expected = (
+        f"login={profile.get('login', '')} server={profile.get('server', '')} "
+        f"mode={profile.get('mode', '')} broker={profile.get('broker', '')}"
+    )
+    actual = (
+        f"login={_text(claim.get('login'))} server={_text(claim.get('server'))} "
+        f"mode={_text(claim.get('mode')).upper()} broker={_text(claim.get('broker')).upper()}"
+    )
+    try:
+        ts = float(claim.get("ts"))
+    except (TypeError, ValueError):
+        ts = -1.0
+    age = now - ts
+    base["heartbeat_age_seconds"] = max(0, int(age)) if age >= 0 else None
+
+    if ts <= 0 or age > FRESH_SECONDS:
+        base["last_error"] = f"claim failed via=file reason=claim file stale age={base['heartbeat_age_seconds']}s path={claim_path}"
+        return base
+    if age < -5:
+        base["last_error"] = f"claim failed via=file reason=claim file timestamp is in the future expected={expected} actual={actual}"
+        return base
+    if (
+        _text(claim.get("login")) != str(profile.get("login", ""))
+        or _text(claim.get("server")) != str(profile.get("server", ""))
+        or _text(claim.get("mode")).upper() != str(profile.get("mode", ""))
+        or _text(claim.get("broker")).upper() != str(profile.get("broker", ""))
+    ):
+        base["last_error"] = f"claim failed via=file expected={expected} actual={actual}"
+        return base
+
+    base.update({
+        "login": _text(claim.get("login")),
+        "server": _text(claim.get("server")),
+        "account_mode": _text(claim.get("mode")).upper(),
+        "balance": claim.get("balance"),
+        "equity": claim.get("equity"),
+        "connected": True,
+        "ea_state": "ONLINE",
+        "trade_allowed": bool(claim.get("trade_allowed", True)),
+        "last_error": "",
+    })
+    return base
+
+
+def state_for_profile(profile_path: str | Path, profile_key: str, now: float | None = None) -> dict | None:
+    for profile in load_profiles(profile_path):
+        if profile["profile"] == profile_key:
+            return claim_state(profile, now=now)
+    return None
+
+
+def write_command(path: str | Path, command: dict) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(command, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, target)

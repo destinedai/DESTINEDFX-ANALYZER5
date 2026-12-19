@@ -1,0 +1,162 @@
+import json
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import file_bridge
+
+HOST_TOKEN = "test-host-token-0123456789abcdef"
+
+
+def write_profile(tmp_path, broker="DERIV", mode="DEMO", login="202946319", server="Deriv-Demo"):
+    claim = tmp_path / "destinedfx_claim.json"
+    command = tmp_path / "destinedfx_command.json"
+    profile = tmp_path / "ea_file_bridge.json"
+    profile.write_text(json.dumps({
+        "broker": broker,
+        "mode": mode,
+        "login": login,
+        "server": server,
+        "claim_path": str(claim),
+        "command_path": str(command),
+    }), encoding="utf-8")
+    return profile, claim, command
+
+
+def write_claim(claim, **overrides):
+    payload = {
+        "login": 202946319,
+        "server": "Deriv-Demo",
+        "mode": "DEMO",
+        "broker": "DERIV",
+        "symbol": "EURUSD",
+        "period": "M15",
+        "balance": 1000.0,
+        "equity": 1001.0,
+        "ts": int(time.time()),
+        "actual_mode": "LIVE",
+    }
+    payload.update(overrides)
+    claim.write_text(json.dumps(payload), encoding="utf-8")
+
+
+@pytest.mark.parametrize("broker,login,server", [
+    ("DERIV", "202946319", "Deriv-Demo"),
+    ("FBS", "12345678", "FBS-Demo"),
+    ("EXNESS", "87654321", "Exness-Demo"),
+    ("ICMARKETS", "55555555", "ICMarketsSC-Demo"),
+])
+@pytest.mark.parametrize("mode", ["DEMO", "LIVE"])
+def test_fresh_file_claim_is_connected(tmp_path, broker, login, server, mode):
+    profile_path, claim, _ = write_profile(tmp_path, broker, mode, login, server)
+    write_claim(claim, login=int(login), server=server, mode=mode, broker=broker)
+    state = file_bridge.state_for_profile(profile_path, f"{broker}_{mode}")
+    assert state["connected"] is True
+    assert state["ea_state"] == "ONLINE"
+    assert state["login"] == login
+    assert state["server"] == server
+    assert state["account_mode"] == mode
+    assert state["broker"] == broker
+    assert state["via"] == "file"
+    assert state["last_error"] == ""
+
+
+def test_file_claim_mismatch_is_rejected(tmp_path):
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim, mode="LIVE")
+    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
+    assert state["connected"] is False
+    assert state["ea_state"] == "OFFLINE"
+    assert "claim failed via=file expected=" in state["last_error"]
+    assert "actual=login=202946319 server=Deriv-Demo mode=LIVE broker=DERIV" in state["last_error"]
+
+
+def test_stale_file_claim_is_rejected(tmp_path):
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim, ts=int(time.time()) - 16)
+    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
+    assert state["connected"] is False
+    assert "claim file stale" in state["last_error"]
+
+
+def test_host_state_returns_file_claim(monkeypatch, tmp_path):
+    import app
+
+    monkeypatch.setenv("WORKER_BOOTSTRAP_TOKEN", HOST_TOKEN)
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim)
+    monkeypatch.setattr(app, "_FILE_BRIDGE_PROFILE_PATH", str(profile_path))
+    app._file_bridge_tick()
+    client = TestClient(app.app, base_url="https://testserver", client=("127.0.0.1", 50000))
+    response = client.get(
+        "/v1/host/state?profile=DERIV_DEMO",
+        headers={"X-DestinedFX-Host-Token": HOST_TOKEN},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["connected"] is True
+    assert body["ea_state"] == "ONLINE"
+    assert body["login"] == "202946319"
+    assert body["server"] == "Deriv-Demo"
+    assert body["account_mode"] == "DEMO"
+    assert body["broker"] == "DERIV"
+    assert body["via"] == "file"
+
+
+def test_host_state_returns_file_mismatch(monkeypatch, tmp_path):
+    import app
+
+    monkeypatch.setenv("WORKER_BOOTSTRAP_TOKEN", HOST_TOKEN)
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim, mode="LIVE")
+    monkeypatch.setattr(app, "_FILE_BRIDGE_PROFILE_PATH", str(profile_path))
+    app._file_bridge_tick()
+    client = TestClient(app.app, base_url="https://testserver", client=("127.0.0.1", 50000))
+    response = client.get(
+        "/v1/host/state?profile=DERIV_DEMO",
+        headers={"X-DestinedFX-Host-Token": HOST_TOKEN},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["connected"] is False
+    assert body["ea_state"] == "OFFLINE"
+    assert "claim failed via=file expected=" in body["last_error"]
+
+
+def test_host_state_accepts_icmarkets(monkeypatch, tmp_path):
+    import app
+
+    monkeypatch.setenv("WORKER_BOOTSTRAP_TOKEN", HOST_TOKEN)
+    profile_path, claim, _ = write_profile(tmp_path, "ICMARKETS", "DEMO", "55555555", "ICMarketsSC-Demo")
+    write_claim(claim, login=55555555, server="ICMarketsSC-Demo", broker="ICMARKETS")
+    monkeypatch.setattr(app, "_FILE_BRIDGE_PROFILE_PATH", str(profile_path))
+    app._file_bridge_tick()
+    client = TestClient(app.app, base_url="https://testserver", client=("127.0.0.1", 50000))
+    response = client.get(
+        "/v1/host/state?profile=ICMARKETS_DEMO",
+        headers={"X-DestinedFX-Host-Token": HOST_TOKEN},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["connected"] is True
+    assert body["broker"] == "ICMARKETS"
+    assert body["login"] == "55555555"
+
+
+def test_ea_command_writes_command_file(monkeypatch, tmp_path):
+    import app
+
+    monkeypatch.setenv("WORKER_BOOTSTRAP_TOKEN", HOST_TOKEN)
+    profile_path, _, command_path = write_profile(tmp_path)
+    monkeypatch.setattr(app, "_FILE_BRIDGE_PROFILE_PATH", str(profile_path))
+    client = TestClient(app.app, base_url="https://testserver", client=("127.0.0.1", 50000))
+    response = client.post(
+        "/v1/host/ea-command",
+        headers={"X-DestinedFX-Host-Token": HOST_TOKEN},
+        json={"profile": "DERIV_DEMO", "command": {"action": "PING"}},
+    )
+    assert response.status_code == 200
+    assert response.json()["accepted"] is True
+    assert json.loads(command_path.read_text(encoding="utf-8")) == {"action": "PING"}

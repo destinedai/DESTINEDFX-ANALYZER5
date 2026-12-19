@@ -525,11 +525,30 @@ write_mt5_configs() {
       "$([ "$EA_SCAN_ONLY" = "1" ] && echo true || echo false)"
 }
 
-# Final allowlist pass, after the old terminal and wineserver have exited and
-# after write_mt5_configs has written the startup config.
-write_mt5_webrequest_allowlist() {
-  "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_allowlist.py" \
-    --broker "$BROKER" --terminal-dir "$TERMINAL_DIR" --prefix "$WINEPREFIX" --mode "$MODE"
+# The EA writes this file every poll; the Bridge watches it instead of WebRequest.
+write_file_bridge_profile() {
+  local profile_dir="${DESTINEDFX_HOST_CONTROL_DIR:-${BRIDGE_DATA_DIR:-$ROOT/.data}/runtime}"
+  mkdir -p "$profile_dir"
+  "${PYTHON_BIN:-python3}" - "$profile_dir/ea_file_bridge.json" "$BROKER" "$MODE" "$EA_LOGIN" "$EA_SERVER" "$TERMINAL_DIR" <<'PROFILE'
+import json, os, sys, time
+from pathlib import Path
+path, broker, mode, login, server, terminal = sys.argv[1:7]
+payload = {
+    "broker": broker.upper(),
+    "mode": mode.upper(),
+    "login": str(login),
+    "server": server,
+    "claim_path": str(Path(terminal) / "MQL5" / "Files" / "destinedfx_claim.json"),
+    "command_path": str(Path(terminal) / "MQL5" / "Files" / "destinedfx_command.json"),
+    "updated": time.time(),
+}
+target = Path(path)
+target.parent.mkdir(parents=True, exist_ok=True)
+tmp = target.with_name(target.name + ".tmp")
+tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+os.replace(tmp, target)
+print(f"FILE BRIDGE PROFILE: broker={payload['broker']} mode={payload['mode']} claim={payload['claim_path']} command={payload['command_path']}")
+PROFILE
 }
 write_mt5_configs
 CONFIG_LINUX="$MT5_CONFIG_LINUX"
@@ -625,7 +644,7 @@ if [ -x "$(dirname "$WINE_BIN")/wineserver" ]; then
 fi
 sleep 2
 write_mt5_configs
-write_mt5_webrequest_allowlist
+write_file_bridge_profile
 # Every proof below must come from this launch, not an authorization line
 # left in the same day's log by an earlier terminal.
 record_log_baseline

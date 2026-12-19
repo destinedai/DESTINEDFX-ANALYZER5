@@ -274,10 +274,10 @@ ea_attach_failure_detail() {
   printf '  mt5_log: %s\n' "${logf:-none}"
   [ -n "$mt5_last" ] && printf '  mt5_last: %s\n' "$(printf '%s' "$mt5_last" | tr '\n' ' ' | cut -c1-500)"
   [ -n "$bridge_last" ] && printf '  bridge_last: %s\n' "$(printf '%s' "$bridge_last" | tr '\n' ' ' | cut -c1-500)"
-  if printf '%s\n' "$mt5_last" | grep -qaiE '4060|WebRequest'; then
-    printf '  WebRequest fix: MT5 > Tools > Options > Expert Advisors > Allow WebRequest for listed URL, add http://127.0.0.1:8000 and http://localhost:8000, then run the same command again.\n'
+  if printf '%s\n' "$bridge_last" | grep -q 'claim failed via=file'; then
+    printf '  claim failed via=file reason=%s\n' "$(printf '%s\n' "$bridge_last" | grep -o 'claim failed via=file.*' | tail -n 1 | cut -c1-400)"
   fi
-  printf '  next: %s\n' "if mt5_last is empty, the chart/EA never loaded; if claim failed, that reason is the exact blocker."
+  printf '  next: %s\n' "if mt5_last is empty, the chart/EA never loaded; if claim failed via=file, that reason is the exact blocker."
 }
 
 broker_login_proof() {
@@ -801,7 +801,8 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
     _EA_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server":"[^"]*"' | head -1 | cut -d'"' -f4)"
     _EA_MODE="$(printf '%s' "$_EA_STATE" | grep -o '"account_mode":"[^"]*"' | head -1 | cut -d'"' -f4)"
     _EA_BROKER="$(printf '%s' "$_EA_STATE" | grep -o '"broker":"[^"]*"' | head -1 | cut -d'"' -f4)"
-    printf 'EA CONNECTED login=%s server=%s mode=%s broker=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}" "${_EA_MODE:-$MODE_UP}" "${_EA_BROKER:-$BROKER}"
+    _EA_VIA="$(printf '%s' "$_EA_STATE" | grep -o '"via":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    printf 'EA CONNECTED login=%s server=%s mode=%s broker=%s via=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}" "${_EA_MODE:-$MODE_UP}" "${_EA_BROKER:-$BROKER}" "${_EA_VIA:-heartbeat}"
   else
     ea_attach_failure_detail
   fi
@@ -819,7 +820,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     printf 'EA_ATTACHED=NO reason=no DestinedFXTraderEA OnInit/claim line in %s\n' "$(broker_terminal_dir)/logs"
   fi
   if [ "$_EA_OK" = "1" ]; then
-    printf 'EA_CONNECTED=YES reason=authenticated heartbeat from host state\n'
+    _EA_VIA="$(printf '%s' "$_EA_STATE" | grep -o '"via":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    printf 'EA_CONNECTED=YES reason=EA CONNECTED login=%s server=%s mode=%s broker=%s via=%s\n' "${_EA_LOGIN:-?}" "${_EA_SERVER:-?}" "${_EA_MODE:-$MODE_UP}" "${_EA_BROKER:-$BROKER}" "${_EA_VIA:-heartbeat}"
   else
     printf 'EA_CONNECTED=NO reason=%s\n' "$(printf '%s' "${_EA_STATE:-no host state}" | grep -o '"last_error":"[^"]*"' | head -1 | cut -d'"' -f4)"
   fi
