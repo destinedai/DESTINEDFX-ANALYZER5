@@ -784,7 +784,16 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
   _EA_STATE=""
   for _try in $(seq 1 12); do
     _EA_STATE="$(ea_host_state || true)"
-    case "$_EA_STATE" in *'"connected":true'*) _EA_OK=1; break ;; esac
+    _EA_AGE="$(printf '%s' "$_EA_STATE" | grep -o '"heartbeat_age_seconds":[-0-9]*' | head -1 | cut -d: -f2)"
+    _EA_ERR="$(printf '%s' "$_EA_STATE" | grep -o '"last_error":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    _EA_STATE_LOGIN="$(printf '%s' "$_EA_STATE" | grep -o '"login":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    _EA_STATE_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    case "$_EA_AGE" in ''|*[!0-9]*) _EA_AGE=9999 ;; esac
+    if [ "$_EA_AGE" -le 120 ] && [ -z "$_EA_ERR" ] \
+       && [ "$_EA_STATE_LOGIN" = "${_login:-}" ] \
+       && [ "$_EA_STATE_SERVER" = "${_server:-}" ]; then
+      _EA_OK=1; break
+    fi
     sleep 5
   done
   if [ "$_EA_OK" = "1" ]; then
