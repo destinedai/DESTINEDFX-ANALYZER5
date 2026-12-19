@@ -221,25 +221,38 @@ ea_claim_path() {
   printf '%s\n' "$dir/MQL5/Files/destinedfx_claim.json"
 }
 
+run_log_text() {
+  local baseline="$DATA/runtime/mt5_log_baseline" f off size
+  [ -s "$baseline" ] || return 0
+  while IFS=$'\t' read -r off f; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    size="$(stat -c %s "$f" 2>/dev/null || echo 0)"
+    case "$off" in ''|*[!0-9]*) off=0 ;; esac
+    if [ "$size" -ge "$off" ]; then
+      tail -c "+$((off + 1))" "$f" 2>/dev/null | tr -d '\0' || true
+    else
+      tr -d '\0' < "$f" 2>/dev/null || true
+    fi
+  done < "$baseline"
+  # A log file created after the baseline is current-run only.
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    grep -qF "$f" "$baseline" && continue
+    tr -d '\0' < "$f" 2>/dev/null || true
+  done <<EOF
+$(broker_log_files "$(broker_terminal_dir 2>/dev/null || true)")
+EOF
+}
+
 algo_disabled_line() {
-  local marker="$DATA/runtime/algo_disabled"
-  [ -s "$marker" ] || return 1
-  tail -n 1 "$marker" | sed 's/^[[:space:]]*//'
+  local line
+  line="$(run_log_text | grep -aiE 'automated trading is disabled|automated trading disabled|autotrading disabled' | tail -n 1 || true)"
+  [ -n "$line" ] || return 1
+  printf '%s\n' "$(printf '%s' "$line" | sed 's/^[[:space:]]*//')"
 }
 
 ea_log_last() {
-  local dir f epoch
-  dir="$(broker_terminal_dir)"
-  [ -n "$dir" ] || return 1
-  epoch=0
-  [ -s "$RUN/active_mode" ] && epoch="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
-  while IFS= read -r f; do
-    [ -f "$f" ] || continue
-    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$epoch" ] || continue
-    tr -d '\0' < "$f" 2>/dev/null | grep -a 'DestinedFXTraderEA' | sed "s#^#$f: #" || true
-  done <<EOF
-$(broker_log_files "$dir")
-EOF
+  run_log_text | grep -a 'DestinedFXTraderEA' | tail -n 3 || true
 }
 
 claim_file_summary() {
@@ -304,25 +317,13 @@ ea_claim_failure_reason() {
 }
 
 ea_attached_proof() {
-  local dir cfg ea f line epoch
-  dir="$(broker_terminal_dir)"
-  [ -n "$dir" ] || return 1
+  local cfg ea line
   cfg="$WINEPREFIX/drive_c/destinedfx-$LOWER_SUB.ini"
   ea="$(grep -aiE '^Expert=' "$cfg" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
   ea="${ea:-DestinedFXTraderEA}"
-  epoch=0
-  [ -s "$RUN/active_mode" ] && epoch="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
-  while IFS= read -r f; do
-    [ -f "$f" ] || continue
-    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$epoch" ] || continue
-    # MT5 writes "DestinedFXTraderEA (EURUSD,M15) OnInit ...", so do not
-    # require the event to touch the EA name directly.
-    line="$(tr -d '\0' < "$f" 2>/dev/null | grep -aE 'DestinedFXTraderEA|FILE BRIDGE|OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim' | tail -n 1 || true)"
-    [ -n "$line" ] && { printf '%s: %s\n' "$f" "$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-400)"; return 0; }
-  done <<EOF
-$(broker_log_files "$dir")
-EOF
-  return 1
+  line="$(run_log_text | grep -aE 'DestinedFXTraderEA|FILE BRIDGE|OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim' | tail -n 1 || true)"
+  [ -n "$line" ] || return 1
+  printf '%s\n' "$(printf '%s' "$line" | sed 's/^[[:space:]]*//')"
 }
 
 ea_attach_failure_detail() {
@@ -345,8 +346,7 @@ ea_attach_failure_detail() {
     [ -s "$RUN/active_mode" ] && _run="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
     [ "$_mt" -ge "$_run" ] && printf '%s %s\n' "$_mt" "$_f"
   done | sort -n | tail -n 1 | cut -d' ' -f2-)"
-  mt5_last=""
-  [ -n "$logf" ] && [ -f "$logf" ] && mt5_last="$(tr -d '\0' < "$logf" 2>/dev/null | grep -aE "${ea:-DestinedFXTraderEA}|OnInit|claim failed|WebRequest|Expert|cannot load" | tail -n 3 || true)"
+  mt5_last="$(run_log_text | grep -aE "${ea:-DestinedFXTraderEA}|OnInit|claim failed|WebRequest|Expert|cannot load" | tail -n 3 || true)"
   bridge_last="$(grep -aE 'EA CONNECTED|/v1/terminal/claim|claim failed' "$LOGS/bridge.log" 2>/dev/null | tail -n 3 || true)"
 
   printf 'EA CONNECT DIAGNOSTIC: '
@@ -920,6 +920,7 @@ _EA_STATE_LOGIN=""
 _EA_STATE_SERVER=""
 _EA_CONNECTED=""
 _EA_VIA=""
+_EA_TRADE_ALLOWED=""
 _EA_LOGIN=""
 _EA_SERVER=""
 _EA_MODE=""
@@ -937,6 +938,7 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
     _EA_STATE_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server": *"[^"]*"' | head -1 | cut -d'"' -f4)"
     _EA_CONNECTED="$(printf '%s' "$_EA_STATE" | grep -o '"connected": *[a-z]*' | head -1 | sed 's/.*: *//')"
     _EA_VIA="$(printf '%s' "$_EA_STATE" | grep -o '"via": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+    _EA_TRADE_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
     case "$_EA_AGE" in ''|*[!0-9]*) _EA_AGE=9999 ;; esac
     if [ "$_EA_CONNECTED" = "true" ] && [ "$_EA_VIA" = "file" ] && [ "$_EA_AGE" -le 15 ] && [ -z "$_EA_ERR" ] \
        && [ -n "$_EA_STATE_LOGIN" ] && [ -n "$_EA_STATE_SERVER" ] \
@@ -959,14 +961,16 @@ fi
 
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   _ALGO_DISABLED_LINE="$(algo_disabled_line || true)"
-  _ALGO_SEARCHED="$(broker_log_files "$(broker_terminal_dir 2>/dev/null || true)" 2>/dev/null | paste -sd, -)"
+  _ALGO_SEARCHED="$(awk -F'\t' '{print $2}' "$DATA/runtime/mt5_log_baseline" 2>/dev/null | paste -sd, -)"
+  _LAUNCH_EPOCH="$(cat "$DATA/runtime/mt5_launch_epoch" 2>/dev/null || true)"
+  case "$_LAUNCH_EPOCH" in ''|*[!0-9]*) _LAUNCH_TS="unknown" ;; *) _LAUNCH_TS="$(date -u -d "@$_LAUNCH_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo unknown)" ;; esac
+  _ALGO_SOURCE_TS="$(printf '%s' "$_ALGO_DISABLED_LINE" | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+' | head -1 || true)"
   _EA_LOG_LAST="$(ea_log_last 2>/dev/null | tail -n 3 | awk '{printf "%s%s", sep, $0; sep=" | "} END{print ""}')"
   _CLAIM_SUMMARY="$(claim_file_summary "${_EA_CLAIM_PATH:-$(ea_claim_path 2>/dev/null || true)}")"
   if [ -n "$_ALGO_DISABLED_LINE" ]; then
-    printf 'ALGO: automated_trading=DISABLED source=%s\n' "$_ALGO_DISABLED_LINE"
-    _EA_OK=0
+    printf 'ALGO: automated_trading=DISABLED source=%s launch_ts=%s source_ts=%s\n' "$_ALGO_DISABLED_LINE" "$_LAUNCH_TS" "${_ALGO_SOURCE_TS:-none}"
   else
-    printf 'ALGO: automated_trading=ENABLED source=no "automated trading is disabled" line in %s\n' "${_ALGO_SEARCHED:-<no terminal log>}"
+    printf 'ALGO: automated_trading=ENABLED source=none launch_ts=%s source_ts=none searched=%s\n' "$_LAUNCH_TS" "${_ALGO_SEARCHED:-<no baseline>}"
   fi
   printf 'CLAIM_FILE: %s\n' "$_CLAIM_SUMMARY"
   printf 'EA_LOG_LAST: %s\n' "${_EA_LOG_LAST:-<none>}"
@@ -975,36 +979,45 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   else
     printf 'MT5_LOGIN=NO reason=%s\n' "$(printf '%s' "${_proof:-no authorization line}" | head -1)"
   fi
+  _ATTACHED_OK=0
   if _ATTACH_LINE="$(ea_attached_proof)"; then
+    _ATTACHED_OK=1
     printf 'EA_ATTACHED=YES reason=%s\n' "$(printf '%s' "$_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-400)"
   elif [ -n "$_EA_CLAIM_PATH" ] && [ -s "$_EA_CLAIM_PATH" ]; then
     _CLAIM_AGE=$(( $(date +%s) - $(stat -c %Y "$_EA_CLAIM_PATH" 2>/dev/null || echo 0) ))
     if [ "$_CLAIM_AGE" -le 15 ]; then
+      _ATTACHED_OK=1
       printf 'EA_ATTACHED=YES reason=claim file %s written age=%ss\n' "$_EA_CLAIM_PATH" "$_CLAIM_AGE"
     else
       printf 'EA_ATTACHED=NO reason=claim file stale age=%ss at %s\n' "$_CLAIM_AGE" "$_EA_CLAIM_PATH"
     fi
   else
-    _SEARCHED="$(broker_log_files "$(broker_terminal_dir 2>/dev/null || true)" 2>/dev/null | paste -sd, -)"
-    printf 'EA_ATTACHED=NO reason=no DestinedFXTraderEA OnInit/claim line in %s\n' "${_SEARCHED:-no MQL5/logs or logs files under $(broker_terminal_dir)}"
+    printf 'EA_ATTACHED=NO reason=no DestinedFXTraderEA OnInit/claim line in this launch (%s)\n' "${_ALGO_SEARCHED:-no baseline logs}"
   fi
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA_CONNECTED=YES reason=EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"
-  elif [ -n "$_ALGO_DISABLED_LINE" ]; then
-    printf 'EA_CONNECTED=NO reason=automated trading disabled in terminal config\n'
   else
     _EA_WHY="$(ea_claim_failure_reason "$_EA_CLAIM_PATH" "$_EA_STATE" "$_EA_AGE" "$_EA_ERR" "$_EA_STATE_LOGIN" "$_EA_STATE_SERVER" "$_EA_VIA" "${_login:-}" "${_server:-}" "$_EA_CONNECTED")"
     printf 'EA_CONNECTED=NO reason=%s\n' "$_EA_WHY"
+  fi
+  if [ "$_EA_OK" = "1" ]; then
+    case "$_EA_TRADE_ALLOWED" in
+      true) printf 'TRADE_ALLOWED=YES reason=claim trade_allowed=true\n' ;;
+      false) printf 'TRADE_ALLOWED=NO reason=MT5 automated trading is disabled; EA is connected via=file\n' ;;
+      *) printf 'TRADE_ALLOWED=UNKNOWN reason=claim trade_allowed missing\n' ;;
+    esac
+  else
+    printf 'TRADE_ALLOWED=UNKNOWN reason=EA is not connected\n'
   fi
 fi
 
 printf '\n'
 if [ "$_MT5_LOGIN_OK" != "1" ]; then
   printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the FAILED line above.\n'
-elif [ -n "${_ALGO_DISABLED_LINE:-}" ]; then
-  printf 'NOT READY: automated trading is disabled in the terminal config. See ALGO above.\n'
-elif [ "$_EA_OK" != "1" ]; then
+elif [ "${_ATTACHED_OK:-0}" != "1" ] || [ "$_EA_OK" != "1" ]; then
   printf 'NOT READY: MT5 is logged in but the EA did not connect to the Bridge. See the EA ATTACH line above.\n'
+elif [ "$_EA_TRADE_ALLOWED" = "false" ]; then
+  printf 'READY (EA connected, algo trading OFF - enable to trade)\n'
 elif [ "${PUBLIC_VALID:-0}" = "1" ]; then
   printf 'READY — Open this link: %s · App: open DestinedFX, tap Trade, it auto-connects.\n' "$NOVNC_PUBLIC"
   if [ -n "${NOVNC_DIRECT:-}" ]; then

@@ -21,7 +21,9 @@ ROOT="$(pwd)"
 DATA="$ROOT/.data"
 SECRETS="$DATA/secrets"
 LOGS="$DATA/logs"
-mkdir -p "$SECRETS" "$LOGS"
+LOG_BASELINE_FILE="$DATA/runtime/mt5_log_baseline"
+LAUNCH_EPOCH_FILE="$DATA/runtime/mt5_launch_epoch"
+mkdir -p "$SECRETS" "$LOGS" "$DATA/runtime"
 chmod 700 "$SECRETS" 2>/dev/null || true
 
 # shellcheck source=/dev/null
@@ -87,8 +89,6 @@ echo "MODE FLOW: mt5_login.sh BROKER=$BROKER MODE=$MODE"
 mkdir -p "$ROOT/.data/run"
 printf '%s\n' "$BROKER" > "$ROOT/.data/run/active_broker"
 printf '%s\n' "$MODE" > "$ROOT/.data/run/active_mode"
-# Never let a disabled-Algo line from an earlier launch decide this run.
-rm -f "$DATA/runtime/algo_disabled"
 
 # 1) Env for this broker and mode, 2) the broker's secret file.
 VAR="MT5_${BROKER}_${MODE}"
@@ -280,11 +280,14 @@ login_log_files() {
 
 LOG_BASELINE=""
 record_log_baseline() {
-  local f
+  local f size
   LOG_BASELINE=""
+  : > "$LOG_BASELINE_FILE"
   while IFS= read -r f; do
     [ -f "$f" ] || continue
-    LOG_BASELINE="${LOG_BASELINE}${LOG_BASELINE:+$'\n'}$(stat -c%s "$f" 2>/dev/null || echo 0)$'\t'$f"
+    size="$(stat -c%s "$f" 2>/dev/null || echo 0)"
+    LOG_BASELINE="${LOG_BASELINE}${LOG_BASELINE:+$'\n'}${size}$'\t'$f"
+    printf '%s\t%s\n' "$size" "$f" >> "$LOG_BASELINE_FILE"
   done <<EOF
 $(login_log_files)
 EOF
@@ -506,6 +509,27 @@ write_mt5_configs() {
       "$([ "$EA_SCAN_ONLY" = "1" ] && echo true || echo false)"
 }
 
+# MT5 stores Algo Trading state in its INI files, not only in the startup
+# config. Snapshot those files before the old terminal exits and after
+# wineserver saves them, then diff only the Algo/Expert/Trade keys.
+_ALGO_BEFORE="$DATA/runtime/algo_config_before"
+_ALGO_AFTER="$DATA/runtime/algo_config_after"
+snapshot_mt5_configs() {
+  local roots=("$TERMINAL_DIR" "$WINEPREFIX/drive_c")
+  [ -f "$WINEPREFIX/user.reg" ] && roots+=("$WINEPREFIX/user.reg")
+  mkdir -p "$(dirname "$1")"
+  "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_algo_diff.py" snapshot \
+    "${roots[@]}" --output "$1" || true
+}
+algo_config_diff() {
+  if [ ! -s "$_ALGO_BEFORE" ] || [ ! -s "$_ALGO_AFTER" ]; then
+    echo "ALGO_CONFIG_DIFF: file=<none> section=<none> key=<none> before=<unavailable> after=<unavailable>"
+    return
+  fi
+  "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_algo_diff.py" diff \
+    "$_ALGO_BEFORE" "$_ALGO_AFTER" --apply || true
+}
+
 # The EA writes this file every poll; the Bridge watches it instead of WebRequest.
 write_file_bridge_profile() {
   local profile_dir="${DESTINEDFX_HOST_CONTROL_DIR:-${BRIDGE_DATA_DIR:-$ROOT/.data}/runtime}"
@@ -611,6 +635,7 @@ kill_broker_terminal() {
     sleep 1
   fi
 }
+snapshot_mt5_configs "$_ALGO_BEFORE"
 if [ "${MT5_KEEP_OTHER_BROKERS:-0}" = "1" ]; then
   echo "Keeping other broker terminals (MT5_KEEP_OTHER_BROKERS=1)."
 else
@@ -624,7 +649,9 @@ if [ -x "$(dirname "$WINE_BIN")/wineserver" ]; then
   "$(dirname "$WINE_BIN")/wineserver" -k 2>/dev/null || true
 fi
 sleep 2
+snapshot_mt5_configs "$_ALGO_AFTER"
 write_mt5_configs
+algo_config_diff
 write_file_bridge_profile
 echo "ALGO TRADING: broker=$BROKER mode=$MODE enabled=1 config=$CONFIG_LINUX"
 if ! grep -aq '^AllowAlgoTrading=1' "$CONFIG_LINUX" || ! grep -aq '^AllowLiveTrading=1' "$CONFIG_LINUX"; then
@@ -651,6 +678,8 @@ LAUNCH_LOG="$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5.log"
 : > "$LAUNCH_LOG"
 echo "Launcher log: $LAUNCH_LOG"
 echo "Starting $BROKER MT5 for login $LOGIN on $SERVER (password hidden)"
+date +%s > "$LAUNCH_EPOCH_FILE"
+date -u +%FT%TZ > "$DATA/runtime/mt5_launch_iso"
 nohup "$WINE_BIN" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" \
   >> "$LAUNCH_LOG" 2>&1 &
 sleep 3
@@ -716,13 +745,11 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
   [ -n "$SYNC" ] && echo "Sync (MT5 log): $(printf '%s' "$SYNC" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   _algo_disabled="$(login_log_text | grep -aiE 'automated trading is disabled' | tail -n 1 || true)"
-  mkdir -p "$DATA/runtime"
   if [ -n "$_algo_disabled" ]; then
-    printf '%s\n' "$(printf '%s' "$_algo_disabled" | sed 's/^[[:space:]]*//')" > "$DATA/runtime/algo_disabled"
     echo "ALGO TRADING: automated_trading=DISABLED source=$(printf '%s' "$_algo_disabled" | sed 's/^[[:space:]]*//')"
     echo "WARNING: MT5 still reports automated trading disabled; check $CONFIG_LINUX and $TERMINAL_DIR/Config/terminal.ini" >&2
   else
-    rm -f "$DATA/runtime/algo_disabled"
+    echo "ALGO TRADING: automated_trading=ENABLED source=none"
   fi
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
