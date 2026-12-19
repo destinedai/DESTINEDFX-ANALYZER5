@@ -127,6 +127,11 @@ write_mt5_startup_config() {
       common_paths+=("$base/Config/common.ini")
     fi
   done
+  # Portable and installed terminals have used different data folders. Cover
+  # every common.ini that already exists in this prefix, including AppData.
+  while IFS= read -r common; do
+    [ -f "$common" ] && common_paths+=("$common")
+  done < <(find "$prefix/drive_c" -type f -name common.ini 2>/dev/null)
   for common in "${common_paths[@]}"; do
     mkdir -p "$(dirname "$common")" 2>/dev/null || true
     [ -f "$common" ] || : > "$common"

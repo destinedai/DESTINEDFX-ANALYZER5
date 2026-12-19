@@ -607,8 +607,13 @@ else
   kill_other_broker_terminals
 fi
 kill_broker_terminal
-# The old terminal can save Config/common.ini while it exits, which removes
-# the WebRequest allowlist. Write the config again after it is gone.
+# The old terminal and wineserver can still save Config/common.ini while they
+# exit, which removes the WebRequest allowlist. Stop the prefix's wineserver
+# and wait before writing the config that the new terminal will read.
+if [ -x "$(dirname "$WINE_BIN")/wineserver" ]; then
+  "$(dirname "$WINE_BIN")/wineserver" -k 2>/dev/null || true
+fi
+sleep 2
 write_mt5_configs
 # Every proof below must come from this launch, not an authorization line
 # left in the same day's log by an earlier terminal.
