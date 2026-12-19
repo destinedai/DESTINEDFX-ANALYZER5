@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="760" viewBox="0 0 420 760" role="img" aria-labelledby="title desc">
+<title id="title">DestinedFX notifications mock</title>
+<desc id="desc">Mock built from NotificationUi.kt: Notifications, Mark all read, Clear all, empty state and settings categories. Not a live account.</desc>
+<defs><clipPath id="phone"><rect x="6" y="6" width="408" height="748" rx="30"/></clipPath></defs>
+<rect width="420" height="760" rx="36" fill="#0B0D10"/><g clip-path="url(#phone)">
+<rect x="6" y="6" width="408" height="748" fill="#0E1013"/><rect x="6" y="6" width="408" height="64" fill="#171A1F"/><circle cx="30" cy="38" r="5" fill="#26A65B"/><text x="46" y="44" fill="#F2F4F7" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="800">BOT</text><text x="372" y="44" fill="#2F7CF6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700">EN</text>
+<text x="24" y="112" fill="#F2F4F7" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="800">Notifications</text><text x="318" y="112" fill="#2F7CF6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700">Settings</text>
+<text x="24" y="148" fill="#2F7CF6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11">Mark all read</text><text x="128" y="148" fill="#E5484D" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11">Clear all</text>
+<rect x="24" y="174" width="364" height="126" rx="12" fill="#171A1F" stroke="#22FFFFFF"/><text x="206" y="226" fill="#9AA3AE" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" text-anchor="middle">No notifications yet.</text><text x="206" y="246" fill="#9AA3AE" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" text-anchor="middle">Trades, MT5 login, signals and P/L alerts appear here.</text>
+<text x="24" y="340" fill="#9AA3AE" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12">Notification settings</text>
+<g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#F2F4F7">
+<text x="24" y="372">Trades</text><rect x="336" y="358" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="369" r="8" fill="#F2F4F7"/>
+<text x="24" y="404">Skipped setups (every 15 min)</text><rect x="336" y="390" width="40" height="22" rx="11" fill="#1F2329"/><circle cx="347" cy="401" r="8" fill="#9AA3AE"/>
+<text x="24" y="436">MT5 login &amp; connection</text><rect x="336" y="422" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="433" r="8" fill="#F2F4F7"/>
+<text x="24" y="468">Analyzer signals</text><rect x="336" y="454" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="465" r="8" fill="#F2F4F7"/>
+<text x="24" y="500">High-impact news</text><rect x="336" y="486" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="497" r="8" fill="#F2F4F7"/>
+<text x="24" y="532">Profit / loss</text><rect x="336" y="518" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="529" r="8" fill="#F2F4F7"/>
+<text x="24" y="564">System</text><rect x="336" y="550" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="561" r="8" fill="#F2F4F7"/>
+<text x="24" y="596">Sound</text><rect x="336" y="582" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="593" r="8" fill="#F2F4F7"/>
+<text x="24" y="628">Vibration</text><rect x="336" y="614" width="40" height="22" rx="11" fill="#26A65B"/><circle cx="365" cy="625" r="8" fill="#F2F4F7"/>
+</g>
+<text x="24" y="674" fill="#E08A3C" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="9">MOCK · built from NotificationUi.kt</text><text x="24" y="689" fill="#6B7380" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="9">No fake delivery. Phone proof still required.</text>
+</g><rect x="6" y="6" width="408" height="748" rx="30" fill="none" stroke="#22FFFFFF"/></svg>
