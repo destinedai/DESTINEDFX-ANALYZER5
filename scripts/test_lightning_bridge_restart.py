@@ -23,6 +23,7 @@ def test_fresh_claim_matches_when_bridge_state_is_stale(tmp_path: Path) -> None:
         "mode": "DEMO",
         "broker": "DERIV",
         "trade_allowed": False,
+        "connected": True,
         "ts": int(time.time()),
     }), encoding="utf-8")
     shell = f"""
@@ -38,7 +39,7 @@ claim_file_is_fresh_match "$1" 202946319 Deriv-Demo DEMO DERIV
         text=True,
         capture_output=True,
     )
-    assert result.stdout.strip() == "202946319|Deriv-Demo|DEMO|DERIV|false"
+    assert result.stdout.strip() == "202946319|Deriv-Demo|DEMO|DERIV|false|true"
 
 
 def test_stale_or_mismatched_claim_is_rejected(tmp_path: Path) -> None:
@@ -49,6 +50,7 @@ def test_stale_or_mismatched_claim_is_rejected(tmp_path: Path) -> None:
         "mode": "DEMO",
         "broker": "DERIV",
         "trade_allowed": False,
+        "connected": True,
         "ts": int(time.time()) - 16,
     }), encoding="utf-8")
     shell = f"""
@@ -143,6 +145,7 @@ def test_fresh_claim_sets_connected_when_bridge_state_is_none(tmp_path: Path) ->
         "mode": "DEMO",
         "broker": "DERIV",
         "trade_allowed": False,
+        "connected": True,
         "ts": int(time.time()),
     }), encoding="utf-8")
     shell = f"""

@@ -261,11 +261,14 @@ fi
 # C:\Program, so read Program/logs as well as the resolved folder and
 # AppData. The old code read only $TERMINAL_DIR/logs and missed the proof.
 login_log_files() {
-  local d sub f base
+  local d sub f base dirs=("$TERMINAL_DIR")
+  # This Studio's DERIV terminal is C:\Program, so its logs sit in
+  # C:\Program\logs even when the resolved terminal folder is branded.
+  [ "$BROKER" = "DERIV" ] && dirs+=("$WINEPREFIX/drive_c/Program")
   {
     # Only this broker's terminal. Reading every Program/logs file made a
     # stale HFM MetaEditor log look like the current DERIV terminal log.
-    for d in "$TERMINAL_DIR"; do
+    for d in "${dirs[@]}"; do
       for sub in logs Logs MQL5/logs MQL5/Logs; do
         [ -d "$d/$sub" ] || continue
         for f in "$d/$sub"/*.log; do
@@ -313,6 +316,50 @@ $(login_log_files)
 EOF
 }
 
+connection_proof() {
+  local text="${1:-}" out
+  out="$(printf '%s\n' "$text" | "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_connection_proof.py" \
+    --login "$LOGIN" --server "$SERVER" 2>/dev/null || true)"
+  [ -n "$out" ] || out="MT5_CONNECTION: connected=false reason=parser-failed log=none"
+  printf '%s\n' "$out"
+}
+
+connection_connected() {
+  printf '%s' "${1:-}" | grep -q '^MT5_CONNECTION: connected=true'
+}
+
+# A fresh EA claim is the second allowed login proof. The claim must be
+# written after this launch, carry connected=true, and name the same account
+# and server. A stale claim from an earlier terminal is rejected.
+ea_claim_connected_after_launch() {
+  local claim="$TERMINAL_DIR/MQL5/Files/destinedfx_claim.json" launch
+  [ -s "$claim" ] || return 1
+  launch="$(cat "$LAUNCH_EPOCH_FILE" 2>/dev/null || echo 0)"
+  "${PYTHON_BIN:-python3}" - "$claim" "$launch" "$LOGIN" "$SERVER" <<'PY_EA_CLAIM'
+import json, os, sys, time
+path, launch, login, server = sys.argv[1], float(sys.argv[2] or 0), str(sys.argv[3]), str(sys.argv[4])
+try:
+    d = json.load(open(path, encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+try:
+    ts = float(d.get("ts", 0))
+except (TypeError, ValueError):
+    raise SystemExit(1)
+mtime = os.path.getmtime(path)
+if mtime + 2 < launch or ts + 2 < launch:
+    raise SystemExit(1)
+if int(time.time() - mtime) > 20:
+    raise SystemExit(1)
+if d.get("connected") is not True:
+    raise SystemExit(1)
+if str(d.get("login", "")).strip() != login or str(d.get("server", "")).strip() != server:
+    raise SystemExit(1)
+print("EA_CLAIM_CONNECTED: login=%s server=%s mode=%s broker=%s" % (
+    d.get("login"), d.get("server"), d.get("mode"), d.get("broker")))
+PY_EA_CLAIM
+}
+
 algo_disabled_after_launch() {
   local launch line ts
   launch="$(cat "$LAUNCH_HMS_FILE" 2>/dev/null || true)"
@@ -328,19 +375,6 @@ algo_disabled_after_launch() {
 login_proof_line() {
   local text="${1:-}"
   printf '%s\n' "$text" | grep -aiF "authorized on $SERVER" | grep -F "$LOGIN" | tail -n 1
-}
-
-# MT5 changes the window title to "<login> - <server> - ..." once connected.
-# The terminal log can be buffered or written to another folder, so this is
-# the second independent proof of the same login/server.
-login_window_proof() {
-  local id title
-  command -v xdotool >/dev/null 2>&1 || return 1
-  for id in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
-    title="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$id" WM_NAME 2>/dev/null || true)"
-    case "$title" in *"$LOGIN"*"$SERVER"*) printf '%s\n' "$title"; return 0 ;; esac
-  done
-  return 1
 }
 
 login_sync_line() {
@@ -363,6 +397,10 @@ ea_attach_proof() {
   [ -f "$cfg" ] || return 0
   ea="$(grep -aiE '^Expert=' "$cfg" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"
   [ -n "$ea" ] || { echo "EA ATTACH: no [StartUp] Expert in $cfg" >&2; return 1; }
+  [ -s "$TERMINAL_DIR/MQL5/Experts/$ea.ex5" ] || {
+    echo "EA ATTACH: SKIP - $ea.ex5 is missing or empty at $TERMINAL_DIR/MQL5/Experts/$ea.ex5" >&2
+    return 1
+  }
   for i in $(seq 1 30); do
     text="$(login_log_text)"
     # MT5 can flush an older buffered line after the byte baseline. Only a
@@ -404,19 +442,20 @@ ensure_analyzer_running() {
 
 
 # Fast path: the terminal is already logged in. Do not kill it, do not
-# restart it, and do not wait 180s x2. The real MT5 log already proves it.
+# restart it, and do not wait 180s x2. The real MT5 log or a fresh EA claim
+# must prove the connection; a window title is not proof.
 _existing_text="$(login_log_text)"
 _existing_proof="$(login_proof_line "$_existing_text")"
-_existing_window="$(login_window_proof)"
+_existing_connection="$(connection_proof "$_existing_text")"
+_existing_claim="$(ea_claim_connected_after_launch 2>/dev/null || true)"
 _existing_sync="$(login_sync_line "$_existing_text")"
 _existing_trade="$(login_trade_line "$_existing_text")"
-if [ "${MT5_RESTART:-0}" != "1" ] && { [ -n "$_existing_proof" ] || [ -n "$_existing_window" ]; } && terminal_alive; then
+if [ "${MT5_RESTART:-0}" != "1" ] && { connection_connected "$_existing_connection" || [ -n "$_existing_claim" ]; } && terminal_alive; then
+  echo "$_existing_connection"
+  [ -n "$_existing_claim" ] && echo "$_existing_claim"
+  echo "MT5_LOGIN=YES login=$LOGIN server=$SERVER source=$([ -n "$_existing_claim" ] && echo ea_claim || echo log)"
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
-  if [ -n "$_existing_proof" ]; then
-    echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
-  else
-    echo "Proof (MT5 window): $(printf '%s' "$_existing_window" | sed 's/^[[:space:]]*//' | cut -c1-200)"
-  fi
+  [ -n "$_existing_proof" ] && echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
   [ -n "$_existing_sync" ] && echo "Sync (MT5 log): $(printf '%s' "$_existing_sync" | sed 's/^[[:space:]]*//' | cut -c1-200)"
   [ -n "$_existing_trade" ] && echo "Trading (MT5 log): $(printf '%s' "$_existing_trade" | sed 's/^[[:space:]]*//' | cut -c1-200)"
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
@@ -470,22 +509,21 @@ if ! mt5_broker_has_servers "$BROKER"; then
   fi
 fi
 
-if ! mt5_broker_has_servers "$BROKER"; then
-  echo "WARNING: $BROKER config/servers.dat has no $BROKER server list."
-  echo "  The login still tries the typed server; MT5 may fetch the list itself."
-  echo "  If it fails, run: ./drivesh --force-reinstall $BROKER"
+# The encrypted official Deriv catalogue does not expose readable labels.
+# If the exact server is not resolvable, install the bundled official Deriv
+# catalogue before launch instead of trusting a generic 47K MetaQuotes file.
+if [ "$BROKER" = "DERIV" ] && ! mt5_server_resolvable "$TERMINAL_DIR" "$BROKER" "$MODE" "$SERVER"; then
+  if mt5_seed_bundled_deriv_servers "$TERMINAL_DIR"; then
+    mt5_sync_servers_dat "$TERMINAL_DIR" "$BROKER" || true
+    echo "SERVER_SEED: installed bundled official Deriv servers.dat"
+  fi
 fi
-if ! mt5_dir_has_server "$TERMINAL_DIR" "$BROKER" "$SERVER"; then
+SERVER_RESOLVE_LINE="$(mt5_server_resolve_line "$TERMINAL_DIR" "$BROKER" "$MODE" "$SERVER" 2>/dev/null || true)"
+echo "${SERVER_RESOLVE_LINE:-SERVER_RESOLVE: broker=$BROKER mode=$MODE server=$SERVER found=NO access_point=none}"
+if ! mt5_server_resolvable "$TERMINAL_DIR" "$BROKER" "$MODE" "$SERVER"; then
   _labels="$(mt5_server_labels_in "$TERMINAL_DIR" "$BROKER" 2>/dev/null | head -8 | tr '\n' ' ')"
   _dat="$(mt5_servers_dat_in "$TERMINAL_DIR" 2>/dev/null || true)"
-  echo "WARNING: $BROKER servers.dat does not list '$SERVER' yet."
-  if [ -n "$_dat" ]; then
-    echo "  Servers file: $_dat ($(stat -c%s "$_dat" 2>/dev/null || echo 0) bytes)"
-  else
-    echo "  Servers file: none"
-  fi
-  echo "  Readable labels: ${_labels:-binary/not readable}"
-  echo "  Trying the typed server."
+  echo "SERVER_RESOLVE_DETAIL: file=${_dat:-none} labels=${_labels:-binary/not readable} action=typed-server-will-be-tried"
 fi
 
 # One config per broker in the Wine drive_c root: C:\destinedfx-<broker>.ini.
@@ -710,7 +748,7 @@ if command -v xdotool >/dev/null 2>&1; then
     sleep 1
   done
   if [ -n "$_wid" ] && command -v xprop >/dev/null 2>&1; then
-    echo "MT5 window: $(DISPLAY="$DISPLAY" xprop -id "$_wid" WM_NAME 2>/dev/null || echo unknown)"
+    echo "MT5_WINDOW: $(DISPLAY="$DISPLAY" xprop -id "$_wid" WM_NAME 2>/dev/null || echo unknown) (diagnostic only; not login proof)"
   elif [ -z "$(broker_pids)" ]; then
     echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
     echo "The $BROKER terminal did not start. Last launcher lines:" >&2
@@ -719,31 +757,39 @@ if command -v xdotool >/dev/null 2>&1; then
   fi
 fi
 
-# Prove the login from the real MT5 log. A process is not a login, and the
-# old $LOG_DIR-only read missed C:\Program\logs\20261215.log.
+# Prove the connection from the real MT5 log after this launch. A process is
+# not a login, and a window title is not a connection. The only fallback is a
+# fresh EA claim with connected=true for the same account and server.
 log_text() { login_log_text; }
-# Stop as soon as the authorization line appears; do not wait 180s x2.
 LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-60}"
+CONNECTED=0
+CONNECTION=""
+EA_CLAIM=""
+PROVEN=""
+SYNC=""
+TRADE=""
 for _attempt in 1 2; do
-  echo "Waiting for the $BROKER authorization (attempt $_attempt/2, up to ${LOGIN_WAIT}s)"
-  PROVEN=""; WINDOW_PROOF=""; SYNC=""; TRADE=""
+  echo "Waiting for the $BROKER connection (attempt $_attempt/2, up to ${LOGIN_WAIT}s)"
   for _wait in $(seq 1 "$LOGIN_WAIT"); do
     _text="$(login_log_text)"
     PROVEN="$(login_proof_line "$_text")"
-    WINDOW_PROOF="$(login_window_proof)"
+    CONNECTION="$(connection_proof "$_text")"
+    EA_CLAIM="$(ea_claim_connected_after_launch 2>/dev/null || true)"
     SYNC="$(login_sync_line "$_text")"
     TRADE="$(login_trade_line "$_text")"
-    [ -n "$PROVEN" ] && break
-    [ -n "$WINDOW_PROOF" ] && break
+    if connection_connected "$CONNECTION" || [ -n "$EA_CLAIM" ]; then
+      CONNECTED=1
+      break
+    fi
     if [ $((_wait % 5)) -eq 0 ] && [ -z "$(broker_pids)" ]; then
-      echo "The $BROKER terminal exited before it wrote a login line."
+      echo "The $BROKER terminal exited before it wrote a connection line."
       break
     fi
     sleep 1
   done
-  { [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; } && break
+  [ "$CONNECTED" = "1" ] && break
   if [ "$_attempt" = "1" ]; then
-    echo "No login line after ${LOGIN_WAIT}s; restarting the terminal once with the same config."
+    echo "No connection line after ${LOGIN_WAIT}s; restarting the terminal once with the same config."
     kill_broker_terminal
     : > "$LAUNCH_LOG"
     nohup "$WINE_BIN" "$TERMINAL_DIR/terminal64.exe" /portable "/config:$CONFIG_WIN" >> "$LAUNCH_LOG" 2>&1 &
@@ -751,13 +797,16 @@ for _attempt in 1 2; do
   fi
 done
 
-if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
-  echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
-  if [ -n "$PROVEN" ]; then
-    echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+if [ "$CONNECTED" = "1" ]; then
+  if [ -n "$EA_CLAIM" ] && ! connection_connected "$CONNECTION"; then
+    echo "MT5_CONNECTION: connected=true source=ea_claim log=$(printf '%s' "$EA_CLAIM" | cut -c1-300)"
   else
-    echo "Proof (MT5 window): $(printf '%s' "$WINDOW_PROOF" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+    echo "$CONNECTION"
   fi
+  [ -n "$EA_CLAIM" ] && echo "$EA_CLAIM"
+  echo "MT5_LOGIN=YES login=$LOGIN server=$SERVER source=$([ -n "$EA_CLAIM" ] && echo ea_claim || echo log)"
+  echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
+  [ -n "$PROVEN" ] && echo "Proof (MT5 log): $(printf '%s' "$PROVEN" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   [ -n "$SYNC" ] && echo "Sync (MT5 log): $(printf '%s' "$SYNC" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   _algo_disabled="$(algo_disabled_after_launch || true)"
@@ -778,7 +827,9 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
   exit 0
 fi
 
-ANSWER="$(log_text | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection|server not found|invalid server|cannot connect|network' | tail -n 1)"
+echo "${CONNECTION:-MT5_CONNECTION: connected=false reason=no-connection-line log=none}"
+echo "MT5_LOGIN=NO login=$LOGIN server=$SERVER source=log"
+ANSWER="$(log_text | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection|server not found|invalid server|cannot connect|timeout|network' | tail -n 1)"
 echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
 if [ -n "$ANSWER" ]; then
   echo "Broker answer: $(printf '%s' "$ANSWER" | sed 's/^[[:space:]]*//' | cut -c1-200)"

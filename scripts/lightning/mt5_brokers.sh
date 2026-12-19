@@ -448,6 +448,132 @@ EOF
   return 1
 }
 
+# Official server labels published by the brokers this repo supports. This is
+# a fallback only: it is used after an exact readable label or .srv file has
+# been checked. It never replaces the terminal's own catalogue.
+mt5_broker_official_servers() {
+  case "${1:-}:${2:-}" in
+    DERIV:DEMO)
+      printf '%s\n' Deriv-Demo DerivBVI-Demo DerivFX-Demo DerivMU-Demo DerivSVG-Demo DerivVU-Demo DerivUAE-Demo DerivKY-Demo DerivMT-Demo ;;
+    DERIV:LIVE)
+      printf '%s\n' Deriv-Server Deriv-Server-02 Deriv-Server-03 DerivBVI-Server DerivBVI-Server-02 DerivBVI-Server-03 DerivFX-Server DerivMU-Server DerivSVG-Server DerivVU-Server DerivUAE-Server DerivKY-Server DerivMT-Server ;;
+    FBS:DEMO)
+      printf '%s\n' FBS-Demo FBSTradestone-Demo FBSTradingSeychelles-Demo FBSOceania-Demo ;;
+    FBS:LIVE)
+      printf '%s\n' FBS-Real FBSTradestone-Real FBSTradingSeychelles-Real FBSOceania-Real ;;
+    EXNESS:DEMO)
+      printf '%s\n' Exness-MT5Trial Exness-MT5Trial5 Exness-MT5Trial9 Exness-MT5Trial11 Exness-MT5Trial12 ;;
+    EXNESS:LIVE)
+      printf '%s\n' Exness-MT5Real3 Exness-MT5Real7 Exness-MT5Real8 Exness-MT5Real10 Exness-MT5Real14 ;;
+    ICMARKETS:DEMO)
+      printf '%s\n' ICMarkets-Demo ICMarketsSC-Demo ICMarketsEU-Demo ;;
+    ICMARKETS:LIVE)
+      printf '%s\n' ICMarkets-Live ICMarketsSC-Live ICMarketsEU-Live ;;
+    HFM:DEMO)
+      printf '%s\n' HFMarketsGlobal-Demo HFMarketsGlobal-Demo3 HFMarketsGlobal-Demo4 ;;
+    HFM:LIVE)
+      printf '%s\n' HFMarketsGlobal-Live1 HFMarketsGlobal-Live3 HFMarketsGlobal-Live4 ;;
+    XS:DEMO)
+      printf '%s\n' XSFintech-DEMO XSMarkets-DEMO ;;
+    XS:LIVE)
+      printf '%s\n' XSFintech-REAL-1 XSFintech-REAL-2 XSFintech-REAL-3 XSMarkets-REAL-1 ;;
+    *) return 1 ;;
+  esac
+}
+
+mt5_official_server_known() {
+  local broker="$1" mode="$2" server="$3" label
+  [ -n "$server" ] || return 1
+  while IFS= read -r label; do
+    [ "$(printf '%s' "$label" | tr 'a-z' 'A-Z')" = "$(printf '%s' "$server" | tr 'a-z' 'A-Z')" ] && return 0
+  done <<EOF
+$(mt5_broker_official_servers "$broker" "$mode" 2>/dev/null || true)
+EOF
+  return 1
+}
+
+mt5_server_srv_path() {
+  local dir="$1" server="$2" f
+  [ -n "$dir" ] && [ -n "$server" ] || return 1
+  for f in "$dir/Config" "$dir/config" "$dir"; do
+    [ -d "$f" ] || continue
+    f="$(find "$f" -maxdepth 1 -type f -iname "$server.srv" 2>/dev/null | head -n 1)"
+    [ -n "$f" ] && { printf '%s\n' "$f"; return 0; }
+  done
+  return 1
+}
+
+# True when this terminal can actually resolve the exact typed server. A
+# readable label or a .srv cache is direct proof. An encrypted official Deriv
+# catalogue is accepted only when it byte-matches the bundled official file;
+# a generic 47K MetaQuotes file must not pass.
+mt5_server_resolvable() {
+  local dir="$1" broker="$2" mode="$3" server="$4" dat known
+  [ -n "$dir" ] && [ -n "$server" ] || return 1
+  mt5_dir_has_server "$dir" "$broker" "$server" && return 0
+  mt5_server_srv_path "$dir" "$server" >/dev/null 2>&1 && return 0
+  if [ "$broker" = "DERIV" ]; then
+    dat="$(mt5_servers_dat_in "$dir" "$broker" 2>/dev/null || true)"
+    [ -n "$dat" ] || return 1
+    for known in \
+      "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+      "${ROOT:-}/.data/deriv/servers.dat"; do
+      [ -s "$known" ] || continue
+      cmp -s "$known" "$dat" && mt5_official_server_known "$broker" "$mode" "$server" && return 0
+    done
+  fi
+  return 1
+}
+
+mt5_server_access_point() {
+  local dir="$1" broker="$2" mode="$3" server="$4" srv host
+  srv="$(mt5_server_srv_path "$dir" "$server" 2>/dev/null || true)"
+  if [ -n "$srv" ]; then
+    host="$({ strings -a "$srv" 2>/dev/null; strings -e l "$srv" 2>/dev/null; } \
+      | grep -oE '([A-Za-z0-9-]+\.)+[A-Za-z]{2,}' | grep -viE 'mql5|metatrader' | head -n 1 || true)"
+    if [ -n "$host" ]; then printf '%s:443\n' "$host"; else printf 'srv:%s\n' "$srv"; fi
+    return 0
+  fi
+  if mt5_dir_has_server "$dir" "$broker" "$server"; then
+    printf 'servers.dat:%s\n' "$server"
+    return 0
+  fi
+  if mt5_official_server_known "$broker" "$mode" "$server" && mt5_server_resolvable "$dir" "$broker" "$mode" "$server"; then
+    printf 'official:%s:443\n' "$server"
+    return 0
+  fi
+  printf 'none\n'
+}
+
+mt5_server_resolve_line() {
+  local dir="$1" broker="$2" mode="$3" server="$4" found access
+  if mt5_server_resolvable "$dir" "$broker" "$mode" "$server"; then found=YES; else found=NO; fi
+  access="$(mt5_server_access_point "$dir" "$broker" "$mode" "$server" 2>/dev/null || echo none)"
+  printf 'SERVER_RESOLVE: broker=%s mode=%s server=%s found=%s access_point=%s\n' \
+    "$broker" "$mode" "$server" "$found" "$access"
+}
+
+# Replace an unusable generic/old catalogue with the bundled official Deriv
+# file. The old file is kept beside it; no server name is fabricated.
+mt5_seed_bundled_deriv_servers() {
+  local dir="$1" src cfg
+  [ -n "$dir" ] || return 1
+  for src in \
+    "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+    "${ROOT:-}/.data/deriv/servers.dat"; do
+    [ -s "$src" ] || continue
+    for cfg in "$dir/Config" "$dir/config"; do
+      mkdir -p "$cfg" || return 1
+      if [ -s "$cfg/servers.dat" ] && ! cmp -s "$src" "$cfg/servers.dat"; then
+        cp -f "$cfg/servers.dat" "$cfg/servers.dat.pre-destinedfx.bak" 2>/dev/null || true
+      fi
+      cp -f "$src" "$cfg/servers.dat" || return 1
+    done
+    return 0
+  done
+  return 1
+}
+
 # Pull a broker's real servers.dat out of its branded installer and write it
 # into <terminal-dir>/config/servers.dat. The generic MetaQuotes bootstrapper
 # carries no broker server list, so MT5 ignores Server=Deriv-Demo and writes

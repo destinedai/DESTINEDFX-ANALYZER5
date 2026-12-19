@@ -220,11 +220,52 @@ if [ -n "$_EA_TERMINAL" ]; then
     [ -n "$_PROOF_LOGIN_LINE" ] || _PROOF_LOGIN_LINE="$(printf '%s\n' "$_PROOF_LOG_TEXT" | grep -aiF "$_PROOF_LOGIN - $_PROOF_SERVER" | tail -n 1 || true)"
   fi
 fi
-if [ -n "$_PROOF_LOGIN_LINE" ] || [ -n "$_PROOF_WINDOW_LINE" ]; then
-  echo "MT5_LOGIN=YES login=$_PROOF_LOGIN server=$_PROOF_SERVER mode=$_PROOF_MODE"
-else
-  echo "MT5_LOGIN=NO reason=no authorization line or matching window title for $_PROOF_LOGIN @ $_PROOF_SERVER in ${_PROOF_SEARCHED:-$_EA_TERMINAL/logs}"
+_PROOF_TERM_DIR="$(mt5_broker_installed_dir "$_PROOF_BROKER" 2>/dev/null || true)"
+_PROOF_CLAIM=""
+if [ -s "$DATA/runtime/ea_file_bridge.json" ]; then
+  _PROOF_CLAIM="$(grep -o '"claim_path": *"[^"]*"' "$DATA/runtime/ea_file_bridge.json" 2>/dev/null | head -1 | cut -d'"' -f4 || true)"
 fi
+[ -n "$_PROOF_CLAIM" ] || _PROOF_CLAIM="${_PROOF_TERM_DIR:-}/MQL5/Files/destinedfx_claim.json"
+_PROOF_CLAIM_LINE=""
+if [ -s "$_PROOF_CLAIM" ]; then
+  _PROOF_CLAIM_LINE="$("$PYTHON_BIN" - "$_PROOF_CLAIM" "$_PROOF_LOGIN" "$_PROOF_SERVER" 2>/dev/null <<'PY_PROOF_CLAIM' || true
+import json, os, sys, time
+path, login, server = sys.argv[1], str(sys.argv[2]), str(sys.argv[3])
+try:
+    d = json.load(open(path, encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+if d.get("connected") is not True:
+    raise SystemExit(1)
+if str(d.get("login", "")).strip() != login or str(d.get("server", "")).strip() != server:
+    raise SystemExit(1)
+if time.time() - os.path.getmtime(path) > 20:
+    raise SystemExit(1)
+print("EA_CLAIM_CONNECTED: login=%s server=%s mode=%s broker=%s" % (
+    d.get("login"), d.get("server"), d.get("mode"), d.get("broker")))
+PY_PROOF_CLAIM
+)"
+fi
+_PROOF_CONNECTION="$(printf '%s\n' "$_PROOF_LOG_TEXT" | "$PYTHON_BIN" "$ROOT/scripts/lightning/mt5_connection_proof.py" \
+  --login "$_PROOF_LOGIN" --server "$_PROOF_SERVER" 2>/dev/null || true)"
+[ -n "$_PROOF_CONNECTION" ] || _PROOF_CONNECTION="MT5_CONNECTION: connected=false reason=parser-failed log=none"
+_PROOF_LOGIN_OK=0
+if printf '%s' "$_PROOF_CONNECTION" | grep -q '^MT5_CONNECTION: connected=true' || [ -n "$_PROOF_CLAIM_LINE" ]; then
+  _PROOF_LOGIN_OK=1
+fi
+if [ "$_PROOF_LOGIN_OK" = "1" ]; then
+  if [ -n "$_PROOF_CLAIM_LINE" ] && ! printf '%s' "$_PROOF_CONNECTION" | grep -q '^MT5_CONNECTION: connected=true'; then
+    echo "MT5_CONNECTION: connected=true source=ea_claim log=$_PROOF_CLAIM_LINE"
+  else
+    echo "$_PROOF_CONNECTION"
+  fi
+  [ -n "$_PROOF_CLAIM_LINE" ] && echo "$_PROOF_CLAIM_LINE"
+  echo "MT5_LOGIN=YES login=$_PROOF_LOGIN server=$_PROOF_SERVER mode=$_PROOF_MODE source=$([ -n "$_PROOF_CLAIM_LINE" ] && echo ea_claim || echo log)"
+else
+  echo "$_PROOF_CONNECTION"
+  echo "MT5_LOGIN=NO reason=no authorized/connected log line and no fresh EA claim for $_PROOF_LOGIN @ $_PROOF_SERVER in ${_PROOF_SEARCHED:-$_EA_TERMINAL/logs}"
+fi
+[ -n "$_PROOF_WINDOW_LINE" ] && echo "MT5_WINDOW: $_PROOF_WINDOW_LINE (diagnostic only; not login proof)"
 _P_CLAIM=""
 _PROFILE="$DATA/runtime/ea_file_bridge.json"
 if [ -s "$_PROFILE" ]; then
@@ -287,8 +328,8 @@ else
     echo "EA_CONNECTED=NO reason=no fresh claim file at $_P_CLAIM"
   fi
 fi
-[ -n "$_PROOF_LOGIN_LINE" ] && printf 'MT5 proof: %s\n' "$(printf '%s' "$_PROOF_LOGIN_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
-[ -z "$_PROOF_LOGIN_LINE" ] && [ -n "$_PROOF_WINDOW_LINE" ] && printf 'MT5 proof (window): %s\n' "$(printf '%s' "$_PROOF_WINDOW_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+[ "$_PROOF_LOGIN_OK" = "1" ] && [ -n "$_PROOF_LOGIN_LINE" ] && printf 'MT5 proof: %s\n' "$(printf '%s' "$_PROOF_LOGIN_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
+[ -z "$_PROOF_LOGIN_LINE" ] && [ -n "$_PROOF_WINDOW_LINE" ] && printf 'MT5 window (diagnostic only): %s\n' "$(printf '%s' "$_PROOF_WINDOW_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
 [ -n "$_PROOF_ATTACH_LINE" ] && printf 'EA proof: %s: %s\n' "$_PROOF_ATTACH_FILE" "$(printf '%s' "$_PROOF_ATTACH_LINE" | sed 's/^[[:space:]]*//' | cut -c1-220)"
 if [ -s "$LOGS/bridge.log" ]; then
   grep -a 'EA CONNECTED' "$LOGS/bridge.log" | tail -n 5 || true

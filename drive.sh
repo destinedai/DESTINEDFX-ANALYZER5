@@ -422,12 +422,13 @@ try:
     age = int(time.time() - float(d.get("ts", 0)))
 except (TypeError, ValueError):
     raise SystemExit(1)
-print("%s|%s|%s|%s|%s|%d" % (
+print("%s|%s|%s|%s|%s|%s|%d" % (
     str(d.get("login", "")).strip(),
     str(d.get("server", "")).strip(),
     str(d.get("mode", "")).strip().upper(),
     str(d.get("broker", "")).strip().upper(),
     str(d.get("trade_allowed", "")).strip().lower(),
+    "true" if d.get("connected") is True else "false",
     age,
 ))
 PY_CLAIM_FACTS
@@ -435,26 +436,27 @@ PY_CLAIM_FACTS
 
 claim_file_is_fresh_match() {
   local path="$1" expected_login="$2" expected_server="$3" expected_mode="$4" expected_broker="$5"
-  local facts login server mode broker trade age
+  local facts login server mode broker trade connected age
   facts="$(claim_file_facts "$path" 2>/dev/null || true)"
   [ -n "$facts" ] || return 1
-  IFS='|' read -r login server mode broker trade age <<EOF
+  IFS='|' read -r login server mode broker trade connected age <<EOF
 $facts
 EOF
   case "$age" in ''|*[!0-9]*) return 1 ;; esac
   [ "$age" -ge -5 ] && [ "$age" -le 15 ] || return 1
+  [ "$connected" = "true" ] || return 1
   [ "$login" = "$expected_login" ] || return 1
   [ "$server" = "$expected_server" ] || return 1
   [ "$mode" = "$expected_mode" ] || return 1
   [ "$broker" = "$expected_broker" ] || return 1
-  printf '%s|%s|%s|%s|%s\n' "$login" "$server" "$mode" "$broker" "$trade"
+  printf '%s|%s|%s|%s|%s|%s\n' "$login" "$server" "$mode" "$broker" "$trade" "$connected"
 }
 
 apply_claim_connection_fallback() {
   local match
   match="$(claim_file_is_fresh_match "$_EA_CLAIM_PATH" "${_login:-}" "${_server:-}" "$MODE_UP" "$BROKER" 2>/dev/null || true)"
   [ -n "$match" ] || return 1
-  IFS='|' read -r _EA_LOGIN _EA_SERVER _EA_MODE _EA_BROKER _EA_TRADE_ALLOWED <<EOF
+  IFS='|' read -r _EA_LOGIN _EA_SERVER _EA_MODE _EA_BROKER _EA_TRADE_ALLOWED _EA_CONNECTED <<EOF
 $match
 EOF
   _EA_OK=1
@@ -555,43 +557,16 @@ ea_attach_failure_detail() {
 }
 
 broker_login_proof() {
-  local dir login server f id title epoch line
-  dir="$(broker_terminal_dir)"
-  [ -n "$dir" ] || return 1
+  local login server connection
   login="$(broker_secret_field LOGIN || echo '')"
   server="$(broker_secret_field SERVER || echo '')"
   [ -n "$login" ] && [ -n "$server" ] || return 1
-  epoch=0
-  [ -s "$RUN/active_mode" ] && epoch="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
-  while IFS= read -r f; do
-    [ -f "$f" ] || continue
-    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$epoch" ] || continue
-    line="$(tr -d '\0' < "$f" 2>/dev/null \
-      | grep -haiE 'authorized on|authorization succeeded|logged in as' 2>/dev/null \
-      | grep -F "$login" \
-      | grep -aiF "authorized on $server" \
-      | tail -n 1 || true)"
-    if [ -z "$line" ]; then
-      # Some MT5 builds write the connected title into the log before the
-      # "authorized" line: "<login> - <server> - Netting - ...".
-      line="$(tr -d '\0' < "$f" 2>/dev/null | grep -aiF "$login - $server" | tail -n 1 || true)"
-    fi
-    [ -n "$line" ] && { printf '%s: %s\n' "$f" "$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-300)"; return 0; }
-  done <<EOF
-$(broker_log_files "$dir")
-EOF
-  # MT5 title becomes "<login> - <server> - ..." once connected. The log can be
-  # buffered, so the live window is a second proof of the same account/server.
-  if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
-    for id in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name "$login - $server" 2>/dev/null) \
-              $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
-      title="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$id" WM_NAME 2>/dev/null || true)"
-      case "$title" in *"Default IME"*|*"default ime"*) continue ;; esac
-      case "$title" in *"$login"*"$server"*) printf 'window: %s\n' "$title"; return 0 ;; esac
-    done
-  fi
-  return 1
+  connection="$(run_log_text | "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_connection_proof.py" \
+    --login "$login" --server "$server" 2>/dev/null || true)"
+  printf '%s' "$connection" | grep -q '^MT5_CONNECTION: connected=true' || return 1
+  printf '%s\n' "$connection"
 }
+
 ea_host_state() {
   local token_file token
   token_file="$ROOT/.data/secrets/WORKER_BOOTSTRAP_TOKEN"
@@ -941,6 +916,7 @@ fi
 # with the /config: file so no VNC click is needed.
 _MT5_LOGIN_PROVEN=0
 _MT5_LOGIN_PROOF_TEXT=""
+_MT5_CONNECTION_TEXT=""
 if [ "${SKIP_MT5:-0}" != "1" ]; then
   step "5b/8 MT5 auto-login ($BROKER $MODE_UP)"
   if [ -n "$(mt5_secret_file_for "$BROKER" "$MODE_UP" "$ROOT" || true)" ] || { [ -n "${MT5_LOGIN:-}" ] && [ -n "${MT5_SERVER:-}" ] && [ -n "${MT5_PASSWORD:-}" ]; }; then
@@ -948,10 +924,12 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
     if MT5_RESTART=1 DISPLAY="${DISPLAY:-:1}" "$ROOT/scripts/lightning/mt5_login.sh" --broker "$BROKER" --mode "$MODE_UP" 2>&1 | tee "$_mt5_login_log"; then
       _MT5_LOGIN_PROVEN=1
       _MT5_LOGIN_PROOF_TEXT="$(grep -m1 '^MT5 LOGGED IN' "$_mt5_login_log" 2>/dev/null || true)"
+      _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_mt5_login_log" 2>/dev/null || true)"
       [ -n "$_MT5_LOGIN_PROOF_TEXT" ] || _MT5_LOGIN_PROOF_TEXT="mt5_login.sh exit 0 for $BROKER $MODE_UP"
       printf '%s\n' "$_MT5_LOGIN_PROOF_TEXT" > "$RUN/mt5_login.proof"
       ok "MT5 LOGGED IN: $(broker_secret_field LOGIN || printf '%s' "${MT5_LOGIN:-?}") @ $(broker_secret_field SERVER || printf '%s' "${MT5_SERVER:-?}") [$BROKER]"
     else
+      _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_mt5_login_log" 2>/dev/null || true)"
       warn "MT5 LOGIN: NOT PROVEN [$BROKER] — the message above and the $BROKER log say why"
     fi
   else
@@ -1174,30 +1152,53 @@ _EA_MODE=""
 _EA_BROKER=""
 _EA_CLAIM_PATH="$(ea_claim_path 2>/dev/null || true)"
 if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
-  for _try in $(seq 1 12); do
-    _EA_STATE="$(ea_host_state || true)"
-    # A 404/error body is not host state. Treat it as no claim file, not as a
-    # stale heartbeat from an earlier run.
-    printf '%s' "$_EA_STATE" | grep -q '"connected"' || _EA_STATE=""
-    _EA_AGE="$(printf '%s' "$_EA_STATE" | grep -o '"heartbeat_age_seconds": *[-0-9]*' | head -1 | sed 's/.*: *//')"
-    _EA_ERR="$(printf '%s' "$_EA_STATE" | grep -o '"last_error": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-    _EA_STATE_LOGIN="$(printf '%s' "$_EA_STATE" | grep -o '"login": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-    _EA_STATE_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-    _EA_CONNECTED="$(printf '%s' "$_EA_STATE" | grep -o '"connected": *[a-z]*' | head -1 | sed 's/.*: *//')"
-    _EA_VIA="$(printf '%s' "$_EA_STATE" | grep -o '"via": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-    _EA_TRADE_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
-    case "$_EA_AGE" in ''|*[!0-9]*) _EA_AGE=9999 ;; esac
-    if [ "$_EA_CONNECTED" = "true" ] && [ "$_EA_VIA" = "file" ] && [ "$_EA_AGE" -le 15 ] && [ -z "$_EA_ERR" ] \
-       && [ -n "$_EA_STATE_LOGIN" ] && [ -n "$_EA_STATE_SERVER" ] \
-       && [ "$_EA_STATE_LOGIN" = "${_login:-}" ] && [ "$_EA_STATE_SERVER" = "${_server:-}" ]; then
-      _EA_OK=1
-      _EA_LOGIN="$_EA_STATE_LOGIN"
-      _EA_SERVER="$_EA_STATE_SERVER"
-      _EA_MODE="$(printf '%s' "$_EA_STATE" | grep -o '"account_mode": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-      _EA_BROKER="$(printf '%s' "$_EA_STATE" | grep -o '"broker": *"[^"]*"' | head -1 | cut -d'"' -f4)"
-      break
+  _EA_WAIT_SECONDS="${EA_CONNECT_WAIT_SECONDS:-120}"
+  case "$_EA_WAIT_SECONDS" in ''|*[!0-9]*) _EA_WAIT_SECONDS=120 ;; esac
+  _EA_POLL_SECONDS="${EA_CONNECT_POLL_SECONDS:-10}"
+  case "$_EA_POLL_SECONDS" in ''|*[!0-9]*|0) _EA_POLL_SECONDS=10 ;; esac
+  _EA_POLL_ATTEMPTS=$(( (_EA_WAIT_SECONDS + _EA_POLL_SECONDS - 1) / _EA_POLL_SECONDS ))
+  [ "$_EA_POLL_ATTEMPTS" -gt 0 ] || _EA_POLL_ATTEMPTS=1
+  for _ea_attempt in 1 2; do
+    for _try in $(seq 1 "$_EA_POLL_ATTEMPTS"); do
+      _EA_STATE="$(ea_host_state || true)"
+      # A 404/error body is not host state. Treat it as no claim file, not as a
+      # stale heartbeat from an earlier run.
+      printf '%s' "$_EA_STATE" | grep -q '"connected"' || _EA_STATE=""
+      _EA_AGE="$(printf '%s' "$_EA_STATE" | grep -o '"heartbeat_age_seconds": *[-0-9]*' | head -1 | sed 's/.*: *//')"
+      _EA_ERR="$(printf '%s' "$_EA_STATE" | grep -o '"last_error": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+      _EA_STATE_LOGIN="$(printf '%s' "$_EA_STATE" | grep -o '"login": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+      _EA_STATE_SERVER="$(printf '%s' "$_EA_STATE" | grep -o '"server": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+      _EA_CONNECTED="$(printf '%s' "$_EA_STATE" | grep -o '"connected": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      _EA_VIA="$(printf '%s' "$_EA_STATE" | grep -o '"via": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+      _EA_TRADE_ALLOWED="$(printf '%s' "$_EA_STATE" | grep -o '"trade_allowed": *[a-z]*' | head -1 | sed 's/.*: *//')"
+      case "$_EA_AGE" in ''|*[!0-9]*) _EA_AGE=9999 ;; esac
+      printf 'CLAIM_POLL: attempt=%s connected=%s login=%s server=%s age=%ss via=%s\n' \
+        "$_try" "${_EA_CONNECTED:-unknown}" "${_EA_STATE_LOGIN:-none}" "${_EA_STATE_SERVER:-none}" "$_EA_AGE" "${_EA_VIA:-none}"
+      if [ "$_EA_CONNECTED" = "true" ] && [ "$_EA_VIA" = "file" ] && [ "$_EA_AGE" -le 15 ] && [ -z "$_EA_ERR" ] \
+         && [ -n "$_EA_STATE_LOGIN" ] && [ -n "$_EA_STATE_SERVER" ] \
+         && [ "$_EA_STATE_LOGIN" = "${_login:-}" ] && [ "$_EA_STATE_SERVER" = "${_server:-}" ]; then
+        _EA_OK=1
+        _EA_LOGIN="$_EA_STATE_LOGIN"
+        _EA_SERVER="$_EA_STATE_SERVER"
+        _EA_MODE="$(printf '%s' "$_EA_STATE" | grep -o '"account_mode": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+        _EA_BROKER="$(printf '%s' "$_EA_STATE" | grep -o '"broker": *"[^"]*"' | head -1 | cut -d'"' -f4)"
+        break
+      fi
+      [ "$_try" -lt "$_EA_POLL_ATTEMPTS" ] && sleep "$_EA_POLL_SECONDS"
+    done
+    [ "$_EA_OK" = "1" ] && break
+    if [ "$_ea_attempt" = "1" ] && [ "${_MT5_LOGIN_PROVEN:-0}" = "1" ]; then
+      printf 'CLAIM_RETRY: connected=false after %ss; retrying MT5 launch once with fresh config\n' "$_EA_WAIT_SECONDS"
+      _retry_log="$LOGS/mt5-login-retry-$LOWER_SUB-$MODE_UP.log"
+      if MT5_RESTART=1 DISPLAY="${DISPLAY:-:1}" "$ROOT/scripts/lightning/mt5_login.sh" --broker "$BROKER" --mode "$MODE_UP" 2>&1 | tee "$_retry_log"; then
+        _MT5_LOGIN_PROVEN=1
+        _MT5_LOGIN_PROOF_TEXT="$(grep -m1 '^MT5 LOGGED IN' "$_retry_log" 2>/dev/null || true)"
+        _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_retry_log" 2>/dev/null || true)"
+      else
+        _MT5_LOGIN_PROVEN=0
+        _MT5_CONNECTION_TEXT="$(grep -m1 '^MT5_CONNECTION:' "$_retry_log" 2>/dev/null || true)"
+      fi
     fi
-    sleep 5
   done
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"
@@ -1219,7 +1220,7 @@ EOF
     elif [ -z "$_EA_TRADE_ALLOWED" ]; then
       _CLAIM_FACTS="$(claim_file_facts "$_EA_CLAIM_PATH" 2>/dev/null || true)"
       if [ -n "$_CLAIM_FACTS" ]; then
-        IFS='|' read -r _ _ _ _ _EA_TRADE_ALLOWED _ <<EOF
+        IFS='|' read -r _ _ _ _ _EA_TRADE_ALLOWED _EA_CONNECTED _ <<EOF
 $_CLAIM_FACTS
 EOF
       fi
@@ -1287,11 +1288,12 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
 fi
 
+[ -n "${_MT5_CONNECTION_TEXT:-}" ] && printf '%s\n' "$_MT5_CONNECTION_TEXT"
 printf '\n'
 if [ "$_MT5_LOGIN_OK" != "1" ]; then
-  printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the FAILED line above.\n'
+  printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the MT5_CONNECTION line above.\n'
 elif [ "${_ATTACHED_OK:-0}" != "1" ] || [ "$_EA_OK" != "1" ]; then
-  printf 'NOT READY: MT5 is logged in but the EA did not connect to the Bridge. See the EA ATTACH line above.\n'
+  printf 'NOT READY: MT5 is connected but the EA claim is not connected. See CLAIM_POLL/EA_CONNECTED above.\n'
 elif [ "$_EA_TRADE_ALLOWED" = "false" ]; then
   trade_block_reason
   printf 'NOT READY: trade blocked: %s server=%s fix=%s\n' \

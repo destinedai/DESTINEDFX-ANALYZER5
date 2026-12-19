@@ -273,7 +273,7 @@ string SymbolTradeModeText(long mode){
    if(mode==SYMBOL_TRADE_MODE_FULL)return "FULL";
    return "UNKNOWN";
 }
-bool AccountModeMatches(){if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE")return false;string serverMode=ServerAccountMode();string actual=BrokerAccountMode();if(actual!="")return actual==g_expectedAccountMode&&(serverMode==""||serverMode==g_expectedAccountMode);return serverMode!=""&&serverMode==g_expectedAccountMode;}
+bool AccountModeMatches(){if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE")return false;if(!TerminalInfoInteger(TERMINAL_CONNECTED))return true;string serverMode=ServerAccountMode();string actual=BrokerAccountMode();if(actual!="")return actual==g_expectedAccountMode&&(serverMode==""||serverMode==g_expectedAccountMode);return serverMode!=""&&serverMode==g_expectedAccountMode;}
 bool LoadEaConfigFile(){
    int h=FileOpen(InpConfigFile,FILE_READ|FILE_TXT|FILE_ANSI);
    if(h==INVALID_HANDLE){

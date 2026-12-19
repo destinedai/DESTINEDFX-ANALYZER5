@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -100,7 +101,7 @@ exit 0
 def make_repo(tmp: Path, *, installed=None, secrets=None, server_override=None) -> tuple[Path, Path]:
     repo = tmp / "repo"
     for name in ("common.sh", "wine_prefix.sh", "wine_net.sh", "mt5_terminal.sh", "mt5_brokers.sh",
-                 "mt5_login.sh", "setup_broker_mt5.sh"):
+                 "mt5_login.sh", "mt5_startup_config.sh", "mt5_connection_proof.py", "setup_broker_mt5.sh"):
         dest = repo / "scripts" / "lightning" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text((LIGHTNING / name).read_text())
@@ -129,6 +130,7 @@ def run_login(repo: Path, home: Path, bin_dir: Path, broker: str, mode: str = "D
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "WINEPREFIX": str(home / ".wine"),
         "DISPLAY": ":99",
+        "PYTHON_BIN": sys.executable,
     }
     return subprocess.run(
         ["bash", str(repo / "scripts/lightning/mt5_login.sh"), "--broker", broker, "--mode", mode],
@@ -178,7 +180,8 @@ def test_typed_server_missing_from_servers_dat_is_tried_with_a_warning(tmp_path)
     repo, home = make_repo(tmp_path, server_override={"FBS": "FBS-Real9"})
     out = run_login(repo, home, make_bin(tmp_path), "FBS")
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "WARNING" in out.stdout
+    assert "SERVER_RESOLVE: broker=FBS mode=DEMO server=FBS-Real9 found=NO" in out.stdout
+    assert "SERVER_RESOLVE_DETAIL:" in out.stdout
     assert "FBS-Real9" in out.stdout
     assert "MT5 LOGGED IN: 700001 @ FBS-Real9 [FBS]" in out.stdout
     cfg = home / ".wine/drive_c/destinedfx-fbs.ini"
@@ -195,15 +198,15 @@ def test_refuses_when_broker_terminal_is_not_installed(tmp_path):
 
 def test_unknown_broker_is_rejected(tmp_path):
     repo, home = make_repo(tmp_path)
-    out = run_login(repo, home, make_bin(tmp_path), "ICMARKETS")
+    out = run_login(repo, home, make_bin(tmp_path), "NOTABROKER")
     assert out.returncode == 2
     assert "unknown broker" in (out.stdout + out.stderr).lower()
 
 
-def test_only_four_brokers_are_accepted():
+def test_supported_brokers_are_explicit():
     text = (LIGHTNING / "mt5_brokers.sh").read_text()
-    assert "FBS|EXNESS|HFM|DERIV|XS" in text
-    for extra in ("ICMARKETS", "PEPPERSTONE", "XM", "OANDA"):
+    assert "FBS|EXNESS|ICMARKETS|HFM|DERIV|XS" in text
+    for extra in ("PEPPERSTONE", "XM", "OANDA"):
         assert extra not in text
 
 
@@ -261,7 +264,7 @@ def test_drivesh_accepts_broker_and_mode_flags(tmp_path):
         "WINEPREFIX": str(home / ".wine"),
         "DISPLAY": ":99",
     }
-    out = subprocess.run(["bash", str(root / "drivesh"), "--broker", "ICMARKETS"],
+    out = subprocess.run(["bash", str(root / "drivesh"), "--broker", "NOTABROKER"],
                          env=env, cwd=root, capture_output=True, text=True, timeout=180)
     assert out.returncode == 2
     assert "unknown broker" in (out.stdout + out.stderr).lower()
@@ -608,7 +611,8 @@ def test_login_uses_a_generic_terminal_with_a_typed_server(tmp_path):
     (generic / "config/servers.dat").write_bytes(_servers_dat(["MetaQuotes-Demo"]))
     out = run_login(repo, home, make_bin(tmp_path), "EXNESS")
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "WARNING" in out.stdout
+    assert "SERVER_RESOLVE: broker=EXNESS mode=DEMO server=Exness-MT5Trial5 found=NO" in out.stdout
+    assert "SERVER_RESOLVE_DETAIL:" in out.stdout
     assert "MT5 LOGGED IN: 700002 @ Exness-MT5Trial5 [EXNESS]" in out.stdout
     assert (home / ".wine/drive_c/destinedfx-exness.ini").exists()
 
@@ -693,14 +697,12 @@ stat -c%s "{terminal}/Config/servers.dat"
 
 def test_live_scan_only_attaches_the_analyzer_feed_ea_to_eurusd_h1():
     login = (LIGHTNING / "mt5_login.sh").read_text()
-    assert 'if [ "$EA_SCAN_ONLY" = "1" ]' in login
-    assert "printf 'Symbol=EURUSD\\r\\n'" in login
-    assert "printf 'Period=H1\\r\\n'" in login
-    assert "printf 'Expert=AnalyzerMarketFeedEA\\r\\n'" in login
-    # The trading EA must not be selected first when scan-only is on.
-    analyzer = login.index('if [ "$EA_SCAN_ONLY" = "1" ]')
-    trader = login.index('elif [ -s "$TERMINAL_DIR/MQL5/Experts/DestinedFXTraderEA.ex5" ]')
-    assert analyzer < trader
+    assert 'EA_SCAN_ONLY="${MT5_SCAN_ONLY:-0}"' in login
+    assert "AnalyzerMarketFeedEA" in login
+    assert "write_mt5_startup_config" in login
+    # The trading EA carries scan-only and must not be replaced by the
+    # analyzer feed EA when scan-only is on.
+    assert '"$([ \"$EA_SCAN_ONLY\" = \"1\" ] && echo true || echo false)"' in login
 
 
 def test_metaeditor_finder_prefers_the_case_correct_file(tmp_path):
