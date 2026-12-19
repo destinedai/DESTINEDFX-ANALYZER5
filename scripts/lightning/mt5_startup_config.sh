@@ -154,7 +154,9 @@ from pathlib import Path
 p = Path(sys.argv[1])
 raw = p.read_bytes() if p.exists() else b''
 bom = b''
-if raw.startswith(b'\xff\xfe'):
+if not raw:
+    enc, bom = 'utf-16-le', b'\xff\xfe'
+elif raw.startswith(b'\xff\xfe'):
     enc, bom, raw = 'utf-16-le', b'\xff\xfe', raw[2:]
 elif raw.startswith(b'\xfe\xff'):
     enc, bom, raw = 'utf-16-be', b'\xfe\xff', raw[2:]
