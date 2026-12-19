@@ -108,7 +108,7 @@ write_mt5_startup_config() {
     printf 'AllowImport=true\r\n'
     printf 'AllowWebRequest=true\r\n'
     printf '\r\n[WebRequest]\r\n'
-    printf 'AllowWebRequest=true\r\n'
+    printf 'AllowWebRequest=1\r\n'
     printf 'URL=http://127.0.0.1:8000\r\n'
     printf 'URL1=http://localhost:8000\r\n'
   } > "$config_linux"

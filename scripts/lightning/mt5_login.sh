@@ -515,10 +515,13 @@ EA_SERVER="${MT5_EA_EXPECTED_SERVER:-$SERVER}"
 EA_MODE="${MT5_EA_EXPECTED_MODE:-$MODE}"
 # shellcheck source=/dev/null
 . "$ROOT/scripts/lightning/mt5_startup_config.sh"
-MT5_CONFIG_PASSWORD="$PASSWORD" MT5_CONFIG_CERT_PASSWORD="$CERT_PASSWORD" \
-  write_mt5_startup_config "$TERMINAL_DIR" "$WINEPREFIX" "$BROKER" "$MODE" \
-    "$EA_LOGIN" "$EA_SERVER" "$EA_PAIRING_CODE" \
-    "$([ "$EA_SCAN_ONLY" = "1" ] && echo true || echo false)"
+write_mt5_configs() {
+  MT5_CONFIG_PASSWORD="$PASSWORD" MT5_CONFIG_CERT_PASSWORD="$CERT_PASSWORD" \
+    write_mt5_startup_config "$TERMINAL_DIR" "$WINEPREFIX" "$BROKER" "$MODE" \
+      "$EA_LOGIN" "$EA_SERVER" "$EA_PAIRING_CODE" \
+      "$([ "$EA_SCAN_ONLY" = "1" ] && echo true || echo false)"
+}
+write_mt5_configs
 CONFIG_LINUX="$MT5_CONFIG_LINUX"
 CONFIG_WIN="$MT5_CONFIG_WIN"
 SET_NAME="$MT5_SET_NAME"
@@ -604,6 +607,9 @@ else
   kill_other_broker_terminals
 fi
 kill_broker_terminal
+# The old terminal can save Config/common.ini while it exits, which removes
+# the WebRequest allowlist. Write the config again after it is gone.
+write_mt5_configs
 # Every proof below must come from this launch, not an authorization line
 # left in the same day's log by an earlier terminal.
 record_log_baseline

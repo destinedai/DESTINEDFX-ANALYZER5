@@ -303,7 +303,8 @@ EOF
   # MT5 title becomes "<login> - <server> - ..." once connected. The log can be
   # buffered, so the live window is a second proof of the same account/server.
   if command -v xdotool >/dev/null 2>&1 && command -v xprop >/dev/null 2>&1; then
-    for id in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
+    for id in $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name "$login - $server" 2>/dev/null) \
+              $(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null); do
       title="$(DISPLAY="${DISPLAY:-:1}" xprop -id "$id" WM_NAME 2>/dev/null || true)"
       case "$title" in *"$login"*"$server"*) printf '%s\n' "$title"; return 0 ;; esac
     done
