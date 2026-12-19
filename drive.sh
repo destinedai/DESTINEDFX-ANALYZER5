@@ -221,6 +221,56 @@ ea_claim_path() {
   printf '%s\n' "$dir/MQL5/Files/destinedfx_claim.json"
 }
 
+algo_disabled_line() {
+  local marker="$DATA/runtime/algo_disabled"
+  [ -s "$marker" ] || return 1
+  tail -n 1 "$marker" | sed 's/^[[:space:]]*//'
+}
+
+ea_log_last() {
+  local dir f epoch
+  dir="$(broker_terminal_dir)"
+  [ -n "$dir" ] || return 1
+  epoch=0
+  [ -s "$RUN/active_mode" ] && epoch="$(stat -c %Y "$RUN/active_mode" 2>/dev/null || echo 0)"
+  while IFS= read -r f; do
+    [ -f "$f" ] || continue
+    [ "$(stat -c %Y "$f" 2>/dev/null || echo 0)" -ge "$epoch" ] || continue
+    tr -d '\0' < "$f" 2>/dev/null | grep -a 'DestinedFXTraderEA' | sed "s#^#$f: #" || true
+  done <<EOF
+$(broker_log_files "$dir")
+EOF
+}
+
+claim_file_summary() {
+  local path="$1" age content
+  if [ -z "$path" ]; then
+    printf 'exists=NO path=<none> age=<none> content=<none>'
+    return
+  fi
+  if [ ! -s "$path" ]; then
+    printf 'exists=NO path=%s age=<none> content=<none>' "$path"
+    return
+  fi
+  age=$(( $(date +%s) - $(stat -c %Y "$path" 2>/dev/null || echo 0) ))
+  content="$("${PYTHON_BIN:-python3}" - "$path" 2>/dev/null <<'PY_CLAIM'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    print("unreadable")
+    raise SystemExit
+allowed = d.get("trade_allowed", "?")
+if isinstance(allowed, bool):
+    allowed = "true" if allowed else "false"
+print("login=%s server=%s mode=%s broker=%s trade_allowed=%s" % (
+    d.get("login", "?"), d.get("server", "?"), d.get("mode", "?"),
+    d.get("broker", "?"), allowed))
+PY_CLAIM
+)"
+  printf 'exists=YES path=%s age=%ss content=%s' "$path" "$age" "${content:-unreadable}"
+}
+
 ea_claim_failure_reason() {
   local claim="$1" state="$2" age="$3" err="$4" login="$5" server="$6" via="$7" expected_login="$8" expected_server="$9" connected="${10:-}"
   if [ -z "$state" ]; then
@@ -908,6 +958,18 @@ if [ "$_MT5_LOGIN_OK" = "1" ] && [ "${SKIP_MT5:-0}" != "1" ]; then
 fi
 
 if [ "${SKIP_MT5:-0}" != "1" ]; then
+  _ALGO_DISABLED_LINE="$(algo_disabled_line || true)"
+  _ALGO_SEARCHED="$(broker_log_files "$(broker_terminal_dir 2>/dev/null || true)" 2>/dev/null | paste -sd, -)"
+  _EA_LOG_LAST="$(ea_log_last 2>/dev/null | tail -n 3 | awk '{printf "%s%s", sep, $0; sep=" | "} END{print ""}')"
+  _CLAIM_SUMMARY="$(claim_file_summary "${_EA_CLAIM_PATH:-$(ea_claim_path 2>/dev/null || true)}")"
+  if [ -n "$_ALGO_DISABLED_LINE" ]; then
+    printf 'ALGO: automated_trading=DISABLED source=%s\n' "$_ALGO_DISABLED_LINE"
+    _EA_OK=0
+  else
+    printf 'ALGO: automated_trading=ENABLED source=no "automated trading is disabled" line in %s\n' "${_ALGO_SEARCHED:-<no terminal log>}"
+  fi
+  printf 'CLAIM_FILE: %s\n' "$_CLAIM_SUMMARY"
+  printf 'EA_LOG_LAST: %s\n' "${_EA_LOG_LAST:-<none>}"
   if [ "$_MT5_LOGIN_OK" = "1" ]; then
     printf 'MT5_LOGIN=YES login=%s server=%s mode=%s\n' "${_login:-?}" "${_server:-?}" "$MODE_UP"
   else
@@ -928,6 +990,8 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
   if [ "$_EA_OK" = "1" ]; then
     printf 'EA_CONNECTED=YES reason=EA CONNECTED login=%s server=%s mode=%s broker=%s via=file\n' "$_EA_LOGIN" "$_EA_SERVER" "$_EA_MODE" "$_EA_BROKER"
+  elif [ -n "$_ALGO_DISABLED_LINE" ]; then
+    printf 'EA_CONNECTED=NO reason=automated trading disabled in terminal config\n'
   else
     _EA_WHY="$(ea_claim_failure_reason "$_EA_CLAIM_PATH" "$_EA_STATE" "$_EA_AGE" "$_EA_ERR" "$_EA_STATE_LOGIN" "$_EA_STATE_SERVER" "$_EA_VIA" "${_login:-}" "${_server:-}" "$_EA_CONNECTED")"
     printf 'EA_CONNECTED=NO reason=%s\n' "$_EA_WHY"
@@ -937,6 +1001,8 @@ fi
 printf '\n'
 if [ "$_MT5_LOGIN_OK" != "1" ]; then
   printf 'NOT READY: MT5 login not proven; the Bridge stays up. See the FAILED line above.\n'
+elif [ -n "${_ALGO_DISABLED_LINE:-}" ]; then
+  printf 'NOT READY: automated trading is disabled in the terminal config. See ALGO above.\n'
 elif [ "$_EA_OK" != "1" ]; then
   printf 'NOT READY: MT5 is logged in but the EA did not connect to the Bridge. See the EA ATTACH line above.\n'
 elif [ "${PUBLIC_VALID:-0}" = "1" ]; then

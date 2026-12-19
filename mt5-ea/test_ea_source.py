@@ -601,3 +601,18 @@ def test_ea_has_file_bridge_claim_and_command_files():
     assert "DestinedFXTraderEA FILE BRIDGE" in source
     assert "if(g_fileBridge)return \"\"" in source
     assert "if(g_fileBridge){WriteClaimFile();return;}" in source
+
+
+def test_oninit_writes_claim_before_any_validation_return():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    init = source[source.index("int OnInit()") : source.index("void OnDeinit(")]
+    claim_write = init.index("WriteClaimFile();")
+    first_return = min(
+        init.index(token)
+        for token in ("return INIT_PARAMETERS_INCORRECT", "return INIT_FAILED")
+        if token in init
+    )
+    assert claim_write < first_return, "the file claim must exist even when OnInit validation fails"
+    assert "trade_allowed=%s ea_trade_allowed=%s claim_written=%s" in init
+    assert "claimWritten=WriteClaimFile();" in init
+    assert "if(g_fileBridge){WriteClaimFile();PollFileCommand();}" in source

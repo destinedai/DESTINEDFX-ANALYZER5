@@ -93,6 +93,8 @@ write_mt5_startup_config() {
     printf 'Login=%s\r\n' "$login"
     printf 'Password=%s\r\n' "${MT5_CONFIG_PASSWORD:-}"
     printf 'Server=%s\r\n' "$server"
+    printf 'AllowAlgoTrading=1\r\n'
+    printf 'AllowDllImport=1\r\n'
     [ -n "${MT5_CONFIG_CERT_PASSWORD:-}" ] && printf 'CertPassword=%s\r\n' "$MT5_CONFIG_CERT_PASSWORD"
     printf 'KeepPrivate=1\r\n'
     printf 'ProxyEnable=0\r\n'
@@ -105,11 +107,14 @@ write_mt5_startup_config() {
     printf 'ExpertParameters=%s\r\n' "$set_name"
     printf '\r\n[Experts]\r\n'
     printf 'AllowLiveTrading=1\r\n'
+    printf 'AllowAlgoTrading=1\r\n'
     printf 'AllowDllImport=1\r\n'
     printf 'Enabled=1\r\n'
     printf 'Account=0\r\n'
     printf 'Profile=0\r\n'
     printf 'AllowWebRequest=true\r\n'
+    printf '\r\n[Trade]\r\n'
+    printf 'AllowLiveTrading=1\r\n'
     printf '\r\n[Expert]\r\n'
     printf 'AllowLive=true\r\n'
     printf 'AllowImport=true\r\n'
@@ -182,8 +187,6 @@ else:
     text = raw.decode(enc, 'ignore')
 text = text.replace('\r\n', '\n')
 lines = text.splitlines()
-if p.name.lower() == 'experts.ini' and not any(x.strip().lower() == '[experts]' for x in lines):
-    lines = ['[Experts]', 'AllowLiveTrading=1', 'AllowDllImport=1', 'Enabled=1', 'Account=0', 'Profile=0', 'AllowWebRequest=true'] + lines
 start = None
 end = len(lines)
 for i, line in enumerate(lines):
@@ -223,6 +226,41 @@ else:
     for n, url in enumerate(ordered[1:], start=1):
         section.append(f'URL{n}=' + url)
     lines = lines[:start + 1] + section + lines[end:]
+
+def ensure_section(lines, section, values):
+    target = '[' + section.strip('[]').lower() + ']'
+    start = next((i for i, line in enumerate(lines) if line.strip().lower() == target), None)
+    if start is None:
+        lines += ['', '[' + section.strip('[]') + ']']
+        lines += [f'{key}={value}' for key, value in values.items()]
+        return lines
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        stripped = lines[j].strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            end = j
+            break
+    existing = {}
+    for j in range(start + 1, end):
+        stripped = lines[j].strip()
+        if '=' in stripped and not stripped.startswith(';'):
+            existing[stripped.split('=', 1)[0].strip().lower()] = j
+    additions = []
+    for key, value in values.items():
+        if key.lower() in existing:
+            lines[existing[key.lower()]] = f'{key}={value}'
+        else:
+            additions.append(f'{key}={value}')
+    if additions:
+        lines = lines[:end] + additions + lines[end:]
+    return lines
+
+for section_name, section_values in (
+    ('Common', {'AllowAlgoTrading': '1', 'AllowDllImport': '1'}),
+    ('Experts', {'AllowLiveTrading': '1', 'AllowAlgoTrading': '1', 'AllowDllImport': '1', 'Enabled': '1', 'Account': '0', 'Profile': '0'}),
+    ('Trade', {'AllowLiveTrading': '1'}),
+):
+    lines = ensure_section(lines, section_name, section_values)
 out = ('\r\n'.join(lines) + '\r\n')
 p.write_bytes(bom + out.encode(enc))
 PY_WEBREQUEST

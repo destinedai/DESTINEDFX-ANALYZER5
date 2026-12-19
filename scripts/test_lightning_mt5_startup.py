@@ -16,6 +16,9 @@ def write_config(tmp_path, broker, mode, scan_only):
     (terminal / "MQL5" / "Experts" / "DestinedFXTraderEA.ex5").write_bytes(b"fake-ea")
     (terminal / "Config").mkdir()
     (terminal / "Config" / "common.ini").write_text("[Common]\r\nLogin=1\r\n", encoding="utf-8")
+    (terminal / "Config" / "terminal.ini").write_bytes(
+        b"\xff\xfe" + "[Common]\r\nLogin=1\r\n".encode("utf-16-le")
+    )
     env = dict(os.environ)
     env["MT5_CONFIG_PASSWORD"] = "fake-password"
     env["MT5_CONFIG_CERT_PASSWORD"] = "fake-cert"
@@ -59,9 +62,12 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     assert "Expert=DestinedFXTraderEA" in text
     assert f"ExpertParameters=destinedfx-{lower}-{mode}.set" in text
     assert "AnalyzerMarketFeedEA" not in text
+    assert "[Common]" in text
+    assert "AllowAlgoTrading=1" in text
     assert "[Experts]" in text
     assert "AllowLiveTrading=1" in text
     assert "Enabled=1" in text
+    assert "[Trade]" in text
     assert "[WebRequest]" in text
     assert "http://127.0.0.1:8000" in text
 
@@ -101,6 +107,16 @@ def test_startup_config_is_valid_for_every_broker_and_mode(tmp_path, broker, mod
     assert "AllowWebRequest=true" in common
     assert "http://127.0.0.1:8000" in common
     assert "http://localhost:8000" in common
+    assert "AllowAlgoTrading=1" in common
+    assert "[Experts]" in common
+    assert "AllowLiveTrading=1" in common
+
+    terminal_ini = (terminal / "Config" / "terminal.ini").read_bytes()
+    assert terminal_ini.startswith(b"\xff\xfe")
+    terminal_text = terminal_ini[2:].decode("utf-16-le")
+    assert "AllowAlgoTrading=1" in terminal_text
+    assert "[Experts]" in terminal_text
+    assert "AllowLiveTrading=1" in terminal_text
 
     template = terminal / "MQL5" / "Profiles" / "Templates" / f"DestinedFX-{lower}-{mode}.tpl"
     assert template.is_file()

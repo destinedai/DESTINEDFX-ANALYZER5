@@ -87,6 +87,8 @@ echo "MODE FLOW: mt5_login.sh BROKER=$BROKER MODE=$MODE"
 mkdir -p "$ROOT/.data/run"
 printf '%s\n' "$BROKER" > "$ROOT/.data/run/active_broker"
 printf '%s\n' "$MODE" > "$ROOT/.data/run/active_mode"
+# Never let a disabled-Algo line from an earlier launch decide this run.
+rm -f "$DATA/runtime/algo_disabled"
 
 # 1) Env for this broker and mode, 2) the broker's secret file.
 VAR="MT5_${BROKER}_${MODE}"
@@ -375,18 +377,7 @@ ensure_analyzer_running() {
     sleep 1
   done
   if [ -z "$_init" ]; then
-    _wid="$(DISPLAY="$DISPLAY" xdotool search --all --name "$LOGIN - $SERVER" 2>/dev/null | head -1 || true)"
-    [ -z "$_wid" ] && _wid="$(DISPLAY="$DISPLAY" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
-    if [ -n "$_wid" ] && command -v xdotool >/dev/null 2>&1; then
-      echo "Analyzer EA loaded but OnInit did not run; toggling Algo Trading (Ctrl+E)."
-      DISPLAY="$DISPLAY" xdotool windowactivate --sync "$_wid" key ctrl+e 2>/dev/null || true
-      sleep 5
-      _init="$(login_log_text | grep -aE 'Analyzer OnInit entered|Analyzer market feed initialized' | tail -n 1 || true)"
-      if [ -z "$_init" ]; then
-        echo "Analyzer EA still did not initialize; restoring the Algo Trading state."
-        DISPLAY="$DISPLAY" xdotool key ctrl+e 2>/dev/null || true
-      fi
-    fi
+    echo "Analyzer EA loaded but OnInit did not run; the startup config must enable algorithmic trading." >&2
   fi
   if [ -n "$_init" ]; then
     echo "Analyzer EA initialized: $(printf '%s' "$_init" | sed 's/^[[:space:]]*//' | cut -c1-180)"
@@ -395,16 +386,6 @@ ensure_analyzer_running() {
   fi
 }
 
-enable_algo_trading_if_needed() {
-  command -v xdotool >/dev/null 2>&1 || return 0
-  local wid
-  wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --name "$LOGIN - $SERVER" 2>/dev/null | head -1 || true)"
-  [ -n "$wid" ] || wid="$(DISPLAY="${DISPLAY:-:1}" xdotool search --all --class 'terminal64.exe' 2>/dev/null | head -1 || true)"
-  [ -n "$wid" ] || return 0
-  echo "EA ATTACH: retrying with Algo Trading toggle (Ctrl+E) on window $wid"
-  DISPLAY="${DISPLAY:-:1}" xdotool windowactivate --sync "$wid" key ctrl+e 2>/dev/null || true
-  sleep 5
-}
 
 # Fast path: the terminal is already logged in. Do not kill it, do not
 # restart it, and do not wait 180s x2. The real MT5 log already proves it.
@@ -427,7 +408,7 @@ if [ "${MT5_RESTART:-0}" != "1" ] && { [ -n "$_existing_proof" ] || [ -n "$_exis
 
   ensure_analyzer_running
   if ! ea_attach_proof; then
-    enable_algo_trading_if_needed
+    echo "EA ATTACH: config did not produce OnInit; Ctrl+E is not used." >&2
     ea_attach_proof || true
   fi
   exit 0
@@ -645,6 +626,11 @@ fi
 sleep 2
 write_mt5_configs
 write_file_bridge_profile
+echo "ALGO TRADING: broker=$BROKER mode=$MODE enabled=1 config=$CONFIG_LINUX"
+if ! grep -aq '^AllowAlgoTrading=1' "$CONFIG_LINUX" || ! grep -aq '^AllowLiveTrading=1' "$CONFIG_LINUX"; then
+  echo "ERROR: the MT5 startup config does not enable algorithmic trading: $CONFIG_LINUX" >&2
+  exit 1
+fi
 # Every proof below must come from this launch, not an authorization line
 # left in the same day's log by an earlier terminal.
 record_log_baseline
@@ -729,12 +715,21 @@ if [ -n "$PROVEN" ] || [ -n "$WINDOW_PROOF" ]; then
   fi
   [ -n "$SYNC" ] && echo "Sync (MT5 log): $(printf '%s' "$SYNC" | sed 's/^[[:space:]]*//' | cut -c1-160)"
   [ -n "$TRADE" ] && echo "Trading (MT5 log): $(printf '%s' "$TRADE" | sed 's/^[[:space:]]*//' | cut -c1-160)"
+  _algo_disabled="$(login_log_text | grep -aiE 'automated trading is disabled' | tail -n 1 || true)"
+  mkdir -p "$DATA/runtime"
+  if [ -n "$_algo_disabled" ]; then
+    printf '%s\n' "$(printf '%s' "$_algo_disabled" | sed 's/^[[:space:]]*//')" > "$DATA/runtime/algo_disabled"
+    echo "ALGO TRADING: automated_trading=DISABLED source=$(printf '%s' "$_algo_disabled" | sed 's/^[[:space:]]*//')"
+    echo "WARNING: MT5 still reports automated trading disabled; check $CONFIG_LINUX and $TERMINAL_DIR/Config/terminal.ini" >&2
+  else
+    rm -f "$DATA/runtime/algo_disabled"
+  fi
   printf 'MT5 LOGGED IN - %s %s - %s @ %s\n' "$BROKER" "$MODE" "$LOGIN" "$SERVER" \
     >> "$LOGS/$(printf '%s' "$BROKER" | tr 'A-Z' 'a-z')-mt5-install.log" 2>/dev/null || true
 
   ensure_analyzer_running
   if ! ea_attach_proof; then
-    enable_algo_trading_if_needed
+    echo "EA ATTACH: config did not produce OnInit; Ctrl+E is not used." >&2
     ea_attach_proof || true
   fi
   exit 0

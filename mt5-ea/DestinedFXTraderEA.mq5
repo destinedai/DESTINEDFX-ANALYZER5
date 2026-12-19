@@ -1530,6 +1530,20 @@ int OnInit(){
    g_scanOnly=InpScanOnly;
    LoadEaConfigFile();
    StringToUpper(g_expectedAccountMode);
+   // The file claim is the Bridge's only liveness proof. Write it before any
+   // validation return so a disabled Algo Trading flag is reported by the
+   // Bridge as trade_allowed=false, not as a missing claim file.
+   g_fileBridge=InpFileBridge;
+   bool claimWritten=false;
+   if(g_fileBridge){
+      g_terminalToken="FILE";
+      g_terminalId="FILE";
+      g_lastHeartbeatAcceptedUtc=TimeGMT();
+      g_lastAuthenticatedBridgeUtc=TimeGMT();
+      claimWritten=WriteClaimFile();
+   }
+   PrintFormat("DestinedFXTraderEA OnInit mode=%s trade_allowed=%s ea_trade_allowed=%s claim_written=%s claim=%s",
+      g_expectedAccountMode,TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)?"true":"false",MQLInfoInteger(MQL_TRADE_ALLOWED)?"true":"false",claimWritten?"true":"false",InpFileClaim);
    if(g_expectedAccountMode!="DEMO"&&g_expectedAccountMode!="LIVE"){PrintFormat("DestinedFXTraderEA MODE missing in ExpertParameters/config: InpExpectedAccountMode='%s' config='%s'",InpExpectedAccountMode,g_expectedAccountMode);return INIT_PARAMETERS_INCORRECT;}
    if(BrokerAccountMode()!=g_expectedAccountMode)PrintFormat("DestinedFXTraderEA MODE CONFLICT expected=%s actual_mode=%s server=%s server_mode=%s using=%s",g_expectedAccountMode,BrokerAccountMode(),AccountInfoString(ACCOUNT_SERVER),ServerAccountMode(),g_expectedAccountMode);
    PrintFormat("DestinedFXTraderEA OnInit login=%I64d server=%s mode=%s actual_mode=%s broker=%s bridge=%s token=%s pairing=%s scan_only=%s algo=%d mql_trade=%d",
@@ -1552,12 +1566,7 @@ int OnInit(){
    if(!ExpandMarketWatchSymbols(g_symbols,autoWhy)){Print(autoWhy);ArrayResize(g_symbols,0);}
    g_riskPercent=InpRiskPercent;g_dailyLossPercent=InpMaxDailyLossPercent;g_maxConcurrent=InpMaxConcurrentPositions;
    LoadState();
-   if(InpFileBridge){
-      g_fileBridge=true;
-      g_terminalToken="FILE";
-      g_terminalId="FILE";
-      g_lastHeartbeatAcceptedUtc=TimeGMT();
-      g_lastAuthenticatedBridgeUtc=TimeGMT();
+   if(g_fileBridge){
       WriteClaimFile();
       PrintFormat("DestinedFXTraderEA FILE BRIDGE claim=%s command=%s",InpFileClaim,InpFileCommand);
    }
