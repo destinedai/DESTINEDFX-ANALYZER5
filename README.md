@@ -82,7 +82,7 @@ bash fixes/apply.sh --broker DERIV --mode DEMO
 
 ```text
 MT5 LOGGED IN - DERIV DEMO - <login> @ <server>
-READY — Open this link: <url> · App: open DestinedFX, tap Trade, it auto-connects.
+READY — Open this link: <novnc> · App pairing link: destinedfx://pair?url=<https-url>&token=<token>&broker=DERIV&mode=DEMO&login=<login>&server=<server>
 ```
 
 If trading is blocked, the line names the exact false flag, for example `NOT READY: trade blocked: account_trade_expert=false server=Deriv-Demo fix=...`; do not call that ready to trade. `ACCOUNT_TRADE_EXPERT` is a server-side EA permission, not a local AutoTrading toggle.
@@ -91,13 +91,12 @@ If trading is blocked, the line names the exact false flag, for example `NOT REA
 
 ## APK
 
-Latest signed release: **v1.0.39** — `DestinedFX-1.0.39-release-owner-signed.apk` at <https://github.com/destinedai/DESTINEDFX-ANALYZER5/releases/tag/v1.0.39>. Lightning debug artifact: `destinedfx-lightning-debug-apk` on the latest `lightning-drive` Actions run; extract `app-debug.apk`.
+Latest Lightning APK: **1.0.40** — `app-debug.apk` at <https://github.com/destinedai/DESTINEDFX-ANALYZER5/releases/download/apk-20261220-68ccb6b/app-debug.apk>. It is debug-signed; package `com.aistudio.destinedfx.qwvzxp`, version 1.0.40 (versionCode 40).
 
 ```bash
-sha256sum DestinedFX-1.0.39-release-owner-signed.apk
-# release SHA-256: a035ed2fe43dce9ae725dd4fa08d1fe8822ef8dd4fdaf17335b75cd3204b8ac0
-aapt2 dump badging DestinedFX-1.0.39-release-owner-signed.apk | grep '^package:'
-# package com.aistudio.destinedfx.qwvzxp, version 1.0.39 (versionCode 39)
+sha256sum app-debug.apk
+# a3749b69c34be42e1cd25ea8067303b638c4576c97ae05ee2e57a134a59dd656
+aapt2 dump badging app-debug.apk | grep '^package:'
 ```
 
 ---

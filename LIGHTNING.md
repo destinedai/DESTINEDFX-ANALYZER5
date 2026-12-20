@@ -92,12 +92,17 @@ Version 8000 is the Bridge, 6080 is noVNC, 5901 is VNC. The desktop page is also
 
 ## Android
 
-Open **Bot**. The app checks the saved URL, calls `/health`, calls
-`GET /v1/pairing/auto` and saves the token. If no URL is saved yet, tap
-**CONNECT** once. The first time only, `./drive.sh` prints a link
-`destinedfx://bridge?url=<public URL printed by drive.sh>`; send it
-to the phone and tap it once. After that the app reconnects by itself. HTTPS and
-a real token are still required for every request.
+Open **DestinedFX**. On first launch there is one screen: paste the READY
+pairing link printed by `./drive.sh` (or tap the deep link on the phone).
+The link is `destinedfx://pair?url=<https-url>&token=<token>&broker=DERIV&mode=DEMO&login=<login>&server=<server>`;
+`./drive.sh` also prints the plain `HTTPS fallback: <https-url>` line.
+
+The app verifies `GET /health` and `GET /mt5/status` with a hard 10-second
+budget. It opens the Bot only when `connected=true` and `trade_allowed=true`,
+and it shows the exact URL, HTTP status, and error when the check fails. The
+Render wake loop and GitHub sign-in are not used on this path. After a
+successful pair, reopening the app rechecks the saved Lightning token and goes
+straight to the Bot.
 
 Build the APK with `./gradlew assembleDebug`; it lands in
 `app/build/outputs/apk/debug/app-debug.apk`.
@@ -113,6 +118,7 @@ Build the APK with `./gradlew assembleDebug`; it lands in
 | `bridge_public_url` | env-built public origin (host must resolve by DNS), or empty |
 | `auto_wake` / `host_lifecycle_status` | auto-wake state |
 | `mt5_status` / `wine_status` | Wine MT5 link and process |
+| `GET /mt5/status` | Authenticated `login`, `server`, `connected`, `trade_allowed` for the paired account |
 | `mt5_status.broker_login` | broker login set by env: `configured`/`server`/`missing` (never the password) |
 | `vnc_status` | desktop proxy on this Bridge: `enabled`, `reachable`, `path` |
 
