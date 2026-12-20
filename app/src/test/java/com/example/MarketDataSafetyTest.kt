@@ -13,6 +13,7 @@ import com.example.data.market.resilientPollingLoop
 import com.example.data.market.sanitizeOhlcCandles
 import com.example.data.market.isCandleSnapshotFresh
 import com.example.data.market.isExplicitDerivPublicSource
+import com.example.data.market.isSignalRStreamFresh
 import com.example.data.market.buildDerivCanonicalSymbolMap
 import com.example.domain.model.Candle
 import com.example.domain.model.MarketTicker
@@ -253,6 +254,17 @@ class MarketDataSafetyTest {
             now - 1_000L, now - 48L * 60L * 60L * 1000L, now, "H1"
         ))
         assertFalse(isCandleSnapshotFresh(now - 1_000L, now - 60_000L, now, "UNKNOWN"))
+    }
+
+    @Test
+    fun streamStatusRequiresRecentSignalRTickNotJustConnectedSocket() {
+        val now = 100_000L
+        assertTrue(isSignalRStreamFresh(true, 99_000L, now))
+        assertFalse(isSignalRStreamFresh(true, 98_499L, now))
+        assertFalse(isSignalRStreamFresh(false, 99_000L, now))
+        assertFalse(isSignalRStreamFresh(true, 100_001L, now))
+        assertFalse(isSignalRStreamFresh(true, 0L, now))
+        assertFalse(isSignalRStreamFresh(true, 99_500L, now, maxAgeMs = 0L))
     }
 
 }

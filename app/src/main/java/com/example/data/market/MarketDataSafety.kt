@@ -15,6 +15,19 @@ import kotlinx.coroutines.sync.withPermit
 
 internal enum class QuoteFreshness { LIVE, STALE, CONNECTING, UNAVAILABLE }
 
+
+/** True only while a SignalR tick has arrived inside the fallback window. */
+internal fun isSignalRStreamFresh(
+    hubConnected: Boolean,
+    lastTickAtMs: Long,
+    nowMs: Long,
+    maxAgeMs: Long = 1_500L
+): Boolean {
+    if (!hubConnected || lastTickAtMs <= 0L || nowMs <= 0L || maxAgeMs <= 0L) return false
+    if (lastTickAtMs > nowMs) return false
+    return nowMs - lastTickAtMs < maxAgeMs
+}
+
 /** Status is derived from the quote timestamp and its feed kind, never the sticky isLive flag. */
 internal fun classifyQuoteFreshness(
     ticker: MarketTicker?,

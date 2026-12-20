@@ -111,7 +111,10 @@ class MarketDataRepositoryImpl(
             spread = quote.spread,
             bias = quote.direction,
             confidence = 0,
-            lastUpdateMillis = if (closed) receivedAt else quote.timestampMs,
+            // Freshness in the app uses the local receive clock. The provider timestamp
+            // remains available on BiquoteTick for provenance, but must not be compared with
+            // the phone clock because server clock skew can demote a healthy live quote.
+            lastUpdateMillis = receivedAt,
             isLive = quote.isLive(receivedAt),
             source = "BIQUOTE",
             bid = quote.bid,
