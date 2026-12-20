@@ -677,7 +677,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 "REAL MT5 selected. Log in to the REAL account, then press CONFIRM REAL TRADE."
             } else null
         }
-        if (changed && broker.usesManagedMt5Terminal && previousBridge?.hasPairing() == true) {
+        if (changed && (broker.usesManagedMt5Terminal || broker == BrokerType.DERIV) && previousBridge?.hasPairing() == true) {
             scope.launch {
                 if (busy) { message = "Wait for the current account action before switching slots."; return@launch }
                 busy = true
@@ -700,7 +700,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     val selectBrokerType: (BrokerType) -> Unit = { type ->
         val previousBridge = bridge
-        if (type != broker && broker.usesManagedMt5Terminal && previousBridge?.hasPairing() == true) {
+        if (type != broker && (broker.usesManagedMt5Terminal || broker == BrokerType.DERIV) && previousBridge?.hasPairing() == true) {
             scope.launch {
                 if (busy) { message = "Wait for the current account action before switching brokers."; return@launch }
                 busy = true
@@ -747,7 +747,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             savePassword = secrets.isManagedMT5AccountPasswordSaveEnabled(mt5Profile)
             password = if (savePassword) secrets.getManagedMT5AccountPassword(mt5Profile) else ""
         }
-        if (broker.usesManagedMt5Terminal && bridge?.managedConfigured() == true && bridge.hasPairing()) {
+        if ((broker.usesManagedMt5Terminal || broker == BrokerType.DERIV) && bridge?.managedConfigured() == true && bridge.hasPairing()) {
             // The ViewModel owns this poller so Telegram alerts continue across app tabs.
             viewModel.startManagedMt5BridgeMonitor(bridge, mt5Profile, mt5Mode)
             while (true) {
@@ -776,9 +776,24 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 expectedServer = secrets.getManagedMT5AccountServer(mt5Profile),
             )
         } == true
-        BrokerType.DERIV -> derivAccountReady &&
+        BrokerType.DERIV -> (mt5Snapshot?.let {
+            isVerifiedMt5Connection(
+                snapshotConnected = it.connected,
+                workerReady = it.workerStatus == "READY",
+                terminalOnline = it.terminalOnline,
+                heartbeatFresh = it.heartbeatFresh,
+                accountVerified = it.accountVerified,
+                brokerIdentityVerified = it.brokerIdentityVerified,
+                actualMode = it.actualAccountMode,
+                expectedMode = mt5Mode,
+                actualLogin = it.actualLogin,
+                expectedLogin = secrets.getManagedMT5AccountLogin(mt5Profile),
+                actualServer = it.actualServer,
+                expectedServer = secrets.getManagedMT5AccountServer(mt5Profile),
+            )
+        } == true) || (derivAccountReady &&
             derivAccount?.let { it.mode.equals(derivMode, true) && it.accountType.equals(derivMode, true) &&
-                (selectedDerivAccountId.isBlank() || selectedDerivAccountId == it.loginId) } == true
+                (selectedDerivAccountId.isBlank() || selectedDerivAccountId == it.loginId) } == true)
         else -> connectionStatus == com.example.data.broker.BrokerConnectionStatus.CONNECTED
     }
     LaunchedEffect(connected, mt5Snapshot?.actualLogin, mt5Snapshot?.actualServer) {
@@ -786,17 +801,18 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     val running = when (broker) {
         in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS) -> mt5Snapshot?.state in setOf("RUNNING", "PAUSED")
-        BrokerType.DERIV -> derivBotServiceState in setOf("RUNNING", "PAUSED")
+        BrokerType.DERIV -> mt5Snapshot?.state in setOf("RUNNING", "PAUSED") ||
+            derivBotServiceState in setOf("RUNNING", "PAUSED")
         else -> botActive
     }
     val botUiState = deriveBotUiState(
         busy = busy,
         connected = connected,
-        pairingRequired = broker.usesManagedMt5Terminal && !bridge?.hasPairing().orFalse(),
-        terminalOnline = if (broker.usesManagedMt5Terminal) mt5Snapshot?.terminalOnline else null,
-        heartbeatFresh = if (broker.usesManagedMt5Terminal) mt5Snapshot?.heartbeatFresh else null,
-        terminalState = if (broker.usesManagedMt5Terminal) mt5Snapshot?.state else if (running) "RUNNING" else null,
-        blocked = broker.usesManagedMt5Terminal && mt5Mode == "LIVE" && mt5Snapshot?.liveAuthorized != true,
+        pairingRequired = (broker.usesManagedMt5Terminal || broker == BrokerType.DERIV) && !bridge?.hasPairing().orFalse(),
+        terminalOnline = if ((broker.usesManagedMt5Terminal || broker == BrokerType.DERIV)) mt5Snapshot?.terminalOnline else null,
+        heartbeatFresh = if ((broker.usesManagedMt5Terminal || broker == BrokerType.DERIV)) mt5Snapshot?.heartbeatFresh else null,
+        terminalState = if ((broker.usesManagedMt5Terminal || broker == BrokerType.DERIV)) mt5Snapshot?.state else if (running) "RUNNING" else null,
+        blocked = (broker.usesManagedMt5Terminal || broker == BrokerType.DERIV) && mt5Mode == "LIVE" && mt5Snapshot?.liveAuthorized != true,
         error = message?.contains("failed", ignoreCase = true) == true,
     )
 
@@ -1014,7 +1030,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         return
     }
 
-        if (connected || broker.usesManagedMt5Terminal) {
+        if (connected || (broker.usesManagedMt5Terminal || broker == BrokerType.DERIV)) {
             val tradingUi = botTradingUi(mt5Snapshot)
             BotTradingDashboard(
                 ui = tradingUi,

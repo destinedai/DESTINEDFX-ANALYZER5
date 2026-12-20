@@ -1095,10 +1095,8 @@ class MT5RemoteBridgeClient(
     suspend fun searchMt5Servers(broker: String, mode: String = "", query: String = ""): JSONObject {
         val cleanBroker = broker.trim()
         require(cleanBroker.length in 2..64) { "Type a broker name to search servers." }
-        val encodedBroker = java.net.URLEncoder.encode(cleanBroker, "UTF-8")
-        val encodedMode = java.net.URLEncoder.encode(mode.trim().uppercase(Locale.ROOT), "UTF-8")
-        val encodedQuery = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        return request("GET", "/v1/mt5/servers?query=$encodedBroker&mode=$encodedMode")
+        val cleanMode = mode.trim().uppercase(Locale.ROOT).ifBlank { "DEMO" }
+        return request("GET", mt5ServerCatalogRequestPath(cleanBroker, cleanMode, query))
     }
 
     /** All saved MT5 accounts for this phone. Passwords are never returned. */
