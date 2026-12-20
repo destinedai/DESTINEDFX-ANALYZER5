@@ -797,6 +797,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             return "BLOCKED: MT5 terminal is not running."
         }
         val command = if (action == "CONTINUE") "RESUME" else action
+        if (command == "STOP") {
+            return stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
+        }
+        if (command == "EMERGENCY_STOP") {
+            return stopManagedMt5AndConfirm(client, "EMERGENCY_STOP") { mt5Snapshot = it }
+        }
         val config = if (command == "START") {
             val bot = runCatching { viewModel.findBestBotOpportunity() }.getOrElse {
                 return "START_BLOCKED: ${it.message ?: "Bot configuration is not ready."}"
