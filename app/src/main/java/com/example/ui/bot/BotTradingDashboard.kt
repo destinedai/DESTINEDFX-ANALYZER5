@@ -339,6 +339,14 @@ fun BotTradingDashboard(
         previewBanner?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
+        if (!ui.account.connected) {
+            Text(
+                "Reconnecting… MT5 reconnects automatically when the terminal is back. " +
+                    "Your account, positions and settings are safe.",
+                color = WarningAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("bot_reconnecting"),
+            )
+        }
         val isLiveAccount = ui.account.mode.equals("LIVE", ignoreCase = true)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -1,14 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- DestinedFX: gold D letterform holding ascending green/gold candles. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#00C389" android:pathData="M34,56h2v24h-2z" />
-    <path android:fillColor="#00C389" android:pathData="M30,60h10v16h-10z" />
-    <path android:fillColor="#C9A227" android:pathData="M53,42h2v30h-2z" />
-    <path android:fillColor="#C9A227" android:pathData="M49,46h10v20h-10z" />
-    <path android:fillColor="#00C389" android:pathData="M72,26h2v36h-2z" />
-    <path android:fillColor="#00C389" android:pathData="M68,30h10v26h-10z" />
-    <path android:fillColor="#C9A227" android:pathData="M28,82h52v3h-52z" />
+    <!-- D outline -->
+    <path
+        android:fillColor="#C9A227"
+        android:fillType="evenOdd"
+        android:pathData="M30,24h22c16,0 28,13 28,30c0,17 -12,30 -28,30H30zM39,33v42h13c11,0 19,-9 19,-21c0,-12 -8,-21 -19,-21z" />
+    <!-- Ascending candles inside the D -->
+    <path android:fillColor="#00C389" android:pathData="M46,52h2v18h-2z" />
+    <path android:fillColor="#00C389" android:pathData="M43,56h8v12h-8z" />
+    <path android:fillColor="#F5C542" android:pathData="M56,44h2v26h-2z" />
+    <path android:fillColor="#F5C542" android:pathData="M53,48h8v16h-8z" />
+    <path android:fillColor="#00C389" android:pathData="M66,34h2v30h-2z" />
+    <path android:fillColor="#00C389" android:pathData="M63,38h8v18h-8z" />
+    <!-- Baseline -->
+    <path android:fillColor="#C9A227" android:pathData="M28,88h52v3h-52z" />
 </vector>

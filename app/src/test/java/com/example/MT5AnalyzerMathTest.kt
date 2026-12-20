@@ -165,6 +165,8 @@ class MT5AnalyzerMathTest {
             Triple("BTCUSD", 100_000.0, 25.0),
             Triple("XAUUSD", 2_400.0, 0.60),
             Triple("VOLATILITY75", 1_200.0, 0.30),
+            Triple("EURUSD", 1.1000, 0.0002),
+            Triple("GBPUSD", 1.2700, 0.0002),
         )
         cases.forEach { (symbol, start, step) ->
             val lower = bullishSetup(start, step)

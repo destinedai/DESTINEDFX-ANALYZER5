@@ -221,10 +221,18 @@ fun canSelectMt5Mode(mode: String, broker: String, acceptedDemoPassDigests: Map<
  * Market Watch AUTO scan.
  */
 internal fun botStartSymbols(selected: String, brokerSymbols: List<String>): JSONArray {
-    // AUTO makes the EA scan every selected Market Watch instrument. Sending
-    // one exact symbol bound the Bot to one chart and defeated the all-pairs
-    // requirement; the EA still validates every symbol before scanning it.
-    return JSONArray().put("AUTO")
+    // The symbol picked on the Bot screen is the symbol the Bot trades.
+    // AUTO (scan every Market Watch instrument) is only the fallback when no
+    // usable selected symbol exists; the EA validates symbols before scanning.
+    val clean = selected.trim().replace("/", "").uppercase()
+    val available = brokerSymbols.map { it.trim().uppercase() }
+    return if (clean.isNotBlank() && clean != "AUTO" &&
+        (available.isEmpty() || clean in available)
+    ) {
+        JSONArray().put(clean)
+    } else {
+        JSONArray().put("AUTO")
+    }
 }
 
 /** Selected timeframe first, then the standard confirmation set. */
