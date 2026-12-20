@@ -279,6 +279,12 @@ fun BotTradingDashboard(
     onPlaceOrder: suspend (side: String, volume: Double, stopLoss: Double, takeProfit: Double) -> String =
         { _, _, _, _ -> "Order is unavailable." },
     botState: String = "STOPPED",
+    botStrategyId: String = "smc-confluence-1.0.0",
+    botSymbol: String = "",
+    botRiskPercent: Double = 0.25,
+    botLot: Double = 0.01,
+    onBotConfigChange: (strategyId: String, symbol: String, riskPercent: Double, lot: Double) -> Unit =
+        { _, _, _, _ -> },
     onStartBot: suspend () -> String = { "START is unavailable." },
     onStopBot: suspend () -> String = { "STOP is unavailable." },
     onContinueBot: suspend () -> String = { "CONTINUE is unavailable." },
@@ -356,17 +362,120 @@ fun BotTradingDashboard(
                 fontSize = 10.sp, fontWeight = FontWeight.Black,
             )
         }
+        val botRunning = localBotState in setOf("RUNNING", "PAUSED")
+        Text(
+            "BOT STATUS: " + when (localBotState) {
+                "RUNNING" -> "Running"
+                "PAUSED" -> "Paused"
+                else -> "Stopped"
+            },
+            color = if (localBotState == "RUNNING") ProfitGreen
+                else if (localBotState == "PAUSED") WarningAmber else TextSecondary,
+            fontSize = 13.sp, fontWeight = FontWeight.Black,
+            modifier = Modifier.testTag("bot_status"),
+        )
+        // Strategy / symbol / risk / lot selectors: these are the exact values
+        // sent with START, persisted by the workstation.
+        val smcStrategies = listOf(
+            "smc-confluence-1.0.0" to "SMC Confluence",
+            "liquidity-stop-hunts" to "Liquidity Stop Hunts",
+            "ict-silver-bullet" to "ICT Silver Bullet",
+        )
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            smcStrategies.forEach { (id, label) ->
+                val active = id == botStrategyId
+                Text(
+                    label,
+                    color = if (active) TextPrimary else TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                    modifier = Modifier
+                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !botRunning) {
+                            onBotConfigChange(id, botSymbol, botRiskPercent, botLot)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("bot_strategy_$id"),
+                )
+            }
+        }
+        val symbolChoices = (listOf(botSymbol, ui.primarySymbol) +
+            ui.quotes.map { it.symbol } +
+            listOf("EURUSD", "GBPUSD", "XAUUSD", "BTCUSD"))
+            .filter { it.isNotBlank() }.distinct().take(12)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "BOT STATUS: $localBotState",
-                color = if (localBotState == "RUNNING") ProfitGreen else if (localBotState == "PAUSED") WarningAmber else TextSecondary,
-                fontSize = 11.sp, fontWeight = FontWeight.Black,
-                modifier = Modifier.weight(1f).testTag("bot_status"),
-            )
+            Text("SYMBOL", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            symbolChoices.forEach { sym ->
+                val active = sym.equals(botSymbol, true) ||
+                    (botSymbol.isBlank() && sym.equals(ui.primarySymbol, true))
+                Text(
+                    sym,
+                    color = if (active) TextPrimary else TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                    modifier = Modifier
+                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !botRunning) {
+                            onBotConfigChange(botStrategyId, sym, botRiskPercent, botLot)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("bot_symbol_$sym"),
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("RISK", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            listOf(0.25, 0.5, 1.0).forEach { risk ->
+                val active = risk == botRiskPercent
+                Text(
+                    String.format(Locale.US, "%.2f%%", risk),
+                    color = if (active) TextPrimary else TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                    modifier = Modifier
+                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !botRunning) {
+                            onBotConfigChange(botStrategyId, botSymbol, risk, botLot)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("bot_risk_$risk"),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("LOT", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            listOf(0.01, 0.02, 0.05, 0.10).forEach { lot ->
+                val active = lot == botLot
+                Text(
+                    String.format(Locale.US, "%.2f", lot),
+                    color = if (active) TextPrimary else TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                    modifier = Modifier
+                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !botRunning) {
+                            onBotConfigChange(botStrategyId, botSymbol, botRiskPercent, lot)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("bot_lot_$lot"),
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Button(
                 onClick = {
                     scope.launch {
@@ -374,32 +483,34 @@ fun BotTradingDashboard(
                     }
                 },
                 enabled = !busy && localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
-                modifier = Modifier.height(36.dp).testTag("bot_start"),
+                modifier = Modifier.weight(1f).height(52.dp).testTag("bot_start"),
                 colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
                 shape = RoundedCornerShape(8.dp),
-            ) { Text("START", fontSize = 10.sp, fontWeight = FontWeight.Black) }
+            ) { Text("START BOT", fontSize = 15.sp, fontWeight = FontWeight.Black) }
             Button(
                 onClick = {
                     scope.launch {
                         actionMessage = onStopBot()
                     }
                 },
-                enabled = !busy && localBotState in setOf("RUNNING", "PAUSED"),
-                modifier = Modifier.height(36.dp).testTag("bot_stop"),
+                enabled = !busy && botRunning,
+                modifier = Modifier.weight(1f).height(52.dp).testTag("bot_stop"),
                 colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White),
                 shape = RoundedCornerShape(8.dp),
-            ) { Text("STOP", fontSize = 10.sp, fontWeight = FontWeight.Black) }
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        actionMessage = onContinueBot()
-                    }
-                },
-                enabled = !busy && localBotState == "PAUSED",
-                modifier = Modifier.height(36.dp).testTag("bot_continue"),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
-                shape = RoundedCornerShape(8.dp),
-            ) { Text("CONTINUE", fontSize = 10.sp, fontWeight = FontWeight.Black) }
+            ) { Text("STOP BOT", fontSize = 15.sp, fontWeight = FontWeight.Black) }
+            if (localBotState == "PAUSED") {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            actionMessage = onContinueBot()
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.height(52.dp).testTag("bot_continue"),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+                    shape = RoundedCornerShape(8.dp),
+                ) { Text("CONTINUE", fontSize = 11.sp, fontWeight = FontWeight.Black) }
+            }
         }
         HorizontalDivider(color = CardBorder)
         Box(Modifier.weight(1f).fillMaxWidth()) {

@@ -835,7 +835,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
         val config = if (command == "START") {
             val bot = runCatching { viewModel.findBestBotOpportunity() }.getOrElse {
-                return "START_BLOCKED: ${it.message ?: "Bot configuration is not ready."}"
+                return it.message ?: "Bot configuration is not ready. Check strategy, symbol, risk and lot."
             }
             JSONObject()
                 .put("strategy", bot.strategyId)
@@ -845,22 +845,34 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 .put("initial_volume", bot.lot)
                 .put("max_volume", bot.lot)
                 .put("scaling_enabled", false)
-                .put("max_daily_loss_percent", 5.0)
+                .put("max_daily_loss_percent", 2.0)
                 .put("max_concurrent_positions", 2)
-                // START only arms the bot. No order is sent from this tap.
-                .put("scan_only", true)
+                // START trades the selected account with the selected strategy.
+                // Live accounts still pass the live-confirmation gate in the client.
+                .put("scan_only", false)
         } else JSONObject()
         val result = client.command(UUID.randomUUID().toString(), command, config)
         runCatching { client.state() }.getOrNull()?.let {
             mt5Snapshot = it
             mt5SnapshotReceivedAtMs = System.currentTimeMillis()
         }
-        return when {
-            !result.queued -> "MT5 did not accept $command."
-            command == "START" -> "Bot armed. No order was sent. Confirm trades in Trade Review."
-            command == "RESUME" -> "Bot continued. No order was sent by this tap."
+        val outcome = when {
+            !result.queued -> cleanBotCommandError(result.detail, command)
+            command == "START" -> "Bot started on $selectedMt5Broker $mt5Mode. It trades the selected strategy; every action is logged and notified."
+            command == "RESUME" -> "Bot continued."
             else -> "Bot stopped."
         }
+        if (result.queued && command in setOf("START", "RESUME", "STOP")) {
+            com.example.autobot.AutoBotRuntime.post(
+                com.destinedfx.core.autobot.NotificationCategory.BOT_TRADES,
+                if (command == "STOP") com.destinedfx.core.autobot.NotificationTone.WARNING
+                else com.destinedfx.core.autobot.NotificationTone.PROFIT,
+                if (command == "STOP") "Bot stopped" else "Bot started",
+                outcome,
+                com.destinedfx.core.autobot.NotificationTarget.BOT,
+            )
+        }
+        return outcome
     }
 
     if (!connected) {
@@ -1017,6 +1029,16 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     }
                 },
                 botState = mt5Snapshot?.state ?: "STOPPED",
+                botStrategyId = botStrategyId,
+                botSymbol = botSymbol.replace("/", ""),
+                botRiskPercent = botRiskPercent,
+                botLot = botLot,
+                onBotConfigChange = { strategyId, symbol, risk, lot ->
+                    viewModel.selectBotStrategy(strategyId)
+                    if (symbol.isNotBlank()) viewModel.selectBotTicker(symbol)
+                    viewModel.setBotRiskPercent(risk)
+                    viewModel.setBotLot(lot)
+                },
                 onStartBot = { runBotCommand("START") },
                 onStopBot = { runBotCommand("STOP") },
                 onContinueBot = { runBotCommand("CONTINUE") },
@@ -1117,6 +1139,20 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 TextButton(onClick = { if (!busy) showTradeHelp = false }) { Text("CLOSE") }
             }
         )
+    }
+}
+
+internal fun cleanBotCommandError(detail: String, command: String): String {
+    val raw = detail.trim()
+    return when {
+        raw.contains("LIVE_CONFIRMATION_REQUIRED", true) ->
+            "Confirm real trading for this live account first, then press START BOT again."
+        raw.contains("REAUTHENTICATION_REQUIRED", true) ->
+            "Sign in again to confirm this trading action."
+        raw.contains("MODE_ARMING_BLOCKED", true) || raw.contains("MODE_POLICY", true) ->
+            "This account is not verified for bot trading yet. Sign in again and retry."
+        raw.isBlank() -> "MT5 did not accept $command. Check the account is connected and try again."
+        else -> raw.substringAfter(": ").take(200)
     }
 }
 
