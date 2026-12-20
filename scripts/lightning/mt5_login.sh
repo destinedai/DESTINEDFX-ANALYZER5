@@ -283,33 +283,58 @@ login_log_files() {
 }
 
 LOG_BASELINE=""
+LOG_BASELINE_RECORDED=0
+LOG_BASELINE_EPOCH=0
 record_log_baseline() {
-  local f size
+  local f size mtime
   LOG_BASELINE=""
+  LOG_BASELINE_RECORDED=1
+  LOG_BASELINE_EPOCH="$(date +%s)"
   : > "$LOG_BASELINE_FILE"
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     size="$(stat -c%s "$f" 2>/dev/null || echo 0)"
-    LOG_BASELINE="${LOG_BASELINE}${LOG_BASELINE:+$'\n'}${size}$'\t'$f"
-    printf '%s\t%s\n' "$size" "$f" >> "$LOG_BASELINE_FILE"
+    mtime="$(stat -c %Y "$f" 2>/dev/null || echo 0)"
+    [ -n "$LOG_BASELINE" ] && LOG_BASELINE+=$'\n'
+    LOG_BASELINE+="${size}"$'\t'"${mtime}"$'\t'"${f}"
+    printf '%s\t%s\t%s\n' "$size" "$mtime" "$f" >> "$LOG_BASELINE_FILE"
+    printf 'LOG_BASELINE file=%s offset=%s mtime=%s\n' "$f" "$size" "$mtime"
   done <<EOF
 $(login_log_files)
 EOF
+  printf 'LOG_BASELINE_EPOCH=%s\n' "$LOG_BASELINE_EPOCH"
 }
 login_log_text() {
-  local f off
+  local f off base_mtime size mtime entry
   while IFS= read -r f; do
     [ -f "$f" ] || continue
-    if [ -n "$LOG_BASELINE" ]; then
-      off="$(printf '%s\n' "$LOG_BASELINE" | awk -F'\t' -v f="$f" '$2==f{print $1; exit}')"
-      # Only bytes written after this run's terminal start count as proof.
-      if [ -n "$off" ] && [ "$(stat -c%s "$f" 2>/dev/null || echo 0)" -ge "$off" ]; then
-        tail -c "+$((off + 1))" "$f" 2>/dev/null | tr -d '\0' || true
+    if [ "$LOG_BASELINE_RECORDED" = "1" ]; then
+      entry="$(printf '%s\n' "$LOG_BASELINE" | awk -F'\t' -v f="$f" '$3==f{print; exit}')"
+      size="$(stat -c%s "$f" 2>/dev/null || echo 0)"
+      mtime="$(stat -c %Y "$f" 2>/dev/null || echo 0)"
+      if [ -n "$entry" ]; then
+        off="$(printf '%s' "$entry" | cut -f1)"
+        base_mtime="$(printf '%s' "$entry" | cut -f2)"
+        # Only bytes written after this run's terminal start count as proof.
+        if [ "$size" -ge "$off" ]; then
+          tail -c "+$((off + 1))" "$f" 2>/dev/null | tr -d '\0' || true
+          continue
+        fi
+        # The log was truncated or replaced. Read it only when it was touched
+        # after the baseline; never fall back to an old pre-launch session.
+        if [ "$mtime" -ge "$LOG_BASELINE_EPOCH" ] && [ "$mtime" -ge "$base_mtime" ]; then
+          tr -d '\0' < "$f" 2>/dev/null || true
+        fi
         continue
       fi
+      # A log created after the baseline is entirely this launch.
+      if [ "$mtime" -ge "$LOG_BASELINE_EPOCH" ]; then
+        tr -d '\0' < "$f" 2>/dev/null || true
+      fi
+      continue
     fi
-    # MT5 writes UTF-16LE (ASCII chars separated by NUL). Remove the NULs
-    # before grep; UTF-8 logs pass through unchanged.
+    # No baseline yet (for example an already-running fast path). Preserve the
+    # old read behavior only there; a fresh launch always records a baseline.
     tr -d '\0' < "$f" 2>/dev/null || true
   done <<EOF
 $(login_log_files)
@@ -317,11 +342,16 @@ EOF
 }
 
 connection_proof() {
-  local text="${1:-}" out
+  local text="${1:-}" out ea_alive
+  ea_alive="$(printf '%s\n' "$text" | grep -aE 'EA_ALIVE' | tail -n 1 || true)"
+  if printf '%s' "$ea_alive" | grep -q 'connected=false'; then
+    printf 'MT5_CONNECTION: connected=false source=ea_alive reason=ea-reported-disconnected log=%s\n' "$(printf '%s' "$ea_alive" | cut -c1-300)"
+    return 0
+  fi
   out="$(printf '%s\n' "$text" | "${PYTHON_BIN:-python3}" "$ROOT/scripts/lightning/mt5_connection_proof.py" \
     --login "$LOGIN" --server "$SERVER" 2>/dev/null || true)"
   [ -n "$out" ] || out="MT5_CONNECTION: connected=false reason=parser-failed log=none"
-  printf '%s\n' "$out"
+  printf '%s\n' "$out" | sed 's/^MT5_CONNECTION: /MT5_CONNECTION: source=fresh /'
 }
 
 connection_connected() {
@@ -360,6 +390,33 @@ print("EA_CLAIM_CONNECTED: login=%s server=%s mode=%s broker=%s" % (
 PY_EA_CLAIM
 }
 
+ea_claim_state_after_launch() {
+  local claim="$TERMINAL_DIR/MQL5/Files/destinedfx_claim.json" launch
+  [ -s "$claim" ] || return 1
+  launch="$(cat "$LAUNCH_EPOCH_FILE" 2>/dev/null || echo 0)"
+  "${PYTHON_BIN:-python3}" - "$claim" "$launch" "$LOGIN" "$SERVER" <<'PY_EA_STATE'
+import json, os, sys, time
+path, launch, login, server = sys.argv[1], float(sys.argv[2] or 0), str(sys.argv[3]), str(sys.argv[4])
+try:
+    d = json.load(open(path, encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+try:
+    ts = float(d.get("ts", 0))
+except (TypeError, ValueError):
+    raise SystemExit(1)
+mtime = os.path.getmtime(path)
+if mtime + 2 < launch or ts + 2 < launch:
+    raise SystemExit(1)
+if int(time.time() - mtime) > 20:
+    raise SystemExit(1)
+if str(d.get("login", "")).strip() != login or str(d.get("server", "")).strip() != server:
+    raise SystemExit(1)
+connected = "true" if d.get("connected") is True else "false"
+print("EA_CLAIM_STATE: connected=%s login=%s server=%s mtime=%s" % (
+    connected, d.get("login"), d.get("server"), int(mtime)))
+PY_EA_STATE
+}
 algo_disabled_after_launch() {
   local launch line ts
   launch="$(cat "$LAUNCH_HMS_FILE" 2>/dev/null || true)"
@@ -387,6 +444,9 @@ login_trade_line() {
   printf '%s\n' "$text" | grep -aiF 'trading has been enabled' | grep -F "$LOGIN" | tail -n 1
 }
 
+fresh_network_tail() {
+  login_log_text | grep -aiE 'network|authoriz|login|connect|disconnect|invalid|timeout|server|proxy' | tail -n 30
+}
 terminal_alive() {
   pgrep -f 'terminal64\.exe' >/dev/null 2>&1
 }
@@ -406,7 +466,7 @@ ea_attach_proof() {
     # MT5 can flush an older buffered line after the byte baseline. Only a
     # line stamped with the current minute proves this launch attached.
     now_hm="$(date +%H:%M)"
-    line="$(printf '%s\n' "$text" | grep -aE "${ea} (OnInit|CLAIMED|HEARTBEAT OK)" | grep -aE "[[:space:]]${now_hm}:" | tail -n 1 || true)"
+    line="$(printf '%s\n' "$text" | grep -aE "${ea} (OnInit|CLAIMED|HEARTBEAT OK)|EA_ALIVE|EA_INIT_OK" | grep -aE "[[:space:]]${now_hm}:" | tail -n 1 || true)"
     if [ -n "$line" ]; then
       echo "EA ATTACHED: $(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-220)"
       return 0
@@ -450,10 +510,10 @@ _existing_connection="$(connection_proof "$_existing_text")"
 _existing_claim="$(ea_claim_connected_after_launch 2>/dev/null || true)"
 _existing_sync="$(login_sync_line "$_existing_text")"
 _existing_trade="$(login_trade_line "$_existing_text")"
-if [ "${MT5_RESTART:-0}" != "1" ] && { connection_connected "$_existing_connection" || [ -n "$_existing_claim" ]; } && terminal_alive; then
-  echo "$_existing_connection"
+if [ "${MT5_RESTART:-0}" != "1" ] && [ -n "$_existing_claim" ] && terminal_alive; then
+  echo "MT5_CONNECTION: connected=true source=ea_claim log=$(printf '%s' "$_existing_claim" | cut -c1-300)"
   echo "MT5_CONNECTION_TS=$(date +%s)"
-  [ -n "$_existing_claim" ] && echo "$_existing_claim"
+  echo "$_existing_claim"
   echo "MT5_LOGIN=YES login=$LOGIN server=$SERVER source=$([ -n "$_existing_claim" ] && echo ea_claim || echo log)"
   echo "MT5 LOGGED IN: $LOGIN @ $SERVER [$BROKER]"
   [ -n "$_existing_proof" ] && echo "Proof (MT5 log): $(printf '%s' "$_existing_proof" | sed 's/^[[:space:]]*//' | cut -c1-200)"
@@ -607,7 +667,34 @@ os.replace(tmp, target)
 print(f"FILE BRIDGE PROFILE: broker={payload['broker']} mode={payload['mode']} claim={payload['claim_path']} command={payload['command_path']}")
 PROFILE
 }
+config_check() {
+  local cfg="$1" login_line server_line algo live proxy keep news crlf plen
+  plen="${#PASSWORD}"
+  login_line="$(grep -a '^Login=' "$cfg" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  server_line="$(grep -a '^Server=' "$cfg" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  algo="$(grep -a '^AllowAlgoTrading=' "$cfg" 2>/dev/null | head -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  live="$(grep -a '^AllowLiveTrading=' "$cfg" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  proxy="$(grep -a '^ProxyEnable=' "$cfg" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  keep="$(grep -a '^KeepPrivate=' "$cfg" 2>/dev/null | tail -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  news="$(grep -a '^NewsEnable=' "$cfg" 2>/dev/null | head -n 1 | tr -d '\r' | cut -d= -f2- || true)"
+  crlf=NO; grep -q $'\r' "$cfg" 2>/dev/null && crlf=YES
+  printf 'CONFIG_CHECK: file=%s Login=%s Server=%s password_len=%s password_source=%s crlf=%s AllowAlgoTrading=%s AllowLiveTrading=%s ProxyEnable=%s KeepPrivate=%s NewsEnable=%s\n' \
+    "$cfg" "${login_line:-missing}" "${server_line:-missing}" "$plen" "${SECRET_FILE:-environment}" "$crlf" \
+    "${algo:-missing}" "${live:-missing}" "${proxy:-missing}" "${keep:-missing}" "${news:-missing}"
+  local bad=0
+  [ "$plen" -gt 0 ] || { echo "CONFIG_CHECK_FAIL: Password is empty; check the secret file or MT5_${BROKER}_${MODE}_PASSWORD."; bad=1; }
+  [ "$login_line" = "$LOGIN" ] || { echo "CONFIG_CHECK_FAIL: Login in config is '${login_line:-missing}', expected '$LOGIN'."; bad=1; }
+  [ "$server_line" = "$SERVER" ] || { echo "CONFIG_CHECK_FAIL: Server in config is '${server_line:-missing}', expected '$SERVER'."; bad=1; }
+  [ "$algo" = "1" ] || { echo "CONFIG_CHECK_FAIL: AllowAlgoTrading=${algo:-missing}, expected 1."; bad=1; }
+  [ "$live" = "1" ] || { echo "CONFIG_CHECK_FAIL: AllowLiveTrading=${live:-missing}, expected 1."; bad=1; }
+  [ "$proxy" = "0" ] || { echo "CONFIG_CHECK_FAIL: ProxyEnable=${proxy:-missing}, expected 0."; bad=1; }
+  [ "$keep" = "1" ] || { echo "CONFIG_CHECK_FAIL: KeepPrivate=${keep:-missing}, expected 1."; bad=1; }
+  [ "$news" = "0" ] || { echo "CONFIG_CHECK_FAIL: NewsEnable=${news:-missing}, expected 0."; bad=1; }
+  [ "$crlf" = "YES" ] || { echo "CONFIG_CHECK_FAIL: config does not have CRLF line endings."; bad=1; }
+  return "$bad"
+}
 write_mt5_configs
+config_check "$MT5_CONFIG_LINUX" || exit 1
 CONFIG_LINUX="$MT5_CONFIG_LINUX"
 CONFIG_WIN="$MT5_CONFIG_WIN"
 SET_NAME="$MT5_SET_NAME"
@@ -762,7 +849,7 @@ fi
 # not a login, and a window title is not a connection. The only fallback is a
 # fresh EA claim with connected=true for the same account and server.
 log_text() { login_log_text; }
-LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-60}"
+LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-90}"
 CONNECTED=0
 CONNECTION=""
 EA_CLAIM=""
@@ -776,9 +863,17 @@ for _attempt in 1 2; do
     PROVEN="$(login_proof_line "$_text")"
     CONNECTION="$(connection_proof "$_text")"
     EA_CLAIM="$(ea_claim_connected_after_launch 2>/dev/null || true)"
+    EA_STATE="$(ea_claim_state_after_launch 2>/dev/null || true)"
     SYNC="$(login_sync_line "$_text")"
     TRADE="$(login_trade_line "$_text")"
-    if connection_connected "$CONNECTION" || [ -n "$EA_CLAIM" ]; then
+    if printf '%s' "$EA_STATE" | grep -q 'connected=false'; then
+      # The EA is authoritative: a fresh EA_ALIVE/claim that reports
+      # connected=false wins over an old or misleading log line.
+      CONNECTION="MT5_CONNECTION: connected=false source=ea_claim reason=ea-reported-disconnected log=$(printf '%s' "$EA_STATE" | cut -c1-300)"
+      CONNECTED=0
+    elif [ -n "$EA_CLAIM" ]; then
+      # The file-bridge EA is the authoritative current-session proof. A log
+      # line alone is not enough to call the Bridge ONLINE.
       CONNECTED=1
       break
     fi
@@ -788,6 +883,9 @@ for _attempt in 1 2; do
     fi
     sleep 1
   done
+  echo "FRESH_NETWORK_TAIL: attempt=$_attempt"
+  _fresh_tail="$(fresh_network_tail)"
+  printf '%s\n' "${_fresh_tail:-<none>}"
   [ "$CONNECTED" = "1" ] && break
   if [ "$_attempt" = "1" ]; then
     echo "No connection line after ${LOGIN_WAIT}s; restarting the terminal once with the same config."
@@ -831,7 +929,10 @@ fi
 
 echo "${CONNECTION:-MT5_CONNECTION: connected=false reason=no-connection-line log=none}"
 echo "MT5_LOGIN=NO login=$LOGIN server=$SERVER source=log"
-ANSWER="$(log_text | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection|server not found|invalid server|cannot connect|timeout|network' | tail -n 1)"
+ANSWER="$(fresh_network_tail | grep -aiE 'invalid account|invalid password|account disabled|authorization failed|login failed|no connection|server not found|invalid server|cannot connect|timeout|network' | tail -n 1)"
+echo "FRESH_NETWORK_TAIL: final"
+_fresh_tail="$(fresh_network_tail)"
+printf '%s\n' "${_fresh_tail:-<none>}"
 echo "MT5 LOGIN: NOT PROVEN [$BROKER $MODE]"
 if [ -n "$ANSWER" ]; then
   echo "Broker answer: $(printf '%s' "$ANSWER" | sed 's/^[[:space:]]*//' | cut -c1-200)"

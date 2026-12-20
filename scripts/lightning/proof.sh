@@ -208,9 +208,20 @@ if [ -n "$_EA_TERMINAL" ]; then
         # Ignore a line left by an earlier terminal run.
         [ "$(stat -c %Y "$_f" 2>/dev/null || echo 0)" -ge "$_PROOF_RUN_EPOCH" ] || continue
         _PROOF_SEARCHED="${_PROOF_SEARCHED}${_PROOF_SEARCHED:+,}$_f"
-        _text="$(tr -d '\0' < "$_f" 2>/dev/null || true)"
+        _baseline_entry="$(awk -F'\t' -v f="$_f" '$3==f{print; exit}' "$DATA/runtime/mt5_log_baseline" 2>/dev/null || true)"
+        if [ -n "$_baseline_entry" ]; then
+          _base_off="$(printf '%s' "$_baseline_entry" | cut -f1)"
+          _base_size="$(stat -c%s "$_f" 2>/dev/null || echo 0)"
+          if [ "$_base_size" -ge "$_base_off" ]; then
+            _text="$(tail -c "+$((_base_off + 1))" "$_f" 2>/dev/null | tr -d '\0' || true)"
+          else
+            _text=""
+          fi
+        else
+          _text="$(tr -d '\0' < "$_f" 2>/dev/null || true)"
+        fi
         _PROOF_LOG_TEXT="${_PROOF_LOG_TEXT}${_text}"$'\n'
-        _line="$(printf '%s\n' "$_text" | grep -aE 'DestinedFXTraderEA|FILE BRIDGE|OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim' | tail -n 1 || true)"
+        _line="$(printf '%s\n' "$_text" | grep -aE 'DestinedFXTraderEA|EA_ALIVE|EA_INIT_OK|EA_MODE_WARNING|EA_CONFIG_INVALID|FILE BRIDGE|OnInit|CLAIM START|CLAIMED|HEARTBEAT OK|claim failed|waiting for claim' | tail -n 1 || true)"
         if [ -n "$_line" ]; then _PROOF_ATTACH_FILE="$_f"; _PROOF_ATTACH_LINE="$_line"; fi
       done
     done
@@ -249,6 +260,7 @@ fi
 _PROOF_CONNECTION="$(printf '%s\n' "$_PROOF_LOG_TEXT" | "$PYTHON_BIN" "$ROOT/scripts/lightning/mt5_connection_proof.py" \
   --login "$_PROOF_LOGIN" --server "$_PROOF_SERVER" 2>/dev/null || true)"
 [ -n "$_PROOF_CONNECTION" ] || _PROOF_CONNECTION="MT5_CONNECTION: connected=false reason=parser-failed log=none"
+_PROOF_CONNECTION="$(printf '%s\n' "$_PROOF_CONNECTION" | sed 's/^MT5_CONNECTION: /MT5_CONNECTION: source=fresh /')"
 _PROOF_LOGIN_OK=0
 if printf '%s' "$_PROOF_CONNECTION" | grep -q '^MT5_CONNECTION: connected=true' || [ -n "$_PROOF_CLAIM_LINE" ]; then
   _PROOF_LOGIN_OK=1

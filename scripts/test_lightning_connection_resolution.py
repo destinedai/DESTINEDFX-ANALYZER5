@@ -190,3 +190,71 @@ claim_file_is_fresh_match "$1" 202946319 Deriv-Demo DEMO DERIV
 '''
     result = subprocess.run(["bash", "-c", script, "bash", str(claim)], text=True, capture_output=True)
     assert result.returncode != 0
+
+
+def _login_function(source: str, name: str) -> str:
+    start = source.index(f"{name}() {{")
+    end = source.index("\n}\n", start) + 3
+    return source[start:end]
+
+
+def test_mt5_log_baseline_ignores_old_authorized_lines(tmp_path: Path) -> None:
+    source = (LIGHTNING / "mt5_login.sh").read_text()
+    log = tmp_path / "terminal.log"
+    baseline = tmp_path / "baseline"
+    log.write_text("12:34:57 Network '202946319': authorized on Deriv-Demo\n", encoding="utf-8")
+    script = f"""
+set -u
+LOG_BASELINE_FILE={baseline}
+LOG_BASELINE=""
+LOG_BASELINE_RECORDED=0
+LOG_BASELINE_EPOCH=0
+login_log_files() {{ printf '%s\\n' {log}; }}
+{_login_function(source, 'record_log_baseline')}
+{_login_function(source, 'login_log_text')}
+record_log_baseline >/dev/null
+printf '12:40:00 Network \'202946319\': authorization failed\n' >> {log}
+login_log_text
+"""
+    result = subprocess.run(["bash", "-c", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "12:34:57" not in result.stdout
+    assert "authorization failed" in result.stdout
+
+
+def test_mt5_log_baseline_ignores_truncated_old_session(tmp_path: Path) -> None:
+    source = (LIGHTNING / "mt5_login.sh").read_text()
+    log = tmp_path / "terminal.log"
+    baseline = tmp_path / "baseline"
+    log.write_text("12:34:57 Network '202946319': authorized on Deriv-Demo\n" * 4, encoding="utf-8")
+    script = f"""
+set -u
+LOG_BASELINE_FILE={baseline}
+LOG_BASELINE=""
+LOG_BASELINE_RECORDED=0
+LOG_BASELINE_EPOCH=0
+login_log_files() {{ printf '%s\\n' {log}; }}
+{_login_function(source, 'record_log_baseline')}
+{_login_function(source, 'login_log_text')}
+record_log_baseline >/dev/null
+printf '12:50:00 Network \'202946319\': no connection\n' > {log}
+login_log_text
+"""
+    result = subprocess.run(["bash", "-c", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert "authorized on Deriv-Demo" not in result.stdout
+    assert "no connection" in result.stdout
+
+
+def test_mt5_login_requires_baseline_fresh_tail_and_ea_authority() -> None:
+    source = (LIGHTNING / "mt5_login.sh").read_text()
+    assert "LOG_BASELINE file=%s offset=%s mtime=%s" in source
+    assert "LOG_BASELINE_RECORDED=1" in source
+    assert 'tail -c "+$((off + 1))"' in source
+    assert "source=fresh" in source
+    assert "grep -aE 'EA_ALIVE'" in source
+    assert "ea-reported-disconnected" in source
+    assert "ea_claim_state_after_launch" in source
+    assert "FRESH_NETWORK_TAIL:" in source
+    assert "CONFIG_CHECK: file=" in source
+    assert 'LOGIN_WAIT="${MT5_LOGIN_WAIT_SECONDS:-90}"' in source
