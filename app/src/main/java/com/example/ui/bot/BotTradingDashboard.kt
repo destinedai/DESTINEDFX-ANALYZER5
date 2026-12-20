@@ -375,7 +375,9 @@ fun BotTradingDashboard(
         val botRunning = localBotState in setOf("RUNNING", "PAUSED")
         Text(
             "BOT STATUS: " + when (localBotState) {
-                "RUNNING" -> "Running"
+                "RUNNING" -> if (ui.positions.isEmpty())
+                    "Running · Scanning ${botSymbol.ifBlank { ui.primarySymbol }} for a valid SMC/ICT setup"
+                else "Running · Position open"
                 "PAUSED" -> "Paused"
                 else -> "Stopped"
             },

@@ -174,6 +174,32 @@ internal fun parseVerifiedBrokerChartSelection(symbol: String?, timeframe: Strin
     return VerifiedBrokerChartSelection(cleanSymbol, cleanTimeframe)
 }
 
+/** Exact POST /v1/app/login payload. Broker/mode come from the selected slot, never hardcoded. */
+internal fun mt5LoginPayload(
+    login: String,
+    server: String,
+    password: String,
+    accessType: String,
+    brokerBrand: String,
+    consent: Boolean,
+    accountMode: String,
+    credentialGeneration: String,
+    costModel: String = "OBSERVED_ROUND_TURN",
+    commissionPerLot: Double = 0.0,
+    costEvidence: String = "",
+): JSONObject = JSONObject()
+    .put("login", login.trim())
+    .put("server", server.trim())
+    .put("password", password)
+    .put("access_type", accessType)
+    .put("broker_brand", brokerBrand)
+    .put("consent", consent)
+    .put("account_mode", accountMode)
+    .put("credential_generation", credentialGeneration)
+    .put("cost_model", costModel)
+    .put("commission_per_lot", commissionPerLot)
+    .put("cost_evidence", costEvidence)
+
 internal fun mt5ServerCatalogRequestPath(broker: String, mode: String, query: String): String {
     val cleanBroker = broker.trim()
     require(cleanBroker.length in 2..64 && Regex("[A-Za-z0-9][A-Za-z0-9 .&_-]{1,63}").matches(cleanBroker)) {
@@ -786,11 +812,12 @@ class MT5RemoteBridgeClient(
                 autoPairWithIdentity(deviceId, managementIdentityAssertion)
             }
         }
-        val payload = JSONObject().put("login", login.trim()).put("server", exactServer).put("password", password)
-            .put("access_type", accessType).put("broker_brand", brokerBrand).put("consent", consent)
-            .put("account_mode", accountMode)
-            .put("credential_generation", nextGeneration)
-            .put("cost_model", costModel).put("commission_per_lot", commissionPerLot).put("cost_evidence", evidence)
+        val payload = mt5LoginPayload(
+            login = login, server = exactServer, password = password,
+            accessType = accessType, brokerBrand = brokerBrand, consent = consent,
+            accountMode = accountMode, credentialGeneration = nextGeneration,
+            costModel = costModel, commissionPerLot = commissionPerLot, costEvidence = evidence,
+        )
         try {
             request("POST", "/v1/app/login", payload,
                 managementIdentityAssertion = managementIdentityAssertion)

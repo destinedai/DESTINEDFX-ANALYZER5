@@ -220,6 +220,23 @@ fun canSelectMt5Mode(mode: String, broker: String, acceptedDemoPassDigests: Map<
  * proves it exists in this account's Market Watch. Otherwise it keeps the safe
  * Market Watch AUTO scan.
  */
+/**
+ * Exact START config sent to Bridge/EA. scan_only is false: START trades.
+ * Daily-loss cap is 2% (client and EA both reject anything higher).
+ */
+internal fun botStartConfig(bot: BotStartConfiguration, brokerSymbols: List<String>): JSONObject =
+    JSONObject()
+        .put("strategy", bot.strategyId)
+        .put("symbols", botStartSymbols(bot.symbol, brokerSymbols))
+        .put("timeframes", botStartTimeframes(bot.timeframe))
+        .put("risk_percent", bot.riskPercent)
+        .put("initial_volume", bot.lot)
+        .put("max_volume", bot.lot)
+        .put("scaling_enabled", false)
+        .put("max_daily_loss_percent", 2.0)
+        .put("max_concurrent_positions", 2)
+        .put("scan_only", false)
+
 internal fun botStartSymbols(selected: String, brokerSymbols: List<String>): JSONArray {
     // The symbol picked on the Bot screen is the symbol the Bot trades.
     // AUTO (scan every Market Watch instrument) is only the fallback when no
@@ -861,19 +878,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             val bot = runCatching { viewModel.findBestBotOpportunity() }.getOrElse {
                 return it.message ?: "Bot configuration is not ready. Check strategy, symbol, risk and lot."
             }
-            JSONObject()
-                .put("strategy", bot.strategyId)
-                .put("symbols", botStartSymbols(bot.symbol, snapshot.brokerQuotes.orEmpty().map { it.symbol }))
-                .put("timeframes", botStartTimeframes(bot.timeframe))
-                .put("risk_percent", bot.riskPercent)
-                .put("initial_volume", bot.lot)
-                .put("max_volume", bot.lot)
-                .put("scaling_enabled", false)
-                .put("max_daily_loss_percent", 2.0)
-                .put("max_concurrent_positions", 2)
-                // START trades the selected account with the selected strategy.
-                // Live accounts still pass the live-confirmation gate in the client.
-                .put("scan_only", false)
+            botStartConfig(bot, snapshot.brokerQuotes.orEmpty().map { it.symbol })
         } else JSONObject()
         val result = client.command(UUID.randomUUID().toString(), command, config)
         runCatching { client.state() }.getOrNull()?.let {
@@ -1203,7 +1208,7 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
             "Wrong login, password, or server. Check and try again."
         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
-        raw.contains("server", true) -> "Wrong server. Choose Deriv-Demo or Deriv-Live."
+        raw.contains("server", true) -> "Wrong server. Choose the exact server for your broker and Demo/Live mode."
         raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
             raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
             raw.contains("CONFIGURATION_REQUIRED", true) ||
