@@ -6,6 +6,11 @@
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity
+            android:name="com.example.Mt5FlowScreenshotActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity
             android:name="com.example.WorkspaceScreenshotActivity"
             android:exported="false"
             android:screenOrientation="portrait"
