@@ -61,9 +61,16 @@ import com.example.ui.autobot.NotificationBell
 import com.example.ui.autobot.NotificationSheet
 import com.destinedfx.core.autobot.NotificationTarget
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DestinedFXApp(viewModel: DestinedFXViewModel) {
+    LightningPairingGate(viewModel) {
+        DestinedFXAppContent(viewModel)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
 
     val initStatus by viewModel.initStatus.collectAsStateWithLifecycle()
 

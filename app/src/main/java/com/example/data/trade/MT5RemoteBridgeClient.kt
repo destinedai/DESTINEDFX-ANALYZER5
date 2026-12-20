@@ -346,7 +346,11 @@ class MT5RemoteBridgeClient(
     private fun configuredServiceUrl(): String =
         validateBaseUrl(secrets.getManagedMT5ServiceUrl()).orEmpty()
     fun baseUrl(): String = configuredServiceUrl().trimEnd('/')
-    fun managedConfigured(): Boolean = mainDiscoveryOnline && validateBaseUrl(configuredServiceUrl()) != null
+    private fun savedLightningPairingReady(): Boolean =
+        isLightningBridgeOrigin(configuredServiceUrl()) && hasPairing()
+    fun managedConfigured(): Boolean =
+        validateBaseUrl(configuredServiceUrl()) != null &&
+            (mainDiscoveryOnline || savedLightningPairingReady())
 
     suspend fun refreshMainBridgeDiscovery(): BridgeDiscovery = withContext(Dispatchers.IO) {
         // v1.0.15 shipped with an empty MT5_MANAGED_SERVICE_URL variable, so discovery returned
@@ -473,6 +477,27 @@ class MT5RemoteBridgeClient(
             }
         }
         throw lastError ?: IllegalStateException("Bridge auto-pair failed.")
+    }
+
+    /**
+     * Accept the token embedded in the owner's READY link. This is the same
+     * host token auto-pair would issue; it marks the saved Lightning origin
+     * online without contacting Render or GitHub.
+     */
+    fun acceptSavedLightningPairing(origin: String, token: String) {
+        val target = validServiceOrigin(origin)
+            ?: throw IllegalStateException("The Lightning link must contain a public HTTPS Bridge URL.")
+        require(isLightningBridgeOrigin(target)) {
+            "Only a Lightning AI Studio Bridge link is accepted here."
+        }
+        require(token.isNotBlank()) { "The Lightning READY link did not contain a pairing token." }
+        check(secrets.saveManagedMT5ServiceUrl(target)) {
+            "The Lightning Bridge URL could not be saved in secure storage."
+        }
+        check(secrets.saveMT5BridgeAccountAppToken(profile, token)) {
+            "The Lightning pairing token could not be saved in secure storage."
+        }
+        mainDiscoveryOnline = true
     }
 
     /**
@@ -928,6 +953,9 @@ class MT5RemoteBridgeClient(
             activeChartTimeframe = chartSelection.timeframe.ifBlank { "M15" }
         )
     }
+
+    /** Small authenticated status surface used by the Lightning pairing gate. */
+    suspend fun mt5Status(): JSONObject = request("GET", "/mt5/status")
 
     /** Owner-only preflight; no stop is queued until GitHub confirms the Codespaces action. */
     suspend fun prepareHostStop(): JSONObject {
@@ -1667,7 +1695,9 @@ class MT5RemoteBridgeClient(
     }
 
     private suspend fun request(method: String, path: String, body: JSONObject? = null, ownerBootstrapCode: String? = null, managementIdentityAssertion: String? = null, includeAppAuthorization: Boolean = true, appTokenOverride: String? = null, allowAutoPairRefresh: Boolean = true): JSONObject = withContext(Dispatchers.IO) {
-        if (!mainDiscoveryOnline) throw IllegalStateException("MAIN_BRIDGE_OFFLINE: Render Support discovery has not verified the Main Bridge.")
+        if (!mainDiscoveryOnline && !savedLightningPairingReady()) {
+            throw IllegalStateException("MAIN_BRIDGE_OFFLINE: no saved Lightning pairing is available.")
+        }
         val base = validateBaseUrl(baseUrl()) ?: throw IllegalStateException(if (!managedConfigured()) "MAIN_BRIDGE_OFFLINE" else "Managed Main Bridge URL is invalid; HTTPS is required.")
         val builder = Request.Builder().url(base.trimEnd('/') + path).header("Accept", "application/json")
         addOptionalAccessHeaders(builder)

@@ -4408,6 +4408,32 @@ def state(authorization:str|None=Header(default=None)):
     return result
 
 
+@app.get('/mt5/status')
+def mt5_status(authorization:str|None=Header(default=None)):
+    """Small authenticated status surface used by the APK pairing gate.
+
+    The full state endpoint stays the source of quotes and positions. This
+    endpoint exposes only the exact fields needed to decide whether the
+    already-authorized terminal is usable.
+    """
+    current=state(authorization)
+    account=current.get('account') if isinstance(current.get('account'),dict) else {}
+    managed=current.get('managed_execution') if isinstance(current.get('managed_execution'),dict) else {}
+    return {
+        'status':'ok',
+        'pairing_id':current.get('pairing_id'),
+        'login':str(account.get('login') or ''),
+        'server':str(account.get('server') or ''),
+        'account_mode':str(account.get('account_mode') or managed.get('account_mode') or ''),
+        'broker_brand':str(managed.get('broker_brand') or ''),
+        'connected':bool(current.get('terminal_online') and current.get('terminal_connected')),
+        'terminal_online':bool(current.get('terminal_online')),
+        'trade_allowed':bool(current.get('trade_allowed')),
+        'heartbeat_age_seconds':current.get('heartbeat_age_seconds'),
+        'last_heartbeat_at':current.get('last_heartbeat_at'),
+    }
+
+
 @app.get('/account/live')
 def live_account(authorization:str|None=Header(default=None)):
     """Return only the current authenticated MT5 EA account heartbeat; never synthesize metrics."""

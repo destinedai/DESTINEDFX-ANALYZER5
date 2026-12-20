@@ -407,6 +407,25 @@ def test_duplicate_request_ids_delivery_ack_and_replay():
     assert state['last_command']['outcome']=='APPLIED'
     assert client.get('/v1/terminal/commands?cursor='+str(delivered['cursor']),headers=th).json()['commands']==[]
 
+def test_mt5_status_returns_exact_paired_terminal_fields(monkeypatch):
+    managed_env(monkeypatch)
+    pairing, headers = managed_pair(subject='mt5-status-owner', tenant='mt5-status-owner')
+    worker_headers = _test_worker('mt5-status-worker')
+    _ready_test_profile(
+        pairing, headers, worker_headers, 'mt5-status-worker',
+        '123456', 'Demo-Server', 'DEMO', 'fixture-secret'
+    )
+    status = client.get('/mt5/status', headers=headers)
+    assert status.status_code == 200, status.text
+    body = status.json()
+    assert body['login'] == '123456'
+    assert body['server'] == 'Demo-Server'
+    assert body['account_mode'] == 'DEMO'
+    assert body['connected'] is True
+    assert body['trade_allowed'] is True
+    assert client.get('/mt5/status').status_code == 401
+
+
 def test_verified_terminal_chart_selection_and_ohlc_are_returned_to_the_app(monkeypatch):
     managed_env(monkeypatch)
     pairing, headers = managed_pair(subject='active-chart-owner', tenant='active-chart-owner')

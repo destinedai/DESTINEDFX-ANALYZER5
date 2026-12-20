@@ -53,23 +53,35 @@ class MyApplication : Application() {
     private val bridgeNotificationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var bridgeNotificationPollingStarted = false
     val cTraderCallback = MutableStateFlow<android.net.Uri?>(null)
+    val bridgePairingLink = MutableStateFlow<com.example.data.trade.LightningPairingLink?>(null)
     fun acceptCTraderCallback(uri: android.net.Uri) {
         if (_cTraderOAuthClient?.isCallbackRedirectAllowed(uri) == true) cTraderCallback.value = uri
     }
     fun clearCTraderCallback() { cTraderCallback.value = null }
 
     /**
-     * Accept a Bridge link from ./drive.sh: destinedfx://bridge?url=https://...
-     * The URL is checked against the approved Lightning and Codespaces hosts
-     * before it is saved, so a link cannot point the app at an unknown host.
+     * Accept the owner's READY link: destinedfx://pair?url=https://...&token=...
+     * Only a Lightning HTTPS origin is accepted. The token and account slot are
+     * persisted so the Bot can verify the already-authorized terminal without
+     * asking for a broker password again.
      */
     fun acceptBridgeLink(uri: android.net.Uri) {
-        if (!uri.scheme.equals("destinedfx", true) || !uri.host.equals("bridge", true)) return
-        val origin = com.example.data.trade.MT5RemoteBridgeClient.validServiceOrigin(
-            uri.getQueryParameter("url").orEmpty()
-        ) ?: return
-        if (!com.example.data.codespaces.isApprovedBridgeOrigin(origin)) return
-        runCatching { secretsManager.saveManagedMT5ServiceUrl(origin) }
+        val link = com.example.data.trade.LightningPairingLinkParser.parse(uri.toString()) ?: return
+        val brand = link.broker.ifBlank { secretsManager.getSelectedMT5BrokerBrand() }
+        val mode = link.mode.ifBlank { secretsManager.getSelectedMT5Mode() }
+        val profile = "${brand}_${mode}"
+        runCatching {
+            secretsManager.saveManagedMT5ServiceUrl(link.origin)
+            secretsManager.saveSelectedMT5BrokerBrand(brand)
+            secretsManager.saveSelectedMT5Mode(mode)
+            if (link.login.isNotBlank() && link.server.isNotBlank()) {
+                secretsManager.saveManagedMT5Profile(profile, link.login, link.server, "MASTER", "", false)
+            }
+            if (link.token.isNotBlank()) {
+                secretsManager.saveMT5BridgeAccountAppToken(profile, link.token)
+            }
+        }
+        bridgePairingLink.value = link
     }
     
     private var _secretsManager: SecretsManager? = null
@@ -156,7 +168,15 @@ class MyApplication : Application() {
     val mt5HostWarmupStatus = MutableStateFlow("IDLE")
 
     fun prewarmManagedMt5Host() {
-        if (storageAvailable.value) scheduleManagedMt5HostWarmup()
+        // Lightning links are verified by LightningPairingGate with a 10-second
+        // budget. Never start the Render wake loop from application startup.
+        val secrets = _secretsManager ?: return
+        if (!storageAvailable.value || !secrets.isSecureStorageAvailable) return
+        val profile = "${secrets.getSelectedMT5BrokerBrand()}_${secrets.getSelectedMT5Mode()}"
+        if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) return
+        if (!com.example.data.trade.MT5RemoteBridgeClient.isLightningBridgeOrigin(
+                secrets.getManagedMT5ServiceUrl()
+            )) return
     }
 
     /**
@@ -459,8 +479,7 @@ class MyApplication : Application() {
             val secrets = SecretsManager(this@MyApplication)
             _secretsManager = secrets
             storageAvailable.value = secrets.isSecureStorageAvailable
-            // Start waking the engine while the remaining app dependencies initialize.
-            prewarmManagedMt5Host()
+            // Lightning pairing is verified on the first UI frame; never wake Render here.
             val dbInstance = AppDatabase.getDatabase(this@MyApplication, secrets)
             _db = dbInstance
             _modeArmingPolicy = ModeArmingPolicy(auditSink = secrets::appendModeArmingAudit)
@@ -533,7 +552,6 @@ class MyApplication : Application() {
             )
             
             initStatus.value = InitState.Ready
-            validateSavedBridgePairingsOnStartup(secrets)
 
             // No public Deriv market-data socket is started at app launch.
             // The Analyzer uses the unauthenticated public Deriv market feed; MT5 account state remains separate.

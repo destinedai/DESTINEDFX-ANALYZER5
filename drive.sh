@@ -1111,7 +1111,14 @@ case "$_HEALTH_T0$_HEALTH_T1" in *[!0-9]*) ;; *) ok "health took $((_HEALTH_T1-_
 ok "Full proof any time: ./scripts/lightning/proof.sh"
 
 if [ -n "$PUBLIC" ] && [ "${PUBLIC_VALID:-0}" = "1" ]; then
-  APP_LINK="destinedfx://bridge?url=${PUBLIC}"
+  _app_encode() {
+    "${PYTHON_BIN:-python3}" -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
+  }
+  _app_pair_json="$(curl -s -m 5 "http://127.0.0.1:$BRIDGE_PORT/v1/pairing/auto" 2>/dev/null || true)"
+  _app_pair_token="$(printf '%s' "$_app_pair_json" | "${PYTHON_BIN:-python3}" -c 'import sys,json; print(json.load(sys.stdin).get("pairing_token",""))' 2>/dev/null || true)"
+  _app_login="$(broker_secret_field LOGIN 2>/dev/null || true)"
+  _app_server="$(broker_secret_field SERVER 2>/dev/null || true)"
+  APP_LINK="destinedfx://pair?url=$(_app_encode "$PUBLIC")&token=$(_app_encode "$_app_pair_token")&broker=${BROKER}&mode=${MODE_UP}&login=${_app_login}&server=$(_app_encode "$_app_server")"
   printf '%s\n' "$APP_LINK" > "$DATA/bridge_link.txt"
   chmod 600 "$DATA/bridge_link.txt" 2>/dev/null || true
 fi
@@ -1416,12 +1423,15 @@ elif [ "$_EA_TRADE_ALLOWED" = "false" ]; then
   printf 'NOT READY: trade blocked: %s server=%s fix=%s\n' \
     "${_TRADE_FALSE_FLAGS:-trade_allowed=false}" "${_EA_SERVER:-${_server:-unknown}}" "$_TRADE_FIX"
 elif [ "${PUBLIC_VALID:-0}" = "1" ]; then
-  printf 'READY — Open this link: %s · App: open DestinedFX, tap Trade, it auto-connects.\n' "$NOVNC_PUBLIC"
+  if [ -n "${APP_LINK:-}" ]; then
+    printf 'READY — Open this link: %s · App pairing link: %s\n' "$NOVNC_PUBLIC" "$APP_LINK"
+    printf 'HTTPS fallback: %s\n' "$PUBLIC"
+  else
+    printf 'READY — Open this link: %s · App: open DestinedFX and paste the HTTPS fallback.\n' "$NOVNC_PUBLIC"
+    printf 'HTTPS fallback: %s\n' "$PUBLIC"
+  fi
   if [ -n "${NOVNC_DIRECT:-}" ]; then
     printf 'Old 6080 link (works only if this studio exposes port 6080): %s\n' "$NOVNC_DIRECT"
-  fi
-  if [ -n "${APP_LINK:-}" ]; then
-    printf 'First time only: send this link to the phone and tap it once — %s\n' "$APP_LINK"
   fi
 else
   printf 'PUBLIC URL INVALID — %s\n' "${PUBLIC:-<none yet>}"

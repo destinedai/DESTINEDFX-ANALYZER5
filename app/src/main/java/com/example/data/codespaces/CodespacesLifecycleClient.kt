@@ -68,6 +68,7 @@ private val DESTINEDFX_CODESPACES_FORWARDING_DOMAINS = listOf(
 
 private val DESTINEDFX_LIGHTNING_FORWARDING_DOMAINS = listOf(
     "cloudspaces.litng.ai",
+    "studios.litng.ai",
     "lightning.ai"
 )
 
