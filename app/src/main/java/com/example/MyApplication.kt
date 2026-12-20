@@ -437,7 +437,6 @@ class MyApplication : Application() {
         super.onCreate()
         com.example.data.trade.BridgeNotificationChannels.ensure(this)
         initializeDependencies()
-        startBridgeNotificationPolling()
     }
 
     /**
@@ -552,6 +551,7 @@ class MyApplication : Application() {
             )
             
             initStatus.value = InitState.Ready
+            startBridgeNotificationPolling()
 
             // No public Deriv market-data socket is started at app launch.
             // The Analyzer uses the unauthenticated public Deriv market feed; MT5 account state remains separate.

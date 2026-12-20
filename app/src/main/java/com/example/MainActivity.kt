@@ -143,6 +143,9 @@ class MainActivity : FragmentActivity() {
             if (isReady) {
                 val mainVm: DestinedFXViewModel = viewModel(factory = AppContainer.Factory)
                 mainViewModel = mainVm
+                runCatching {
+                    com.example.service.MT5AccountSessionService.start(applicationContext)
+                }
                 val themeMode by mainVm.themeMode.collectAsStateWithLifecycle()
 
                 DestinedFXTheme(themeMode = themeMode) {

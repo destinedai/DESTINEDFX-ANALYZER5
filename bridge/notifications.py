@@ -113,7 +113,8 @@ def message_for(event, payload, pairing_id):
     head = f"DestinedFX {event}".strip()
     lines = [head, f"pairing {str(pairing_id)[:8]}"]
     for key in ("login", "server", "account_mode", "symbol", "direction", "volume",
-                "price", "profit", "position_id", "ticket", "job_id", "error_code",
+                "price", "entry", "stop_loss", "take_profit", "reward_to_risk", "profit",
+                "close_reason", "position_id", "ticket", "job_id", "error_code",
                 "error_message", "heartbeat_age_seconds", "status", "channels"):
         value = payload.get(key)
         if value not in (None, ""):

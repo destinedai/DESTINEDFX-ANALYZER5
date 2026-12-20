@@ -322,7 +322,7 @@ open class DestinedFXViewModel(
     val riskPercent = MutableStateFlow(0.25)
     val selectedScreen = MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)
     val selectedMt5Mode = MutableStateFlow(if (isPreview) "DEMO" else app.secretsManager.getSelectedMT5Mode())
-    val selectedMt5BrokerBrand = MutableStateFlow(if (isPreview) "FBS" else app.secretsManager.getSelectedMT5BrokerBrand())
+    val selectedMt5BrokerBrand = MutableStateFlow(if (isPreview) "DERIV" else app.secretsManager.getSelectedMT5BrokerBrand())
     // Analyzer follows the most recently identity-verified MT5 login without changing the Bot's
     // separately selected execution profile or authorizing LIVE trading.
     val selectedAnalyzerMt5Mode = MutableStateFlow(selectedMt5Mode.value)

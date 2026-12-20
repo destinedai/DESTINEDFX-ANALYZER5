@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Real Bridge events become real Android notifications.
@@ -86,6 +87,10 @@ object BridgeNotificationChannels {
         "terminal.heartbeat_stale" -> "Terminal heartbeat stale"
         "trade.opened" -> "Trade opened"
         "trade.closed" -> "Trade closed"
+        "trade.tp_hit" -> "Take profit hit"
+        "trade.sl_hit" -> "Stop loss hit"
+        "bot.started" -> "Bot started"
+        "bot.stopped" -> "Bot stopped"
         "analysis.signal" -> "New analyzer signal"
         "pairing.revoked" -> "Pairing revoked"
         "live.authorized" -> "LIVE authorized"
@@ -102,6 +107,15 @@ class BridgeNotificationPoller(
 
     /** Returns the number of new events posted. Safe to call repeatedly. */
     suspend fun pollOnce(): Int {
+        if (!polling.compareAndSet(false, true)) return 0
+        try {
+            return pollOnceLocked()
+        } finally {
+            polling.set(false)
+        }
+    }
+
+    private suspend fun pollOnceLocked(): Int {
         if (!BridgeNotificationChannels.canPost(context)) return 0
         val payload = runCatching { client.notificationHistory(50) }.getOrNull() ?: return 0
         val events = payload.optJSONArray("events") ?: return 0
@@ -177,6 +191,7 @@ class BridgeNotificationPoller(
         add("R:R", "reward_to_risk")
         add("Confidence", "confidence")
         add("Profit", "profit")
+        add("Reason", "close_reason")
         add("Server", "server")
         add("Status", "status")
         add("Error", "error_code")
@@ -186,6 +201,36 @@ class BridgeNotificationPoller(
     }
 
     companion object {
+        private val polling = AtomicBoolean(false)
         private const val KEY_LAST_EVENT_ID = "last_event_id"
+        private const val TEST_NOTIFICATION_ID = 990001
+
+        /** Posts a real local notification through the same channel and permission path. */
+        fun postTest(context: Context): Boolean {
+            if (!BridgeNotificationChannels.canPost(context)) return false
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET, "BOT")
+            }
+            val pending = PendingIntent.getActivity(
+                context, TEST_NOTIFICATION_ID, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val builder = NotificationCompat.Builder(context, BridgeNotificationChannels.ACCOUNT)
+                .setSmallIcon(android.R.drawable.stat_notify_more)
+                .setContentTitle("DestinedFX notifications working")
+                .setContentText("Trade, bot, TP/SL and terminal alerts will appear here.")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(
+                    "Trade, bot, TP/SL and terminal alerts will appear here. " +
+                        "This is a real notification from the installed app."
+                ))
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+            return runCatching {
+                NotificationManagerCompat.from(context).notify(TEST_NOTIFICATION_ID, builder.build())
+                true
+            }.getOrDefault(false)
+        }
     }
 }

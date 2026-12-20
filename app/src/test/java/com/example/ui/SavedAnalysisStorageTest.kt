@@ -21,6 +21,7 @@ class SavedAnalysisStorageTest {
         symbol = "XAUUSD",
         timeframe = "M15",
         signal = signal,
+        currentPrice = 2400.5,
         entry = 2400.5,
         stopLoss = 2395.0,
         takeProfit1 = 2406.0,

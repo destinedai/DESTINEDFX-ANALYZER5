@@ -3946,6 +3946,48 @@ def test_render_support_discovery_mode_denies_all_non_discovery_routes(monkeypat
         assert response.json()['detail']['code']=='SUPPORT_DISCOVERY_ONLY'
 
 
+def test_lightning_discovery_registry_claims_encrypted_token(monkeypatch,tmp_path):
+    import discovery as discovery_module
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'LIGHTNING_REGISTRATION_SECRET','test-lightning-secret')
+    monkeypatch.setattr(app,'MAIN_REGISTRATION_FILE',str(tmp_path/'main-registration.json'))
+    monkeypatch.setattr(discovery_module,'REGISTRY_FILE',tmp_path/'registry.json')
+    with app._MAIN_REGISTRATION_LOCK:
+        app._MAIN_REGISTRATION_STATE.clear()
+    with discovery_module._SESSION_LOCK:
+        discovery_module._SESSIONS.clear()
+    token='host-pairing-token-fixture-1234567890'
+    registration=client.post('/bridge/register_lightning',
+        headers={'Authorization':'Bearer test-lightning-secret'},
+        json={'url':'https://demo.studios.litng.ai','broker':'DERIV','mode':'DEMO',
+              'login':'12345678','server':'Deriv-Demo','connected':True,
+              'trade_allowed':True,'heartbeat':app.iso(),'pairing_token':token})
+    assert registration.status_code==200,registration.text
+    bridge_id=registration.json()['bridge_id']
+    registry=client.get('/bridge/discovery/registry')
+    assert registry.status_code==200
+    body=registry.json()
+    assert body['status']=='ONLINE'
+    assert body['selected']['bridge_id']==bridge_id
+    assert body['selected']['login']=='12345678'
+    assert 'token' not in body['selected']
+    assert token not in registry.text
+    session=client.post('/bridge/discovery/session',json={'device_id':'device-fixture-123456'})
+    assert session.status_code==200
+    claim=client.post('/bridge/discovery/claim',json={
+        'session_id':session.json()['session_id'],'nonce':session.json()['nonce'],
+        'bridge_id':bridge_id,
+    })
+    assert claim.status_code==200,claim.text
+    assert claim.json()['token']==token
+    assert claim.json()['url']=='https://demo.studios.litng.ai'
+    replay=client.post('/bridge/discovery/claim',json={
+        'session_id':session.json()['session_id'],'nonce':session.json()['nonce'],
+        'bridge_id':bridge_id,
+    })
+    assert replay.status_code==401
+
+
 def test_render_support_readiness_is_monitoring_only(monkeypatch):
     monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
     monkeypatch.setattr(app,'durable_execution_enabled',lambda:False)

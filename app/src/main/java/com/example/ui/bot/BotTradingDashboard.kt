@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -37,6 +41,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -69,6 +79,8 @@ import kotlin.math.max
 import kotlin.math.pow
 
 enum class BotTab(val label: String) {
+    QUOTES("QUOTES"),
+    CHART("CHART"),
     TRADE("TRADE"),
     HISTORY("HISTORY"),
     ACCOUNT("ACCOUNT"),
@@ -136,6 +148,7 @@ data class BotTradingUi(
     val primarySymbol: String,
     val quote: BotQuoteUi?,
     val secondarySymbols: List<String> = emptyList(),
+    val quotes: List<BotQuoteUi> = emptyList(),
 )
 
 internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTradingUi {
@@ -188,6 +201,9 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
         primarySymbol = primary,
         quote = quote?.let { BotQuoteUi(it.symbol, it.bid, it.ask, it.digits, it.timestampMs) },
         secondarySymbols = symbols.drop(1),
+        quotes = snapshot.brokerQuotes.orEmpty().map {
+            BotQuoteUi(it.symbol, it.bid, it.ask, it.digits, it.timestampMs)
+        },
     )
 }
 
@@ -252,7 +268,7 @@ fun BotTradingDashboard(
     ui: BotTradingUi,
     busy: Boolean = false,
     message: String? = null,
-    initialTab: BotTab = BotTab.TRADE,
+    initialTab: BotTab = BotTab.QUOTES,
     initialShowTicket: Boolean = false,
     previewBanner: String? = null,
     onPoll: suspend () -> Unit = {},
@@ -266,6 +282,7 @@ fun BotTradingDashboard(
     onContinueBot: suspend () -> String = { "CONTINUE is unavailable." },
     onLogout: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
+    onTestNotification: () -> String = { "Notifications are unavailable." },
 ) {
     val scope = rememberCoroutineScope()
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -277,6 +294,7 @@ fun BotTradingDashboard(
     var selectedHistory by remember { mutableStateOf<BotHistoryUi?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmSwitch by remember { mutableStateOf(false) }
+    var testNotificationMessage by remember { mutableStateOf<String?>(null) }
     var localBotState by remember { mutableStateOf(botState.uppercase()) }
     LaunchedEffect(botState) { localBotState = botState.uppercase() }
 
@@ -377,46 +395,41 @@ fun BotTradingDashboard(
                 shape = RoundedCornerShape(8.dp),
             ) { Text("CONTINUE", fontSize = 10.sp, fontWeight = FontWeight.Black) }
         }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            BotTab.entries.forEach { item ->
-                FilterChip(
-                    selected = tab == item,
-                    onClick = { tab = item },
-                    label = { Text(item.label, fontSize = 10.sp, fontWeight = FontWeight.Black) },
-                    modifier = Modifier.testTag("bot_tab_${item.name.lowercase()}"),
+        HorizontalDivider(color = CardBorder)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (tab) {
+                BotTab.QUOTES -> QuotesTab(ui)
+                BotTab.CHART -> ChartTab(ui)
+                BotTab.TRADE -> TradeTab(
+                    ui = ui,
+                    closingTicket = closingTicket,
+                    onNewOrder = { showTicket = true },
+                    onClose = { ticket ->
+                        if (closingTicket == null) {
+                            scope.launch {
+                                closingTicket = ticket
+                                actionMessage = onClosePosition(ticket)
+                                closingTicket = null
+                                onPoll()
+                            }
+                        }
+                    },
+                )
+                BotTab.HISTORY -> HistoryTab(
+                    rows = historyRows,
+                    loading = historyLoading,
+                    onSelect = { selectedHistory = it },
+                )
+                BotTab.ACCOUNT -> AccountTab(
+                    account = ui.account,
+                    onLogout = { confirmLogout = true },
+                    onSwitchAccount = { confirmSwitch = true },
+                    onTestNotification = {
+                        testNotificationMessage = onTestNotification()
+                    },
+                    testNotificationMessage = testNotificationMessage,
                 )
             }
-        }
-        HorizontalDivider(color = CardBorder)
-        when (tab) {
-            BotTab.TRADE -> TradeTab(
-                ui = ui,
-                closingTicket = closingTicket,
-                onNewOrder = { showTicket = true },
-                onClose = { ticket ->
-                    if (closingTicket == null) {
-                        scope.launch {
-                            closingTicket = ticket
-                            actionMessage = onClosePosition(ticket)
-                            closingTicket = null
-                            onPoll()
-                        }
-                    }
-                },
-            )
-            BotTab.HISTORY -> HistoryTab(
-                rows = historyRows,
-                loading = historyLoading,
-                onSelect = { selectedHistory = it },
-            )
-            BotTab.ACCOUNT -> AccountTab(
-                account = ui.account,
-                onLogout = { confirmLogout = true },
-                onSwitchAccount = { confirmSwitch = true },
-            )
         }
         message?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
@@ -429,6 +442,28 @@ fun BotTradingDashboard(
             )
         }
         if (busy) Text("Working…", color = WarningAmber, fontSize = 10.sp)
+        NavigationBar(containerColor = DarkSurfaceVariant, tonalElevation = 0.dp) {
+            BotTab.entries.forEach { item ->
+                NavigationBarItem(
+                    selected = tab == item,
+                    onClick = { tab = item },
+                    icon = {
+                        Icon(
+                            imageVector = when (item) {
+                                BotTab.QUOTES -> Icons.Filled.List
+                                BotTab.CHART -> Icons.Filled.Info
+                                BotTab.TRADE -> Icons.Filled.ShoppingCart
+                                BotTab.HISTORY -> Icons.Filled.DateRange
+                                BotTab.ACCOUNT -> Icons.Filled.Person
+                            },
+                            contentDescription = item.label,
+                        )
+                    },
+                    label = { Text(item.label, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("bot_tab_${item.name.lowercase()}"),
+                )
+            }
+        }
     }
 
     if (showTicket) {
@@ -495,6 +530,94 @@ fun BotTradingDashboard(
             },
             dismissButton = { TextButton(onClick = { confirmSwitch = false }) { Text("CANCEL") } },
         )
+    }
+}
+
+@Composable
+private fun QuotesTab(ui: BotTradingUi) {
+    val rows = ui.quotes.ifEmpty { listOfNotNull(ui.quote) }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AccountMetricsCard(ui.account, title = "ACCOUNT")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("LIVE QUOTES (${rows.size})", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text("Bid / Ask from MT5", color = TextMuted, fontSize = 9.sp)
+        }
+        if (rows.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    "Waiting for live MT5 quotes…",
+                    color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                )
+            }
+        } else {
+            rows.forEach { quote ->
+                Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(quote.symbol, color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                            Text(
+                                "Spread ${String.format(Locale.US, "%.${quote.digits.coerceIn(0, 8)}f", abs(quote.ask - quote.bid))}",
+                                color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(price(quote.bid), color = LossRed, fontWeight = FontWeight.Black, fontSize = 15.sp, fontFamily = FontFamily.Monospace)
+                            Text(price(quote.ask), color = ProfitGreen, fontWeight = FontWeight.Black, fontSize = 15.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartTab(ui: BotTradingUi) {
+    val position = ui.positions.firstOrNull { it.symbol.equals(ui.primarySymbol, true) }
+        ?: ui.positions.firstOrNull()
+    val quote = ui.quote
+    val levels = position?.let(::positionLevels)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    position?.symbol ?: ui.primarySymbol.ifBlank { "MT5 SYMBOL" },
+                    color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 16.sp,
+                )
+                Text(
+                    quote?.let { price(it.bid) } ?: position?.currentPrice?.let(::price) ?: "—",
+                    color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 34.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    quote?.let {
+                        "Bid ${price(it.bid)} · Ask ${price(it.ask)} · Spread ${String.format(Locale.US, "%.${it.digits.coerceIn(0, 8)}f", abs(it.ask - it.bid))}"
+                    } ?: "Waiting for a live MT5 quote.",
+                    color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+        if (position != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Metric("CURRENT", position.currentPrice?.let(::price) ?: "—", modifier = Modifier.weight(1f))
+                Metric("ENTRY", price(position.openPrice), modifier = Modifier.weight(1f))
+                Metric("SL", if (position.stopLoss > 0.0) price(position.stopLoss) else "—", modifier = Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Metric("TP1 · 1R", levels?.tp1?.let(::price) ?: "—", modifier = Modifier.weight(1f))
+                Metric("TP2 · BROKER", levels?.tp2?.let(::price) ?: "—", modifier = Modifier.weight(1f))
+                Metric("RISK:REWARD", levels?.rewardRisk?.let { "1:${String.format(Locale.US, "%.2f", it)}" } ?: "—", modifier = Modifier.weight(1f))
+            }
+            Text(
+                "${position.side} ${String.format(Locale.US, "%.2f", position.volume)} lots · floating ${money(position.profit, ui.account.currency)}",
+                color = if (position.profit >= 0.0) ProfitGreen else LossRed,
+                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            )
+        } else {
+            Text("No open position for this symbol. Live price is still shown.", color = TextSecondary, fontSize = 11.sp)
+        }
+        Text("Prices are broker MT5 ticks. No simulated chart data is used.", color = TextMuted, fontSize = 9.sp)
     }
 }
 
@@ -675,7 +798,13 @@ private fun HistoryTab(rows: List<BotHistoryUi>, loading: Boolean, onSelect: (Bo
 }
 
 @Composable
-private fun AccountTab(account: BotAccountUi, onLogout: () -> Unit, onSwitchAccount: () -> Unit) {
+private fun AccountTab(
+    account: BotAccountUi,
+    onLogout: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onTestNotification: () -> Unit,
+    testNotificationMessage: String?,
+) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -689,6 +818,15 @@ private fun AccountTab(account: BotAccountUi, onLogout: () -> Unit, onSwitchAcco
             }
         }
         AccountMetricsCard(account, title = "LIVE ACCOUNT METRICS")
+        OutlinedButton(
+            onClick = onTestNotification,
+            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("bot_test_notification"),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+            shape = RoundedCornerShape(9.dp),
+        ) { Text("SEND TEST NOTIFICATION", fontWeight = FontWeight.Black) }
+        testNotificationMessage?.takeIf { it.isNotBlank() }?.let {
+            Text(it, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+        }
         Button(
             onClick = onSwitchAccount,
             modifier = Modifier.fillMaxWidth().height(46.dp).testTag("bot_switch_account"),

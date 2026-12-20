@@ -303,6 +303,24 @@ _MAIN_REGISTRATION_STATE={}
 RENDER_SUPPORT_URL=os.getenv('DESTINEDFX_RENDER_SUPPORT_URL','https://destinedfx-managed-bridge.onrender.com').strip().rstrip('/')
 LIGHTNING_REGISTRATION_SECRET=os.getenv('LIGHTNING_REGISTRATION_SECRET','').strip()
 LIGHTNING_HOST_DOMAINS=('cloudspaces.litng.ai','studios.litng.ai','litng.ai','lightning.ai')
+DISCOVERY_REGISTRATION_ENABLED=os.getenv('DISCOVERY_REGISTRATION_ENABLED','true').strip().lower() in ('1','true','yes','on')
+DISCOVERY_REGISTRATION_INTERVAL_SECONDS=max(10,min(60,int(os.getenv('DISCOVERY_REGISTRATION_INTERVAL_SECONDS','20'))))
+_DISCOVERY_TASK=None
+_TERMINAL_OFFLINE_TASK=None
+_DISCOVERY_LAST={}
+
+
+def discovery_fernet():
+    """Encrypt the host pairing token at rest on the Render directory.
+
+    The same LIGHTNING_REGISTRATION_SECRET is present on the Lightning Bridge
+    and the Render Support service, so neither side stores or logs plaintext.
+    """
+    secret=LIGHTNING_REGISTRATION_SECRET
+    if not secret:
+        return None
+    key=base64.urlsafe_b64encode(hashlib.sha256(('destinedfx-discovery:'+secret).encode('utf-8')).digest())
+    return Fernet(key)
 
 
 def main_bridge_lease_status(now_epoch=None):
@@ -451,6 +469,9 @@ async def render_support_execution_guard(request:Request,call_next):
             ('GET','/health/live'),
             ('GET','/health/ready'),
             ('GET','/bridge/discovery'),
+            ('GET','/bridge/discovery/registry'),
+            ('POST','/bridge/discovery/session'),
+            ('POST','/bridge/discovery/claim'),
             ('POST','/bridge/register'),
             ('POST','/bridge/register_lightning'),
         }
@@ -546,6 +567,130 @@ async def bridge_discovery():
                 'heartbeat_age_seconds':None,'lease_seconds_remaining':0}
 
 
+def discovery_registration_payload():
+    """Build the Render directory heartbeat without printing any token."""
+    if BRIDGE_ROLE!='MAIN' or not DISCOVERY_REGISTRATION_ENABLED:
+        return None
+    url=bridge_public_url()
+    if not validate_lightning_bridge_url(url):
+        return None
+    if not LIGHTNING_REGISTRATION_SECRET or PAIRING_VAULT_STATUS!='READY':
+        return None
+    try:
+        info=ensure_auto_pairing(force=False)
+        token=str(info.get('pairing_token') or '')
+    except Exception:
+        return None
+    if not token:
+        return None
+    current={}
+    try:
+        current=state('Bearer '+token)
+    except Exception:
+        current={}
+    account=current.get('account') if isinstance(current.get('account'),dict) else {}
+    broker=str(os.getenv('BROKER') or os.getenv('MT5_BROKER') or '').strip().upper()
+    mode=str(os.getenv('MT5_MODE') or os.getenv('MODE') or '').strip().upper()
+    login=str(account.get('login') or os.getenv('MT5_LOGIN') or os.getenv('EXPECTED_LOGIN') or '').strip()
+    server=str(account.get('server') or os.getenv('MT5_SERVER') or os.getenv('EXPECTED_SERVER') or '').strip()
+    if not mode:
+        mode=str(account.get('account_mode') or '').strip().upper()
+    if not broker:
+        broker=str(account.get('broker_brand') or os.getenv('DESTINEDFX_BROKER') or 'DERIV').strip().upper()
+    if not login or not server:
+        proof=mt5_status_for_health()
+        login=login or str(proof.get('login') or '')
+        server=server or str(proof.get('server') or '')
+        mode=mode or str(proof.get('account_mode') or '').upper()
+    return {
+        'url':url,
+        'broker':broker,
+        'mode':mode,
+        'login':login,
+        'server':server,
+        'connected':bool(current.get('terminal_online') and current.get('terminal_connected')),
+        'trade_allowed':bool(current.get('trade_allowed')),
+        'heartbeat':iso(),
+        'pairing_token':token,
+    }
+
+
+def discovery_register_once():
+    global _DISCOVERY_LAST
+    payload=discovery_registration_payload()
+    if payload is None:
+        _DISCOVERY_LAST={'status':'SKIPPED','reason':'DISCOVERY_NOT_READY','at':iso()}
+        return _DISCOVERY_LAST
+    token=payload.pop('pairing_token')
+    payload['pairing_token']=token
+    body=json.dumps(payload,separators=(',',':')).encode('utf-8')
+    request=urllib.request.Request(
+        RENDER_SUPPORT_URL+'/bridge/register_lightning',data=body,method='POST',
+        headers={'Content-Type':'application/json','Accept':'application/json',
+                 'Authorization':'Bearer '+LIGHTNING_REGISTRATION_SECRET},
+    )
+    try:
+        with urllib.request.urlopen(request,timeout=10) as response:
+            raw=response.read(4096).decode('utf-8','replace')
+            result=json.loads(raw) if raw else {}
+            _DISCOVERY_LAST={
+                'status':'ONLINE' if response.status==200 and result.get('registered') is True else 'FAILED',
+                'bridge_id':str(result.get('bridge_id') or ''),
+                'at':iso(),
+            }
+    except urllib.error.HTTPError as error:
+        _DISCOVERY_LAST={'status':'FAILED','http_status':int(error.code),'at':iso()}
+    except Exception as error:
+        _DISCOVERY_LAST={'status':'FAILED','reason':type(error).__name__,'at':iso()}
+    return _DISCOVERY_LAST
+
+
+def discovery_registration_health():
+    last=dict(_DISCOVERY_LAST)
+    if not last:
+        return {'status':'NOT_REGISTERED','enabled':DISCOVERY_REGISTRATION_ENABLED}
+    return {'enabled':DISCOVERY_REGISTRATION_ENABLED,**last}
+
+
+async def _discovery_registration_loop():
+    while True:
+        try:
+            await asyncio.to_thread(discovery_register_once)
+        except Exception:
+            LIFECYCLE_LOG.error('Discovery directory registration failed; retrying')
+        await asyncio.sleep(DISCOVERY_REGISTRATION_INTERVAL_SECONDS)
+
+
+def check_terminal_offline_events():
+    """Emit one offline event per stale heartbeat sequence, never a fake tick."""
+    if BRIDGE_ROLE!='MAIN' or notifications is None:
+        return
+    now_epoch=time.time()
+    with tx() as c:
+        rows=c.execute('SELECT id,heartbeat,heartbeat_seq FROM pairings WHERE heartbeat IS NOT NULL').fetchall()
+    for row in rows:
+        try:
+            beat=json.loads(row['heartbeat'])
+            stamp=datetime.fromisoformat(str(beat['timestamp']).replace('Z','+00:00')).timestamp()
+        except (TypeError,ValueError,KeyError):
+            continue
+        if now_epoch-stamp<=STALE or not beat.get('terminal_connected'):
+            continue
+        with tx(True) as c:
+            notifications.enqueue(c,row['id'],'terminal.heartbeat_stale',{
+                'status':'HEARTBEAT_STALE','heartbeat_age_seconds':int(now_epoch-stamp),
+            },f"terminal:stale:{row['id']}:{row['heartbeat_seq']}")
+
+
+async def _terminal_offline_loop():
+    while True:
+        try:
+            await asyncio.to_thread(check_terminal_offline_events)
+        except Exception:
+            LIFECYCLE_LOG.error('Terminal offline notification check failed; retrying')
+        await asyncio.sleep(15)
+
+
 @app.get('/health/main-summary')
 def main_health_summary():
     lease=main_bridge_lease_status()
@@ -628,7 +773,7 @@ async def _host_lifecycle_guard():
 
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
-    global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK
+    global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK, _DISCOVERY_TASK, _TERMINAL_OFFLINE_TASK
     if _FILE_BRIDGE_TASK is None:
         _FILE_BRIDGE_TASK=asyncio.create_task(_file_bridge_guard())
     if BRIDGE_ROLE!='MAIN':
@@ -638,18 +783,38 @@ async def _start_host_lifecycle_guard():
     except Exception:
         # Never expose or log the vault key, generated credentials, or database row contents.
         LIFECYCLE_LOG.error('Automatic pairing vault initialization failed; auto-pairing is disabled')
+    if DISCOVERY_REGISTRATION_ENABLED and _DISCOVERY_TASK is None:
+        _DISCOVERY_TASK=asyncio.create_task(_discovery_registration_loop())
+    if _TERMINAL_OFFLINE_TASK is None:
+        _TERMINAL_OFFLINE_TASK=asyncio.create_task(_terminal_offline_loop())
     if HOST_PROFILE == 'EPHEMERAL' and HOST_STARTED_AT_EPOCH_SECONDS > 0 and _HOST_LIFECYCLE_TASK is None:
         _HOST_LIFECYCLE_TASK=asyncio.create_task(_host_lifecycle_guard())
 
 @app.on_event('shutdown')
 async def _stop_host_lifecycle_guard():
-    global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK
+    global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK, _DISCOVERY_TASK, _TERMINAL_OFFLINE_TASK
     task=_HOST_LIFECYCLE_TASK
     _HOST_LIFECYCLE_TASK=None
     if task is not None:
         task.cancel()
         try:
             await task
+        except asyncio.CancelledError:
+            pass
+    discovery_task=_DISCOVERY_TASK
+    _DISCOVERY_TASK=None
+    if discovery_task is not None:
+        discovery_task.cancel()
+        try:
+            await discovery_task
+        except asyncio.CancelledError:
+            pass
+    offline_task=_TERMINAL_OFFLINE_TASK
+    _TERMINAL_OFFLINE_TASK=None
+    if offline_task is not None:
+        offline_task.cancel()
+        try:
+            await offline_task
         except asyncio.CancelledError:
             pass
     file_task=_FILE_BRIDGE_TASK
@@ -3119,6 +3284,7 @@ def health():
         'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,
         'auto_sleep_idle_seconds':max(120,min(86400,int(os.getenv('DESTINEDFX_AUTO_SLEEP_IDLE_SECONDS','1200')))),
         'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,
+        'discovery':discovery_registration_health(),
         **auto_pairing_health(),
         **host_lifecycle_state(),
     }
@@ -3456,7 +3622,19 @@ def _append_trade_ledger_event(c,pairing_id,identity):
     if deals:
         profit=sum(finite(deal.get('profit')) or 0.0 for deal in deals if isinstance(deal,dict))
     volume=finite(payload.get('closed_volume')) or finite(signal.get('volume')) or finite(payload.get('volume'))
+    stop=finite(signal.get('stop_loss')) or finite(payload.get('stop_loss'))
+    target=finite(signal.get('take_profit')) or finite(payload.get('take_profit'))
+    close_price=finite(deals[-1].get('price')) if deals else None
+    close_reason='OPEN'
     event='trade.opened' if row['status']=='OPEN' else 'trade.closed'
+    if row['status']!='OPEN' and close_price is not None:
+        tolerance=max(1e-9,abs((target or 0.0)-(stop or 0.0))*0.05)
+        if target and abs(close_price-target)<=tolerance:
+            close_reason='TAKE_PROFIT'; event='trade.tp_hit'
+        elif stop and abs(close_price-stop)<=tolerance:
+            close_reason='STOP_LOSS'; event='trade.sl_hit'
+        else:
+            close_reason='CLOSED'
     notifications.enqueue(c,pairing_id,event,{
         'login':str(account.get('login') or ''),
         'server':str(account.get('server') or ''),
@@ -3465,6 +3643,12 @@ def _append_trade_ledger_event(c,pairing_id,identity):
         'volume':volume if volume is not None else '',
         'profit':round(profit,2) if profit is not None else '',
         'status':row['status'],
+        'position_id':str(row['position_id'] or ''),
+        'ticket':str(row['deal_ticket'] or ''),
+        'entry':finite(signal.get('entry')) or '',
+        'stop_loss':stop if stop is not None else '',
+        'take_profit':target if target is not None else '',
+        'close_reason':close_reason,
     },f"trade:{identity}:{row['status']}:{signature[:16]}")
 
 def ingest_trade_ledger(c, pairing_id, account_mode, payload, received):
@@ -5832,6 +6016,18 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
                 raise HTTPException(409,'Stored command acknowledgement is invalid; manual reconciliation is required')
         ack=json.dumps({'outcome':x.outcome,'state':x.state,'message':x.message},separators=(',',':'))
         c.execute('UPDATE commands SET ack=? WHERE id=?',(ack,command_id))
+        if notifications is not None and x.outcome=='APPLIED' and r['action'] in ('START','RESUME','STOP','PAUSE','EMERGENCY_STOP'):
+            try:
+                account=json.loads(p['account'] or '{}')
+            except (TypeError,ValueError):
+                account={}
+            started=r['action'] in ('START','RESUME')
+            notifications.enqueue(c,p['id'],'bot.started' if started else 'bot.stopped',{
+                'login':str(account.get('login') or ''),
+                'server':str(account.get('server') or ''),
+                'account_mode':str(account.get('account_mode') or ''),
+                'status':x.state,
+            },f"bot:{p['id']}:{command_id}:{r['action']}:{x.state}")
     return {'id':command_id,'acknowledged':True}
 @app.post('/v1/terminal/heartbeat')
 def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
@@ -5868,9 +6064,22 @@ def heartbeat(x:Heartbeat,authorization:str|None=Header(default=None)):
         # A malformed optional market payload must not reject a valid trade heartbeat.
         pass
     for cancelled_ticket in x.cancelled_order_tickets: canonical_ticket(cancelled_ticket)
+    previous_connected=None
+    if p['heartbeat']:
+        try:
+            previous_connected=bool(json.loads(p['heartbeat']).get('terminal_connected'))
+        except (TypeError,ValueError):
+            previous_connected=None
     with tx(True) as c:
         c.execute('UPDATE pairings SET heartbeat=?,heartbeat_seq=heartbeat_seq+1 WHERE id=?',(json.dumps(payload,separators=(',',':'),allow_nan=False),p['id']))
         seq=c.execute('SELECT heartbeat_seq FROM pairings WHERE id=?',(p['id'],)).fetchone()['heartbeat_seq']
+        if notifications is not None and previous_connected is not None and previous_connected != bool(x.terminal_connected):
+            notifications.enqueue(c,p['id'],
+                'terminal.connected' if x.terminal_connected else 'terminal.disconnected',
+                {'login':str(x.account.login),'server':str(x.account.server),
+                 'account_mode':str(x.account.account_mode),
+                 'status':'CONNECTED' if x.terminal_connected else 'DISCONNECTED'},
+                f"terminal:{p['id']}:{seq}:{bool(x.terminal_connected)}")
         managed=c.execute('SELECT * FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
         job=c.execute("SELECT * FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()
         if (managed and not managed['revoked'] and managed['account_mode']=='LIVE'

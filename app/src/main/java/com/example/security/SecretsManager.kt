@@ -1084,8 +1084,8 @@ class SecretsManager internal constructor(
     }
 
     fun getSelectedMT5BrokerBrand(): String =
-        (prefs.getString("mt5_selected_broker_brand", "FBS") ?: "FBS").uppercase()
-            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") } ?: "FBS"
+        (prefs.getString("mt5_selected_broker_brand", "DERIV") ?: "DERIV").uppercase()
+            .takeIf { it in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS") } ?: "DERIV"
 
     fun saveSelectedMT5BrokerBrand(brand: String): Boolean {
         val normalized = brand.trim().uppercase()

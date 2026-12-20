@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MyApplication
 import com.example.R
+import com.example.data.trade.BridgeNotificationPoller
 import com.example.data.trade.MT5RemoteBridgeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -194,6 +195,7 @@ class MT5AccountSessionService : Service() {
                             logBotDecision(profile, snapshot)
                             logBalanceMatch(profile, snapshot)
                         }
+                        pollBridgeNotifications()
                         val online = snapshots.values.count { it.connected && it.terminalOnline && it.heartbeatFresh && it.accountVerified }
                         updateForeground("Monitoring ${snapshots.size} configured profile(s) · ${online} verified online")
                     } catch (_: CancellationException) {
@@ -206,6 +208,26 @@ class MT5AccountSessionService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /** Polls authenticated Bridge events for every configured profile while the UI is closed. */
+    private suspend fun pollBridgeNotifications() {
+        val app = applicationContext as? MyApplication ?: return
+        val secrets = runCatching { app.secretsManager }.getOrNull() ?: return
+        if (!secrets.isSecureStorageAvailable) return
+        for (profile in secrets.getConfiguredMT5AccountProfileKeys()) {
+            val (brand, mode) = AccountSessionRegistry.brandAndMode(profile) ?: continue
+            val client = runCatching {
+                MT5RemoteBridgeClient(
+                    secrets = secrets,
+                    profile = profile,
+                    sensitiveActionAuthorized = { false },
+                    accountMode = mode,
+                    brokerBrand = brand,
+                )
+            }.getOrNull() ?: continue
+            runCatching { BridgeNotificationPoller(applicationContext, client).pollOnce() }
+        }
     }
 
     /** Journals each new EA decision so BUY / SELL / WAIT balance can be proven from a real Demo account. */

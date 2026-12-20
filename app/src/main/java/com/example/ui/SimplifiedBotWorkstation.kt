@@ -563,6 +563,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         DerivDemoBotService.recordStartBlocked(context, reason)
         message = reason
     }
+    val testNotificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            com.example.data.trade.BridgeNotificationPoller.postTest(context)
+            message = "Test notification sent. Check the Android notification shade."
+        } else {
+            message = "Allow notifications in Android Settings, then tap SEND TEST NOTIFICATION again."
+        }
+    }
     val demoPassLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) {
             message = "No DEMO evidence file was selected. REAL MT5 account authorization is separate."
@@ -933,6 +941,16 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         } finally {
                             busy = false
                         }
+                    }
+                },
+                onTestNotification = {
+                    if (com.example.data.trade.BridgeNotificationChannels.canPost(context)) {
+                        val posted = com.example.data.trade.BridgeNotificationPoller.postTest(context)
+                        if (posted) "Test notification sent. Check the Android notification shade."
+                        else "Test notification failed. Check notification permission."
+                    } else {
+                        testNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        "Requesting notification permission..."
                     }
                 },
             )

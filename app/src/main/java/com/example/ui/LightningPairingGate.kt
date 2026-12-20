@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.trade.LightningPairingLink
+import com.example.data.trade.LightningDiscoveryClient
 import com.example.data.trade.LightningPairingLinkParser
 import com.example.data.trade.MT5RemoteBridgeClient
 import com.example.security.AppSecurityGuard
@@ -50,6 +52,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -78,7 +81,12 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
     var busy by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<PairingFailure?>(null) }
-    var status by remember { mutableStateOf("Paste the Lightning READY link once.") }
+    var status by remember { mutableStateOf("Looking for your Lightning terminal...") }
+    var advanced by remember { mutableStateOf(false) }
+    var titleTaps by remember { mutableStateOf(0) }
+    val discovery = remember(secrets, selectedBrand, selectedMode) {
+        LightningDiscoveryClient(secrets, broker = selectedBrand, mode = selectedMode)
+    }
 
     suspend fun applyLink(link: LightningPairingLink): PairingFailure? {
         val brand = link.broker.ifBlank { selectedBrand }.uppercase()
@@ -116,6 +124,16 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
                 }
                 if (!mt5Status.optBoolean("trade_allowed")) {
                     return PairingFailure(link.origin, 200, "MT5 /mt5/status trade_allowed=false.")
+                }
+                val statusMode = mt5Status.optString("account_mode").uppercase()
+                if (statusMode.isNotBlank() && statusMode != mode) {
+                    return PairingFailure(link.origin, 200,
+                        "Mode mismatch: /mt5/status reports $statusMode, selected $mode.")
+                }
+                val statusBroker = mt5Status.optString("broker_brand").uppercase()
+                if (statusBroker.isNotBlank() && statusBroker != brand) {
+                    return PairingFailure(link.origin, 200,
+                        "Broker mismatch: /mt5/status reports $statusBroker, selected $brand.")
                 }
                 val statusLogin = mt5Status.optString("login")
                 val statusServer = mt5Status.optString("server")
@@ -169,28 +187,57 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (linkEvent != null) {
-            checking = false
-            return@LaunchedEffect
-        }
-        val savedProfile = "${secrets.getSelectedMT5BrokerBrand()}_${secrets.getSelectedMT5Mode()}"
+    suspend fun savedLinkOrNull(): LightningPairingLink? {
+        val profile = "${secrets.getSelectedMT5BrokerBrand()}_${secrets.getSelectedMT5Mode()}"
         val savedUrl = secrets.getManagedMT5ServiceUrl()
-        if (secrets.getMT5BridgeAccountAppToken(savedProfile).isBlank() ||
-            !MT5RemoteBridgeClient.isLightningBridgeOrigin(savedUrl)) {
-            checking = false
-            input = savedUrl
-            return@LaunchedEffect
-        }
-        input = savedUrl
-        status = "Checking saved Lightning pairing..."
-        val saved = LightningPairingLink(savedUrl, secrets.getMT5BridgeAccountAppToken(savedProfile),
+        val savedToken = secrets.getMT5BridgeAccountAppToken(profile)
+        if (savedToken.isBlank() || !MT5RemoteBridgeClient.isLightningBridgeOrigin(savedUrl)) return null
+        return LightningPairingLink(savedUrl, savedToken,
             secrets.getSelectedMT5BrokerBrand(), secrets.getSelectedMT5Mode(),
-            secrets.getManagedMT5AccountLogin(savedProfile),
-            secrets.getManagedMT5AccountServer(savedProfile), savedUrl)
-        failure = probe(saved)
-        ready = failure == null
-        checking = false
+            secrets.getManagedMT5AccountLogin(profile),
+            secrets.getManagedMT5AccountServer(profile), savedUrl)
+    }
+
+    suspend fun discoverOnce(): PairingFailure? {
+        val result = discovery.discover()
+        val bridge = result.bridge
+        if (bridge == null) {
+            status = result.message
+            return PairingFailure("", null, result.message)
+        }
+        status = "Found ${bridge.broker} ${bridge.mode} · ${bridge.login} @ ${bridge.server}. Verifying..."
+        val link = LightningPairingLink(
+            bridge.url, bridge.token, bridge.broker, bridge.mode,
+            bridge.login, bridge.server, "discovery:${bridge.bridgeId}",
+        )
+        return probe(link)
+    }
+
+    LaunchedEffect(Unit) {
+        val saved = savedLinkOrNull()
+        if (saved != null) {
+            status = "Reconnecting to your saved Lightning terminal..."
+            val savedFailure = probe(saved)
+            if (savedFailure == null) {
+                ready = true
+                checking = false
+                return@LaunchedEffect
+            }
+        }
+        checking = true
+        while (true) {
+            val result = withTimeoutOrNull(12_000L) { discoverOnce() }
+                ?: PairingFailure("", null, "Automatic discovery timed out after 12 seconds.")
+            failure = result
+            if (result == null) {
+                ready = true
+                checking = false
+                return@LaunchedEffect
+            }
+            status = "Terminal offline. Waiting for Lightning to come online..."
+            checking = true
+            delay(10_000L)
+        }
     }
 
     LaunchedEffect(linkEvent) {
@@ -198,7 +245,7 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
         input = event.raw
         busy = true
         checking = false
-        status = "Verifying Lightning Bridge..."
+        status = "Verifying the supplied Lightning link..."
         failure = probe(event)
         ready = failure == null
         busy = false
@@ -216,64 +263,49 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("DESTINEDFX", color = ElectricCyan, fontSize = 22.sp, fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace)
-        Text("Connect your Lightning Studio", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
-            "Paste the READY pairing link printed by fixes/apply.sh or drive.sh. " +
-                "No broker password and no GitHub sign-in are needed when MT5 is already authorized.",
+            "DESTINEDFX",
+            color = ElectricCyan, fontSize = 22.sp, fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.testTag("lightning_auto_title").clickable {
+                titleTaps += 1
+                if (titleTaps >= 7) advanced = true
+            },
+        )
+        Text("Connecting automatically", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Find your Lightning terminal automatically. No broker password is stored on this phone.",
             color = TextSecondary, fontSize = 13.sp,
         )
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it; failure = null },
-            label = { Text("Lightning READY link") },
-            placeholder = { Text("destinedfx://pair?url=https://...&token=...") },
-            singleLine = false,
-            minLines = 3,
-            modifier = Modifier.fillMaxWidth().testTag("lightning_pairing_link"),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = {
-                val clip = context.getSystemService(ClipboardManager::class.java)
-                val text = clip?.primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                if (text.isNotBlank()) {
-                    input = text
-                    failure = null
-                }
-            }) { Text("PASTE", color = ElectricCyan) }
-            Button(
-                onClick = {
-                    val link = LightningPairingLinkParser.parse(input)
-                    if (link == null) {
-                        failure = PairingFailure(
-                            input.take(160).ifBlank { "<empty>" }, null,
-                            "That is not a valid Lightning HTTPS READY link. Only Lightning links are accepted; Render and GitHub links are not."
-                        )
-                    } else {
-                        busy = true
-                        checking = false
-                        status = "Verifying Lightning Bridge..."
-                        scope.launch {
-                            failure = probe(link)
-                            ready = failure == null
-                            busy = false
-                        }
-                    }
-                },
-                enabled = input.isNotBlank() && !busy,
-                modifier = Modifier.testTag("lightning_pairing_connect"),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
-            ) { Text(if (busy) "CHECKING..." else "CONNECT", color = DarkBackground, fontWeight = FontWeight.Bold) }
-        }
-        if (checking || busy) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ElectricCyan, strokeWidth = 2.dp)
-                Text(status, color = TextSecondary, fontSize = 12.sp)
+        val profile = "${selectedBrand}_${selectedMode}"
+        Column(
+            Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("MT5 ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace)
+            Row(Modifier.fillMaxWidth()) {
+                Text("Broker", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text("$selectedBrand · $selectedMode", color = TextPrimary, fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace)
             }
-        } else {
+            Row(Modifier.fillMaxWidth()) {
+                Text("Login", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(secrets.getManagedMT5AccountLogin(profile).ifBlank { "AUTO-DISCOVERED" },
+                    color = TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+            Row(Modifier.fillMaxWidth()) {
+                Text("Server", color = TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(secrets.getManagedMT5AccountServer(profile).ifBlank { "AUTO-DISCOVERED" },
+                    color = TextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (checking || busy) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ElectricCyan, strokeWidth = 2.dp)
+            } else {
+                Text("●", color = WarningAmber, fontSize = 18.sp)
+            }
             Text(status, color = TextSecondary, fontSize = 12.sp)
         }
         if (activeFailure != null) {
@@ -282,12 +314,14 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("BRIDGE CHECK FAILED", color = LossRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text("URL=${activeFailure.url}", color = TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Text("WAITING FOR TERMINAL", color = WarningAmber, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                if (activeFailure.url.isNotBlank()) {
+                    Text("URL=${activeFailure.url}", color = TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                }
                 Text("HTTP=${activeFailure.httpStatus ?: "NO RESPONSE"}", color = WarningAmber, fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace)
-                Text("Error=${activeFailure.detail}", color = TextPrimary, fontSize = 12.sp)
-                Text("Max check time: 10 seconds. No Render wake loop and no GitHub sign-in were used.",
+                Text("Detail=${activeFailure.detail}", color = TextPrimary, fontSize = 12.sp)
+                Text("Retrying every 10 seconds. The app does not ask for a broker password.",
                     color = TextMuted, fontSize = 10.sp)
             }
         } else {
@@ -296,11 +330,63 @@ fun LightningPairingGate(viewModel: DestinedFXViewModel, content: @Composable ()
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("ONE-TIME SETUP", color = ProfitGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                Text("1. Run fixes/apply.sh on the Lightning Studio.", color = TextSecondary, fontSize = 12.sp)
-                Text("2. Copy the App pairing link from the READY block.", color = TextSecondary, fontSize = 12.sp)
-                Text("3. Paste it above and tap CONNECT.", color = TextSecondary, fontSize = 12.sp)
+                Text("AUTOMATIC CONNECTION", color = ProfitGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Text("1. Terminal is online and healthy.", color = TextSecondary, fontSize = 12.sp)
+                Text("2. This phone is paired to your account.", color = TextSecondary, fontSize = 12.sp)
+                Text("3. MT5 is connected and trading is allowed.", color = TextSecondary, fontSize = 12.sp)
             }
+        }
+        if (advanced) {
+            Text("ADVANCED OVERRIDE", color = ElectricCyan, fontWeight = FontWeight.Black, fontSize = 12.sp)
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it; failure = null },
+                label = { Text("Lightning READY link") },
+                placeholder = { Text("destinedfx://pair?url=https://...&token=...") },
+                singleLine = false,
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth().testTag("lightning_pairing_link"),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    val clip = context.getSystemService(ClipboardManager::class.java)
+                    val text = clip?.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    if (text.isNotBlank()) {
+                        input = text
+                        failure = null
+                    }
+                }) { Text("PASTE", color = ElectricCyan) }
+                Button(
+                    onClick = {
+                        val link = LightningPairingLinkParser.parse(input)
+                        if (link == null) {
+                            failure = PairingFailure(
+                                input.take(160).ifBlank { "<empty>" }, null,
+                                "That is not a valid Lightning HTTPS READY link."
+                            )
+                        } else {
+                            busy = true
+                            checking = false
+                            status = "Verifying Lightning Bridge..."
+                            scope.launch {
+                                failure = probe(link)
+                                ready = failure == null
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = input.isNotBlank() && !busy,
+                    modifier = Modifier.testTag("lightning_pairing_connect"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan),
+                ) { Text(if (busy) "CHECKING..." else "CONNECT", color = DarkBackground, fontWeight = FontWeight.Bold) }
+            }
+        } else {
+            Text(
+                "Advanced override is hidden. Tap DESTINEDFX 7 times only if support asks.",
+                color = TextMuted, fontSize = 10.sp,
+            )
         }
     }
 }
@@ -324,13 +410,13 @@ fun LightningBotConnectionState(
     ) {
         Text("BOT · $brand $mode", color = ElectricCyan, fontSize = 13.sp, fontWeight = FontWeight.Black,
             fontFamily = FontFamily.Monospace)
-        Text("Lightning Bridge not ready", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("MT5 terminal not ready", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text("Profile=$profile", color = TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         Text("URL=${url.ifBlank { "<not saved>" }}", color = TextSecondary, fontSize = 11.sp,
             fontFamily = FontFamily.Monospace)
         Text("Error=${message ?: snapshot?.connectionWarning ?: "No fresh MT5 state from the paired Bridge."}",
             color = LossRed, fontSize = 12.sp)
-        Text("No Render wake loop and no GitHub sign-in are used. A check is capped at 10 seconds.",
+        Text("A connection check is capped at 10 seconds. No broker password is asked.",
             color = TextMuted, fontSize = 10.sp)
         Button(
             onClick = onRecheck,
@@ -338,7 +424,7 @@ fun LightningBotConnectionState(
             modifier = Modifier.testTag("lightning_bot_recheck"),
         ) { Text("CHECK AGAIN", color = DarkBackground, fontWeight = FontWeight.Bold) }
         Text(
-            "If the studio restarted, copy the new App pairing link from the READY block and paste it on the next app launch.",
+            "If the studio restarted, open the new READY link from the terminal on this phone.",
             color = TextSecondary, fontSize = 12.sp,
         )
     }

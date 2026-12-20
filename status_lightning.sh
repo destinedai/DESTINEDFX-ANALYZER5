@@ -40,6 +40,15 @@ else
 fi
 
 echo
+echo "== MT5 login proof =="
+for f in "$LOGS"/mt5-login-*.log; do
+  [ -f "$f" ] || continue
+  grep -h '^MT5 LOGGED IN' "$f" 2>/dev/null | tail -1
+done | tail -1
+echo
+echo "== READY proof =="
+grep -h '^READY' "$LOGS/drive-final.log" 2>/dev/null | tail -1 || true
+echo
 echo "== Ports =="
 for port in "$BRIDGE_PORT" "$VNC_PORT" "$NOVNC_PORT"; do
   if ss -ltn 2>/dev/null | grep -q ":$port "; then

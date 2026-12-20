@@ -334,6 +334,7 @@ internal data class SavedAnalysis(
     val symbol: String,
     val timeframe: String,
     val signal: String,
+    val currentPrice: Double,
     val entry: Double,
     val stopLoss: Double,
     val takeProfit1: Double,
@@ -356,6 +357,7 @@ internal fun loadSavedAnalyses(context: Context): List<SavedAnalysis> {
                 symbol = item.optString("symbol"),
                 timeframe = item.optString("timeframe"),
                 signal = item.optString("signal"),
+                currentPrice = item.optDouble("current_price", item.optDouble("entry", 0.0)),
                 entry = item.optDouble("entry", 0.0),
                 stopLoss = item.optDouble("sl", 0.0),
                 takeProfit1 = item.optDouble("tp1", 0.0),
@@ -378,6 +380,7 @@ internal fun persistSavedAnalyses(context: Context, items: List<SavedAnalysis>) 
                 .put("symbol", item.symbol)
                 .put("timeframe", item.timeframe)
                 .put("signal", item.signal)
+                .put("current_price", item.currentPrice)
                 .put("entry", item.entry)
                 .put("sl", item.stopLoss)
                 .put("tp1", item.takeProfit1)
@@ -882,6 +885,7 @@ fun SimplifiedAnalyzerTab(
                                 symbol = symbol,
                                 timeframe = timeframe,
                                 signal = result.signal,
+                                currentPrice = result.currentPrice ?: displayedPrice ?: 0.0,
                                 entry = result.entry ?: displayedPrice ?: 0.0,
                                 stopLoss = result.stopLoss ?: 0.0,
                                 takeProfit1 = result.takeProfit1 ?: 0.0,
@@ -1011,6 +1015,7 @@ fun SimplifiedAnalyzerTab(
             title = { Text("${item.symbol} · ${item.timeframe} · ${item.signal}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr("Current price", "Prix actuel", "Precio actual") + " ${analyzerFormat(item.currentPrice, item.symbol)}", fontSize = 12.sp)
                     Text(tr("Entry", "Entrée", "Entrada") + " ${analyzerFormat(item.entry, item.symbol)}", fontSize = 12.sp)
                     Text("SL ${analyzerFormat(item.stopLoss, item.symbol)}", fontSize = 12.sp)
                     Text("TP1 ${analyzerFormat(item.takeProfit1, item.symbol)}", fontSize = 12.sp)
