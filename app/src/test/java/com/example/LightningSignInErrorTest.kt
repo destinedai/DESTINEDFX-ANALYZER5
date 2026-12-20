@@ -14,12 +14,11 @@ class LightningSignInErrorTest {
         assertTrue(message.contains("SWITCH ACCOUNT"))
     }
 
-    @Test fun unreachableBridgeKeepsExactReason() {
+    @Test fun unreachableHostShowsCleanReconnectingMessage() {
         val message = friendlyMt5LoginError(
             IllegalStateException("BRIDGE_UNREACHABLE: https://old.lightning.ai health/discovery failed")
         )
-        assertTrue(message.contains("BRIDGE_UNREACHABLE"))
-        assertTrue(message.contains("https://old.lightning.ai"))
+        assertEquals("Reconnecting… check your internet and tap SIGN IN again.", message)
     }
 
     @Test fun wrongPasswordStaysFriendly() {
@@ -29,7 +28,7 @@ class LightningSignInErrorTest {
         assertEquals("Wrong login, password, or server. Check and try again.", message)
     }
 
-    @Test fun httpFailureShowsEndpointAndStatus() {
+    @Test fun httpFailureShowsCleanReconnectingMessage() {
         val message = friendlyMt5LoginError(
             MT5RemoteBridgeClient.BridgeHttpException(
                 503,
@@ -37,8 +36,6 @@ class LightningSignInErrorTest {
                 "https://studio.lightning.ai/health/config"
             )
         )
-        assertTrue(message.contains("HTTP 503"))
-        assertTrue(message.contains("SERVICE_CONFIGURATION_NOT_READY"))
-        assertTrue(message.contains("https://studio.lightning.ai/health/config"))
+        assertEquals("Reconnecting… check your internet and tap SIGN IN again.", message)
     }
 }

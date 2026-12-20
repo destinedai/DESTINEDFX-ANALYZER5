@@ -820,11 +820,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
     suspend fun runBotCommand(action: String): String {
-        val client = bridge ?: return "BLOCKED: no Bridge client for $selectedMt5Broker $mt5Mode."
-        if (!client.hasPairing()) return "BLOCKED: Bridge is not paired. Open Bot and log in again."
+        val client = bridge ?: return "Select a broker account and sign in first."
+        if (!client.hasPairing()) return "Sign in to your MT5 account first."
         val snapshot = mt5Snapshot
         if (snapshot == null || !snapshot.connected || !snapshot.terminalOnline) {
-            return "BLOCKED: MT5 terminal is not running."
+            return "Reconnecting… try again in a few seconds."
         }
         val command = if (action == "CONTINUE") "RESUME" else action
         if (command == "STOP") {
@@ -1098,7 +1098,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     listOf(
                         "1. LOGIN — enter your MT5 account number, password and server, then tap SIGN IN.",
                         "2. TRADE — live balance, equity, margin and open positions update from MT5 every second.",
-                        "3. CLOSE — tap CLOSE on one position to send the close request through the Bridge.",
+                        "3. CLOSE — tap CLOSE on one position to send the close request to MT5.",
                         "4. NEW ORDER — choose volume, SL and TP, then BUY BY MARKET or SELL BY MARKET.",
                         "5. HISTORY — closed trades come from MT5 history. Tap a row for full details.",
                         "6. ACCOUNT — live metrics, LOGOUT and SWITCH ACCOUNT are on this tab.",
@@ -1129,19 +1129,13 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
         raw.contains("server", true) -> "Wrong server. Choose Deriv-Demo or Deriv-Live."
-        failure is MT5RemoteBridgeClient.BridgeHttpException -> buildString {
-            append("HTTP ").append(failure.status).append(' ').append(failure.safeDescription)
-            if (failure.endpoint.isNotBlank()) append(" at ").append(failure.endpoint)
-        }
-        raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ->
-            raw.take(240)
-        raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ->
-            "Bridge configuration is incomplete: SERVICE_CONFIGURATION_NOT_READY."
-        raw.contains("CONFIGURATION_REQUIRED", true) ->
-            "Bridge URL is not configured: CONFIGURATION_REQUIRED."
-        raw.contains("PER_USER_TERMINAL_ISOLATION", true) ->
-            "Lightning terminal slot is not ready: PER_USER_TERMINAL_ISOLATION_REQUIRED."
-        else -> raw.take(240).ifBlank { "Login failed. Check internet and try again." }
+        raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
+            raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
+            raw.contains("CONFIGURATION_REQUIRED", true) ||
+            raw.contains("PER_USER_TERMINAL_ISOLATION", true) ||
+            failure is MT5RemoteBridgeClient.BridgeHttpException ->
+            "Reconnecting… check your internet and tap SIGN IN again."
+        else -> "Login failed. Check your login, password and server, then try again."
     }
 }
 

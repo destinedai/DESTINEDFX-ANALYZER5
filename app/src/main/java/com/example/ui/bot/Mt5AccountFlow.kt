@@ -126,7 +126,7 @@ fun Mt5AccountPickerScreen(
         Text("Open a demo or live account, then sign in with the broker-issued login.",
             color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("DEMO" to "OPEN DEMO ACCOUNT", "LIVE" to "OPEN LIVE ACCOUNT").forEach { (mode, label) ->
+            listOf("DEMO" to "Open a demo account", "LIVE" to "Open a live account").forEach { (mode, label) ->
                 val active = selectedMode == mode
                 Button(
                     onClick = { onModeChange(mode) },
@@ -375,7 +375,7 @@ fun Mt5BrokerLoginScreen(
             }
         }
         Text(
-            "Your password goes only to your Lightning MT5 terminal. If the login, password or server is wrong, the exact MT5 error appears here.",
+            "Your password goes only to your MT5 terminal. If the login, password or server is wrong, the exact MT5 error appears here.",
             color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp,
         )
     }
