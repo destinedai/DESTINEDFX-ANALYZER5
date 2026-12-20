@@ -624,9 +624,15 @@ class MT5RemoteBridgeClient(
             }
         }
         val serviceConfiguration = checkServiceConfiguration()
+        // A Lightning studio may omit the management step-up key, so /health/config
+        // reports "incomplete" even though the local vault and execution are ready.
+        // The app-token login path is still owner-bound; other hosts stay strict.
+        val lightningHost = isLightningBridgeOrigin(baseUrl())
+        val configurationStatusReady = serviceConfiguration.serviceStatus == "configured" ||
+            (lightningHost && serviceConfiguration.serviceStatus == "incomplete")
         require(
             serviceConfiguration.httpReachable && serviceConfiguration.httpStatus == 200 &&
-                serviceConfiguration.serviceStatus == "configured" &&
+                configurationStatusReady &&
                 serviceConfiguration.database == "ok" && serviceConfiguration.managedExecution == "configured"
         ) { "SERVICE_CONFIGURATION_NOT_READY: the managed bridge database and execution configuration must be ready before broker credentials are submitted." }
         require(isManagedTerminalIsolationStatusAccepted(serviceConfiguration.perUserTerminalIsolation)) {
