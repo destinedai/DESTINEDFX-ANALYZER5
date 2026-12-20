@@ -616,8 +616,12 @@ class MT5RemoteBridgeClient(
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
         require(managedConfigured()) { "CONFIGURATION_REQUIRED" }
         val managementIdentityAssertion = managementIdentityAssertionProvider?.invoke().orEmpty()
-        require(managementIdentityAssertion.length >= 100) {
-            "MANAGEMENT_SIGN_IN_REQUIRED: sign in to the DestinedFX management account before registering broker credentials."
+        // Lightning pairing tokens are issued by the host itself; the saved app
+        // token is the owner proof there. Other hosts still require a signed identity.
+        if (!isLightningBridgeOrigin(baseUrl())) {
+            require(managementIdentityAssertion.length >= 100) {
+                "MANAGEMENT_SIGN_IN_REQUIRED: sign in to the DestinedFX management account before registering broker credentials."
+            }
         }
         val serviceConfiguration = checkServiceConfiguration()
         require(
@@ -1797,7 +1801,7 @@ class MT5RemoteBridgeClient(
             path: String,
             assertion: String?
         ) {
-            if (assertion == null) return
+            if (assertion.isNullOrBlank()) return
             require(method == "POST" && path in setOf(
                 "/v1/pairings",
                 "/v1/app/auto-pair",

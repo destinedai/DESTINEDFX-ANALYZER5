@@ -111,6 +111,12 @@ class MainActivity : FragmentActivity() {
         }
         com.example.autobot.AutoBotRuntime.init(this)
         com.example.autobot.AutoBotRuntime.routeTo(intent?.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
         enableEdgeToEdge()
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
 

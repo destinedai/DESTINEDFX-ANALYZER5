@@ -69,6 +69,40 @@ class MT5AnalyzerMathTest {
         assertNotEquals("—", plan.rewardRisk)
     }
 
+
+    @Test fun levelsNeverBlankWhenAtrAndStructureAreMissing() {
+        val insight = MT5AnalyzerInsight(
+            trend = "NEUTRAL",
+            confidence = 20,
+            reason = "Waiting for enough completed candles.",
+            atr = null,
+        )
+        val plan = buildAnalyzerPlan(insight, "VOLATILITY75", 1_234.56)
+        assertEquals("WAIT", plan.signal)
+        assertEquals("NEUTRAL", plan.bias)
+        assertEquals(1_234.56, plan.entry!!, 0.000001)
+        assertTrue(plan.stopLoss!! > 0.0)
+        assertTrue(plan.stopLoss!! < plan.entry!!)
+        assertTrue(plan.takeProfit1!! > plan.entry!!)
+        assertTrue(plan.takeProfit2!! > plan.takeProfit1!!)
+        assertEquals("1 : 2.0", plan.rewardRisk)
+    }
+
+    @Test fun directionalBiasIsReportedSeparatelyFromTradeSignal() {
+        val insight = MT5AnalyzerInsight(
+            trend = "SELL",
+            confidence = 70,
+            reason = "SELL setup",
+            stopLoss = 1.1700,
+            atr = 0.0010,
+        )
+        val plan = buildAnalyzerPlan(insight, "EURUSD", 1.1600)
+        assertEquals("SELL", plan.signal)
+        assertEquals("BEARISH", plan.bias)
+        assertTrue(plan.stopLoss!! > plan.entry!!)
+        assertTrue(plan.takeProfit1!! < plan.entry!!)
+    }
+
     @Test fun insufficientMT5BarsRemainNeutral() {
         val result = MT5AnalyzerMath.analyze(
             livePrice, bars("M15", 0.001).take(10) + bars("H1", 0.001), "M15"

@@ -63,7 +63,7 @@ import com.destinedfx.core.autobot.NotificationTarget
 
 @Composable
 fun DestinedFXApp(viewModel: DestinedFXViewModel) {
-    LightningPairingGate(viewModel) {
+    SilentBridgeBootstrap(viewModel) {
         DestinedFXAppContent(viewModel)
     }
 }

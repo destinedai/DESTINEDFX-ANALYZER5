@@ -145,6 +145,12 @@ class MT5RemoteBridgeClientTest {
     }
 
 
+    @Test fun blankManagementIdentityAddsNoHeaderForLightningAppTokenLogin() {
+        val builder = Request.Builder().url("https://bridge.example.com")
+        MT5RemoteBridgeClient.addManagementIdentityHeader(builder, "POST", "/v1/app/login", "")
+        assertEquals(null, builder.build().header("X-Management-Identity"))
+    }
+
     @Test fun managementIdentityHeaderIsLimitedToSignedProfileLifecycleRequests() {
         val validAssertion = "header.payload.signature_" + "x".repeat(120)
         val builder = Request.Builder().url("https://bridge.example.com")

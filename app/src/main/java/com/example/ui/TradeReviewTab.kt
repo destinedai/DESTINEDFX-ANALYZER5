@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -352,7 +353,7 @@ fun TradeReviewTab(
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun load(mode: String): ModeState {
-        val snapshot = loadSnapshot(mode)
+        val snapshot = withTimeoutOrNull(3_000L) { loadSnapshot(mode) }
         return if (snapshot == null || !snapshot.isReviewReady()) ModeState.NotLoggedIn
         else ModeState.Ready(
             snapshot,

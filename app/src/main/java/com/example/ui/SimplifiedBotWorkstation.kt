@@ -774,10 +774,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         error = message?.contains("failed", ignoreCase = true) == true,
     )
 
-    if (broker.usesManagedMt5Terminal && !connected) {
-        Text("No connection — Check internet", color = LossRed, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-    }
-
     suspend fun wakeCodespacesHostForMt5(
         client: MT5RemoteBridgeClient,
         reportStage: (com.example.ui.bot.ConnectStage) -> Unit,
@@ -842,30 +838,51 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
     if (!connected) {
-        LightningBotConnectionState(
-            viewModel = viewModel,
-            bridge = bridge,
-            profile = mt5Profile,
-            brand = selectedMt5Broker,
-            mode = mt5Mode,
-            snapshot = mt5Snapshot,
+        Mt5ManualLoginScreen(
+            initialLogin = login,
+            initialServer = server,
+            initialMode = mt5Mode,
+            busy = busy,
             message = message,
-            onRecheck = {
-                scope.launch {
+            onSignIn = { typedLogin, typedPassword, typedServer, save ->
+                if (!busy) scope.launch {
                     busy = true
-                    val client = bridge
-                    if (client == null) {
-                        message = "No Lightning Bridge client for $selectedMt5Broker $mt5Mode."
-                    } else {
-                        runCatching { client.state() }
-                            .onSuccess {
-                                mt5Snapshot = it
-                                mt5SnapshotReceivedAtMs = System.currentTimeMillis()
-                                message = null
-                            }
-                            .onFailure { message = it.message ?: "Bridge check failed." }
+                    message = null
+                    val mode = if (typedServer.contains("live", ignoreCase = true)) "LIVE" else "DEMO"
+                    val profile = "DERIV_$mode"
+                    try {
+                        viewModel.adoptVerifiedMt5AccountProfile("DERIV", mode)
+                        val client = mt5Client(profile, mode, "DERIV")
+                        var snapshot = client.registerManagedAccount(
+                            login = typedLogin,
+                            password = typedPassword,
+                            server = typedServer,
+                            accessType = "MASTER",
+                            consent = true,
+                            savePasswordLocally = save,
+                        )
+                        mt5Snapshot = snapshot
+                        mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                        viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
+                        for (attempt in 0 until 15) {
+                            if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
+                            delay(1_000L)
+                            snapshot = runCatching { client.state() }.getOrElse { snapshot }
+                            mt5Snapshot = snapshot
+                            mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                        }
+                        if (snapshot.connected && snapshot.terminalOnline) {
+                            login = typedLogin
+                            server = typedServer
+                            message = null
+                        } else {
+                            message = "Login accepted. MT5 is still starting. Wait a few seconds."
+                        }
+                    } catch (failure: Exception) {
+                        message = friendlyMt5LoginError(failure)
+                    } finally {
+                        busy = false
                     }
-                    busy = false
                 }
             },
         )
@@ -998,6 +1015,24 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 TextButton(onClick = { if (!busy) showTradeHelp = false }) { Text("CLOSE") }
             }
         )
+    }
+}
+
+internal fun friendlyMt5LoginError(failure: Throwable): String {
+    val raw = failure.message.orEmpty()
+    return when {
+        raw.contains("password", true) || raw.contains("AUTH", true) ||
+            raw.contains("INVALID_ACCOUNT", true) || raw.contains("INVALID_LOGIN", true) ->
+            "Wrong login, password, or server. Check and try again."
+        raw.contains("server", true) -> "Wrong server. Choose Deriv-Demo or Deriv-Live."
+        raw.contains("MANAGEMENT_SIGN_IN_REQUIRED", true) ->
+            "Bridge is not ready for this phone yet. Try again in a moment."
+        raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
+            raw.contains("CONFIGURATION_REQUIRED", true) ->
+            "Bridge is still starting. Try again in a moment."
+        raw.contains("PER_USER_TERMINAL_ISOLATION", true) ->
+            "Lightning terminal slot is not ready. Try again in a moment."
+        else -> raw.take(200).ifBlank { "Login failed. Check internet and try again." }
     }
 }
 

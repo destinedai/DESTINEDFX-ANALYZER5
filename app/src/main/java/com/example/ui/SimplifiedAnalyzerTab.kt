@@ -198,6 +198,7 @@ private fun analyzerPublicQuote(map: Map<String, MarketTicker>, symbol: String):
 
 internal data class AnalyzerPlan(
     val signal: String,
+    val bias: String,
     val currentPrice: Double?,
     val entry: Double?,
     val stopLoss: Double?,
@@ -223,8 +224,12 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
     // They are labelled REFERENCE and cannot be traded until the signal is actionable.
     val referenceLong = insight.trend != "SELL"
     val atr = insight.atr?.takeIf { it.isFinite() && it > 0.0 }
+    val fallbackRisk = entry?.let { px -> (px * 0.005).coerceAtLeast(0.0000001) }
     val stop = insight.stopLoss?.takeIf { it.isFinite() && it > 0.0 }
-        ?: entry?.let { px -> atr?.let { a -> if (referenceLong) px - a * 1.5 else px + a * 1.5 } }
+        ?: entry?.let { px ->
+            val distance = atr?.times(1.5) ?: fallbackRisk ?: 0.0
+            if (referenceLong) px - distance else px + distance
+        }?.takeIf { it.isFinite() && it > 0.0 }
     val risk = if (entry != null && stop != null) kotlin.math.abs(entry - stop) else null
     val validRisk = risk?.takeIf { it.isFinite() && it > 0.0 }
     val tp1 = if (entry != null && validRisk != null) {
@@ -308,6 +313,11 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
     }
     return AnalyzerPlan(
         signal = signal,
+        bias = when (insight.trend) {
+            "BUY" -> "BULLISH"
+            "SELL" -> "BEARISH"
+            else -> "NEUTRAL"
+        },
         currentPrice = entry,
         entry = entry,
         stopLoss = stop,
@@ -325,6 +335,70 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
 // ---------------------------------------------------------------------------------------------
 // Saved analysis storage: phone storage only, JSON, no network.
 // ---------------------------------------------------------------------------------------------
+
+private const val ANALYZER_CACHE_PREFS = "destinedfx_analyzer_cache"
+private const val ANALYZER_CACHE_KEY = "last"
+
+internal data class CachedAnalyzer(
+    val symbol: String,
+    val timeframe: String,
+    val plan: AnalyzerPlan,
+    val savedAtMs: Long,
+)
+
+internal fun saveAnalyzerCache(context: Context, plan: AnalyzerPlan, symbol: String, timeframe: String, price: Double?, savedAtMs: Long) {
+    val payload = JSONObject()
+        .put("symbol", symbol)
+        .put("timeframe", timeframe)
+        .put("saved_at", savedAtMs)
+        .put("signal", plan.signal)
+        .put("bias", plan.bias)
+        .put("current_price", plan.currentPrice ?: price ?: 0.0)
+        .put("entry", plan.entry ?: 0.0)
+        .put("sl", plan.stopLoss ?: 0.0)
+        .put("tp1", plan.takeProfit1 ?: 0.0)
+        .put("tp2", plan.takeProfit2 ?: 0.0)
+        .put("rr", plan.rewardRisk)
+        .put("confidence", plan.confidence)
+        .put("reason", plan.reason)
+        .put("plan_reason", plan.planReason)
+        .put("lines", JSONArray(plan.lines))
+    context.getSharedPreferences(ANALYZER_CACHE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(ANALYZER_CACHE_KEY, payload.toString()).apply()
+}
+
+internal fun loadAnalyzerCache(context: Context): CachedAnalyzer? {
+    val raw = context.getSharedPreferences(ANALYZER_CACHE_PREFS, Context.MODE_PRIVATE)
+        .getString(ANALYZER_CACHE_KEY, null) ?: return null
+    return runCatching {
+        val item = JSONObject(raw)
+        val symbol = item.optString("symbol").ifBlank { return null }
+        val timeframe = item.optString("timeframe").ifBlank { return null }
+        val entry = item.optDouble("entry", 0.0).takeIf { it > 0.0 }
+        if (entry == null) return null
+        val linesArray = item.optJSONArray("lines")
+        val lines = (0 until (linesArray?.length() ?: 0)).mapNotNull { linesArray?.optString(it) }
+        CachedAnalyzer(
+            symbol = symbol,
+            timeframe = timeframe,
+            plan = AnalyzerPlan(
+                signal = item.optString("signal", "WAIT"),
+                bias = item.optString("bias", "NEUTRAL"),
+                currentPrice = item.optDouble("current_price", entry).takeIf { it > 0.0 } ?: entry,
+                entry = entry,
+                stopLoss = item.optDouble("sl", 0.0).takeIf { it > 0.0 },
+                takeProfit1 = item.optDouble("tp1", 0.0).takeIf { it > 0.0 },
+                takeProfit2 = item.optDouble("tp2", 0.0).takeIf { it > 0.0 },
+                rewardRisk = item.optString("rr", "—"),
+                confidence = item.optInt("confidence", 0),
+                lines = lines,
+                reason = item.optString("reason"),
+                planReason = item.optString("plan_reason", item.optString("reason")),
+            ),
+            savedAtMs = item.optLong("saved_at", 0L),
+        )
+    }.getOrNull()
+}
 
 private const val SAVED_ANALYSES_PREFS = "destinedfx_saved_analyses"
 private const val SAVED_ANALYSES_KEY = "items"
@@ -410,27 +484,41 @@ fun SimplifiedAnalyzerTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // MT5 quote first when logged in, public live feed otherwise. The chart uses the
-    // same broker-first source so Quotes, Chart and Trade do not disagree.
-    val publicTickers by viewModel.tickers.collectAsStateWithLifecycle()
+    // Broker MT5 quote first when logged in, public live feed otherwise. Both flow
+    // through viewModel.tickers so Analyzer, Quotes and Trade use the same price.
+    val marketTickers by viewModel.tickers.collectAsStateWithLifecycle()
     val analyzerBroker by viewModel.selectedAnalyzerMt5BrokerBrand.collectAsStateWithLifecycle()
     val analyzerMode by viewModel.selectedAnalyzerMt5Mode.collectAsStateWithLifecycle()
     val mt5Snapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
+    val livePairs = remember(mt5Snapshot) {
+        (mt5Snapshot?.brokerQuotes.orEmpty().map { it.symbol } + analyzerPairs)
+            .filter { it.isNotBlank() }.distinct()
+    }
 
     val selectedPair by viewModel.selectedTicker.collectAsStateWithLifecycle()
     val topTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
+    val cachedAnalyzer = remember { loadAnalyzerCache(context) }
     // A tap on a Quotes row selects the pair here, and the chart loads that pair.
-    var symbol by remember { mutableStateOf(selectedPair.replace("/", "").uppercase(Locale.ROOT)) }
-    var timeframe by remember { mutableStateOf(topTimeframe) }
+    var symbol by remember {
+        mutableStateOf(cachedAnalyzer?.symbol ?: selectedPair.replace("/", "").uppercase(Locale.ROOT))
+    }
+    var timeframe by remember { mutableStateOf(cachedAnalyzer?.timeframe ?: topTimeframe) }
+    var bars by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
+    var plan by remember { mutableStateOf(cachedAnalyzer?.plan) }
+    var cacheShownAtMs by remember { mutableStateOf(cachedAnalyzer?.savedAtMs ?: 0L) }
     LaunchedEffect(selectedPair) {
         val pair = selectedPair.replace("/", "").uppercase(Locale.ROOT)
-        if (pair.isNotBlank() && pair != symbol) symbol = pair
+        if (pair.isNotBlank() && pair != symbol) {
+            symbol = pair
+            plan = null
+        }
     }
     LaunchedEffect(topTimeframe) {
-        if (topTimeframe != timeframe) timeframe = topTimeframe
+        if (topTimeframe != timeframe) {
+            timeframe = topTimeframe
+            plan = null
+        }
     }
-    var bars by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
-    var plan by remember { mutableStateOf<AnalyzerPlan?>(null) }
     var analyzing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var savedItems by remember { mutableStateOf(loadSavedAnalyses(context)) }
@@ -452,7 +540,7 @@ fun SimplifiedAnalyzerTab(
         }
     }
 
-    val ticker = analyzerPublicQuote(publicTickers, symbol)
+    val ticker = analyzerPublicQuote(marketTickers, symbol)
     val live = analyzerIsLive(ticker, nowMs)
     val bid = ticker?.bid?.takeIf { it.isFinite() && it > 0.0 }
     val ask = ticker?.ask?.takeIf { it.isFinite() && it > 0.0 }
@@ -486,7 +574,6 @@ fun SimplifiedAnalyzerTab(
 
     LaunchedEffect(symbol, timeframe) {
         bars = emptyList()
-        plan = null
         while (true) {
             val primary = viewModel.ensureChartCandles(symbol, timeframe)
             val higherBars = if (higher != timeframe) viewModel.ensureChartCandles(symbol, higher) else emptyList()
@@ -511,6 +598,7 @@ fun SimplifiedAnalyzerTab(
                 if (price == null || marketClosed) {
                     val insight = MT5AnalyzerMath.analyze(null, bars, timeframe)
                     plan = buildAnalyzerPlan(insight, symbol, null)
+                    saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                     message = if (marketClosed) "Market is closed. The last real price is shown." else
                         "Waiting for live feed..."
                 } else {
@@ -529,6 +617,7 @@ fun SimplifiedAnalyzerTab(
                         MT5AnalyzerMath.analyze(price, readyBars, timeframe)
                     }
                     plan = buildAnalyzerPlan(insight, symbol, price)
+                    saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                 }
                 com.example.autobot.AutoBotRuntime.timing(
                     "Analyzer $symbol $timeframe",
@@ -665,7 +754,7 @@ fun SimplifiedAnalyzerTab(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                analyzerPairs.forEach { pair ->
+                livePairs.forEach { pair ->
                     val active = pair == symbol
                     Text(
                         pair,
@@ -677,8 +766,9 @@ fun SimplifiedAnalyzerTab(
                             .clickable {
                                 if (pair != symbol) {
                                     symbol = pair
+                                    plan = null
                                     viewModel.selectTicker(
-                                        if (pair.length >= 6) pair.take(3) + "/" + pair.substring(3) else pair
+                                        if (pair.matches(Regex("[A-Z]{6}"))) pair.take(3) + "/" + pair.substring(3) else pair
                                     )
                                 }
                             }
@@ -701,7 +791,7 @@ fun SimplifiedAnalyzerTab(
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier
                             .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
-                            .clickable { if (tf != timeframe) { timeframe = tf; viewModel.selectTimeframe(tf) } }
+                            .clickable { if (tf != timeframe) { timeframe = tf; plan = null; viewModel.selectTimeframe(tf) } }
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                             .testTag("analyzer_tf_$tf")
                     )
@@ -725,6 +815,16 @@ fun SimplifiedAnalyzerTab(
                 Text(
                     "Spread " + (if (bid != null && ask != null) String.format(Locale.US, "%.1f", (ask - bid) / analyzerPipSize(symbol)) else "—"),
                     color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                )
+            }
+            if (!live) {
+                val lastAt = ticker?.lastUpdateMillis?.takeIf { it > 0L }
+                    ?: cacheShownAtMs.takeIf { it > 0L }
+                Text(
+                    "Last price" + (lastAt?.let { " • " + SimpleDateFormat("dd MMM HH:mm:ss", Locale.US).format(Date(it)) } ?: "") +
+                        " — refreshing silently",
+                    color = WarningAmber, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.testTag("analyzer_stale_price"),
                 )
             }
         }
@@ -774,6 +874,13 @@ fun SimplifiedAnalyzerTab(
                         )
                         Spacer(Modifier.weight(1f))
                         Column(horizontalAlignment = Alignment.End) {
+                            Text("BIAS", color = TextMuted, fontSize = 9.sp)
+                            Text(result.bias, color = when (result.bias) {
+                                "BULLISH" -> ProfitGreen
+                                "BEARISH" -> LossRed
+                                else -> WarningAmber
+                            }, fontSize = 12.sp, fontWeight = FontWeight.Black,
+                                modifier = Modifier.testTag("analyzer_bias"))
                             Text(tr("CONFIDENCE", "CONFIANCE", "CONFIANZA"), color = TextMuted, fontSize = 9.sp)
                             Text("${result.confidence}%", color = TextPrimary, fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
@@ -812,6 +919,9 @@ fun SimplifiedAnalyzerTab(
                             modifier = Modifier.testTag("analyzer_blocker_reason"))
                         Text(tr("Reference levels show the math from current price and ATR. They are not tradeable until the blocker above clears.", "Les niveaux de référence viennent du prix actuel et de l'ATR. Ils ne sont pas négociables tant que le blocage reste actif.", "Los niveles de referencia usan el precio actual y el ATR. No son operables mientras el bloqueo siga activo."), color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
                     }
+                    Text(tr("REASON", "RAISON", "RAZÓN"), color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text(result.reason, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
+                        modifier = Modifier.testTag("analyzer_reason"))
                     Text(tr("WHY", "POURQUOI", "POR QUÉ"), color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     result.lines.take(5).forEach { line ->
                         Text("• $line", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
@@ -948,6 +1058,7 @@ fun SimplifiedAnalyzerTab(
                 symbol = symbol,
                 timeframe = timeframe,
                 livePrice = displayedPrice,
+                levels = plan,
                 chartStyle = chartStyle,
                 overlays = indicators,
                 modifier = Modifier.fillMaxSize()
@@ -1321,6 +1432,7 @@ private fun AnalyzerCandlestickChart(
     symbol: String,
     timeframe: String,
     livePrice: Double?,
+    levels: AnalyzerPlan? = null,
     chartStyle: String = "CANDLE",
     overlays: Set<String> = emptySet(),
     modifier: Modifier = Modifier
@@ -1392,7 +1504,10 @@ private fun AnalyzerCandlestickChart(
                 val bottom = size.height - 8.dp.toPx()
                 val plotWidth = size.width - axisWidth
                 val plotHeight = bottom - top
-                val prices = visible.flatMap { listOf(it.high, it.low) } + listOfNotNull(livePrice)
+                val levelValues = listOfNotNull(
+                    levels?.entry, levels?.stopLoss, levels?.takeProfit1, levels?.takeProfit2
+                )
+                val prices = visible.flatMap { listOf(it.high, it.low) } + listOfNotNull(livePrice) + levelValues
                 val rawLow = prices.min()
                 val rawHigh = prices.max()
                 val rawRange = (rawHigh - rawLow).takeIf { it.isFinite() && it > 0.0 } ?: (rawHigh * 0.001)
@@ -1472,6 +1587,21 @@ private fun AnalyzerCandlestickChart(
                     drawPath(overlayPath(bands.map { it.first }), TextSecondary, style = Stroke(width = 0.9.dp.toPx()))
                     drawPath(overlayPath(bands.map { it.second }), TextSecondary, style = Stroke(width = 0.9.dp.toPx()))
                 }
+
+                fun drawLevel(priceValue: Double?, color: Color, label: String) {
+                    val value = priceValue?.takeIf { it.isFinite() && it > 0.0 } ?: return
+                    val py = y(value)
+                    drawLine(color, Offset(0f, py), Offset(plotWidth, py), strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f)))
+                    drawRect(DarkSurface.copy(alpha = 0.82f), Offset(2.dp.toPx(), py - 12.dp.toPx()),
+                        Size(78.dp.toPx(), 14.dp.toPx()))
+                    labelPaint.color = color.toArgb()
+                    native.drawText(label, 5.dp.toPx(), py - 2.dp.toPx(), labelPaint)
+                }
+                drawLevel(levels?.entry, ElectricCyan, "ENTRY")
+                drawLevel(levels?.stopLoss, LossRed, "SL")
+                drawLevel(levels?.takeProfit1, ProfitGreen, "TP1")
+                drawLevel(levels?.takeProfit2, ProfitGreen, "TP2")
 
                 livePrice?.let { price ->
                     val py = y(price)

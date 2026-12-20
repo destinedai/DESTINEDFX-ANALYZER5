@@ -886,7 +886,7 @@ private fun NewOrderTicket(
                 }
                 if (ui.secondarySymbols.isNotEmpty()) {
                     Text(
-                        "Bridge manual orders use the EA primary symbol. Other configured symbols stay on the EA scan.",
+                        "Manual orders use the primary symbol. Other configured symbols stay on the scan.",
                         color = TextMuted, fontSize = 8.5.sp, lineHeight = 12.sp,
                     )
                 }

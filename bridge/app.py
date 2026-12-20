@@ -385,6 +385,21 @@ def validate_lightning_bridge_url(raw):
     except (TypeError,ValueError):
         return None
 
+def is_lightning_request(request):
+    """True when the request arrived through a Lightning AI public host.
+
+    Lightning pairing tokens are issued by the local host itself, so the app
+    token is the owner proof there. Public/Codespaces deployments still require
+    a signed management identity for broker credentials.
+    """
+    try:
+        raw=(request.headers.get('x-forwarded-host') or request.headers.get('host') or '')
+        host=raw.split(',')[0].strip().lower().split(':')[0].rstrip('.')
+        return any(host==domain or host.endswith('.'+domain) for domain in LIGHTNING_HOST_DOMAINS)
+    except Exception:
+        return False
+
+
 def _load_main_registration_state():
     try:
         path=Path(MAIN_REGISTRATION_FILE)
@@ -2701,7 +2716,7 @@ def record_demo_soak_heartbeat(c,p,managed,job,worker,payload,received,day_utc):
 
 @app.post('/v1/app/login',status_code=202)
 @app.post('/v1/app/managed-account',status_code=202)
-def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None),
+def managed_account(request:Request, x:ManagedAccount, authorization:str|None=Header(default=None),
                     x_management_identity:str|None=Header(default=None)):
     require_demo_registration_storage(x.account_mode)
     # In Linux host mode, accept enrolment only after the root host agent has
@@ -2726,11 +2741,16 @@ def managed_account(x:ManagedAccount, authorization:str|None=Header(default=None
                 raise HTTPException(409,detail={'code':code,'message':message,'active_slots':active if isinstance(active,int) and not isinstance(active,bool) else 0,'max_slots':maximum if isinstance(maximum,int) and not isinstance(maximum,bool) else 0})
     p=auth(authorization,'app')
     if not x_management_identity:
-        raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_REQUIRED','message':'Re-authenticate to the DestinedFX management account before registering broker credentials'})
-    identity=_management_identity_claims(x_management_identity)
-    if (not p['owner_subject'] or not p['owner_tenant'] or
-        identity['sub']!=p['owner_subject'] or identity['tenant_id']!=p['owner_tenant']):
-        raise HTTPException(403,detail={'code':'MANAGEMENT_IDENTITY_MISMATCH','message':'The current management user does not own this account pairing'})
+        # A Lightning Studio pairing token is issued by the host itself
+        # (/v1/pairing/auto), so the authenticated app token is the owner proof.
+        # Codespaces/public deployments still require a signed management identity.
+        if not is_lightning_request(request):
+            raise HTTPException(401,detail={'code':'MANAGEMENT_IDENTITY_REQUIRED','message':'Re-authenticate to the DestinedFX management account before registering broker credentials'})
+    else:
+        identity=_management_identity_claims(x_management_identity)
+        if (not p['owner_subject'] or not p['owner_tenant'] or
+            identity['sub']!=p['owner_subject'] or identity['tenant_id']!=p['owner_tenant']):
+            raise HTTPException(403,detail={'code':'MANAGEMENT_IDENTITY_MISMATCH','message':'The current management user does not own this account pairing'})
     fernet,worker_secret=managed_config()
     if not x.consent or x.access_type not in ('MASTER','INVESTOR') or x.account_mode not in (None,'DEMO','LIVE') or not x.login.isdigit() or not 1 <= len(x.login) <= 20 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',x.server) or any(ord(ch)<32 or ord(ch)==127 for ch in x.password): raise HTTPException(422,'Consent, account number, exact server name, account mode, and valid access_type are required')
     brand=x.broker_brand.strip().upper()

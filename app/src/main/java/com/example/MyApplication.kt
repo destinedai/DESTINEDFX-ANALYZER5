@@ -466,7 +466,7 @@ class MyApplication : Application() {
                         }
                     }
                 }
-                delay(15_000L)
+                delay(5_000L)
             }
         }
     }
