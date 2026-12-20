@@ -26,8 +26,6 @@ on:
       - 'app/src/main/java/com/example/data/market/MarketDataRepositoryImpl.kt'
       - 'app/src/main/java/com/example/domain/usecase/impl/SignalGenerationUseCaseImpl.kt'
       - 'app/src/test/java/com/example/MarketDataSafetyTest.kt'
-      - 'scripts/destinedfx_readiness_audit.py'
-      - 'scripts/test_destinedfx_readiness_audit.py'
       - 'README.md'
       - '.github/workflows/codespaces-deployment.yml'
   pull_request:
@@ -53,11 +51,14 @@ on:
       - 'app/src/main/java/com/example/data/market/MarketDataRepositoryImpl.kt'
       - 'app/src/main/java/com/example/domain/usecase/impl/SignalGenerationUseCaseImpl.kt'
       - 'app/src/test/java/com/example/MarketDataSafetyTest.kt'
-      - 'scripts/destinedfx_readiness_audit.py'
-      - 'scripts/test_destinedfx_readiness_audit.py'
       - 'README.md'
       - '.github/workflows/codespaces-deployment.yml'
   workflow_dispatch:
+
+concurrency:
+  # Coalesce push and pull_request diagnostics for the same branch.
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
