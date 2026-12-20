@@ -465,6 +465,8 @@ fun SimplifiedAnalyzerTab(
         }
     }
     var analyzing by remember { mutableStateOf(false) }
+    var symbolQuery by remember { mutableStateOf("") }
+    var analysisMs by remember { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var savedItems by remember { mutableStateOf(loadSavedAnalyses(context)) }
     var openSaved by remember { mutableStateOf<SavedAnalysis?>(null) }
@@ -552,6 +554,7 @@ fun SimplifiedAnalyzerTab(
                     plan = buildAnalyzerPlan(insight, symbol, price)
                     saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                 }
+                analysisMs = SystemClock.uptimeMillis() - started
                 com.example.autobot.AutoBotRuntime.timing(
                     "Analyzer $symbol $timeframe",
                     SystemClock.uptimeMillis() - started,
@@ -683,11 +686,20 @@ fun SimplifiedAnalyzerTab(
                     modifier = Modifier.testTag("analyzer_feed_reason"),
                 )
             }
+            OutlinedTextField(
+                value = symbolQuery,
+                onValueChange = { symbolQuery = it.trim().uppercase(Locale.ROOT).take(20) },
+                label = { Text("Search symbol") },
+                placeholder = { Text("BTCUSD, XAUUSD, EURUSD, Volatility…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("analyzer_symbol_search"),
+            )
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                livePairs.forEach { pair ->
+                livePairs.filter { symbolQuery.isBlank() || it.contains(symbolQuery, true) }
+                    .ifEmpty { livePairs }.forEach { pair ->
                     val active = pair == symbol
                     Text(
                         pair,
@@ -822,7 +834,11 @@ fun SimplifiedAnalyzerTab(
                     }
                     Row(Modifier.fillMaxWidth()) {
                         AnalyzerLevel(tr("CURRENT PRICE", "PRIX ACTUEL", "PRECIO ACTUAL"),
-                            analyzerFormat(result.currentPrice, symbol), TextPrimary, Modifier.weight(1f))
+                            analyzerFormat(displayedPrice ?: result.currentPrice, symbol), TextPrimary, Modifier.weight(1f))
+                        analysisMs?.let { ms ->
+                            AnalyzerLevel("ANALYSIS", String.format(Locale.US, "%.2fs", ms / 1000.0),
+                                ElectricCyan, Modifier.weight(1f))
+                        }
                     }
                     if (result.signal == "WAIT") {
                         Text(result.planReason, color = WarningAmber, fontSize = 11.sp, lineHeight = 15.sp,
@@ -850,7 +866,7 @@ fun SimplifiedAnalyzerTab(
                     Text(result.reason, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
                         modifier = Modifier.testTag("analyzer_reason"))
                     Text(tr("WHY", "POURQUOI", "POR QUÉ"), color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                    result.lines.take(5).forEach { line ->
+                    result.lines.take(10).forEach { line ->
                         Text("• $line", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -980,7 +996,58 @@ fun SimplifiedAnalyzerTab(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
             )
         }
-        // 5. Saved analysis list
+        // 5. SMC/ICT strategies in the engine, with live concept checklist
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+                .testTag("analyzer_strategies")
+        ) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("SMC / ICT STRATEGIES", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                listOf(
+                    "Smart Money Concepts (SMC)" to "HH/HL/LH/LL structure, BOS, CHoCH, unmitigated Order Block + FVG, HTF bias with LTF entry.",
+                    "SMC Liquidity & Stop Hunts" to "Liquidity sweep/grab and inducement, then reversal confirmation at the POI retest.",
+                    "ICT Silver Bullet" to "Killzone/session timing, liquidity sweep, FVG displacement, premium/discount + OTE entry.",
+                ).forEach { (name, desc) ->
+                    Text(name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(desc, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                }
+                Text("CONCEPTS CHECKED EVERY ANALYSIS", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                val read = listOfNotNull(
+                    plan?.htfStructure, plan?.ltfConfirmation, plan?.liquidityTaken,
+                    plan?.poi, plan?.premiumDiscount, plan?.ote, plan?.killzone, plan?.reason,
+                ).joinToString(" ").uppercase(Locale.ROOT)
+                listOf(
+                    "HH/HL/LH/LL" to listOf("HH", "HL", "LH", "LL"),
+                    "BOS" to listOf("BOS"),
+                    "CHoCH" to listOf("CHOCH"),
+                    "Liquidity sweep" to listOf("SWEEP", "SWEPT", "LIQUIDITY"),
+                    "Inducement" to listOf("INDUCEMENT"),
+                    "FVG" to listOf("FVG"),
+                    "Order Block" to listOf("ORDER BLOCK"),
+                    "Breaker / mitigation" to listOf("BREAKER", "MITIGAT"),
+                    "Premium / discount" to listOf("PREMIUM", "DISCOUNT", "EQUILIBRIUM"),
+                    "OTE" to listOf("OTE"),
+                    "Retest" to listOf("RETEST"),
+                    "Killzone / session" to listOf("KILLZONE", "SESSION", "LONDON", "NEW YORK", "TOKYO", "SYDNEY"),
+                    "HTF bias + LTF entry" to listOf("HTF", "LTF"),
+                ).forEach { (concept, keys) ->
+                    val hit = plan != null && keys.any { read.contains(it) }
+                    Text(
+                        (if (hit) "✓ " else "• ") + concept,
+                        color = if (hit) ProfitGreen else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (hit) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+                if (plan == null) {
+                    Text("Press ANALYZE — triggered concepts light up here.", color = TextMuted, fontSize = 10.sp)
+                }
+            }
+        }
+
+        // 6. Saved analysis list
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
             shape = RoundedCornerShape(6.dp),
