@@ -71,3 +71,38 @@ def test_codespaces_demo_command_waits_for_guarded_public_bridge_and_api():
     assert "http://127.0.0.1:8787/health/ready" in script
     assert "Codespaces DEMO host is ready" in script
     assert "gh codespace ports visibility" not in script
+
+
+def test_management_api_readiness_adopts_only_the_verified_existing_listener():
+    start = (ROOT / "deploy/codespaces/start.sh").read_text(encoding="utf-8")
+    helper = (ROOT / "deploy/codespaces/management_api_process.py").read_text(encoding="utf-8")
+    assert "management_api_process_matches()" in start
+    assert "management_api_listener_owned_by_pid()" in start
+    assert "management_api_listener_pid()" in start
+    assert "management_api_process.py" in start
+    assert 'management_api_process_matches "$MANAGEMENT_API_PID" "$EUID"' in start
+    assert 'management_api_listener_owned_by_pid "$MANAGEMENT_API_PID"' in start
+    assert 'track_pid "$MANAGEMENT_API_PID" "uvicorn app.main:app"' in start
+    assert "Adopting verified existing Management API listener PID" in start
+    assert "refusing to kill or replace it" in start
+    assert "find_management_api_listener" in helper
+    assert 'args[2] != "app.main:app"' in helper
+    assert 'option_value("--host") == "127.0.0.1"' in helper
+    assert 'option_value("--port") == "8010"' in helper
+    assert 'process_cwd != os.path.realpath(expected_cwd)' in helper
+    assert '--cwd "$ROOT/backend"' in start
+    assert 'kill "$MANAGEMENT_API_PID"' not in start
+
+
+def test_post_start_registration_is_owned_by_supervised_start_script():
+    wrapper = (ROOT / "codespaces/start-live-bridge.sh").read_text(encoding="utf-8")
+    assert 'bash "$ROOT/deploy/codespaces/start-demo.sh" --background' in wrapper
+    assert "register_main_bridge.py" not in wrapper
+    assert "setsid bash -c" not in wrapper
+
+
+def test_demo_readiness_ignores_failure_status_from_a_previous_supervisor_generation():
+    script = (ROOT / "deploy/codespaces/start-demo.sh").read_text(encoding="utf-8")
+    assert "START_REQUESTED_AT=" in script
+    assert "CONTROLLER_FAILURE_IS_CURRENT=" in script
+    assert 'if [[ "$CONTROLLER_FAILURE_IS_CURRENT" == "true" ]]; then' in script

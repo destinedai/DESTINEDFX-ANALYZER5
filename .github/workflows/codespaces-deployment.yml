@@ -30,6 +30,8 @@ on:
       - 'scripts/test_destinedfx_readiness_audit.py'
       - 'README.md'
       - '.github/workflows/codespaces-deployment.yml'
+      - '.github/workflows/host-keepalive.yml'
+      - 'scripts/test_self_hosted_linux_host.py'
   pull_request:
     paths:
       - '.devcontainer/**'
@@ -63,6 +65,222 @@ permissions:
   contents: read
 
 jobs:
+  codespaces-port-visibility-diagnostic:
+    if: github.ref == 'refs/heads/fix/codespaces-metaeditor-terminal-root-fallback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+    steps:
+      - name: Read GitHub Codespaces port inventory and remote CLI diagnostics
+        run: |
+          set -euo pipefail
+          if [[ -z "$CODESPACES_PAT" ]]; then
+            echo "BLOCKED: CODESPACES_PAT is missing."
+            exit 1
+          fi
+          export GH_TOKEN="$CODESPACES_PAT"
+          name="$TARGET_CODESPACE_NAME"
+          details="$(gh api "/user/codespaces/$name")"
+          repo="$(jq -r '.repository.full_name // ""' <<<"$details")"
+          owner="$(jq -r '.owner.login // ""' <<<"$details")"
+          state="$(jq -r '.state // "UNKNOWN"' <<<"$details")"
+          if [[ "$repo" != "$GITHUB_REPOSITORY" || "$owner" != "destinedai" ]]; then
+            echo "BLOCKED: Codespace ownership/repository check failed."
+            exit 1
+          fi
+          echo "CODESPACE state=$state repository=$repo owner=$owner"
+          echo "GITHUB_PORT_INVENTORY:"
+          gh api "/user/codespaces/$name/ports" --jq '[.[] | {port: .source_port, visibility: .visibility, label: .label, url: .web_url}]' || true
+          echo "RUNNER_PORTS_CLI:"
+          gh codespace ports -c "$name" --json sourcePort,visibility,browseUrl || true
+
+          remote_script="$(cat <<'REMOTE'
+          set +e
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_IDENTITY: user=$(id -un) uid=$(id -u) codespace=${CODESPACE_NAME:-missing}"
+          echo "REMOTE_GH_AUTH_STATUS:"
+          gh auth status 2>&1 | tail -n 12
+          echo "REMOTE_GH_API_USER:"
+          gh api user --jq '.login' 2>&1 | tail -n 5
+          echo "REMOTE_PORTS_CLI:"
+          gh codespace ports -c "$CODESPACE_NAME" --json sourcePort,visibility,browseUrl 2>&1 | tail -n 20
+          for f in ports-public.log ports-private.log; do
+            p="$R/$f"
+            echo "DIAG_FILE=$f"
+            if [[ -s "$p" ]]; then
+              sed -E \
+                -e 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \
+                -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+                -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig' \
+                "$p" | tail -n 20
+            else
+              echo "FILE_MISSING_OR_EMPTY"
+            fi
+          done
+          echo "CURRENT_HOST_STATUS:"
+          jq -c '{status,reason,exit_code,updated_at,start_pid}' "$R/host-status.json" 2>/dev/null || echo "HOST_STATUS_MISSING"
+          echo "CURRENT_SUPERVISOR_STATUS:"
+          jq -c '{pid,start_ticks,uid,exe,cmdline}' "$R/supervisor.json" 2>/dev/null || echo "SUPERVISOR_RECORD_MISSING"
+          echo "CURRENT_LISTENERS:"
+          ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)\\b' || true
+          echo "CURRENT_MANAGED_PROCESSES:"
+          ps -eo pid,ppid,uid,stat,comm,args | grep -E '[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py|[s]tart.sh' | tail -n 20
+          REMOTE
+          )"
+          output="$(mktemp)"
+          set +e
+          timeout 45 gh codespace ssh -c "$name" -- bash -lc "$remote_script" >"$output" 2>&1
+          rc=$?
+          set -e
+          grep -E '^(REMOTE_|DIAG_FILE=|FILE_MISSING|CURRENT_|CODESPACE|GITHUB_PORT|RUNNER_PORTS|REMOTE_PORTS|[0-9]+ |gh:|HTTP |not logged|You are not|error:|Error:|failed|warning:|No such)' "$output" || true
+          if [[ "$rc" -ne 0 ]]; then
+            echo "REMOTE_DIAGNOSTICS_EXIT=$rc"
+          fi
+          rm -f "$output"
+
+      - name: Probe the exact forwarded Management API URL safely
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          [[ -n "$CODESPACES_PAT" ]] || { echo "BLOCKED: CODESPACES_PAT missing"; exit 1; }
+          export GH_TOKEN="$CODESPACES_PAT"
+          name="$TARGET_CODESPACE_NAME"
+          ports="$(gh codespace ports -c "$name" --json sourcePort,visibility,browseUrl)"
+          url="$(jq -r '.[] | select(.sourcePort == 8010) | .browseUrl' <<<"$ports" | head -n 1)"
+          [[ "$url" == https://* ]] || { echo "BLOCKED: no GitHub-provided HTTPS browseUrl for port 8010"; exit 1; }
+          echo "FORWARDED_MANAGEMENT_URL=$url"
+          tmp="$(mktemp -d)"
+          cleanup() {
+            gh codespace ports visibility "8010:private" -c "$name" >/dev/null 2>&1 || true
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          gh codespace ports visibility "8010:public" -c "$name"
+          for path in /health /ready /api/v1/auth/bridge-verification-key; do
+            safe_name="$(printf '%s' "$path" | tr '/-' '__')"
+            status="$(curl --silent --show-error --max-time 12 -D "$tmp/$safe_name.headers" -o "$tmp/$safe_name.body" -w '%{http_code}' -H 'Accept: application/json' -H 'X-Tunnel-Skip-AntiPhishing-Page: true' "$url$path" || true)"
+            content_type="$(awk 'BEGIN{IGNORECASE=1} /^content-type:/{sub(/^[^:]*:[[:space:]]*/,""); gsub("\\r",""); value=$0} END{print value}' "$tmp/$safe_name.headers" 2>/dev/null || true)"
+            location="$(awk 'BEGIN{IGNORECASE=1} /^location:/{sub(/^[^:]*:[[:space:]]*/,""); gsub("\\r",""); value=$0} END{print value}' "$tmp/$safe_name.headers" 2>/dev/null || true)"
+            bytes="$(wc -c < "$tmp/$safe_name.body" 2>/dev/null || echo 0)"
+            echo "FORWARDED_PROBE path=$path status=$status content_type=$content_type bytes=$bytes location=$location"
+            if [[ "$path" == "/api/v1/auth/bridge-verification-key" ]]; then
+              python3 - "$tmp/$safe_name.body" <<'PY'
+          import json,sys
+          try:
+              value=json.load(open(sys.argv[1], encoding="utf-8"))
+              pem=value.get("public_key_pem", "")
+              print(json.dumps({"json":True,"keys":sorted(value.keys()),"algorithm":value.get("algorithm"),"issuer":value.get("issuer"),"audience":value.get("audience"),"pem_length":len(pem) if isinstance(pem,str) else None,"pem_begin":isinstance(pem,str) and pem.strip().startswith("-----BEGIN PUBLIC KEY-----"),"pem_end":isinstance(pem,str) and pem.strip().endswith("-----END PUBLIC KEY-----")},sort_keys=True))
+          except Exception as exc:
+              print(json.dumps({"json":False,"error":type(exc).__name__}))
+          PY
+            fi
+          done
+          echo "LOCAL_MANAGEMENT_API:"
+          remote='for p in /health /ready /api/v1/auth/bridge-verification-key; do s=$(curl -sS -o /tmp/df-probe -w "%{http_code}" --max-time 5 "http://127.0.0.1:8010$p" || true); echo "LOCAL_PROBE path=$p status=$s bytes=$(wc -c </tmp/df-probe 2>/dev/null || echo 0)"; done'
+          timeout 20 gh codespace ssh -c "$name" -- bash -lc "$remote" || true
+          gh codespace ports visibility "8010:private" -c "$name"
+          trap - EXIT
+          rm -rf "$tmp"
+
+  codespaces-runtime-diagnostic:
+    if: github.ref == 'refs/heads/fix/codespaces-metaeditor-terminal-root-fallback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+    steps:
+      - name: Inspect live credentials and supervisor shutdown blockers
+        run: |
+          set -euo pipefail
+          [[ -n "$CODESPACES_PAT" ]] || { echo "BLOCKED: CODESPACES_PAT missing"; exit 1; }
+          export GH_TOKEN="$CODESPACES_PAT"
+          n="$TARGET_CODESPACE_NAME"
+          details="$(gh api "/user/codespaces/$n")"
+          [[ "$(jq -r '.repository.full_name' <<<"$details")" == "$GITHUB_REPOSITORY" ]] || exit 2
+          echo "CODESPACE_STATE=$(jq -r '.state' <<<"$details")"
+          echo "RUNNER_PORTS:"
+          gh codespace ports -c "$n" --json sourcePort,visibility,browseUrl
+          remote_script="$(cat <<'REMOTE'
+          set +e
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_GITHUB_CODESPACE_TOKEN_PRESENT=$([[ -n "${GITHUB_CODESPACE_TOKEN:-}" ]] && echo yes || echo no)"
+          echo "REMOTE_GITHUB_TOKEN_PRESENT=$([[ -n "${GITHUB_TOKEN:-}" ]] && echo yes || echo no)"
+          echo "REMOTE_GH_TOKEN_PRESENT=$([[ -n "${GH_TOKEN:-}" ]] && echo yes || echo no)"
+          if [[ -n "${GITHUB_CODESPACE_TOKEN:-}" ]]; then
+            echo "REMOTE_CODESPACE_TOKEN_API_USER:"
+            GH_TOKEN="$GITHUB_CODESPACE_TOKEN" gh api user --jq '.login' 2>&1
+            echo "REMOTE_CODESPACE_TOKEN_PORTS:"
+            GH_TOKEN="$GITHUB_CODESPACE_TOKEN" gh codespace ports -c musical-fortnight-qvx6j47q9p246gg --json sourcePort,visibility,browseUrl 2>&1
+          fi
+          if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+            echo "REMOTE_TOKEN_API:"
+            GH_TOKEN="$GITHUB_TOKEN" gh api user --jq '.login' 2>&1
+            echo "REMOTE_TOKEN_PORTS:"
+            GH_TOKEN="$GITHUB_TOKEN" gh codespace ports -c musical-fortnight-qvx6j47q9p246gg --json sourcePort,visibility,browseUrl 2>&1
+          fi
+          for f in supervisor.log host-stop.log supervisor-start.log cleanup.log ports-public.log ports-private.log; do
+            echo "LOG=$f"
+            if [[ -s "$R/$f" ]]; then tail -n 60 "$R/$f"; else echo "MISSING_OR_EMPTY"; fi
+          done
+          echo "HOST_STATUS:"
+          cat "$R/host-status.json" 2>/dev/null || true
+          echo "SUPERVISOR:"
+          cat "$R/supervisor.json" 2>/dev/null || true
+          echo "START_MANAGER:"
+          cat "$R/start-manager.json" 2>/dev/null || true
+          echo "PID_LEDGER:"
+          if [[ -s "$R/pids" ]]; then
+            nl -ba "$R/pids"
+            while IFS='|' read -r pid recorded; do
+              [[ "$pid" =~ ^[0-9]+$ ]] || continue
+              echo "PID_DETAIL pid=$pid recorded=$recorded"
+              if [[ -r "/proc/$pid/stat" ]]; then
+                python3 - "$pid" <<'PY'
+          import os,sys,json
+          from pathlib import Path
+          p=int(sys.argv[1]); b=Path("/proc")/str(p)
+          try:
+              stat=(b/"stat").read_text()
+              status=(b/"status").read_text()
+              args=[x.decode("utf-8","replace") for x in (b/"cmdline").read_bytes().split(bytes([0])) if x]
+              uid=next(x for x in status.splitlines() if x.startswith("Uid:")).split()[2]
+              print(json.dumps({"pid":p,"state":stat[stat.rfind(")")+2:].split()[0],"uid":uid,"exe":os.path.realpath(b/"exe"),"argv":args},sort_keys=True))
+          except Exception as e:
+              print(json.dumps({"pid":p,"inspection_error":type(e).__name__}))
+          PY
+              else
+                echo "PID_NOT_PRESENT"
+              fi
+            done < "$R/pids"
+          else
+            echo "PID_LEDGER_MISSING_OR_EMPTY"
+          fi
+          echo "IDENTITY_RECORDS:"
+          find "$R" -maxdepth 1 -type f -name 'process-*.identity.json' -printf '%f\\n' | sort | tail -n 30
+          echo "SHUTDOWN_SAFETY:"
+          cd /workspaces/DESTINEDFX-ANALYZER5
+          BRIDGE_DB_PATH=/workspaces/DESTINEDFX-ANALYZER5/data/bridge.db python3 - <<'PY'
+          import sys,json
+          sys.path.insert(0,"bridge")
+          from host_lifecycle import inspect_shutdown_safety
+          print(json.dumps(inspect_shutdown_safety("data/bridge.db", heartbeat_stale_seconds=15), sort_keys=True))
+          PY
+          echo "LISTENERS:"
+          sudo -n ss -ltnp 2>/dev/null
+          echo "PROCESSES:"
+          ps -eo pid,ppid,uid,stat,comm,args | grep -E '[h]ost_controller.py|[s]tart.sh|[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py'
+          REMOTE
+          )"
+          set +e
+          timeout 60 gh codespace ssh -c "$n" -- bash -c "$remote_script"
+          rc=$?
+          set -e
+          echo "REMOTE_DIAGNOSTIC_EXIT=$rc"
+          [[ "$rc" -eq 0 ]] || exit "$rc"
+
   offline-codespaces-contract:
     runs-on: ubuntu-24.04
     env:
@@ -92,6 +310,8 @@ jobs:
       - name: Run offline MT5 diagnostic tests
         run: python3 scripts/test_mt5_diagnostics.py
       - name: Run Wine and Linux-host regression tests
-        run: pytest -q deploy/codespaces/test_display_processes.py scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/host/test_destinedfx_trigger_host.py bridge/test_app.py
+        run: pytest -q deploy/codespaces/test_display_processes.py deploy/codespaces/test_bridge_process.py deploy/codespaces/test_management_api_process.py scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/host/test_destinedfx_trigger_host.py bridge/test_app.py
       - name: Run offline Codespaces shell contract
         run: bash deploy/codespaces/test-codespaces.sh
+      - name: Run Codespaces owner identity regression tests
+        run: pytest -q scripts/test_self_hosted_linux_host.py

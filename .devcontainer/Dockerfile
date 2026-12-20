@@ -19,7 +19,7 @@ RUN dpkg --add-architecture i386 \
        cabextract osslsigncode \
        python3 python3-pip python3-venv python3-dev build-essential \
        postgresql-16 postgresql-client-16 openjdk-21-jdk-headless unzip zip \
-       libgl1 libx11-6 libxext6 libxrender1 libxtst6 libxi6 libfreetype6 \
+       libgl1 libegl1 libgl1-mesa-dri libx11-6 libxext6 libxrender1 libxtst6 libxi6 libfreetype6 \
     && apt-mark hold wine-staging \
     && rm -rf /var/lib/apt/lists/*
 

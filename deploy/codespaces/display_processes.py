@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import signal
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,109 @@ def matches_legacy_websockify(
     if any(arg in {"--listen=127.0.0.1", "--listen=localhost", "--listen=::1"} for arg in args):
         return False
     return True
+
+
+def matches_managed_x11vnc(
+    exe: str, args: list[str], uid: int, expected_uid: int, password_file: str
+) -> bool:
+    """Match only this Codespaces host's exact authenticated loopback VNC command."""
+    expected_tail = [
+        "-display", ":99", "-localhost", "-forever", "-shared", "-repeat",
+        "-noxdamage", "-noxfixes", "-noxrecord", "-wait", "5", "-defer", "5",
+        "-passwdfile", password_file, "-rfbport", "5900",
+    ]
+    return (
+        uid == expected_uid
+        and os.path.realpath(exe) == "/usr/bin/x11vnc"
+        and len(args) == len(expected_tail) + 1
+        and args[0] in {"x11vnc", "/usr/bin/x11vnc"}
+        and args[1:] == expected_tail
+    )
+
+
+def cleanup_orphan_managed_x11vnc(
+    password_file: Path,
+    proc_root: Path = Path("/proc"),
+    expected_uid: int | None = None,
+) -> list[str]:
+    """Stop an unrecorded x11vnc only when its full command is this exact private service.
+
+    A private password file, exact display/flags/port, expected UID, executable,
+    complete argv and pidfd revalidation are all required. Unknown listeners are
+    never signalled.
+    """
+    uid = os.getuid() if expected_uid is None else expected_uid
+    try:
+        info = password_file.lstat()
+    except OSError as exc:
+        raise RuntimeError("private VNC password file is unavailable") from exc
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or password_file.is_symlink()
+        or info.st_uid != uid
+        or stat.S_IMODE(info.st_mode) != 0o600
+        or password_file.resolve(strict=True) != Path(os.path.abspath(password_file))
+    ):
+        raise RuntimeError("private VNC password file is not an owner-only regular file")
+
+    found: list[dict[str, Any]] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        item = _snapshot(int(entry.name), proc_root)
+        if item and matches_managed_x11vnc(
+            item["exe"], item["args"], item["uid"], uid, str(password_file)
+        ):
+            found.append(item)
+    if len(found) > 1:
+        raise RuntimeError("multiple orphaned authenticated DestinedFX x11vnc processes; refusing ambiguous cleanup")
+    if not found:
+        return []
+    item = found[0]
+    if not _terminate_verified(item, uid):
+        raise RuntimeError("orphaned authenticated DestinedFX x11vnc process did not stop after SIGTERM")
+    return [f"x11vnc:{item['pid']}"]
+
+def matches_managed_websockify(
+    exe: str, args: list[str], uid: int, expected_uid: int
+) -> bool:
+    """Match only the exact authenticated-bridge, loopback-bound noVNC command."""
+    expected_tail = [
+        "/usr/bin/websockify", "--web=/usr/share/novnc", "--heartbeat=30",
+        "--idle-timeout=0", "127.0.0.1:6080", "127.0.0.1:5900",
+    ]
+    return (
+        uid == expected_uid
+        and Path(exe).name.startswith("python")
+        and len(args) == len(expected_tail) + 1
+        and Path(args[0]).name.startswith("python")
+        and os.path.realpath(args[1]) == "/usr/bin/websockify"
+        and args[1:] == expected_tail
+    )
+
+
+def cleanup_orphan_managed_websockify(
+    proc_root: Path = Path("/proc"), expected_uid: int | None = None
+) -> list[str]:
+    """Stop only an unrecorded instance of our exact loopback websockify command."""
+    uid = os.getuid() if expected_uid is None else expected_uid
+    found: list[dict[str, Any]] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        item = _snapshot(int(entry.name), proc_root)
+        if item and matches_managed_websockify(
+            item["exe"], item["args"], item["uid"], uid
+        ):
+            found.append(item)
+    if len(found) > 1:
+        raise RuntimeError("multiple orphaned DestinedFX loopback websockify processes; refusing ambiguous cleanup")
+    if not found:
+        return []
+    item = found[0]
+    if not _terminate_verified(item, uid):
+        raise RuntimeError("orphaned DestinedFX loopback websockify process did not stop after SIGTERM")
+    return [f"websockify:{item['pid']}"]
 
 
 def _terminate_verified(item: dict[str, Any], expected_uid: int) -> bool:
@@ -197,11 +301,28 @@ def main() -> int:
     check = sub.add_parser("check-xvfb")
     check.add_argument("pid", type=int)
     sub.add_parser("cleanup-legacy")
+    managed = sub.add_parser("cleanup-managed-x11vnc")
+    managed.add_argument("--password-file", required=True, type=Path)
+    sub.add_parser("cleanup-managed-websockify")
     args = parser.parse_args()
     try:
         if args.command == "check-xvfb":
             check_xvfb(args.pid)
             print("PASS: existing Xvfb process, lock and socket identity verified")
+        elif args.command == "cleanup-managed-x11vnc":
+            stopped = cleanup_orphan_managed_x11vnc(args.password_file)
+            if stopped:
+                for item in stopped:
+                    print(f"PASS: safely stopped exact orphaned authenticated DestinedFX process {item}")
+            else:
+                print("PASS: no orphaned authenticated DestinedFX x11vnc process found")
+        elif args.command == "cleanup-managed-websockify":
+            stopped = cleanup_orphan_managed_websockify()
+            if stopped:
+                for item in stopped:
+                    print(f"PASS: safely stopped exact orphaned loopback DestinedFX process {item}")
+            else:
+                print("PASS: no orphaned loopback DestinedFX websockify process found")
         else:
             stopped = cleanup_legacy()
             if stopped:

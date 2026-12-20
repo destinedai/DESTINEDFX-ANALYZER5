@@ -21,6 +21,7 @@ command -v sudo >/dev/null && sudo -n true >/dev/null 2>&1 || fail "Passwordless
 command -v pg_ctlcluster >/dev/null || fail "PostgreSQL server packages are missing from this Codespaces image."
 command -v pg_lsclusters >/dev/null || fail "PostgreSQL cluster tools are missing."
 command -v psql >/dev/null || fail "PostgreSQL client is missing."
+command -v runuser >/dev/null || fail "util-linux runuser is missing."
 
 install -d -m 0700 "$STATE" "$MANAGEMENT_DIR" "$RUNTIME"
 if [[ ! -s "$PASS_FILE" ]]; then
@@ -47,7 +48,7 @@ pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1 || fail "Local PostgreSQL is not
 DB_PASSWORD="$(cat "$PASS_FILE")"
 [[ "$DB_PASSWORD" =~ ^[0-9a-f]{64}$ ]] || fail "Local PostgreSQL credential file is invalid."
 # Password is supplied to psql over stdin, never on its process command line.
-sudo -n -u postgres psql -v ON_ERROR_STOP=1 <<SQL
+sudo -n "$(command -v runuser)" -u postgres -- "$(command -v psql)" -v ON_ERROR_STOP=1 <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'destinedfx_api') THEN
@@ -107,8 +108,27 @@ else:
         os.chmod(public, 0o644)
 PY
 
-CODESPACE_OWNER="$(gh api user --jq .login 2>/dev/null || true)"
-[[ "$CODESPACE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "GitHub CLI could not verify the Codespace owner identity with gh api user."
+OWNER_IDENTITY_FILE="$RUNTIME/verified-github-owner"
+FILE_OWNER="$(cat "$OWNER_IDENTITY_FILE" 2>/dev/null || true)"
+CODESPACE_ENV_OWNER="${GITHUB_USER:-}"
+[[ -z "$FILE_OWNER" || "$FILE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Persisted Codespaces owner identity is invalid."
+[[ -z "$CODESPACE_ENV_OWNER" || "$CODESPACE_ENV_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Codespaces GITHUB_USER is invalid."
+if [[ -n "$FILE_OWNER" && -n "$CODESPACE_ENV_OWNER" && "$FILE_OWNER" != "$CODESPACE_ENV_OWNER" ]]; then
+  fail "Persisted and in-memory Codespaces owner identities do not match."
+fi
+
+GH_API_OWNER="$(gh api user --jq .login 2>/dev/null || true)"
+if [[ "$GH_API_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+  [[ -z "$FILE_OWNER" || "$GH_API_OWNER" == "$FILE_OWNER" ]] || fail "GitHub CLI owner and persisted Codespaces owner identity do not match."
+  [[ -z "$CODESPACE_ENV_OWNER" || "$GH_API_OWNER" == "$CODESPACE_ENV_OWNER" ]] || fail "GitHub CLI owner and Codespaces-provided owner identity do not match."
+  CODESPACE_OWNER="$GH_API_OWNER"
+elif [[ "$CODESPACE_ENV_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]]; then
+  CODESPACE_OWNER="$CODESPACE_ENV_OWNER"
+else
+  CODESPACE_OWNER="$FILE_OWNER"
+fi
+[[ "$CODESPACE_OWNER" =~ ^[A-Za-z0-9-]{1,39}$ ]] || fail "Codespaces owner identity is unavailable or invalid; provide a verified GITHUB_USER."
+pass "Codespaces owner identity validated."
 cat > "$ENV_FILE" <<EOF
 POSTGRES_PASSWORD_FILE=$PASS_FILE
 POSTGRES_USER=destinedfx_api
@@ -131,6 +151,46 @@ set -a
 source "$ENV_FILE"
 set +a
 cd "$ROOT/backend"
+
+# Override backend/.env with the Codespaces-local PostgreSQL credentials.
+# Read the protected password file and URL-encode credentials in memory.
+DATABASE_URL="$("$VENV/bin/python" <<'PY'
+import os
+from urllib.parse import quote
+from app.config import _read_systemd_credential
+
+password = _read_systemd_credential("POSTGRES_PASSWORD_FILE")
+username = os.environ["POSTGRES_USER"].strip()
+database = os.environ["POSTGRES_DB"].strip()
+host = os.environ["POSTGRES_HOST"].strip()
+port = os.environ["POSTGRES_PORT"].strip()
+
+if (
+    not password
+    or not username
+    or not database
+    or not host
+    or not port.isdigit()
+    or not 1 <= int(port) <= 65535
+):
+    raise SystemExit("Codespaces PostgreSQL connection settings are invalid.")
+
+print(
+    "postgresql+psycopg://"
+    + quote(username, safe="")
+    + ":"
+    + quote(password, safe="")
+    + "@"
+    + host
+    + ":"
+    + port
+    + "/"
+    + quote(database, safe="")
+)
+PY
+)"
+export DATABASE_URL
+
 "$VENV/bin/alembic" upgrade head
 pass "Management API PostgreSQL migrations are current."
 

@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROCESS_IDENTITY="$ROOT/deploy/codespaces/process_identity.py"
+DISPLAY_HELPER="$ROOT/deploy/codespaces/display_processes.py"
 STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespaces}"
 RUNTIME="$STATE/runtime"
 BRIDGE_DB="$STATE/bridge.sqlite3"
@@ -69,6 +70,17 @@ for spec in "x11vnc.pid|x11vnc" "novnc.pid|websockify"; do
   fi
 done
 
+# Recover only a known DestinedFX authenticated x11vnc orphan from a prior
+# interrupted generation. The helper requires the exact command, owner-only
+# password file, same UID and pidfd revalidation; unrelated listeners are never killed.
+if [[ -s "$RUNTIME/vnc.pass" ]]; then
+  python3 "$DISPLAY_HELPER" cleanup-managed-x11vnc --password-file "$RUNTIME/vnc.pass" \
+    || STOP_FAILURES=$((STOP_FAILURES + 1))
+fi
+python3 "$DISPLAY_HELPER" cleanup-managed-websockify \
+  || STOP_FAILURES=$((STOP_FAILURES + 1))
+python3 "$DISPLAY_HELPER" cleanup-legacy || STOP_FAILURES=$((STOP_FAILURES + 1))
+
 # Xvfb adopted from the devcontainer is borrowed. A service-owned Xvfb is
 # stopped only by its complete record; PID-only legacy ownership is not trusted.
 XVFB_OWNERSHIP="$(cat "$RUNTIME/xvfb.ownership" 2>/dev/null || true)"
@@ -110,12 +122,26 @@ if [[ ! -f "$RUNTIME/pids" ]]; then
 fi
 
 while IFS='|' read -r pid identity_file; do
-  if [[ ! "$pid" =~ ^[0-9]+$ || "$identity_file" != "process-$pid.identity.json" ]]; then
-    printf 'WARN: legacy PID-only record found; no signal was sent.\n' >&2
+  if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+    printf 'WARN: invalid PID ledger entry; no process was signalled.\n' >&2
     STOP_FAILURES=$((STOP_FAILURES + 1))
     continue
   fi
   record="$RUNTIME/$identity_file"
+  if [[ "$identity_file" == "process-host-agent.identity.json" ]]; then
+    # The root host-agent uses one stable record filename because its PID is
+    # discovered after sudo launches it. Accept that one explicit exception
+    # only when the protected identity record itself contains this exact PID.
+    if ! sudo -n python3 "$PROCESS_IDENTITY" check-pid --record "$record" --expected-pid "$pid" >/dev/null; then
+      printf 'WARN: root host-agent identity record does not match PID %s or cannot be read safely; no signal was sent.\\n' "$pid" >&2
+      STOP_FAILURES=$((STOP_FAILURES + 1))
+      continue
+    fi
+  elif [[ "$identity_file" != "process-$pid.identity.json" ]]; then
+    printf 'WARN: legacy PID-only record found; no signal was sent.\n' >&2
+    STOP_FAILURES=$((STOP_FAILURES + 1))
+    continue
+  fi
   [[ -s "$record" ]] || continue
   if ! sudo -n python3 "$PROCESS_IDENTITY" stop --record "$record" --timeout 5; then
     STOP_FAILURES=$((STOP_FAILURES + 1))

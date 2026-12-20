@@ -1,0 +1,83 @@
+name: Codespaces Port Visibility Diagnostics
+
+on:
+  push:
+    branches:
+      - fix/codespaces-metaeditor-terminal-root-fallback
+    paths:
+      - '.github/workflows/codespaces-port-diagnostics.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CODESPACES_PAT: ${{ secrets.CODESPACES_PAT }}
+      TARGET_CODESPACE_NAME: musical-fortnight-qvx6j47q9p246gg
+    steps:
+      - name: Verify Codespace and inspect GitHub-side port inventory
+        run: |
+          set -euo pipefail
+          [[ -n "$CODESPACES_PAT" ]] || { echo "BLOCKED: CODESPACES_PAT is missing."; exit 1; }
+          export GH_TOKEN="$CODESPACES_PAT"
+          name="$TARGET_CODESPACE_NAME"
+          details="$(gh api "/user/codespaces/$name")"
+          repo="$(jq -r '.repository.full_name // ""' <<<"$details")"
+          owner="$(jq -r '.owner.login // ""' <<<"$details")"
+          state="$(jq -r '.state // "UNKNOWN"' <<<"$details")"
+          [[ "$repo" == "$GITHUB_REPOSITORY" && "$owner" == "destinedai" ]] || {
+            echo "BLOCKED: Codespace ownership/repository check failed."; exit 1;
+          }
+          echo "CODESPACE state=$state repository=$repo owner=$owner"
+          echo "GITHUB_PORT_INVENTORY:"
+          gh codespace ports -c "$name" --json sourcePort,visibility,browseUrl
+
+      - name: Read current remote supervisor, shutdown and startup diagnostics
+        run: |
+          set -euo pipefail
+          name="$TARGET_CODESPACE_NAME"
+          remote_script="$(cat <<'REMOTE'
+          R="$HOME/.local/share/destinedfx-codespaces/runtime"
+          echo "REMOTE_IDENTITY: user=$(id -un) uid=$(id -u)"
+          echo "HOST_STATUS:"
+          cat "$R/host-status.json" 2>/dev/null || true
+          echo
+          echo "SUPERVISOR_RECORD:"
+          cat "$R/supervisor.json" 2>/dev/null || true
+          echo
+          echo "START_MANAGER_RECORD:"
+          cat "$R/start-manager.json" 2>/dev/null || true
+          echo
+          for f in supervisor.log host-stop.log supervisor-start.log cleanup.log; do
+            echo "LOG=$f"
+            if [[ -s "$R/$f" ]]; then tail -n 50 "$R/$f"; else echo "MISSING_OR_EMPTY"; fi
+          done
+          echo "SHUTDOWN_SAFETY:"
+          cd /workspaces/DESTINEDFX-ANALYZER5
+          BRIDGE_DB_PATH=/workspaces/DESTINEDFX-ANALYZER5/data/bridge.db python3 - <<'PY'
+          import sys,json
+          sys.path.insert(0,"bridge")
+          from host_lifecycle import inspect_shutdown_safety
+          print(json.dumps(inspect_shutdown_safety("data/bridge.db", heartbeat_stale_seconds=15), sort_keys=True))
+          PY
+          echo "LISTENERS:"
+          sudo -n ss -ltnp 2>/dev/null | grep -E ':(5900|6080|8000|8010|8787)[[:space:]]' || true
+          echo "PROCESSES:"
+          ps -eo pid,ppid,uid,stat,comm,args | grep -E '[h]ost_controller.py|[s]tart.sh|[u]vicorn|[w]ebsockify|[x]11vnc|[X]vfb|[h]ost-agent.py' | tail -n 30 || true
+          REMOTE
+          )"
+          output="$(mktemp)"
+          set +e
+          timeout 60 gh codespace ssh -c "$name" -- bash -c "$remote_script" >"$output" 2>&1
+          rc=$?
+          set -e
+          cat "$output" | sed -E \
+            -e 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+)/[REDACTED_GITHUB_TOKEN]/g' \
+            -e 's/(Bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig' \
+            -e 's/((GITHUB_TOKEN|GH_TOKEN|CODESPACES_PAT|[A-Z0-9_]*(TOKEN|PASSWORD|SECRET|API_KEY)[A-Z0-9_]*)=)[^[:space:]]+/\1[REDACTED]/Ig'
+          echo "REMOTE_DIAGNOSTICS_EXIT=$rc"
+          rm -f "$output"

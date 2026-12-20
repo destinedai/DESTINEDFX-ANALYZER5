@@ -300,6 +300,28 @@ def test_privileged_writer_refuses_symlinked_runtime_directory(tmp_path):
     assert not (target / "root-agent.identity.json").exists()
 
 
+def test_verify_record_pid_checks_protected_record_without_trusting_ledger_only(tmp_path):
+    path = record(tmp_path)
+    assert identity.verify_record_pid(path, 4242) is True
+    try:
+        identity.verify_record_pid(path, 4243)
+    except identity.IdentityError as exc:
+        assert "ledger PID does not match" in str(exc)
+    else:
+        raise AssertionError("PID ledger mismatch must fail closed")
+
+
+def test_verify_record_pid_rejects_invalid_expected_pid(tmp_path):
+    path = record(tmp_path)
+    for bad_pid in (0, 1, -1):
+        try:
+            identity.verify_record_pid(path, bad_pid)
+        except identity.IdentityError as exc:
+            assert "expected ledger PID is invalid" in str(exc)
+        else:
+            raise AssertionError("invalid PID ledger entry must fail closed")
+
+
 def test_retire_only_removes_record_after_exact_process_is_gone(tmp_path):
     path = record(tmp_path)
     with patch.object(identity, "snapshot", return_value=None):
@@ -325,3 +347,67 @@ def test_retire_keeps_live_or_pid_reused_process_record(tmp_path):
         else:
             raise AssertionError("PID-reused record must not be retired")
     assert path.exists()
+
+
+def test_find_capture_cli_accepts_service_argv_flags_after_expected_args(tmp_path):
+    """Exercise the exact CLI shape used to attest the root host-agent."""
+    import subprocess
+    import sys
+    import time
+
+    target = tmp_path / "host-agent-fixture.py"
+    target.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    runtime.chmod(0o700)
+    record_path = runtime / "host-agent.identity.json"
+    target_args = [
+        str(target),
+        "--host", "127.0.0.1",
+        "--port", "8787",
+    ]
+
+    child = subprocess.Popen(
+        [sys.executable, *target_args],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            current = identity.snapshot(child.pid)
+            if current is not None and current["state"] not in {"Z", "X"}:
+                break
+            if child.poll() is not None:
+                raise AssertionError("host-agent fixture exited before identity discovery")
+            time.sleep(0.02)
+        else:
+            raise AssertionError("host-agent fixture did not become visible in /proc")
+
+        command = [
+            sys.executable,
+            str(MODULE),
+            "find-capture",
+            "--record", str(record_path),
+            "--expected-uid", str(os.getuid()),
+            "--expected-exe", sys.executable,
+            "--expected-args",
+            *target_args,
+        ]
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        captured = identity.read_record(record_path)
+        assert captured["pid"] == child.pid
+        assert captured["uid"] == os.getuid()
+        assert captured["args"][1:] == target_args
+    finally:
+        if child.poll() is None:
+            child.send_signal(signal.SIGTERM)
+        child.wait(timeout=5)

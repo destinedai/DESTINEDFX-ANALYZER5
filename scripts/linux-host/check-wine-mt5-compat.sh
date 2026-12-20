@@ -17,4 +17,4 @@ major="$(printf '%s' "$version" | sed -nE 's/[^0-9]*([0-9]+).*/\1/p')"
   exit 2
 }
 printf 'INFO: detected Wine version: %s\n' "$version"
-printf 'UNVERIFIED: no Wine version is established as compatible with the current auto-updating MT5 terminal build.\n'
+printf 'NOTE (informational, not an error): no Wine version is established as compatible with the current auto-updating MT5 terminal build.\n'

@@ -5,6 +5,7 @@ STATE="${DESTINEDFX_CODESPACES_STATE_DIR:-$HOME/.local/share/destinedfx-codespac
 RUNTIME="$STATE/runtime"
 PROCESS_IDENTITY="$ROOT/deploy/codespaces/process_identity.py"
 INSTALLER_IDENTITY="$RUNTIME/installer-gui.identity.json"
+PASSWORD_FILE_HINT="$RUNTIME/vnc.pass"
 mkdir -p "$STATE" "$RUNTIME"
 chmod 700 "$STATE" "$RUNTIME"
 
@@ -56,7 +57,9 @@ fi
 printf 'PASS: private installer GUI started.\n'
 printf 'INFO: display=%s; installer log=%s\n' "$DISPLAY" "$RUNTIME/installer-gui.log"
 printf 'OWNER STEP: open https://%s-6080.app.github.dev/vnc.html?autoconnect=true&reconnect=true&reconnect_delay=2000&cacheBust=%s in the signed-in phone browser.\n' "$CODESPACE_NAME" "$(date +%s)"
-printf 'OWNER STEP: complete the MetaTrader wizard and close it with its normal Finish/Exit action.\n'\nprintf 'INFO: installer completion is recorded only after a successful wizard exit and terminal/MetaEditor hash verification; EA compilation is finalized automatically.\n'
+printf 'OWNER STEP: the noVNC password is in %s (read it yourself, do not paste it anywhere).\n' "$PASSWORD_FILE_HINT"
+printf 'OWNER STEP: complete the MetaTrader wizard and close it with its normal Finish/Exit action.\n'
+printf 'INFO: installer completion is recorded only after a successful wizard exit and terminal/MetaEditor hash verification; EA compilation is finalized automatically.\n'
 printf 'OWNER STEP: run deploy/codespaces/start.sh only after the installer runner reports the shared finalizer PASS.\n'
 printf 'INFO: MT5 terminal readiness remains unverified until separately reported by startup/self-check.\n'
 printf 'INFO: this is a private owner-assisted install route, not public exposure.\n'

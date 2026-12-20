@@ -1,0 +1,985 @@
+From ce595bc97b8f3d44262c1d65d380aa92992ab7f3 Mon Sep 17 00:00:00 2001
+From: repair-bot <repair@local>
+Date: Mon, 7 Dec 2026 19:11:45 +0000
+Subject: [PATCH 1/5] fix(bridge): enforce persistent-host, 15-minute bounded
+ LIVE lease and risk evidence
+
+LIVE challenge/authorization now require HOST_PROFILE=PERSISTENT, fresh EA risk
+evidence, and issue a 900s lease instead of an indefinite (year 9999) one.
+live_authorization_valid fails closed on EPHEMERAL hosts, on missing risk
+evidence, and on any stored lease longer than the policy bound.
+---
+ bridge/app.py      | 26 +++++++++++++++++++++---
+ bridge/test_app.py | 50 ++++++++++++++++++++++++++++++----------------
+ 2 files changed, 56 insertions(+), 20 deletions(-)
+
+diff --git a/bridge/app.py b/bridge/app.py
+index 76f0a65d..74848e52 100644
+--- a/bridge/app.py
++++ b/bridge/app.py
+@@ -1840,9 +1840,23 @@ def require_live_risk_evidence(beat):
+         })
+     return evidence
+ 
++LIVE_LEASE_SECONDS=900
++
++
++def require_live_persistent_host():
++    """LIVE is permitted only on a host explicitly configured as PERSISTENT."""
++    if HOST_PROFILE != 'PERSISTENT':
++        raise HTTPException(409, detail={
++            'code': 'LIVE_REQUIRES_PERSISTENT_HOST',
++            'message': 'LIVE trading is available only on a persistent owner-operated host; this host is EPHEMERAL',
++        })
++
++
+ def live_authorization_valid(p, managed, beat, now_epoch=None):
+-    """LIVE is authorized by one explicit confirmation bound to the active REAL MT5 login."""
++    """LIVE needs a persistent host, a bounded unexpired lease bound to the active REAL MT5 login, and clear risk evidence."""
+     now_epoch = time.time() if now_epoch is None else now_epoch
++    if HOST_PROFILE != 'PERSISTENT':
++        return False
+     if not p or not managed or managed['revoked'] or managed['access_type'] != 'MASTER':
+         return False
+     if managed['account_mode'] != 'LIVE' or not beat:
+@@ -1851,10 +1865,13 @@ def live_authorization_valid(p, managed, beat, now_epoch=None):
+         return False
+     if not terminal_identity_matches(p, 'LIVE', beat):
+         return False
++    if not live_risk_controls(beat)['authorized']:
++        return False
+     account = beat.get('account') or {}
+     return bool(
+         p['live_authorized_until'] is not None
+         and p['live_authorized_until'] > now_epoch
++        and p['live_authorized_until'] <= now_epoch + LIVE_LEASE_SECONDS + 5
+         and p['live_authorized_login'] == account.get('login')
+         and p['live_authorized_server'] == account.get('server')
+         and account.get('account_mode') == 'LIVE'
+@@ -3877,6 +3894,7 @@ def revoke_demo_acceptance(authorization:str|None=Header(default=None)):
+ 
+ @app.post('/v1/app/live-challenge')
+ def create_live_challenge(authorization:str|None=Header(default=None)):
++    require_live_persistent_host()
+     require_durable_execution()
+     require_live_host_isolation(minimum_active_slots=1)
+     p=auth(authorization,'app')
+@@ -3908,6 +3926,7 @@ def create_live_challenge(authorization:str|None=Header(default=None)):
+ 
+ @app.post('/v1/app/live-authorization')
+ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=None)):
++    require_live_persistent_host()
+     require_durable_execution()
+     require_live_host_isolation(minimum_active_slots=1)
+     p=auth(authorization,'app')
+@@ -3922,6 +3941,7 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
+     managed,job,worker,beat=_current_ready_context(p,'LIVE')
+     if managed['account_mode']!='LIVE' or managed['access_type']!='MASTER':
+         raise HTTPException(409,detail={'code':'REAL_MT5_SESSION_REQUIRED','message':'The active terminal is not a REAL MASTER MT5 session'})
++    require_live_risk_evidence(beat)
+     account=beat.get('account') or {}
+     if any((
+         managed['broker_brand'] != challenge['broker_brand'],
+@@ -3942,10 +3962,10 @@ def authorize_live(x:LiveAuthorization,authorization:str|None=Header(default=Non
+                           (x.challenge_id,now_epoch))
+         if changed.rowcount!=1:
+             raise HTTPException(409,detail={'code':'LIVE_CHALLENGE_REPLAY','message':'REAL trade confirmation was already consumed'})
+-        until=253402300799.0
++        until=now_epoch+LIVE_LEASE_SECONDS
+         c.execute('UPDATE pairings SET live_authorized_until=?,live_authorized_login=?,live_authorized_server=? WHERE id=?',
+                   (until,account['login'],account['server'],p['id']))
+-    return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':None}
++    return {'authorized':True,'expires_at':iso(datetime.fromtimestamp(until,timezone.utc)),'duration_seconds':LIVE_LEASE_SECONDS}
+ @app.delete('/v1/app/live-authorization')
+ def revoke_live_authorization(authorization:str|None=Header(default=None)):
+     p=auth(authorization,'app')
+diff --git a/bridge/test_app.py b/bridge/test_app.py
+index 8f86cc9f..bf12a4d4 100644
+--- a/bridge/test_app.py
++++ b/bridge/test_app.py
+@@ -1,3 +1,4 @@
++import time
+ import io, os, time, uuid
+ import jwt
+ from concurrent.futures import ThreadPoolExecutor
+@@ -609,10 +610,10 @@ def test_linux_live_enrollment_needs_one_isolated_slot_not_two(monkeypatch):
+     assert job['requested_account_mode'] == 'LIVE'
+ 
+ 
+-def test_live_challenge_uses_one_isolated_terminal_slot(monkeypatch):
++def test_live_challenge_on_persistent_host_uses_one_isolated_terminal_slot(monkeypatch):
+     pairing, headers, _worker, _job, _terminal, _actual = live_ready(monkeypatch)
+     monkeypatch.setattr(app, 'LINUX_HOST_MODE', True)
+-    monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
++    monkeypatch.setattr(app, 'HOST_PROFILE', 'PERSISTENT')
+     monkeypatch.setattr(app, 'linux_host_report', lambda: {
+         'healthy': True, 'slot_isolation': {'enabled': True, 'ready': True, 'active_slots': 1, 'max_slots': 1},
+     })
+@@ -1562,6 +1563,7 @@ def _ready_test_profile(pairing, headers, worker_headers, worker_id, login, serv
+ 
+ def live_ready(monkeypatch, access_type='MASTER', login='700001', server='Broker-Live'):
+     managed_env(monkeypatch)
++    monkeypatch.setattr(app,'HOST_PROFILE','PERSISTENT')
+     live_pairing, live_headers = managed_pair()
+     demo_pairing, _demo_headers = managed_pair()
+     live_pairing.update({
+@@ -1790,7 +1792,7 @@ def test_real_live_profile_authorizes_without_a_demo_pair_or_management_step_up(
+     authorized = authorize_live_fixture(pairing, headers, _job, _actual)
+     assert authorized.status_code == 200, authorized.text
+     assert authorized.json()['authorized'] is True
+-    assert authorized.json()['duration_seconds'] is None
++    assert authorized.json()['duration_seconds'] == app.LIVE_LEASE_SECONDS
+     state = client.get('/v1/app/state', headers=headers).json()
+     assert state['managed_execution']['account_mode'] == 'LIVE'
+     assert state['managed_execution']['live_authorized'] is True
+@@ -1802,7 +1804,7 @@ def test_live_master_requires_explicit_current_authorization(monkeypatch):
+     no_auth=client.post('/v1/app/commands',headers=ah,json=command_req('START'))
+     assert no_auth.status_code==409
+     authorized=authorize_live_fixture(p,ah,job,actual)
+-    assert authorized.status_code==200 and authorized.json()['duration_seconds'] is None
++    assert authorized.status_code==200 and authorized.json()['duration_seconds'] == app.LIVE_LEASE_SECONDS
+ 
+ def test_live_authorization_requires_exact_phrase_and_rejects_replay(monkeypatch):
+     pairing, headers, _worker, _job, _terminal, _actual = live_ready(monkeypatch)
+@@ -1826,7 +1828,7 @@ def test_live_authorization_requires_exact_phrase_and_rejects_replay(monkeypatch
+ def test_live_master_authorization_updates_state(monkeypatch):
+     p,ah,wh,job,th,actual=live_ready(monkeypatch)
+     authorized=authorize_live_fixture(p,ah,job,actual)
+-    assert authorized.status_code==200 and authorized.json()['duration_seconds'] is None
++    assert authorized.status_code==200 and authorized.json()['duration_seconds'] == app.LIVE_LEASE_SECONDS
+     state=client.get('/v1/app/state',headers=ah).json()
+     assert state['account_identity_verified'] is True
+     assert state['managed_execution']['account_mode']=='LIVE' and state['managed_execution']['live_authorized'] is True
+@@ -2527,7 +2529,7 @@ def test_host_profile_health_and_state_contract(monkeypatch):
+     assert state['host_started_at_epoch_seconds']==health['host_started_at_epoch_seconds']
+ 
+ 
+-def test_ephemeral_codespaces_allows_live_authorization_and_start_with_one_isolated_slot(monkeypatch):
++def test_ephemeral_host_blocks_live_challenge_and_authorization(monkeypatch):
+     p,ah,wh,job,th,actual=live_ready(monkeypatch)
+     monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
+     monkeypatch.setattr(app,'LINUX_HOST_MODE',True)
+@@ -2535,15 +2537,29 @@ def test_ephemeral_codespaces_allows_live_authorization_and_start_with_one_isola
+         'healthy':True,'slot_isolation':{'enabled':True,'ready':True,'active_slots':1,'max_slots':1}
+     })
+     monkeypatch.setattr(app,'durable_execution_enabled',lambda:True)
+-    authorization=authorize_live_fixture(p,ah,job,actual)
+-    assert authorization.status_code==200, authorization.text
+-    for action in ('START','RESUME'):
+-        response=client.post('/v1/app/commands',headers=ah,json=command_req(action))
+-        assert response.status_code==202, response.text
+-    delivered=client.get('/v1/terminal/commands?cursor=0',headers=th)
+-    assert delivered.status_code==200
+-    assert {row['action'] for row in delivered.json()['commands']} >= {'START','RESUME'}
+-    assert client.get('/v1/app/state',headers=ah).json()['host_profile']=='EPHEMERAL'
++    challenge=client.post('/v1/app/live-challenge',headers=ah)
++    assert challenge.status_code==409
++    assert challenge.json()['detail']['code']=='LIVE_REQUIRES_PERSISTENT_HOST'
++    auth=client.post('/v1/app/live-authorization',headers=ah,json={'challenge_id':'x','typed_confirmation':'CONFIRM REAL TRADE'})
++    assert auth.status_code==409
++    assert auth.json()['detail']['code']=='LIVE_REQUIRES_PERSISTENT_HOST'
++
++
++def test_live_authorization_is_bounded_and_never_valid_on_ephemeral_host(monkeypatch):
++    p,ah,wh,job,th,actual=live_ready(monkeypatch)
++    monkeypatch.setattr(app,'linux_host_report',lambda:{'healthy':True,'slot_isolation':{'enabled':True,'ready':True,'active_slots':1,'max_slots':1}})
++    monkeypatch.setattr(app,'LINUX_HOST_MODE',True)
++    monkeypatch.setattr(app,'durable_execution_enabled',lambda:True)
++    authorized=authorize_live_fixture(p,ah,job,actual)
++    assert authorized.status_code==200, authorized.text
++    with app.tx() as c:
++        row=c.execute('SELECT live_authorized_until FROM pairings WHERE id=?',(p['pairing_id'],)).fetchone()
++    remaining=row['live_authorized_until']-time.time()
++    assert 0 < remaining <= app.LIVE_LEASE_SECONDS
++    assert client.get('/v1/app/state',headers=ah).json()['managed_execution']['live_authorized'] is True
++    # Same stored lease must fail closed the moment the host is not PERSISTENT.
++    monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
++    assert client.get('/v1/app/state',headers=ah).json()['managed_execution']['live_authorized'] is False
+ 
+ 
+ def test_ephemeral_allows_demo_start(monkeypatch):
+@@ -3195,9 +3211,9 @@ def test_phone_market_order_rejects_volume_above_fresh_ea_ceiling(monkeypatch):
+     assert response.json()['detail']['code'] == 'MARKET_ORDER_VOLUME_CAP_EXCEEDED'
+ 
+ 
+-def test_live_phone_market_order_runs_on_ephemeral_codespaces_after_live_authorization(monkeypatch):
++def test_live_phone_market_order_runs_on_persistent_host_after_live_authorization(monkeypatch):
+     pairing, headers, worker, job, terminal_headers, actual = _market_order_ready_profile(monkeypatch, 'LIVE')
+-    monkeypatch.setattr(app,'HOST_PROFILE','EPHEMERAL')
++    monkeypatch.setattr(app,'HOST_PROFILE','PERSISTENT')
+     monkeypatch.setattr(app,'LINUX_HOST_MODE',True)
+     monkeypatch.setattr(app,'linux_host_report',lambda:{
+         'healthy':True,'slot_isolation':{'enabled':True,'ready':True,'active_slots':1,'max_slots':1}
+-- 
+2.43.0
+
+
+From 9c76d927838287b316d5a737cbf8a11de874a6fe Mon Sep 17 00:00:00 2001
+From: repair-bot <repair@local>
+Date: Mon, 7 Dec 2026 19:13:38 +0000
+Subject: [PATCH 2/5] fix(live): align Android policy, preflight, audit and
+ docs with Bridge LIVE policy
+
+Android MT5 arming now requires a PERSISTENT host and clear risk evidence and
+uses a 15-minute lease (was indefinite). Preflight blocks EPHEMERAL hosts and
+rejects unbounded leases. Readiness audit and GO_LIVE_CHECKLIST describe the
+single canonical policy. Kotlin tests updated; not executed (no Android SDK).
+---
+ .../example/data/broker/ModeArmingPolicy.kt   | 18 +++--
+ .../example/ui/SimplifiedBotWorkstation.kt    |  2 +-
+ .../java/com/example/ModeArmingPolicyTest.kt  | 65 ++++++++++++-------
+ docs/deployment/GO_LIVE_CHECKLIST.md          | 14 +++-
+ scripts/destinedfx_readiness_audit.py         | 10 ++-
+ scripts/live_activation_preflight.py          | 23 ++++---
+ scripts/test_live_activation_preflight.py     | 34 ++++++++--
+ 7 files changed, 118 insertions(+), 48 deletions(-)
+
+diff --git a/app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt b/app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt
+index b4d5cbd5..4b42c245 100644
+--- a/app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt
++++ b/app/src/main/java/com/example/data/broker/ModeArmingPolicy.kt
+@@ -161,6 +161,7 @@ class ModeArmingPolicy(
+             val reason = when {
+                 identity.mode != AccountMode.LIVE -> "LIVE_PROFILE_REQUIRED"
+                 !identity.isValid() -> "LIVE_ACCOUNT_IDENTITY_INCOMPLETE"
++                request.hostProfile != HostProfile.PERSISTENT -> "LIVE_REQUIRES_PERSISTENT_HOST"
+                 verification.identity != identity -> "LIVE_VERIFICATION_IDENTITY_MISMATCH"
+                 !isFresh(verification.checkedAtMs, now, freshnessLimit(identity.path)) -> "LIVE_VERIFICATION_STALE"
+                 !verification.authenticatedSession -> "LIVE_AUTHENTICATED_SESSION_REQUIRED"
+@@ -168,13 +169,15 @@ class ModeArmingPolicy(
+                 !(verification.freshQuote || verification.freshHeartbeat) -> "LIVE_QUOTE_OR_HEARTBEAT_REQUIRED"
+                 !verification.accountIdentityMatched -> "LIVE_ACCOUNT_IDENTITY_MISMATCH"
+                 request.typedConfirmation != "CONFIRM REAL TRADE" -> "REAL_TRADE_CONFIRMATION_REQUIRED"
++                !request.dailyRiskClear -> "DAILY_LOSS_LOCK_OR_RISK_DATA_BLOCKED"
++                !request.riskCapsClear -> "RISK_CAPS_NOT_VERIFIED"
+                 else -> null
+             }
+             if (reason != null) {
+                 audit(identity, "LIVE_ARM_BLOCKED", false, reason, now)
+                 return Result.failure(IllegalStateException(reason))
+             }
+-            val lease = ModeLiveLease(identity, now, Long.MAX_VALUE)
++            val lease = ModeLiveLease(identity, now, now + identity.path.leaseDurationMs)
+             if (!audit(identity, "LIVE_ARMED", true, "EXPLICIT_REAL_TRADE_CONFIRMATION", now)) {
+                 return Result.failure(IllegalStateException("MODE_AUDIT_WRITE_FAILED"))
+             }
+@@ -226,14 +229,19 @@ class ModeArmingPolicy(
+         val isMt5 = identity.path in setOf(ModePath.FBS_MT5, ModePath.EXNESS_MT5, ModePath.HFM_MT5, ModePath.DERIV_MT5)
+         if (isMt5) {
+             if (!identity.isValid()) return ModeDecision(false, "BLOCKED", "LIVE_ACCOUNT_IDENTITY_INCOMPLETE")
++            if (hostProfile != HostProfile.PERSISTENT) {
++                liveLeases.remove(identity.fingerprint())
++                audit(identity, "LIVE_DISARMED", false, "LIVE_REQUIRES_PERSISTENT_HOST", now)
++                return ModeDecision(false, "LIVE_LOCKED", "LIVE_REQUIRES_PERSISTENT_HOST")
++            }
+             val lease = liveLeases[identity.fingerprint()]
+                 ?: return ModeDecision(false, "LIVE_LOCKED", "LIVE_CONFIRMATION_REQUIRED")
+-            if (lease.identity != identity || now < lease.armedAtMs) {
++            if (lease.identity != identity || now < lease.armedAtMs || now >= lease.expiresAtMs) {
+                 liveLeases.remove(identity.fingerprint())
+-                audit(identity, "LIVE_DISARMED", false, "LIVE_ACCOUNT_IDENTITY_CHANGED", now)
+-                return ModeDecision(false, "LIVE_LOCKED", "LIVE_ACCOUNT_IDENTITY_CHANGED")
++                audit(identity, "LIVE_LEASE_EXPIRED", false, "LEASE_EXPIRED_OR_IDENTITY_CHANGED", now)
++                return ModeDecision(false, "LIVE_LOCKED", "LIVE_LEASE_EXPIRED_OR_IDENTITY_CHANGED")
+             }
+-            return ModeDecision(true, "LIVE_ARMED", "Explicit REAL trade confirmation is active for this exact MT5 account.")
++            return ModeDecision(true, "LIVE_ARMED", "Account-bound MT5 lease active until " + lease.expiresAtMs)
+         }
+         if (hostProfile != HostProfile.PERSISTENT) {
+             liveLeases.remove(identity.fingerprint())
+diff --git a/app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt b/app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt
+index bf4357b4..48586e55 100644
+--- a/app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt
++++ b/app/src/main/java/com/example/ui/SimplifiedBotWorkstation.kt
+@@ -2211,7 +2211,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
+                                 color = if (liveIdentityReady) ProfitGreen else WarningAmber, fontSize = 10.sp
+                             )
+                             Text(
+-                                "Host profile: ${serviceReadiness?.hostProfile ?: "not checked"} · no PERSISTENT-host or backup requirement",
++                                "Host profile: ${serviceReadiness?.hostProfile ?: "not checked"} · LIVE requires a PERSISTENT host",
+                                 color = TextSecondary, fontSize = 9.sp
+                             )
+                         }
+diff --git a/app/src/test/java/com/example/ModeArmingPolicyTest.kt b/app/src/test/java/com/example/ModeArmingPolicyTest.kt
+index ba6e5341..eff02519 100644
+--- a/app/src/test/java/com/example/ModeArmingPolicyTest.kt
++++ b/app/src/test/java/com/example/ModeArmingPolicyTest.kt
+@@ -57,24 +57,36 @@ class ModeArmingPolicyTest {
+         assertFalse(policy.liveDecision(live.identity.copy(mode = AccountMode.UNKNOWN)).allowed)
+     }
+ 
+-    @Test fun mt5LiveRequiresOnlyFreshExactLiveSessionAndExplicitConfirmation() {
++    @Test fun mt5LiveRequiresPersistentHostFreshExactSessionRiskAndConfirmation() {
+         val policy = ModeArmingPolicy(nowMs = { 1_000_000L })
+-        val good = request(hostProfile = HostProfile.EPHEMERAL)
++        val good = request()
+         val lease = policy.armLive(good).getOrThrow()
+-        assertEquals(Long.MAX_VALUE, lease.expiresAtMs)
+-        assertTrue(policy.liveDecision(good.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
+-        assertTrue(policy.liveLease(good.identity, hostProfile = HostProfile.EPHEMERAL) != null)
+-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL, confirmation = "YES")).isSuccess)
+-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
++        assertEquals(15L * 60L * 1000L, lease.expiresAtMs - lease.armedAtMs)
++        assertTrue(policy.liveDecision(good.identity, hostProfile = HostProfile.PERSISTENT).allowed)
++        assertFalse(policy.armLive(request(confirmation = "YES")).isSuccess)
++        assertFalse(policy.armLive(request(dailyRisk = false)).isSuccess)
++        assertFalse(policy.armLive(request(riskCaps = false)).isSuccess)
++        assertFalse(policy.armLive(request(
+             liveVerified = verified(good.identity).copy(accountIdentityMatched = false))).isSuccess)
+-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
++        assertFalse(policy.armLive(request(
+             liveVerified = verified(good.identity).copy(checkedAtMs = 900_000L))).isSuccess)
+-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
++        assertFalse(policy.armLive(request(
+             liveVerified = verified(good.identity).copy(authenticatedSession = false))).isSuccess)
+-        assertFalse(policy.armLive(request(hostProfile = HostProfile.EPHEMERAL,
++        assertFalse(policy.armLive(request(
+             liveVerified = verified(good.identity).copy(freshAccountData = false))).isSuccess)
+     }
+ 
++    @Test fun mt5LiveIsBlockedOnEphemeralHost() {
++        val policy = ModeArmingPolicy(nowMs = { 1_000_000L })
++        val result = policy.armLive(request(hostProfile = HostProfile.EPHEMERAL))
++        assertFalse(result.isSuccess)
++        assertEquals("LIVE_REQUIRES_PERSISTENT_HOST", result.exceptionOrNull()?.message)
++        val live = request()
++        policy.armLive(live).getOrThrow()
++        assertFalse(policy.liveDecision(live.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
++        assertEquals(0, policy.activeLeaseCount())
++    }
++
+     @Test fun mt5LiveDoesNotRequireASeparateDemoPairOrDemoPass() {
+         val now = 1_000_000L
+         val policy = ModeArmingPolicy(nowMs = { now })
+@@ -88,27 +100,27 @@ class ModeArmingPolicyTest {
+             typedConfirmation = "CONFIRM REAL TRADE",
+             ownerReauthenticated = false,
+             firstMinimumSizeVerified = false,
+-            dailyRiskClear = false,
+-            riskCapsClear = false,
+-            hostProfile = HostProfile.EPHEMERAL,
++            dailyRiskClear = true,
++            riskCapsClear = true,
++            hostProfile = HostProfile.PERSISTENT,
+             demoProfileAssociation = null
+         )
+         assertTrue(policy.armLive(request).isSuccess)
+-        assertTrue(policy.liveDecision(live, hostProfile = HostProfile.EPHEMERAL).allowed)
++        assertTrue(policy.liveDecision(live, hostProfile = HostProfile.PERSISTENT).allowed)
+     }
+ 
+-    @Test fun mt5HostProfileDoesNotDisarmConfirmedLiveButCredentialChangeDoes() {
++    @Test fun mt5CredentialChangeDisarmsLive() {
+         val policy = ModeArmingPolicy(nowMs = { 1_000_000L })
+-        val live = request(hostProfile = HostProfile.EPHEMERAL)
++        val live = request()
+         policy.armLive(live).getOrThrow()
+         assertTrue(policy.liveDecision(live.identity, hostProfile = HostProfile.PERSISTENT).allowed)
+-        assertTrue(policy.liveDecision(live.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
+         policy.onCredentialChanged(live.identity.path, live.identity.broker, live.identity.accountId)
+-        assertFalse(policy.liveDecision(live.identity, hostProfile = HostProfile.EPHEMERAL).allowed)
++        assertFalse(policy.liveDecision(live.identity, hostProfile = HostProfile.PERSISTENT).allowed)
+         assertEquals(0, policy.activeLeaseCount())
+         val demo = identity()
+         assertTrue(policy.demoDecision(demo, verified(demo), accepted(demo), "cred-demo").allowed)
+     }
++
+     @Test fun derivLeaseIsSixtyMinutesAndCtraderCannotArm() {
+         val policy = ModeArmingPolicy(nowMs = { 2_000_000L })
+         val demo = identity(ModePath.DERIV_OPTIONS, AccountMode.DEMO, "CR123", "deriv-gen", "")
+@@ -120,20 +132,25 @@ class ModeArmingPolicyTest {
+         assertFalse(policy.armLive(request(ctLive, ctDemo, verified(ctLive))).isSuccess)
+     }
+ 
+-    @Test fun mt5LiveLeasePersistsUntilAccountChangeOrEmergencyStop() {
++    @Test fun mt5LiveLeaseExpiresAfterFifteenMinutesAndIsRevokedByAccountChangeOrEmergencyStop() {
+         var now = 1_000_000L
+         val policy = ModeArmingPolicy(nowMs = { now })
+-        val req = request(hostProfile = HostProfile.EPHEMERAL)
++        val req = request()
+         policy.armLive(req).getOrThrow()
+-        now += 365L * 24L * 60L * 60L * 1000L
+-        assertTrue(policy.liveDecision(req.identity, now, HostProfile.EPHEMERAL).allowed)
++        now += 14L * 60L * 1000L
++        assertTrue(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
++        now += 2L * 60L * 1000L
++        assertFalse(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
++        policy.armLive(req.copy(
++            liveVerification = req.liveVerification.copy(checkedAtMs = now)
++        )).getOrThrow()
+         policy.onAccountSwitch(req.identity.path, req.identity.broker, "another-account")
+-        assertFalse(policy.liveDecision(req.identity, now, HostProfile.EPHEMERAL).allowed)
++        assertFalse(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
+         policy.armLive(req.copy(
+             liveVerification = req.liveVerification.copy(checkedAtMs = now)
+         )).getOrThrow()
+         assertEquals(1, policy.emergencyStop())
+-        assertFalse(policy.liveDecision(req.identity, now, HostProfile.EPHEMERAL).allowed)
++        assertFalse(policy.liveDecision(req.identity, now, HostProfile.PERSISTENT).allowed)
+     }
+ 
+     @Test fun emergencyStopDisarmsAllPathsAndAuditContainsOnlyFingerprints() {
+diff --git a/docs/deployment/GO_LIVE_CHECKLIST.md b/docs/deployment/GO_LIVE_CHECKLIST.md
+index 8a128c2a..81332205 100644
+--- a/docs/deployment/GO_LIVE_CHECKLIST.md
++++ b/docs/deployment/GO_LIVE_CHECKLIST.md
+@@ -65,13 +65,13 @@ python scripts/live_activation_preflight.py \
+   --arm-live
+ ```
+ 
+-The script refuses to request credentials unless Management readiness, the Ed25519 public-key match, a persistent durable host, configured news provider, verified per-user terminal isolation, two simultaneously active isolated DEMO/LIVE terminal slots, and fresh authenticated MT5 readiness all pass.
++The script refuses to request credentials unless Management readiness, the Ed25519 public-key match, a persistent durable host, configured news provider, verified per-user terminal isolation, one active root-attested isolated terminal slot for the LIVE account, and fresh authenticated MT5 readiness all pass.
+ 
+-A persistent Linux host may use the root-attested per-pairing slot runtime: each pairing is launched under its own non-login Unix identity, private Wine prefix, terminal tree, Xauthority cookie and display. The Bridge and slot worker allow LIVE only when `BRIDGE_HOST_PROFILE=PERSISTENT`, `BRIDGE_HOST_MODE=linux-host`, the root agent reports verified isolation, and the linked DEMO and LIVE terminals are both active. Codespaces remains explicitly `EPHEMERAL` and is DEMO-only. Do not change its host profile or bypass its expiry gate.
++A persistent Linux host may use the root-attested per-pairing slot runtime: each pairing is launched under its own non-login Unix identity, private Wine prefix, terminal tree, Xauthority cookie and display. The Bridge and slot worker allow LIVE only when `BRIDGE_HOST_PROFILE=PERSISTENT`, `BRIDGE_HOST_MODE=linux-host`, the root agent reports verified isolation, and the exact LIVE terminal's isolated slot is active. A separate DEMO pairing is not a LIVE gate. Codespaces remains explicitly `EPHEMERAL` and is DEMO-only. Do not change its host profile or bypass its expiry gate.
+ 
+ The current Windows owner-worker still creates separate `/portable` directories but launches all accounts under the same Windows identity; this does not prove OS-level isolation. Windows LIVE remains blocked until process SIDs/tokens and account-specific ACLs are independently verified. The script then asks for Management account email, hidden password reauthentication, and the exact account-specific `ARM LIVE <BROKER> <LOGIN>` phrase.
+ 
+-On success it reports only the 15-minute account-bound lease expiry and a Management-session logout result. Tokens, passwords and signed assertions remain in memory; authenticated redirects are refused. The script does not submit, retry, close, cancel, or modify any broker order. An unsuccessful Management logout is reported as a warning because the already-issued lease can remain active until its 15-minute expiry.
++On success it reports only the 15-minute account-bound lease expiry (900 seconds, renewed by repeating the confirmation). Tokens, passwords and signed assertions remain in memory; authenticated redirects are refused. The script does not submit, retry, close, cancel, or modify any broker order. 
+ 
+ Do not mark LIVE production-ready merely because this command succeeds: the broker account's own acceptance, risk/news freshness, actual order lifecycle, and operational recovery still need owner verification.
+ 
+@@ -88,3 +88,11 @@ Do not create or push a `host-v*` tag and do not publish a GitHub Release at thi
+ For repository work, remain on `feat/self-hosted-linux-host-runtime` and verify its current remote HEAD before changing anything. `free/phone-only-v1` is a separate divergent branch: do not switch to it, merge it, or use it as the deployment source.
+ 
+ A debug APK, compiled EA, Windows worker archive, green CI run, or packaging job is not a production release and does not prove a deployed service or broker connection. Revisit release publication only after owner acceptance and a separate review of the production signing/release workflow.
++
++## Canonical LIVE policy (identical in Android, Bridge and preflight)
++
++- Host: `BRIDGE_HOST_PROFILE=PERSISTENT`. EPHEMERAL hosts (Codespaces) are DEMO-only; the Bridge returns `LIVE_REQUIRES_PERSISTENT_HOST` and a stored lease is treated as invalid there.
++- Terminal: verified per-user isolation with one active isolated slot for the exact LIVE login and server.
++- Evidence: authenticated REAL MASTER session, matching identity, fresh heartbeat, and clear EA risk telemetry (risk per trade at most 1 percent, daily loss cap at most 2 percent, at most 2 concurrent positions, daily status not locked).
++- Confirmation: exact phrase `CONFIRM REAL TRADE` against a single-use 120-second challenge.
++- Lease: 900 seconds, account-bound, never indefinite. Credential change, account switch, emergency stop, risk breach or host change revokes it.
+diff --git a/scripts/destinedfx_readiness_audit.py b/scripts/destinedfx_readiness_audit.py
+index 58e6f068..c21bbbe5 100644
+--- a/scripts/destinedfx_readiness_audit.py
++++ b/scripts/destinedfx_readiness_audit.py
+@@ -164,7 +164,13 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
+         and '!verification.accountIdentityMatched' in arming
+         and 'request.typedConfirmation != "CONFIRM REAL TRADE"' in arming
+         and 'audit(identity, "LIVE_ARMED", true, "EXPLICIT_REAL_TRADE_CONFIRMATION", now)' in arming
+-        and 'return ModeDecision(true, "LIVE_ARMED", "Explicit REAL trade confirmation is active for this exact MT5 account.")' in arming
++        and 'request.hostProfile != HostProfile.PERSISTENT -> "LIVE_REQUIRES_PERSISTENT_HOST"' in arming
++        and '!request.dailyRiskClear -> "DAILY_LOSS_LOCK_OR_RISK_DATA_BLOCKED"' in arming
++        and 'ModeLiveLease(identity, now, Long.MAX_VALUE)' not in arming
++        and 'return ModeDecision(true, "LIVE_ARMED", "Account-bound MT5 lease active until " + lease.expiresAtMs)' in arming
++        and 'def require_live_persistent_host():' in bridge
++        and 'until=now_epoch+LIVE_LEASE_SECONDS' in bridge
++        and '253402300799' not in bridge
+         and 'allow_trade = "1" if access_type == "MASTER" else "0"' in live_worker
+         and "AllowLiveTrading={allow_trade}" in live_worker
+     )
+@@ -172,7 +178,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
+         checks,
+         "MT5 LIVE identity-bound confirmation policy",
+         mt5_live_policy_ok,
+-        "MT5 LIVE requires the exact account identity, a fresh authenticated session and account data, a fresh quote or heartbeat, exact CONFIRM REAL TRADE, and MASTER-only worker trading. It does not require a persistent host.",
++        "MT5 LIVE requires a PERSISTENT host, the exact account identity, a fresh authenticated session and account data, a fresh quote or heartbeat, clear risk evidence, exact CONFIRM REAL TRADE, MASTER-only worker trading, and a bounded 15-minute lease in Android and Bridge alike.",
+     )
+ 
+     bridge_defaults_fail_closed = (
+diff --git a/scripts/live_activation_preflight.py b/scripts/live_activation_preflight.py
+index b0af0335..5592c645 100644
+--- a/scripts/live_activation_preflight.py
++++ b/scripts/live_activation_preflight.py
+@@ -1,12 +1,12 @@
+ #!/usr/bin/env python3
+ """DestinedFX REAL MT5 session preflight and explicit trade confirmation.
+ 
+-This owner tool never submits an order. LIVE authorization is bound to the
+-currently authenticated REAL MT5 MASTER login and the exact phrase
+-CONFIRM REAL TRADE. It does not require a PERSISTENT host, a DEMO pairing,
+-database backup checks, Management password step-up, or two MT5 terminals.
+-Per-user process isolation and durable order storage remain platform security
+-requirements; order submission still uses the current broker quote and risk data.
++This owner tool never submits an order. LIVE authorization mirrors the Bridge
++and Android policy: a PERSISTENT host, verified per-user terminal isolation with
++one active isolated slot, durable order storage, fresh EA risk evidence, the
++exact phrase CONFIRM REAL TRADE for the authenticated REAL MT5 MASTER login, and a
++bounded lease of at most LIVE_LEASE_SECONDS that must be renewed. An EPHEMERAL
++host (Codespaces) is DEMO-only and is reported BLOCKED for LIVE.
+ """
+ from __future__ import annotations
+ 
+@@ -23,6 +23,7 @@ from typing import Any, Callable
+ BROKERS = ("FBS", "EXNESS", "HFM", "DERIV")
+ MAX_BYTES = 65536
+ CONFIRMATION = "CONFIRM REAL TRADE"
++LIVE_LEASE_SECONDS = 900
+ 
+ 
+ class PreflightError(RuntimeError):
+@@ -142,10 +143,11 @@ def run(management_url: str = "", bridge_url: str = "", *, brokers: tuple[str, .
+             "max_slots": max_slots if capacity else 0,
+         })
+         profile = config.get("host_profile", "UNKNOWN")
++        persistent = profile == "PERSISTENT"
+         checks.append({
+             "name": "host_profile",
+-            "status": "PASS",
+-            "code": "PERSISTENT_OR_EPHEMERAL_ACCEPTED",
++            "status": "PASS" if persistent else "BLOCKED",
++            "code": "PERSISTENT_HOST_VERIFIED" if persistent else "LIVE_REQUIRES_PERSISTENT_HOST",
+             "value": profile,
+         })
+     except PreflightError as error:
+@@ -154,6 +156,7 @@ def run(management_url: str = "", bridge_url: str = "", *, brokers: tuple[str, .
+             {"name": "durable_order_storage", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
+             {"name": "per_user_terminal_isolation", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
+             {"name": "one_live_terminal_slot", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
++            {"name": "host_profile", "status": "BLOCKED", "code": "BRIDGE_CONFIG_UNAVAILABLE"},
+         ])
+ 
+     terminal_ready = False
+@@ -200,6 +203,7 @@ def run(management_url: str = "", bridge_url: str = "", *, brokers: tuple[str, .
+             "The selected account logs in to the exact REAL MT5 broker server with MASTER/TRADE access",
+             "The active terminal heartbeat reports that same REAL login and server",
+             "The owner presses CONFIRM REAL TRADE in the Bot START flow",
++            f"The lease lasts at most {LIVE_LEASE_SECONDS} seconds and must be renewed",
+         ],
+         "order_safety": [
+             "Each order still needs a fresh broker quote, supported symbol, valid size and protective stop/target",
+@@ -249,6 +253,9 @@ def arm_live(bridge_url: str, *, credential_provider: Callable[[], Any],
+         raise PreflightError(error_code(result))
+     if result.get("authorized") is not True:
+         raise PreflightError("LIVE_AUTHORIZATION_NOT_CONFIRMED")
++    duration = result.get("duration_seconds")
++    if not isinstance(duration, int) or isinstance(duration, bool) or not 0 < duration <= LIVE_LEASE_SECONDS:
++        raise PreflightError("LIVE_LEASE_NOT_BOUNDED")
+     return {
+         "authorized": True,
+         "expires_at": result.get("expires_at"),
+diff --git a/scripts/test_live_activation_preflight.py b/scripts/test_live_activation_preflight.py
+index 1bd99a0f..5c6076ae 100644
+--- a/scripts/test_live_activation_preflight.py
++++ b/scripts/test_live_activation_preflight.py
+@@ -5,7 +5,7 @@ def fixture_responses():
+     return {
+         "https://bridge.owner.ts.net/health/config": (200, {
+             "status": "configured",
+-            "host_profile": "EPHEMERAL",
++            "host_profile": "PERSISTENT",
+             "database": "ok",
+             "managed_execution": "configured",
+             "multi_user_terminal_isolation": "VERIFIED",
+@@ -20,13 +20,13 @@ def fixture_responses():
+     }
+ 
+ 
+-def test_preflight_accepts_ephemeral_single_slot_without_backup_or_demo_pair(monkeypatch):
++def test_preflight_accepts_persistent_single_slot_without_demo_pair(monkeypatch):
+     data = fixture_responses()
+     monkeypatch.setattr(preflight, "get_json", lambda url: data[url])
+     result = preflight.run("", "https://bridge.owner.ts.net")
+     assert result["overall_status"] == "READY_FOR_REAL_CONFIRMATION"
+     assert all(row["status"] == "PASS" for row in result["checks"])
+-    assert result["host_profile"] == "EPHEMERAL"
++    assert result["host_profile"] == "PERSISTENT"
+     assert any("CONFIRM REAL TRADE" in item for item in result["required_for_REAL"])
+ 
+ 
+@@ -70,7 +70,7 @@ def test_arm_live_uses_only_app_bearer_and_exact_confirmation(monkeypatch):
+             "typed_confirmation": "CONFIRM REAL TRADE", "broker_brand": "FBS",
+             "login": "700001", "server": "Broker-Live", "account_mode": "LIVE",
+         }),
+-        (200, {"authorized": True, "duration_seconds": None, "expires_at": "2099-01-01T00:00:00Z"}),
++        (200, {"authorized": True, "duration_seconds": 900, "expires_at": "2099-01-01T00:00:00Z"}),
+     ]
+     monkeypatch.setattr(preflight, "authenticated_json",
+         lambda url, method, payload=None, bearer=None, timeout=8.0:
+@@ -81,7 +81,7 @@ def test_arm_live_uses_only_app_bearer_and_exact_confirmation(monkeypatch):
+         confirm_typed_phrase=lambda phrase: phrase == "CONFIRM REAL TRADE",
+     )
+     assert result["authorized"] is True
+-    assert result["duration_seconds"] is None
++    assert result["duration_seconds"] == 900
+     assert [call[0].rsplit("/", 2)[-2:] for call in calls] == [
+         ["v1", "app"], ["v1", "app"]
+     ] or len(calls) == 2
+@@ -133,3 +133,27 @@ def test_urls_require_https_and_no_credentials():
+         preflight.base_url("http://bridge.example", "BRIDGE")
+     with pytest.raises(preflight.PreflightError):
+         preflight.base_url("https://user:secret@bridge.example", "BRIDGE")
++
++
++def test_preflight_blocks_ephemeral_host_for_live(monkeypatch):
++    data = fixture_responses()
++    data["https://bridge.owner.ts.net/health/config"][1]["host_profile"] = "EPHEMERAL"
++    monkeypatch.setattr(preflight, "get_json", lambda url: data[url])
++    result = preflight.run("", "https://bridge.owner.ts.net")
++    row = next(row for row in result["checks"] if row["name"] == "host_profile")
++    assert row["status"] == "BLOCKED" and row["code"] == "LIVE_REQUIRES_PERSISTENT_HOST"
++    assert result["overall_status"] == "BLOCKED"
++
++
++def test_arm_live_rejects_unbounded_lease(monkeypatch):
++    import pytest
++    responses = [
++        (200, {"challenge_id": "c", "typed_confirmation": "CONFIRM REAL TRADE", "broker_brand": "FBS",
++               "login": "700001", "server": "Broker-Live", "account_mode": "LIVE"}),
++        (200, {"authorized": True, "duration_seconds": None, "expires_at": "9999-12-31T23:59:59Z"}),
++    ]
++    monkeypatch.setattr(preflight, "authenticated_json",
++        lambda url, method, payload=None, bearer=None, timeout=8.0: responses.pop(0))
++    with pytest.raises(preflight.PreflightError, match="LIVE_LEASE_NOT_BOUNDED"):
++        preflight.arm_live("https://bridge.owner.ts.net", credential_provider=lambda: "tok",
++                           confirm_typed_phrase=lambda phrase: True)
+-- 
+2.43.0
+
+
+From ba956349bbe348bc67f3d7a1dea81086f8322aa2 Mon Sep 17 00:00:00 2001
+From: repair-bot <repair@local>
+Date: Mon, 7 Dec 2026 19:21:54 +0000
+Subject: [PATCH 3/5] fix(codespaces): retry transient tunnel-port 404, never
+ delete the Codespace, fail loudly without PAT
+
+start.sh waits for loopback listeners on 8000/8010, then retries
+'gh codespace ports visibility' only on the transient tunnel-registration 404
+(bounded), falling back to private on any real failure. host-keepalive no
+longer deletes a slow Codespace and no longer reports green when CODESPACES_PAT
+is missing; it reuses the most recent repo Codespace before creating one.
+Adds regression tests with a fake gh and wires them into CI.
+---
+ .github/workflows/codespaces-deployment.yml   |  4 +-
+ .github/workflows/host-keepalive.yml          | 21 ++++----
+ deploy/codespaces/start.sh                    | 41 ++++++++++++---
+ .../codespaces/test_port_visibility_retry.py  | 51 +++++++++++++++++++
+ 4 files changed, 96 insertions(+), 21 deletions(-)
+ create mode 100644 deploy/codespaces/test_port_visibility_retry.py
+
+diff --git a/.github/workflows/codespaces-deployment.yml b/.github/workflows/codespaces-deployment.yml
+index f8fd5c33..78dc3246 100644
+--- a/.github/workflows/codespaces-deployment.yml
++++ b/.github/workflows/codespaces-deployment.yml
+@@ -7,6 +7,8 @@ on:
+       - 'deploy/codespaces/**'
+       - 'scripts/linux-host/**'
+       - 'scripts/host/**'
++      - 'scripts/live_activation_preflight.py'
++      - 'scripts/test_live_activation_preflight.py'
+       - 'scripts/test_mt5_diagnostics.py'
+       - 'scripts/test_wine_guard.py'
+       - 'scripts/test_linux_host.py'
+@@ -92,6 +94,6 @@ jobs:
+       - name: Run offline MT5 diagnostic tests
+         run: python3 scripts/test_mt5_diagnostics.py
+       - name: Run Wine and Linux-host regression tests
+-        run: pytest -q deploy/codespaces/test_display_processes.py scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/host/test_destinedfx_trigger_host.py bridge/test_app.py
++        run: pytest -q deploy/codespaces/test_display_processes.py deploy/codespaces/test_port_visibility_retry.py scripts/test_wine_guard.py scripts/test_linux_host.py scripts/test_linux_isolation.py scripts/test_codespaces_two_user_acceptance.py scripts/test_linux_slot_worker.py scripts/host/test_destinedfx_trigger_host.py bridge/test_app.py
+       - name: Run offline Codespaces shell contract
+         run: bash deploy/codespaces/test-codespaces.sh
+diff --git a/.github/workflows/host-keepalive.yml b/.github/workflows/host-keepalive.yml
+index 6f46fa36..9ab2642a 100644
+--- a/.github/workflows/host-keepalive.yml
++++ b/.github/workflows/host-keepalive.yml
+@@ -47,8 +47,9 @@ jobs:
+           set -u
+           summary() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+           if [ -z "${CODESPACES_PAT}" ]; then
+-            summary "CODESPACES_PAT secret not set · Codespace start skipped."
+-            exit 0
++            summary "### Codespace NOT verified · CODESPACES_PAT secret is not set"
++            echo "::error::CODESPACES_PAT is not set; the Codespace host cannot be started or verified."
++            exit 1
+           fi
+           export GH_TOKEN="$CODESPACES_PAT"
+           state_of() { gh api "/user/codespaces/$1" --jq '.state' 2>/tmp/state.err || echo "ERROR:$(head -c 200 /tmp/state.err)"; }
+@@ -74,6 +75,10 @@ jobs:
+             summary "Codespaces list FAILED · $(head -c 300 /tmp/list.err)"; exit 1
+           fi
+           name=$(echo "$list_json" | jq -r '[.codespaces[] | select(.git_status.ref=="main" or .git_status.ref=="refs/heads/main")] | sort_by(.last_used_at) | reverse | .[0].name // empty')
++          if [ -z "$name" ]; then
++            name=$(echo "$list_json" | jq -r '[.codespaces[]] | sort_by(.last_used_at) | reverse | .[0].name // empty')
++            [ -n "$name" ] && summary "No Codespace on main · reusing existing Codespace $name instead of creating a new one."
++          fi
+ 
+           if [ -z "$name" ]; then
+             summary "No Codespace on main · creating one."; create_fresh || exit 1
+@@ -91,16 +96,8 @@ jobs:
+           done
+ 
+           if [ "$ok" != 1 ]; then
+-            summary "Codespace $name stuck in $(state_of "$name") after 2 start tries · deleting stale Codespace (this repo only) and creating fresh."
+-            repo_of=$(gh api "/user/codespaces/$name" --jq '.repository.full_name' 2>/dev/null || echo "")
+-            if [ "$repo_of" = "$GITHUB_REPOSITORY" ]; then
+-              gh api -X DELETE "/user/codespaces/$name" 2>/tmp/del.err || summary "Delete FAILED · $(head -c 300 /tmp/del.err)"
+-              sleep 15
+-            else
+-              summary "Refusing delete: $name repo=$repo_of is not $GITHUB_REPOSITORY"
+-            fi
+-            create_fresh || exit 1
+-            wait_running "$name" && ok=1
++            # Never delete: the Codespace holds the Bridge database, credentials and Wine/MT5 state.
++            summary "Codespace $name did not reach Available after 2 start tries (state $(state_of "$name")) · left untouched; not deleted."
+           fi
+ 
+           final=$(state_of "$name")
+diff --git a/deploy/codespaces/start.sh b/deploy/codespaces/start.sh
+index 49c2ad31..fc2e0207 100644
+--- a/deploy/codespaces/start.sh
++++ b/deploy/codespaces/start.sh
+@@ -90,17 +90,42 @@ printf 'PASS: bridge binding remains restricted to 127.0.0.1.\n'
+ 
+ # Android START HOST starts the Codespace; this guarded path exposes ports only
+ # after the hardening marker and service health contracts pass.
++# Wait until the loopback listeners exist. GitHub's tunnel registry answers
++# "error getting tunnel port ... 404 Not Found" for a port nothing is listening on yet.
++wait_for_local_listeners() {
++  local deadline=$((SECONDS + ${PORT_LISTENER_WAIT_SECONDS:-90})) port missing
++  while :; do
++    missing=''
++    for port in 8000 8010; do
++      (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || missing="$missing $port"
++    done
++    [[ -z "$missing" ]] && return 0
++    if (( SECONDS >= deadline )); then
++      fail "Nothing is listening on loopback port(s):${missing}; refusing to change Codespaces port visibility."
++      return 1
++    fi
++    sleep 2
++  done
++}
++
++# Retry only the transient tunnel-registration 404; any other CLI error stops at once.
+ set_port_visibility() {
+   local visibility="$1"
++  local attempts="${2:-3}" delay="${PORT_VISIBILITY_RETRY_SECONDS:-5}" attempt
+   local log_file="$RUNTIME/ports-${visibility}.log"
+-  if ! gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
+-      -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
++  for ((attempt = 1; attempt <= attempts; attempt++)); do
++    if gh codespace ports visibility "8000:${visibility}" "8010:${visibility}" \
++        -c "$CODESPACE_NAME" >"$log_file" 2>&1; then
++      chmod 600 "$log_file"
++      pass "GitHub Codespaces ports 8000 and 8010 set to ${visibility} (attempt ${attempt}/${attempts})."
++      return 0
++    fi
+     chmod 600 "$log_file" 2>/dev/null || true
+-    fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
+-    return 1
+-  fi
+-  chmod 600 "$log_file"
+-  pass "GitHub Codespaces ports 8000 and 8010 set to ${visibility}."
++    grep -qiE 'tunnel port|404|not found' "$log_file" || break
++    (( attempt < attempts )) && sleep "$delay"
++  done
++  fail "GitHub CLI could not set Codespaces ports 8000/8010 to ${visibility}; inspect the private diagnostic at $log_file."
++  return 1
+ }
+ 
+ http_code() {
+@@ -121,7 +146,7 @@ configure_public_endpoints() {
+     return 1
+   fi
+ 
+-  if ! set_port_visibility public; then
++  if ! wait_for_local_listeners || ! set_port_visibility public 12; then
+     set_port_visibility private || true
+     rm -f "$endpoint_manifest"
+     return 1
+diff --git a/deploy/codespaces/test_port_visibility_retry.py b/deploy/codespaces/test_port_visibility_retry.py
+new file mode 100644
+index 00000000..6a3d2cd7
+--- /dev/null
++++ b/deploy/codespaces/test_port_visibility_retry.py
+@@ -0,0 +1,51 @@
++"""Regression: Codespaces tunnel-port 404 must be retried; real errors must not be."""
++import os
++import subprocess
++import textwrap
++from pathlib import Path
++
++START = Path(__file__).with_name("start.sh").read_text(encoding="utf-8")
++BLOCK = START[START.index("wait_for_local_listeners() {"):START.index("http_code() {")]
++TRANSIENT = "error getting tunnel port: unsuccessful request, response: 404 Not Found"
++
++
++def run(tmp_path, fail_times, message, attempts):
++    gh = tmp_path / "gh"
++    counter = tmp_path / "calls"
++    counter.write_text("0")
++    gh.write_text(textwrap.dedent(f"""\
++        #!/usr/bin/env bash
++        n=$(( $(cat {counter}) + 1 )); echo $n > {counter}
++        if [ "$n" -le {fail_times} ]; then echo '{message}' >&2; exit 1; fi
++        exit 0
++    """))
++    gh.chmod(0o755)
++    script = textwrap.dedent(f"""\
++        set -u
++        RUNTIME={tmp_path}; CODESPACE_NAME=test-cs; PORT_VISIBILITY_RETRY_SECONDS=0
++        pass() {{ echo "PASS: $*"; }}; fail() {{ echo "FAIL: $*"; }}
++        {BLOCK}
++        set_port_visibility public {attempts}
++    """)
++    result = subprocess.run(["bash", "-c", script], env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
++                            capture_output=True, text=True)
++    return result, int(counter.read_text())
++
++
++def test_transient_tunnel_404_is_retried_until_ports_register(tmp_path):
++    result, calls = run(tmp_path, 2, TRANSIENT, 5)
++    assert result.returncode == 0 and "PASS" in result.stdout and calls == 3
++
++
++def test_persistent_404_fails_after_bounded_attempts(tmp_path):
++    result, calls = run(tmp_path, 99, TRANSIENT, 4)
++    assert result.returncode != 0 and "FAIL" in result.stdout and calls == 4
++
++
++def test_non_transient_cli_error_is_not_retried(tmp_path):
++    result, calls = run(tmp_path, 99, "HTTP 403: Resource not accessible by integration", 5)
++    assert result.returncode != 0 and calls == 1
++
++
++def test_public_exposure_waits_for_listeners_before_changing_visibility():
++    assert "wait_for_local_listeners || ! set_port_visibility public 12" in START
+-- 
+2.43.0
+
+
+From 53fece88cf2ebd80be91de8ccb8b94ba6c741718 Mon Sep 17 00:00:00 2001
+From: repair-bot <repair@local>
+Date: Mon, 7 Dec 2026 19:22:38 +0000
+Subject: [PATCH 4/5] fix(wine): require WoW64 before running the 32-bit MT5
+ installer; install wine32:i386 in repair
+
+The prior flow ran wineboot then mt5setup.exe (32-bit) with no check that the
+prefix had 32-bit support, producing 'failed to open C:\windows\syswow64\rundll32.exe'
+and a terminal that never starts. The installer now stops with exit 30 and a precise
+fix; wine-guard --fix adds the i386 architecture and wine32:i386.
+---
+ scripts/linux-host/install-mt5.sh | 14 ++++++++++++++
+ scripts/linux-host/wine-guard.sh  |  6 ++++--
+ scripts/test_wine_guard.py        | 20 ++++++++++++++++++++
+ 3 files changed, 38 insertions(+), 2 deletions(-)
+
+diff --git a/scripts/linux-host/install-mt5.sh b/scripts/linux-host/install-mt5.sh
+index d3e01059..ae09a209 100755
+--- a/scripts/linux-host/install-mt5.sh
++++ b/scripts/linux-host/install-mt5.sh
+@@ -276,12 +276,25 @@ clean_wine_env=(env
+ 
+ capture_installer_baseline
+ 
++# MetaQuotes' mt5setup.exe is a 32-bit program. Ubuntu's wine/wine64 packages have no 32-bit
++# support unless wine32:i386 is installed, and wineboot then leaves syswow64 without rundll32.exe
++# ("wine: failed to open C:\\windows\\syswow64\\rundll32.exe"). Prove WoW64 before running setup.
++require_wow64_prefix() {
++  local rundll="$WINEPREFIX_VALUE/drive_c/windows/syswow64/rundll32.exe"
++  if [[ ! -s "$rundll" ]]; then
++    echo "BLOCKED: the Wine prefix has no 32-bit (WoW64) support: syswow64/rundll32.exe is missing." >&2
++    echo "FIX: on the host run 'sudo bash scripts/linux-host/wine-guard.sh --fix' (installs wine32:i386), then rerun this installer." >&2
++    exit 30
++  fi
++}
++
+ if [[ "$GUI" == "1" ]]; then
+   [[ -n "${DISPLAY:-}" ]] || { echo "BLOCKED: GUI mode needs DISPLAY. Run deploy/codespaces/gui.sh." >&2; exit 28; }
+   echo "INFO: initializing Wine prefix at $WINEPREFIX_VALUE before opening the installer."
+   "${clean_wine_env[@]}" wineboot -u
+   "${clean_wine_env[@]}" winecfg -v win10
+   record_prefix_configuration
++  require_wow64_prefix
+   echo "OWNER STEP: complete the MetaTrader setup wizard in the private Codespaces noVNC window."
+   echo "INFO: installer completion is recorded only if the wizard exits successfully and the terminal/MetaEditor binaries are created or updated."
+   if "${clean_wine_env[@]}" wine "$setup"; then
+@@ -303,6 +316,7 @@ xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
+ xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
+   "${clean_wine_env[@]}" winecfg -v win10
+ record_prefix_configuration
++require_wow64_prefix
+ if xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24 -nolisten tcp' \
+   "${clean_wine_env[@]}" wine "$setup" /auto /path:"$INSTALL_PATH"; then
+   installer_exit_code=0
+diff --git a/scripts/linux-host/wine-guard.sh b/scripts/linux-host/wine-guard.sh
+index 3a6d4b65..c305931c 100755
+--- a/scripts/linux-host/wine-guard.sh
++++ b/scripts/linux-host/wine-guard.sh
+@@ -168,8 +168,10 @@ fix_wine() {
+     rm -f -- "${files[@]}"
+   fi
+ 
++  dpkg --add-architecture i386
+   apt-get update
+-  apt-get install -y wine wine64 winetricks
++  # wine32:i386 provides WoW64; MetaQuotes' 32-bit setup.exe cannot run without it.
++  apt-get install -y wine wine64 wine32:i386 winetricks
+   if ! version="$(wine_version 2>/dev/null)" || ! version_allowed "$version"; then
+     candidate="$(apt-cache policy wine64 2>/dev/null | sed -n 's/^[[:space:]]*Candidate: //p' | head -n 1)"
+     printf 'FAIL: Ubuntu Wine is not in the allowed range (found %s; wine64 candidate %s).\n' \
+@@ -178,7 +180,7 @@ fix_wine() {
+     printf 'Do not install an unpinned WineHQ package or continue if any pinned version is unavailable.\n' >&2
+     return 1
+   fi
+-  apt-mark hold wine wine64 libwine
++  apt-mark hold wine wine64 wine32 libwine
+ 
+   if [[ -e "$prefix" ]]; then
+     rm -rf -- "$prefix"
+diff --git a/scripts/test_wine_guard.py b/scripts/test_wine_guard.py
+index 09eb4ff7..9011f16d 100644
+--- a/scripts/test_wine_guard.py
++++ b/scripts/test_wine_guard.py
+@@ -132,3 +132,23 @@ def test_gui_stops_before_starting_xvfb_for_disallowed_version(tmp_path):
+     assert result.returncode != 0
+     assert "Wine version allowed check failed" in result.stderr
+     assert not marker.exists()
++
++
++INSTALLER = ROOT / "scripts" / "linux-host" / "install-mt5.sh"
++
++
++def test_installer_requires_wow64_before_running_32bit_mt5_setup():
++    text = INSTALLER.read_text(encoding="utf-8")
++    assert "require_wow64_prefix() {" in text
++    assert "syswow64/rundll32.exe" in text and "exit 30" in text
++    gui = text.index('wine "$setup"')
++    headless = text.index('wine "$setup" /auto')
++    first_call = text.index("require_wow64_prefix\n  echo \"OWNER STEP")
++    second_call = text.index("require_wow64_prefix\nif xvfb-run")
++    assert first_call < gui and second_call < headless
++
++
++def test_fix_installs_32bit_wine_support():
++    text = GUARD.read_text(encoding="utf-8")
++    assert "dpkg --add-architecture i386" in text
++    assert "wine32:i386" in text
+-- 
+2.43.0
+
+
+From 76d7f3925f9466c484acd206cd59c51358abe35e Mon Sep 17 00:00:00 2001
+From: repair-bot <repair@local>
+Date: Mon, 7 Dec 2026 19:23:11 +0000
+Subject: [PATCH 5/5] test(bridge): pin Deriv MT5 company and server identity
+ binding, reject OANDA
+
+---
+ bridge/test_app.py | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/bridge/test_app.py b/bridge/test_app.py
+index bf12a4d4..75a1854e 100644
+--- a/bridge/test_app.py
++++ b/bridge/test_app.py
+@@ -4031,3 +4031,13 @@ def test_account_live_requires_app_auth_and_is_blocked_on_render_support(monkeyp
+     response = client.get('/account/live', headers={'Authorization': 'Bearer not-used'})
+     assert response.status_code == 403
+     assert response.json()['detail']['code'] == 'SUPPORT_DISCOVERY_ONLY'
++
++
++def test_deriv_mt5_identity_is_bound_to_company_and_exact_server():
++    assert app.broker_company_matches('DERIV', 'Deriv.com Limited')
++    assert app.broker_company_matches('DERIV', 'Deriv (SVG) LLC')
++    assert not app.broker_company_matches('DERIV', 'Exness Technologies Ltd')
++    assert not app.broker_company_matches('FBS', 'Deriv.com Limited')
++    assert app.broker_server_matches('DERIV', 'DerivDemo-Server', 'DerivDemo-Server')
++    assert not app.broker_server_matches('DERIV', 'DerivDemo-Server', 'DerivReal-Server')
++    assert not app.broker_company_matches('OANDA', 'OANDA Corporation')
+-- 
+2.43.0
+
