@@ -237,11 +237,11 @@ class AutoTraderEngine(
         }
         if (tradesToday >= config.maxTradesPerDay) return "Max ${config.maxTradesPerDay} trades/day reached"
         if (bridge.openPositions().size >= config.maxOpenPositions) return "Max ${config.maxOpenPositions} open positions"
-        if (signal.action == SignalAction.WAIT) return "NO TRADE - WAIT [BLOCKER: signal WAIT] confidence=${signal.confidence}% reason=${signal.reason}"
-        if (signal.confidence < config.minConfidence) return "NO TRADE - WAIT [BLOCKER: confidence below trade threshold] confidence=${signal.confidence}% < required ${config.minConfidence}% | signal ${signal.action} reason=${signal.reason}"
-        if (!(signal.entry > 0.0) || !(signal.stopLoss > 0.0) || !(signal.takeProfit > 0.0) || signal.stopLoss == signal.entry || signal.takeProfit == signal.entry) return "NO TRADE - WAIT [BLOCKER: invalid levels] entry=${signal.entry} stopLoss=${signal.stopLoss} takeProfit=${signal.takeProfit} (trade never executes with empty/dash levels)"
+        if (signal.action == SignalAction.WAIT) return "WAIT - [BLOCKER: signal WAIT] confidence=${signal.confidence}% reason=${signal.reason}"
+        if (signal.confidence < config.minConfidence) return "WAIT - [BLOCKER: confidence below trade threshold] confidence=${signal.confidence}% < required ${config.minConfidence}% | signal ${signal.action} reason=${signal.reason}"
+        if (!(signal.entry > 0.0) || !(signal.stopLoss > 0.0) || !(signal.takeProfit > 0.0) || signal.stopLoss == signal.entry || signal.takeProfit == signal.entry) return "WAIT - [BLOCKER: invalid levels] entry=${signal.entry} stopLoss=${signal.stopLoss} takeProfit=${signal.takeProfit} (trade never executes with empty/dash levels)"
         val q = bridge.quote(signal.symbol) ?: return "No live quote"
-        if (signal.atr > 0 && q.spread > config.maxSpreadAtrFraction * signal.atr) return "NO TRADE - WAIT [BLOCKER: spread too high] spread=${px(q.spread)} maxAllowed=${px(config.maxSpreadAtrFraction * signal.atr)} (maxSpreadAtrFraction=${config.maxSpreadAtrFraction} x ATR=${px(signal.atr)})"
+        if (signal.atr > 0 && q.spread > config.maxSpreadAtrFraction * signal.atr) return "WAIT - [BLOCKER: spread too high] spread=${px(q.spread)} maxAllowed=${px(config.maxSpreadAtrFraction * signal.atr)} (maxSpreadAtrFraction=${config.maxSpreadAtrFraction} x ATR=${px(signal.atr)})"
         return null
     }
 

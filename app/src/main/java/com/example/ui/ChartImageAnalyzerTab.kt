@@ -389,7 +389,7 @@ fun ChartImageAnalyzerTab(viewModel: DestinedFXViewModel) {
                                 color = TextSecondary, fontSize = 10.sp, lineHeight = 15.sp)
                         }
                         HorizontalDivider(color = CardBorder)
-                        Text("NO TRADE PLAN GENERATED FROM IMAGE PIXELS OR OCR", color = WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text("IMAGE READ — REVIEW MANUALLY", color = WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Black)
                         Text(
                             "Pair hint: ${pairHint.ifBlank { "Not supplied" }} · Strategy note: ${strategies.firstOrNull { it.id == selectedStrategyId }?.name ?: "Not selected"}",
                             color = TextSecondary, fontSize = 10.sp, lineHeight = 15.sp

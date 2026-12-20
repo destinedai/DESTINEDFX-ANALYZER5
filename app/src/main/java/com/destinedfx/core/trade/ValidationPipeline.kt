@@ -36,7 +36,7 @@ data class ValidationContext(
 
 data class TradeDecision(val approved: Boolean, val checks: List<CheckResult>, val sizing: SizingResult.Sized?, val plan: TradePlan?, val signalState: SignalState) {
     val failures: List<CheckResult> get() = checks.filter { it.status == CheckStatus.FAIL }
-    val explanation: String get() = if (approved) "ALL CHECKS PASSED" else "NO TRADE: " + failures.joinToString("; ") { "${it.name} - ${it.detail}" }
+    val explanation: String get() = if (approved) "ALL CHECKS PASSED" else "BLOCKED: " + failures.joinToString("; ") { "${it.name} - ${it.detail}" }
 }
 
 private data class StrategyEvidenceRule(
@@ -167,7 +167,7 @@ internal fun strategyEvidenceChecks(report: SignalReport): List<CheckResult> {
 }
 
 /**
- * The ONLY path to execution. Every gate runs (so the user sees ALL reasons) and any failure => NO TRADE.
+ * The ONLY path to execution. Every gate runs (so the user sees ALL reasons) and any failure => BLOCKED.
  * AI output is not an input here; the deterministic engines have final authority.
  */
 object TradeValidationPipeline {
