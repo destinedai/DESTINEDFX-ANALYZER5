@@ -168,8 +168,8 @@ class MyApplication : Application() {
     val mt5HostWarmupStatus = MutableStateFlow("IDLE")
 
     fun prewarmManagedMt5Host() {
-        // Lightning links are verified by LightningPairingGate with a 10-second
-        // budget. Never start the Render wake loop from application startup.
+        // Lightning only: warm the saved bridge health in the background so the
+        // Bot login screen is already fast. Never start the GitHub/Render wake loop here.
         val secrets = _secretsManager ?: return
         if (!storageAvailable.value || !secrets.isSecureStorageAvailable) return
         val profile = "${secrets.getSelectedMT5BrokerBrand()}_${secrets.getSelectedMT5Mode()}"
@@ -177,6 +177,25 @@ class MyApplication : Application() {
         if (!com.example.data.trade.MT5RemoteBridgeClient.isLightningBridgeOrigin(
                 secrets.getManagedMT5ServiceUrl()
             )) return
+        synchronized(mt5WarmupLock) {
+            if (mt5WarmupJob?.isActive == true) return
+            val pieces = profile.split("_")
+            val mode = pieces.lastOrNull().orEmpty()
+            val brand = pieces.dropLast(1).joinToString("_")
+            if (mode !in setOf("DEMO", "LIVE") || brand !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) return
+            val next = mt5WarmupScope.async(start = CoroutineStart.LAZY) {
+                mt5HostWarmupStatus.value = "WARMING"
+                val client = com.example.data.trade.MT5RemoteBridgeClient(
+                    secrets = secrets, profile = profile, accountMode = mode, brokerBrand = brand,
+                    modeArmingPolicy = _modeArmingPolicy
+                )
+                val result = runCatching { client.checkServiceReadiness() }
+                mt5HostWarmupStatus.value = if (result.getOrNull()?.httpReachable == true) "READY" else "IDLE"
+                result
+            }
+            mt5WarmupJob = next
+            next.start()
+        }
     }
 
     /**

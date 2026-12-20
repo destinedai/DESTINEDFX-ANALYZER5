@@ -864,19 +864,21 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         mt5Snapshot = snapshot
                         mt5SnapshotReceivedAtMs = System.currentTimeMillis()
                         viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
-                        for (attempt in 0 until 15) {
+                        for (attempt in 0 until 30) {
                             if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
-                            delay(1_000L)
+                            delay(500L)
                             snapshot = runCatching { client.state() }.getOrElse { snapshot }
                             mt5Snapshot = snapshot
                             mt5SnapshotReceivedAtMs = System.currentTimeMillis()
                         }
                         if (snapshot.connected && snapshot.terminalOnline) {
+                            runCatching { client.rotateLightningPairingToken() }
                             login = typedLogin
                             server = typedServer
                             message = null
                         } else {
-                            message = "Login accepted. MT5 is still starting. Wait a few seconds."
+                            message = "MT5 accepted the login but the terminal is not ready: " +
+                                snapshot.connectionWarning.ifBlank { snapshot.state }
                         }
                     } catch (failure: Exception) {
                         message = friendlyMt5LoginError(failure)
@@ -906,6 +908,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 },
                 onRefreshHistory = { loadBotHistory(bridge, mt5Snapshot) },
                 onClosePosition = { ticket -> viewModel.closeAnalyzerPosition(ticket) },
+                onTightenStop = { ticket, newStopLoss -> viewModel.tightenAnalyzerStop(ticket, newStopLoss) },
                 onPlaceOrder = { side, volume, sl, tp ->
                     val symbol = tradingUi.primarySymbol
                     if (symbol.isBlank()) {
@@ -1024,15 +1027,22 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
         raw.contains("password", true) || raw.contains("AUTH", true) ||
             raw.contains("INVALID_ACCOUNT", true) || raw.contains("INVALID_LOGIN", true) ->
             "Wrong login, password, or server. Check and try again."
+        raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
+            "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
         raw.contains("server", true) -> "Wrong server. Choose Deriv-Demo or Deriv-Live."
-        raw.contains("MANAGEMENT_SIGN_IN_REQUIRED", true) ->
-            "Bridge is not ready for this phone yet. Try again in a moment."
-        raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
-            raw.contains("CONFIGURATION_REQUIRED", true) ->
-            "Bridge is still starting. Try again in a moment."
+        failure is MT5RemoteBridgeClient.BridgeHttpException -> buildString {
+            append("HTTP ").append(failure.status).append(' ').append(failure.safeDescription)
+            if (failure.endpoint.isNotBlank()) append(" at ").append(failure.endpoint)
+        }
+        raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ->
+            raw.take(240)
+        raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ->
+            "Bridge configuration is incomplete: SERVICE_CONFIGURATION_NOT_READY."
+        raw.contains("CONFIGURATION_REQUIRED", true) ->
+            "Bridge URL is not configured: CONFIGURATION_REQUIRED."
         raw.contains("PER_USER_TERMINAL_ISOLATION", true) ->
-            "Lightning terminal slot is not ready. Try again in a moment."
-        else -> raw.take(200).ifBlank { "Login failed. Check internet and try again." }
+            "Lightning terminal slot is not ready: PER_USER_TERMINAL_ISOLATION_REQUIRED."
+        else -> raw.take(240).ifBlank { "Login failed. Check internet and try again." }
     }
 }
 

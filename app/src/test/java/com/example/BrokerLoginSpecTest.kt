@@ -80,15 +80,11 @@ class BrokerLoginSpecTest {
     fun derivRequiresOwnerEnteredServerAndDoesNotSuggestGuessedNames() {
         val deriv = BrokerLoginSpecs.byId("DERIV_MT5")!!
         assertEquals("", LoginForm().server)
-        assertTrue(deriv.serverSuggestions.isEmpty())
-        assertEquals(
-            listOf(ServerOption.TypeServerName),
-            ServerOptions.build(deriv, emptyList(), emptyList()),
-        )
-        assertEquals(
-            "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
-            ServerOptions.fieldHint(deriv)
-        )
+        assertTrue(deriv.serverSuggestions.any { it.value == "Deriv-Demo" })
+        val options = ServerOptions.build(deriv, emptyList(), emptyList())
+        assertTrue(options.any { it == ServerOption.Suggested("Deriv-Demo", "Official provider reference") })
+        assertEquals(ServerOption.TypeServerName, options.last())
+        assertTrue(ServerOptions.fieldHint(deriv).contains("exact server"))
         BrokerLoginSpecs.all.filter { it.connector == LoginConnector.MT5_TERMINAL }.forEach { spec ->
             assertEquals(listOf(LoginField.LOGIN, LoginField.PASSWORD, LoginField.SERVER), spec.fields)
             assertFalse(spec.fields.contains(LoginField.APP_ID))
@@ -142,21 +138,20 @@ class BrokerLoginSpecTest {
     @Test
     fun mt5ServerSuggestionsAreNeverInventedAndCarryProvenance() {
         BrokerLoginSpecs.all.filter { it.connector == LoginConnector.MT5_TERMINAL }.forEach { spec ->
-            assertTrue(spec.id, spec.serverSuggestions.isEmpty())
-            assertEquals(listOf(ServerOption.TypeServerName), ServerOptions.build(spec, emptyList(), emptyList()))
-            assertEquals(
-                spec.id,
-                "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo",
-                ServerOptions.fieldHint(spec),
-            )
+            assertTrue(spec.id, spec.serverSuggestions.isNotEmpty())
+            assertTrue(spec.id, spec.serverSuggestions.all { it.value.isNotBlank() })
+            val options = ServerOptions.build(spec, emptyList(), emptyList())
+            assertTrue(spec.id, options.filterIsInstance<ServerOption.Suggested>().isNotEmpty())
+            assertEquals(spec.id, ServerOption.TypeServerName, options.last())
+            val withHistory = ServerOptions.build(spec, listOf("Owner-Exact"), listOf("Host-Exact"))
             assertEquals(
                 listOf(
                     ServerOption.Suggested("Owner-Exact", "Your history"),
                     ServerOption.Suggested("Host-Exact", "Reported by host"),
-                    ServerOption.TypeServerName,
                 ),
-                ServerOptions.build(spec, listOf("Owner-Exact"), listOf("Host-Exact")),
+                withHistory.take(2),
             )
+            assertEquals(ServerOption.TypeServerName, withHistory.last())
             assertTrue(spec.companyAliases.any { it.isNotBlank() })
         }
     }

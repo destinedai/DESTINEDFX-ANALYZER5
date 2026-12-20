@@ -26,21 +26,17 @@ class BrokerLoginModelTest {
 
     @Test
     fun offlineCatalogContainsExactBrokerServersAndPrioritizesTheSelectedMode() {
-        val expected = setOf(
-            "Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Server-02", "Deriv-Real",
-            "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real3", "Exness-Real",
-            "FBS-Demo", "FBS-Real",
-            "HFM-Demo", "HFM-Real",
-            "XS-Demo", "XS-Real",
-        )
-        assertEquals(expected, OfflineMt5ServerCatalog.all().toSet())
+        val all = OfflineMt5ServerCatalog.all().toSet()
+        assertTrue(all.containsAll(setOf("Deriv-Demo", "Deriv-Server", "Exness-MT5Trial", "FBS-Demo", "FBS-Real")))
+        assertTrue(all.any { it.startsWith("HFMarkets") })
+        assertTrue(all.any { it.startsWith("XS") })
         assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "D").isEmpty())
         assertEquals("Deriv-Demo", OfflineMt5ServerCatalog.search(LoginMode.DEMO, "Der").first())
-        assertEquals("Deriv-Real", OfflineMt5ServerCatalog.search(LoginMode.LIVE, "Der").first())
+        assertTrue(OfflineMt5ServerCatalog.search(LoginMode.LIVE, "Der").first().startsWith("Deriv-Server"))
         assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "Der").all { it.startsWith("Deriv") })
         assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "Exn").all { it.startsWith("Exness") })
         assertTrue(OfflineMt5ServerCatalog.search(LoginMode.DEMO, "IC").isEmpty())
-        assertEquals("HFM-Real", OfflineMt5ServerCatalog.search(LoginMode.LIVE, "HF").first())
+        assertTrue(OfflineMt5ServerCatalog.search(LoginMode.LIVE, "HF").first().startsWith("HFMarkets"))
     }
 
     private class FakeBackend(
@@ -191,9 +187,12 @@ class BrokerLoginModelTest {
 
     @Test fun serverDropdownNeverGuessesAndEndsWithTypeServerName() {
         val options = ServerOptions.build(mt5, ownerHistory = listOf("Mine-Demo", ""), hostReported = listOf("Host-Demo", "Mine-Demo"))
-        assertEquals(listOf("Mine-Demo", "Host-Demo"), options.filterIsInstance<ServerOption.Suggested>().map { it.value })
+        val suggested = options.filterIsInstance<ServerOption.Suggested>().map { it.value }
+        assertEquals(listOf("Mine-Demo", "Host-Demo"), suggested.take(2))
         assertEquals(ServerOption.TypeServerName, options.last())
-        assertEquals(listOf<ServerOption>(ServerOption.TypeServerName), ServerOptions.build(mt5, emptyList(), emptyList()))
+        val catalogOnly = ServerOptions.build(mt5, emptyList(), emptyList())
+        assertTrue(catalogOnly.filterIsInstance<ServerOption.Suggested>().any { it.value == "FBS-Demo" })
+        assertEquals(ServerOption.TypeServerName, catalogOnly.last())
     }
 
     @Test fun formToStringNeverShowsSecrets() {

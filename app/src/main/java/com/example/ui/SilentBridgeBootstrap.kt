@@ -16,9 +16,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,6 +112,7 @@ fun SilentBridgeBootstrap(viewModel: DestinedFXViewModel, content: @Composable (
                     snapshot = client.state()
                 }
                 if (!snapshot.connected) return snapshot.connectionWarning
+                runCatching { client.rotateLightningPairingToken() }
                 viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
                 null
             } catch (cancelled: CancellationException) {
@@ -164,6 +171,7 @@ fun Mt5ManualLoginScreen(
 ) {
     var login by remember { mutableStateOf(initialLogin) }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var mode by remember(initialMode) { mutableStateOf(initialMode.uppercase().let { if (it == "LIVE") "LIVE" else "DEMO" }) }
     var server by remember(initialServer, mode) {
         mutableStateOf(
@@ -205,8 +213,16 @@ fun Mt5ManualLoginScreen(
                 onValueChange = { password = it },
                 label = { Text("Password") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().testTag("bot_password_field"),
             )
             Text("Server", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)

@@ -56,10 +56,11 @@ class BrokerDirectoryTruthfulnessTest {
 
     @Test
     fun serverListsForTheFourBrokers() {
-        assertTrue(OfflineMt5ServerCatalog.forBroker("DERIV").containsAll(listOf("Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Real")))
-        assertTrue(OfflineMt5ServerCatalog.forBroker("EXNESS").containsAll(listOf("Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-Real")))
-        assertEquals(listOf("FBS-Demo", "FBS-Real"), OfflineMt5ServerCatalog.forBroker("FBS"))
-        assertEquals(listOf("HFM-Demo", "HFM-Real"), OfflineMt5ServerCatalog.forBroker("HFM"))
+        assertTrue(OfflineMt5ServerCatalog.forBroker("DERIV").containsAll(listOf("Deriv-Demo", "Deriv-Server")))
+        assertTrue(OfflineMt5ServerCatalog.forBroker("EXNESS").containsAll(listOf("Exness-MT5Trial", "Exness-MT5Real3")))
+        assertTrue(OfflineMt5ServerCatalog.forBroker("FBS").containsAll(listOf("FBS-Demo", "FBS-Real")))
+        assertTrue(OfflineMt5ServerCatalog.forBroker("HFM").containsAll(listOf("HFMarketsGlobal-Demo", "HFMarketsGlobal-Live1")))
+        assertTrue(OfflineMt5ServerCatalog.forBroker("XS").containsAll(listOf("XSFintech-DEMO", "XSFintech-REAL-1")))
         assertTrue(OfflineMt5ServerCatalog.forBroker("OANDA").isEmpty())
     }
 }

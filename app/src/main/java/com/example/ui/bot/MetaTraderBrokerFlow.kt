@@ -533,7 +533,9 @@ fun MetaTraderBrokerFlow(
                     LoginInput("Password", form.password, { form = form.copy(password = it) },
                         KeyboardType.Password, true, ImeAction.Next, enabled = mt5CredentialFieldsEnabled)
                     var serverMenu by remember { mutableStateOf(false) }
-                    var serverManualMode by remember(spec.id, form.mode) { mutableStateOf(false) }
+                    // Typing the exact broker-issued label is the default; SELECT still
+                    // opens the published-server picker.
+                    var serverManualMode by remember(spec.id, form.mode) { mutableStateOf(true) }
                     OutlinedTextField(
                         value = if (serverSelectionVerified) form.server else serverSearch,
                         onValueChange = { value ->
@@ -545,6 +547,8 @@ fun MetaTraderBrokerFlow(
                             serverResults = emptyList()
                             serverSearchError = ""
                             serverSaveStatus = ""
+                            // Show matching published servers while the owner types.
+                            serverMenu = typed.length >= 2
                         },
                         modifier = Modifier.fillMaxWidth().testTag("server_field"),
                         enabled = mt5CredentialFieldsEnabled,

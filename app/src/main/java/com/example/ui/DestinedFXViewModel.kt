@@ -668,6 +668,29 @@ open class DestinedFXViewModel(
         }
     }
 
+    suspend fun tightenAnalyzerStop(ticket: String, newStopLoss: Double): String {
+        val (client, _) = selectedModeBridgeClientOrNull()
+            ?: throw IllegalStateException("Login to MT5 to trade")
+        require(newStopLoss.isFinite() && newStopLoss > 0.0) { "Enter a valid stop-loss price." }
+        return withContext(Dispatchers.IO) {
+            val before = client.state()
+            val config = MT5RemoteBridgeClient.positionStopTightenConfig(before, ticket, newStopLoss)
+            val result = client.command(UUID.randomUUID().toString(), "TIGHTEN_POSITION_SL", config)
+            if (result.rejected) throw IllegalStateException(result.detail.ifBlank { "Stop-loss change rejected by MT5" })
+            require(result.queued) { result.detail.ifBlank { "Stop-loss acknowledgement unclear; refresh MT5." } }
+            repeat(12) {
+                delay(250L)
+                val current = runCatching { client.state() }.getOrNull() ?: return@repeat
+                _managedMt5BridgeSnapshot.value = current
+                val updated = current.positions.orEmpty().firstOrNull { it.optString("ticket") == ticket }
+                if (updated != null && kotlin.math.abs(updated.optDouble("stop_loss", 0.0) - newStopLoss) < 1e-9) {
+                    return@withContext "Stop-loss updated for #$ticket"
+                }
+            }
+            "Stop-loss request sent for #$ticket"
+        }
+    }
+
     fun requestAnalyzerChartSelection(symbol: String, timeframe: String) {
         if (isPreview) return
         val cleanSymbol = symbol.trim()

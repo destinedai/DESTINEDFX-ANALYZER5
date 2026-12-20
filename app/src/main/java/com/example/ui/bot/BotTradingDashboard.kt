@@ -274,6 +274,8 @@ fun BotTradingDashboard(
     onPoll: suspend () -> Unit = {},
     onRefreshHistory: suspend () -> List<BotHistoryUi> = { ui.history },
     onClosePosition: suspend (String) -> String = { "Close is unavailable." },
+    onTightenStop: suspend (ticket: String, newStopLoss: Double) -> String =
+        { _, _ -> "Stop-loss change is unavailable." },
     onPlaceOrder: suspend (side: String, volume: Double, stopLoss: Double, takeProfit: Double) -> String =
         { _, _, _, _ -> "Order is unavailable." },
     botState: String = "STOPPED",
@@ -291,6 +293,10 @@ fun BotTradingDashboard(
     var historyLoading by remember { mutableStateOf(false) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var closingTicket by remember { mutableStateOf<String?>(null) }
+    var stopTicket by remember { mutableStateOf("") }
+    var stopDraft by remember { mutableStateOf("") }
+    var showStopDialog by remember { mutableStateOf(false) }
+    var stopBusy by remember { mutableStateOf(false) }
     var selectedHistory by remember { mutableStateOf<BotHistoryUi?>(null) }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmSwitch by remember { mutableStateOf(false) }
@@ -414,6 +420,11 @@ fun BotTradingDashboard(
                             }
                         }
                     },
+                    onEditStop = { position ->
+                        stopTicket = position.ticket
+                        stopDraft = if (position.stopLoss > 0.0) String.format(Locale.US, "%.5f", position.stopLoss) else ""
+                        showStopDialog = true
+                    },
                 )
                 BotTab.HISTORY -> HistoryTab(
                     rows = historyRows,
@@ -531,6 +542,47 @@ fun BotTradingDashboard(
             dismissButton = { TextButton(onClick = { confirmSwitch = false }) { Text("CANCEL") } },
         )
     }
+    if (showStopDialog) {
+        val selected = ui.positions.firstOrNull { it.ticket == stopTicket }
+        AlertDialog(
+            onDismissRequest = { if (!stopBusy) showStopDialog = false },
+            title = { Text("Tighten stop-loss?", fontWeight = FontWeight.Black) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${selected?.side ?: ""} ${selected?.symbol ?: ""} · ticket $stopTicket\n" +
+                            "Current SL ${selected?.stopLoss?.takeIf { it > 0.0 }?.let(::price) ?: "—"}\n" +
+                            "A stop can only move closer to market. TP is unchanged.",
+                        fontSize = 11.sp,
+                    )
+                    OutlinedTextField(
+                        value = stopDraft,
+                        onValueChange = { stopDraft = it },
+                        label = { Text("New tighter stop-loss") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth().testTag("bot_new_stop_field"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !stopBusy && stopDraft.toDoubleOrNull()?.let { it.isFinite() && it > 0.0 } == true,
+                    onClick = {
+                        val newStop = stopDraft.toDoubleOrNull() ?: return@TextButton
+                        stopBusy = true
+                        scope.launch {
+                            actionMessage = runCatching { onTightenStop(stopTicket, newStop) }
+                                .getOrElse { "Stop-loss change failed: ${it.message ?: "unknown error"}" }
+                            stopBusy = false
+                            showStopDialog = false
+                        }
+                    },
+                ) { Text(if (stopBusy) "SENDING…" else "TIGHTEN SL", color = WarningAmber) }
+            },
+            dismissButton = { TextButton(onClick = { showStopDialog = false }, enabled = !stopBusy) { Text("CANCEL") } },
+        )
+    }
 }
 
 @Composable
@@ -627,6 +679,7 @@ private fun TradeTab(
     closingTicket: String?,
     onNewOrder: () -> Unit,
     onClose: (String) -> Unit,
+    onEditStop: (BotPositionUi) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AccountMetricsCard(ui.account, title = "LIVE TRADING BALANCE")
@@ -643,7 +696,7 @@ private fun TradeTab(
                 )
             }
         } else {
-            ui.positions.forEach { position -> PositionCard(position, closingTicket, onClose) }
+            ui.positions.forEach { position -> PositionCard(position, closingTicket, onClose, onEditStop) }
         }
         Button(
             onClick = onNewOrder,
@@ -661,7 +714,12 @@ private fun TradeTab(
 }
 
 @Composable
-private fun PositionCard(position: BotPositionUi, closingTicket: String?, onClose: (String) -> Unit) {
+private fun PositionCard(
+    position: BotPositionUi,
+    closingTicket: String?,
+    onClose: (String) -> Unit,
+    onEditStop: (BotPositionUi) -> Unit,
+) {
     Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -692,17 +750,28 @@ private fun PositionCard(position: BotPositionUi, closingTicket: String?, onClos
                 Metric("TP2 · BROKER", levels.tp2?.let(::price) ?: "—", modifier = Modifier.weight(1f))
                 Metric("RISK:REWARD", levels.rewardRisk?.let { "1:${String.format(Locale.US, "%.2f", it)}" } ?: "—", modifier = Modifier.weight(1f))
             }
-            OutlinedButton(
-                onClick = { onClose(position.ticket) },
-                enabled = closingTicket == null && position.ticket.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(38.dp).testTag("bot_close_${position.ticket}"),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = LossRed),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Text(
-                    if (closingTicket == position.ticket) "CLOSING…" else "CLOSE #${position.ticket}",
-                    fontWeight = FontWeight.Black, fontSize = 11.sp,
-                )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { onEditStop(position) },
+                    enabled = closingTicket == null && position.ticket.isNotBlank(),
+                    modifier = Modifier.weight(1f).height(38.dp).testTag("bot_stop_${position.ticket}"),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WarningAmber),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("TIGHTEN SL", fontWeight = FontWeight.Black, fontSize = 10.sp)
+                }
+                OutlinedButton(
+                    onClick = { onClose(position.ticket) },
+                    enabled = closingTicket == null && position.ticket.isNotBlank(),
+                    modifier = Modifier.weight(1f).height(38.dp).testTag("bot_close_${position.ticket}"),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LossRed),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        if (closingTicket == position.ticket) "CLOSING…" else "CLOSE #${position.ticket}",
+                        fontWeight = FontWeight.Black, fontSize = 10.sp,
+                    )
+                }
             }
         }
     }

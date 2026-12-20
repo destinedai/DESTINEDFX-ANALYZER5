@@ -234,9 +234,9 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("add_account").performClick()
         listOf(
             "DERIV" to "Deriv-Demo",
-            "EXNESS" to "Exness-MT5Demo",
+            "EXNESS" to "Exness-MT5Trial",
             "FBS" to "FBS-Demo",
-            "HFM" to "HFM-Demo",
+            "HFM" to "HFMarketsGlobal-Demo",
         ).forEach { (brand, exactServer) ->
             composeRule.onNodeWithTag("broker_list").performScrollToNode(hasTestTag("broker_${brand}_MT5"))
             composeRule.onNodeWithTag("broker_${brand}_MT5").performClick()
@@ -244,7 +244,8 @@ class MetaTraderBrokerFlowTest {
             composeRule.onNodeWithTag("mt5_login_fields_help").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("mt5_server_field_help").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText(
-                "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo"
+                "Select the exact server shown in your broker dashboard > MT5 > Server. " +
+                    "Use the list first; enter a custom label only when your entity is not listed."
             ).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("123456")
             composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
@@ -294,7 +295,7 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("field_password").assertIsEnabled()
         composeRule.onNodeWithTag("server_field").assertIsEnabled()
         composeRule.onNodeWithTag("server_field")
-            .assertTextEquals("Server", "Select or type the broker server", "")
+            .assertTextEquals("Server", "Type the exact server from your broker dashboard", "")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_server_save_status").assertIsDisplayed()
         assertTrue(

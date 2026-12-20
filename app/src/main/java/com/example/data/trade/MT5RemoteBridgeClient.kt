@@ -352,6 +352,47 @@ class MT5RemoteBridgeClient(
         validateBaseUrl(configuredServiceUrl()) != null &&
             (mainDiscoveryOnline || savedLightningPairingReady())
 
+    private fun probeHealth(origin: String): JSONObject? = try {
+        val request = Request.Builder().url(origin.trimEnd('/') + "/health")
+            .header("Accept", "application/json").get().build()
+        http.newCall(request).execute().use { response ->
+            if (response.isSuccessful) JSONObject(response.body?.string().orEmpty()) else null
+        }
+    } catch (_: Exception) { null }
+
+    /**
+     * Keeps a saved Lightning URL only when it still answers /health. A moved
+     * studio is silently resolved through the Render directory and saved again.
+     */
+    private suspend fun ensureReachableLightningBridge(): Boolean = withContext(Dispatchers.IO) {
+        val current = validServiceOrigin(secrets.getManagedMT5ServiceUrl())
+        if (current != null && isLightningBridgeOrigin(current) &&
+            probeHealth(current)?.optString("status") == "ok") return@withContext true
+        repeat(2) { attempt ->
+            val discovery = runCatching { refreshMainBridgeDiscovery() }.getOrNull()
+            val candidate = validServiceOrigin(discovery?.mainBridgeUrl.orEmpty())
+                ?: validServiceOrigin(secrets.getManagedMT5ServiceUrl())
+            if (discovery?.status == "ONLINE" && candidate != null &&
+                isLightningBridgeOrigin(candidate) && probeHealth(candidate)?.optString("status") == "ok") {
+                return@withContext true
+            }
+            if (attempt == 0) delay(750L)
+        }
+        false
+    }
+
+    /**
+     * Replaces a pairing token that may have appeared in a screenshot. The
+     * Bridge keeps the previous token only for its short grace window.
+     */
+    suspend fun rotateLightningPairingToken(): String? {
+        if (!isLightningBridgeOrigin(baseUrl())) return null
+        val body = request("POST", "/v1/pairing/rotate", JSONObject())
+        val token = body.optString("pairing_token")
+        if (token.isNotBlank()) secrets.saveMT5BridgeAccountAppToken(profile, token)
+        return token.takeIf { it.isNotBlank() }
+    }
+
     suspend fun refreshMainBridgeDiscovery(): BridgeDiscovery = withContext(Dispatchers.IO) {
         // v1.0.15 shipped with an empty MT5_MANAGED_SERVICE_URL variable, so discovery returned
         // before any network call. Fall back to the deployed Render Support relay from render.yaml.
@@ -614,30 +655,7 @@ class MT5RemoteBridgeClient(
         ownerBootstrapCode: String = ""
     ): Snapshot {
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
-        require(managedConfigured()) { "CONFIGURATION_REQUIRED" }
         val managementIdentityAssertion = managementIdentityAssertionProvider?.invoke().orEmpty()
-        // Lightning pairing tokens are issued by the host itself; the saved app
-        // token is the owner proof there. Other hosts still require a signed identity.
-        if (!isLightningBridgeOrigin(baseUrl())) {
-            require(managementIdentityAssertion.length >= 100) {
-                "MANAGEMENT_SIGN_IN_REQUIRED: sign in to the DestinedFX management account before registering broker credentials."
-            }
-        }
-        val serviceConfiguration = checkServiceConfiguration()
-        // A Lightning studio may omit the management step-up key, so /health/config
-        // reports "incomplete" even though the local vault and execution are ready.
-        // The app-token login path is still owner-bound; other hosts stay strict.
-        val lightningHost = isLightningBridgeOrigin(baseUrl())
-        val configurationStatusReady = serviceConfiguration.serviceStatus == "configured" ||
-            (lightningHost && serviceConfiguration.serviceStatus == "incomplete")
-        require(
-            serviceConfiguration.httpReachable && serviceConfiguration.httpStatus == 200 &&
-                configurationStatusReady &&
-                serviceConfiguration.database == "ok" && serviceConfiguration.managedExecution == "configured"
-        ) { "SERVICE_CONFIGURATION_NOT_READY: the managed bridge database and execution configuration must be ready before broker credentials are submitted." }
-        require(isManagedTerminalIsolationStatusAccepted(serviceConfiguration.perUserTerminalIsolation)) {
-            "PER_USER_TERMINAL_ISOLATION_REQUIRED: this host has not attested an accepted per-user MT5 terminal-isolation path. Broker credentials were not submitted."
-        }
         require(accessType == "MASTER" || accessType == "INVESTOR")
         require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
         require(consent) { "Explicit consent is required before sending broker credentials." }
@@ -647,6 +665,41 @@ class MT5RemoteBridgeClient(
             "Exact broker server is required; spaces and :port suffixes are not allowed."
         }
         require(password.isNotBlank()) { "Broker password is required." }
+
+        // If this exact account is already authorized, open the Trade screen
+        // immediately. MT5 must not be restarted just because the user tapped SIGN IN.
+        val currentSnapshot = runCatching { state() }.getOrNull()
+        if (currentSnapshot != null && currentSnapshot.terminalOnline && currentSnapshot.terminalConnected &&
+            currentSnapshot.actualLogin == login.trim() && currentSnapshot.actualServer == exactServer &&
+            currentSnapshot.actualAccountMode == accountMode) {
+            secrets.saveManagedMT5Profile(profile, login.trim(), exactServer, accessType, "", false)
+            return state()
+        }
+
+        val configuredOrigin = baseUrl()
+        val lightningCandidate = configuredOrigin.isBlank() || isLightningBridgeOrigin(configuredOrigin)
+        val lightningHost = if (lightningCandidate) {
+            ensureReachableLightningBridge().also {
+                if (!it) throw IllegalStateException(
+                    "BRIDGE_UNREACHABLE: ${configuredOrigin.ifBlank { "no saved Lightning URL" }} health/discovery failed"
+                )
+            }
+        } else false
+        if (!lightningHost) {
+            require(managedConfigured()) { "CONFIGURATION_REQUIRED" }
+            require(managementIdentityAssertion.length >= 100) {
+                "MANAGEMENT_SIGN_IN_REQUIRED: sign in to the DestinedFX management account before registering broker credentials."
+            }
+            val serviceConfiguration = checkServiceConfiguration()
+            require(
+                serviceConfiguration.httpReachable && serviceConfiguration.httpStatus == 200 &&
+                    serviceConfiguration.serviceStatus == "configured" &&
+                    serviceConfiguration.database == "ok" && serviceConfiguration.managedExecution == "configured"
+            ) { "SERVICE_CONFIGURATION_NOT_READY: the managed bridge database and execution configuration must be ready before broker credentials are submitted." }
+            require(isManagedTerminalIsolationStatusAccepted(serviceConfiguration.perUserTerminalIsolation)) {
+                "PER_USER_TERMINAL_ISOLATION_REQUIRED: this host has not attested an accepted per-user MT5 terminal-isolation path. Broker credentials were not submitted."
+            }
+        }
         require(costModel in setOf("OBSERVED_ROUND_TURN", "CONFIGURED_ROUND_TURN", "CONFIGURED_PER_SIDE", "ZERO_COMMISSION_SPREAD_ONLY")) { "Invalid transaction cost model." }
         require(commissionPerLot.isFinite() && commissionPerLot >= 0.0) { "Commission must be finite and non-negative." }
         val evidence = costEvidence.trim()
@@ -723,19 +776,36 @@ class MT5RemoteBridgeClient(
             }
         }
         if (secrets.getMT5BridgeAccountAppToken(profile).isBlank()) {
-            val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
-            require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) {
-                "A secure device identity is unavailable; automatic Bridge pairing was not attempted."
+            if (isLightningBridgeOrigin(baseUrl())) {
+                autoPairLightning(baseUrl())
+            } else {
+                val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+                require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) {
+                    "A secure device identity is unavailable; automatic Bridge pairing was not attempted."
+                }
+                autoPairWithIdentity(deviceId, managementIdentityAssertion)
             }
-            autoPairWithIdentity(deviceId, managementIdentityAssertion)
         }
         val payload = JSONObject().put("login", login.trim()).put("server", exactServer).put("password", password)
             .put("access_type", accessType).put("broker_brand", brokerBrand).put("consent", consent)
             .put("account_mode", accountMode)
             .put("credential_generation", nextGeneration)
             .put("cost_model", costModel).put("commission_per_lot", commissionPerLot).put("cost_evidence", evidence)
-        request("POST", "/v1/app/login", payload,
-            managementIdentityAssertion = managementIdentityAssertion)
+        try {
+            request("POST", "/v1/app/login", payload,
+                managementIdentityAssertion = managementIdentityAssertion)
+        } catch (failure: BridgeHttpException) {
+            if (failure.status == 409 && failure.safeDescription == "PAIRING_TERMINAL_ALREADY_ACTIVE") {
+                val active = runCatching { state() }.getOrNull()
+                if (active != null && active.actualLogin == login.trim() && active.actualServer == exactServer) {
+                    return active
+                }
+                throw IllegalStateException(
+                    "PAIRING_TERMINAL_ALREADY_ACTIVE: another MT5 account is active. " +
+                        "Open ACCOUNT > SWITCH ACCOUNT before signing in to a different account."
+                )
+            } else throw failure
+        }
         return state()
     }
 
@@ -1722,16 +1792,25 @@ class MT5RemoteBridgeClient(
             val text = response.body?.string().orEmpty().take(256 * 1024)
             if (!response.isSuccessful) {
                 if (response.code == 401 && includeAppAuthorization && appTokenOverride == null &&
-                    allowAutoPairRefresh && secrets.isMT5BridgeAutoPaired(profile) &&
-                    path !in setOf("/v1/app/auto-pair", "/v1/app/pairing/verify")) {
-                    val identity = managementIdentityAssertionProvider?.invoke().orEmpty()
-                    val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
-                    if (identity.length in 100..8192 && deviceId.isNotBlank()) {
-                        autoPairWithIdentity(deviceId, identity)
-                        return@withContext request(
-                            method, path, body, ownerBootstrapCode, managementIdentityAssertion,
-                            includeAppAuthorization, appTokenOverride, allowAutoPairRefresh = false
-                        )
+                    allowAutoPairRefresh && path !in setOf("/v1/app/auto-pair", "/v1/app/pairing/verify")) {
+                    if (isLightningBridgeOrigin(baseUrl())) {
+                        runCatching { autoPairLightning(baseUrl()) }.onSuccess {
+                            return@withContext request(
+                                method, path, body, ownerBootstrapCode, managementIdentityAssertion,
+                                includeAppAuthorization, appTokenOverride, allowAutoPairRefresh = false
+                            )
+                        }
+                    }
+                    if (secrets.isMT5BridgeAutoPaired(profile)) {
+                        val identity = managementIdentityAssertionProvider?.invoke().orEmpty()
+                        val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+                        if (identity.length in 100..8192 && deviceId.isNotBlank()) {
+                            autoPairWithIdentity(deviceId, identity)
+                            return@withContext request(
+                                method, path, body, ownerBootstrapCode, managementIdentityAssertion,
+                                includeAppAuthorization, appTokenOverride, allowAutoPairRefresh = false
+                            )
+                        }
                     }
                 }
                 val detail = runCatching {
@@ -1744,7 +1823,7 @@ class MT5RemoteBridgeClient(
                     else -> detail
                 }
                 val safe = normalizedDetail.takeIf { it.matches(Regex("[A-Z0-9_]{1,64}")) } ?: "Bridge request failed (${response.code})."
-                throw BridgeHttpException(response.code, safe)
+                throw BridgeHttpException(response.code, safe, base.trimEnd('/') + path)
             }
             if (text.isBlank()) JSONObject() else try { JSONObject(text) } catch (_: Exception) { throw IllegalStateException("Bridge returned invalid JSON.") }
         }
@@ -1765,7 +1844,11 @@ class MT5RemoteBridgeClient(
     private fun finite(obj: JSONObject, key: String): Double? = obj.optDouble(key).takeIf { it.isFinite() }
     private fun finiteInt(obj: JSONObject, key: String): Int? = obj.optInt(key).takeIf { it > 0 }
     private fun safeMessage(e: Exception) = (e as? BridgeHttpException)?.safeDescription ?: "No confirmed response; reconcile the same request before any recovery."
-    class BridgeHttpException(val status: Int, val safeDescription: String) : Exception(safeDescription)
+    class BridgeHttpException(
+        val status: Int,
+        val safeDescription: String,
+        val endpoint: String = ""
+    ) : Exception(safeDescription)
 
     companion object {
         /** Deployed Render Support relay (render.yaml DESTINEDFX_RENDER_SUPPORT_URL). Discovery only. */
