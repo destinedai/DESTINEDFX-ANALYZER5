@@ -40,12 +40,12 @@ object BridgeNotificationChannels {
         )
         manager.createNotificationChannel(
             NotificationChannel(TERMINAL, "Terminal and connection", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Terminal connected, disconnected and stale heartbeat"
+                description = "MT5 connected, disconnected and connection warnings"
             }
         )
         manager.createNotificationChannel(
             NotificationChannel(ACCOUNT, "Account and ready", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Pairing, account enrolment and worker READY"
+                description = "Account ready and login updates"
             }
         )
         manager.createNotificationChannel(
@@ -77,14 +77,14 @@ object BridgeNotificationChannels {
     }
 
     fun titleFor(event: String): String = when (event) {
-        "pairing.created" -> "Pairing created"
-        "account.enrolled" -> "Account enrolled"
-        "worker.ready" -> "Worker READY"
-        "job.failed" -> "Provisioning failed"
-        "terminal.claimed" -> "Terminal claimed"
-        "terminal.connected" -> "Terminal connected"
-        "terminal.disconnected" -> "Terminal disconnected"
-        "terminal.heartbeat_stale" -> "Terminal heartbeat stale"
+        "pairing.created" -> "Account linked"
+        "account.enrolled" -> "Account ready"
+        "worker.ready" -> "MT5 ready"
+        "job.failed" -> "Setup failed"
+        "terminal.claimed" -> "MT5 account active"
+        "terminal.connected" -> "MT5 connected"
+        "terminal.disconnected" -> "MT5 disconnected"
+        "terminal.heartbeat_stale" -> "MT5 connection slow"
         "trade.opened" -> "Trade opened"
         "trade.closed" -> "Trade closed"
         "trade.tp_hit" -> "Take profit hit"
@@ -92,8 +92,8 @@ object BridgeNotificationChannels {
         "bot.started" -> "Bot started"
         "bot.stopped" -> "Bot stopped"
         "analysis.signal" -> "New analyzer signal"
-        "pairing.revoked" -> "Pairing revoked"
-        "live.authorized" -> "LIVE authorized"
+        "pairing.revoked" -> "Account unlinked"
+        "live.authorized" -> "Live trading confirmed"
         "risk.daily_loss_breach" -> "Risk limit reached"
         else -> event.replace('.', ' ').replaceFirstChar { it.uppercase() }
     }
@@ -151,7 +151,11 @@ class BridgeNotificationPoller(
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(
                 com.example.autobot.AutoBotRuntime.EXTRA_TARGET,
-                if (name.startsWith("trade.")) "TRADE_REVIEW" else "BOT",
+                when {
+                    name.startsWith("analysis.") -> "ANALYZER"
+                    name.startsWith("trade.") -> "TRADE_REVIEW"
+                    else -> "BOT"
+                },
             )
         }
         val pending = PendingIntent.getActivity(
@@ -219,9 +223,9 @@ class BridgeNotificationPoller(
             val builder = NotificationCompat.Builder(context, BridgeNotificationChannels.ACCOUNT)
                 .setSmallIcon(android.R.drawable.stat_notify_more)
                 .setContentTitle("DestinedFX notifications working")
-                .setContentText("Trade, bot, TP/SL and terminal alerts will appear here.")
+                .setContentText("Trade, bot, TP/SL and MT5 alerts will appear here.")
                 .setStyle(NotificationCompat.BigTextStyle().bigText(
-                    "Trade, bot, TP/SL and terminal alerts will appear here. " +
+                    "Trade, bot, TP/SL and MT5 alerts will appear here. " +
                         "This is a real notification from the installed app."
                 ))
                 .setAutoCancel(true)

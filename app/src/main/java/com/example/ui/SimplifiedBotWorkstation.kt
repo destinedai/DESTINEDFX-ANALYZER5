@@ -981,14 +981,29 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 server = typedServer
                                 val elapsed = System.currentTimeMillis() - startedAt
                                 message = "Signed in in ${String.format(Locale.US, "%.1f", elapsed / 1000.0)}s"
+                                com.example.autobot.AutoBotRuntime.loginAudit(
+                                    broker = brand, server = typedServer, login = typedLogin,
+                                    elapsedMs = elapsed, failureReason = null,
+                                    startedAtMillis = startedAt,
+                                )
                                 refreshSavedAccounts()
                                 showAccountPicker = false
                             } else {
-                                message = "MT5 accepted the login, but the terminal is not ready: " +
-                                    snapshot.connectionWarning.ifBlank { snapshot.state }
+                                message = "Reconnecting… your account is signing in. " +
+                                    "If this stays, check the server and tap SIGN IN again."
+                                com.example.autobot.AutoBotRuntime.loginAudit(
+                                    broker = brand, server = typedServer, login = typedLogin,
+                                    elapsedMs = System.currentTimeMillis() - startedAt,
+                                    failureReason = message, startedAtMillis = startedAt,
+                                )
                             }
                         } catch (failure: Exception) {
                             message = friendlyMt5LoginError(failure)
+                            com.example.autobot.AutoBotRuntime.loginAudit(
+                                broker = brand, server = typedServer, login = typedLogin,
+                                elapsedMs = System.currentTimeMillis() - startedAt,
+                                failureReason = message, startedAtMillis = startedAt,
+                            )
                         } finally {
                             busy = false
                         }
