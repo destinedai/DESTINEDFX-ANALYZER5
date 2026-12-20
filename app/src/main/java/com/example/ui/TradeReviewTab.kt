@@ -588,6 +588,24 @@ private fun ReadyContent(state: ModeState.Ready) {
                         },
                         modifier = Modifier.testTag("trade_review_export_csv")
                     ) { Text(tr("EXPORT CSV", "EXPORTER CSV", "EXPORTAR CSV"), color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    TextButton(
+                        onClick = {
+                            val summary = buildString {
+                                appendLine("DestinedFX Trade Review · ${state.broker} ${state.mode}")
+                                appendLine("Total P/L: ${money(s.totalProfit, cur)} · Win rate: ${s.winRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-"} · Trades: ${s.totalTrades}")
+                                rows.take(20).forEach { row ->
+                                    appendLine("${row.symbol} ${row.direction} ${row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-"} lot · ${money(row.profit, cur)} · ${if (row.open) "Open" else "Closed"}")
+                                }
+                            }
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "DestinedFX Trade Review")
+                                putExtra(android.content.Intent.EXTRA_TEXT, summary)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Share Trade Review"))
+                        },
+                        modifier = Modifier.testTag("trade_review_share")
+                    ) { Text(tr("SHARE", "PARTAGER", "COMPARTIR"), color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                 }
                 StatRow(tr("Total P/L (filter)", "P/L total (filtre)", "P/L total (filtro)"), money(s.totalProfit, cur), pnlColor(s.totalProfit))
                 StatRow(tr("Trades shown", "Trades affichés", "Operaciones mostradas"), s.totalTrades.toString(), TextPrimary)
