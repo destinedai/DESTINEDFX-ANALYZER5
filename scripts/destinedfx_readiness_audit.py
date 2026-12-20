@@ -132,7 +132,7 @@ def audit_repository(root: Path = ROOT) -> dict[str, Any]:
         and "/hubs/tick" in biquote_android
         and '"ReceiveTick"' in biquote_android
         and "ensureChartCandles(" in analyzer_ui
-        and "publicTickers" in analyzer_ui
+        and ("publicTickers" in analyzer_ui or "marketTickers" in analyzer_ui)
         and "AnalyzerCandlestickChart" in analyzer_ui
         and "MT5AnalyzerMarketFeedClient" not in analyzer_ui
         and "MT5RemoteBridgeClient" not in analyzer_ui
