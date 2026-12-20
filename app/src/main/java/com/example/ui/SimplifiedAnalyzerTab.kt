@@ -107,14 +107,14 @@ private data class ChartDrawing(
 )
 
 private val analyzerPairs = listOf(
-    "EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD", "ETHUSD", "AUDUSD", "US30", "US100"
+    "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD", "XAUUSD", "BTCUSD", "ETHUSD", "US30", "US100"
 )
 
 internal fun analyzerHigherTimeframe(timeframe: String): String = when (timeframe.uppercase(Locale.ROOT)) {
     "M1" -> "M5"
     "M5" -> "M15"
-    "M15" -> "M30"
-    "M30" -> "H1"
+    "M15" -> "H1"
+    "M30" -> "H4"
     "H1" -> "H4"
     "H4" -> "D1"
     "D1" -> "W1"
@@ -501,18 +501,7 @@ fun SimplifiedAnalyzerTab(
         if (live && bars.isNotEmpty() && displayedPrice != null) waitingSinceMs = 0L
         else if (waitingSinceMs == 0L) waitingSinceMs = System.currentTimeMillis()
     }
-    val profile = "${analyzerBroker}_${analyzerMode}"
-    val secretPresent = if (viewModel.isPreview) false else
-        viewModel.app.secretsManager.getManagedMT5AccountLogin(profile).isNotBlank()
-    val bridgeConfigured = if (viewModel.isPreview) false else
-        viewModel.app.secretsManager.getManagedMT5ServiceUrl().isNotBlank()
-    val feedReason = when {
-        bridgeConfigured.not() -> "Bridge offline"
-        secretPresent.not() -> "No secret for $analyzerBroker $analyzerMode"
-        mt5Snapshot == null -> "Bridge offline"
-        mt5Snapshot?.terminalOnline != true -> "Terminal not running"
-        else -> "Bridge offline"
-    }
+    val feedReason = "Reconnecting…"
     val showFeedReason = !live || bars.isEmpty() || displayedPrice == null
     val waitingTooLong = waitingSinceMs > 0L && nowMs - waitingSinceMs > 10_000L
 
@@ -621,7 +610,7 @@ fun SimplifiedAnalyzerTab(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                listOf("FBS", "DERIV", "HFM", "EXNESS", "XS").forEach { brand ->
+                listOf("FBS", "DERIV", "HFM", "EXNESS").forEach { brand ->
                     val active = brand == analyzerBroker
                     Text(
                         brand,

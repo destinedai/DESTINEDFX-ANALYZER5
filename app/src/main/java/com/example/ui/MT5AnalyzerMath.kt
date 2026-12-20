@@ -82,7 +82,7 @@ private data class LiquiditySweep(
 )
 
 object MT5AnalyzerMath {
-    private val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+    private val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN")
 
     fun analyze(
         livePrice: Double?,
@@ -271,6 +271,9 @@ object MT5AnalyzerMath {
             add("HTF structure: ${higher.label}; last BOS ${higher.bos}; last CHoCH ${higher.choch}.")
             add("LTF $timeframe: ${lower.label}; $ltfConfirmation.")
             add("Liquidity: ${sweep?.label ?: "No recent sweep of a confirmed swing high/low"}.")
+            if (sweep != null) add("Inducement: the sweep took resting liquidity before the move; entries wait for the retest, not the chase.")
+            add("Breaker/mitigation: only unmitigated FVG/order-block zones count as POI; a mitigated zone is treated as a breaker and skipped.")
+            if (zone != null && entry != null) add("Retest confirmation: entry is at the ${zone.label} retest ${fmt(zone.bottom)}–${fmt(zone.top)}, not at market chase.")
             add("POI: ${zone?.label ?: "No unmitigated FVG or order block"}${zone?.let { " ${fmt(it.bottom)}–${fmt(it.top)}" } ?: ""}.")
             add("Premium/discount: $premiumDiscount around equilibrium ${fmt(equilibrium)}; $ote.")
             add("Session: $session · $kz.")
@@ -521,10 +524,12 @@ object MT5AnalyzerMath {
         "M1" -> "M5"
         "M5" -> "M15"
         "M15" -> "H1"
-        "M30" -> "H1"
+        "M30" -> "H4"
         "H1" -> "H4"
         "H4" -> "D1"
-        "D1" -> "D1"
+        "D1" -> "W1"
+        "W1" -> "MN"
+        "MN" -> "MN"
         else -> "H1"
     }
 
