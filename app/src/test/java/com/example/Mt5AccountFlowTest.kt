@@ -1,0 +1,101 @@
+package com.example
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import com.example.data.mt5.MT5AccountSlot
+import com.example.ui.bot.Mt5AccountPickerScreen
+import com.example.ui.bot.Mt5BrokerLoginScreen
+import com.example.ui.theme.DestinedFXTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp")
+class Mt5AccountFlowTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun slots(): List<MT5AccountSlot> = listOf("FBS", "EXNESS", "HFM", "DERIV").flatMap { brand ->
+        listOf("DEMO", "LIVE").map { mode ->
+            MT5AccountSlot(
+                accountId = "${brand}_$mode",
+                broker = brand,
+                platform = "MT5",
+                accountMode = mode,
+                login = if (brand == "FBS" && mode == "DEMO") "12345678" else "",
+                server = if (brand == "FBS" && mode == "DEMO") "FBS-Demo" else "",
+                accessType = "MASTER",
+                connected = false,
+                passwordSaved = false,
+            )
+        }
+    }
+
+    @Test
+    fun pickerShowsFourBrokersAndEightSeparateDemoLiveSlots() {
+        var selected = ""
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5AccountPickerScreen(
+                        selectedMode = "DEMO",
+                        query = "",
+                        savedAccounts = slots(),
+                        onModeChange = {},
+                        onQueryChange = {},
+                        onSelectBroker = { selected = it },
+                        onSelectSaved = {},
+                        onAddAccount = {},
+                    )
+                }
+            }
+        }
+        listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
+            composeRule.onNodeWithTag("mt5_broker_$brand").assertExists()
+        }
+        listOf("FBS_DEMO", "FBS_LIVE", "EXNESS_DEMO", "EXNESS_LIVE", "HFM_DEMO", "HFM_LIVE", "DERIV_DEMO", "DERIV_LIVE")
+            .forEach { id -> composeRule.onNodeWithTag("mt5_saved_$id").assertExists() }
+        composeRule.onNodeWithTag("mt5_broker_EXNESS").performClick()
+        assertEquals("EXNESS", selected)
+    }
+
+    @Test
+    fun loginRequiresNumericLoginPasswordAndServerBeforeSignIn() {
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "EXNESS",
+                        mode = "DEMO",
+                        initialLogin = "",
+                        initialServer = "Exness-Demo",
+                        busy = false,
+                        message = null,
+                        onModeChange = {},
+                        onBack = {},
+                        onSignIn = { _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_login_field").performTextInput("12345678")
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("secret")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_server_dropdown").assertIsDisplayed()
+    }
+}

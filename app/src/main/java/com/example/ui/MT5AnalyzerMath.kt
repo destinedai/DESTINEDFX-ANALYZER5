@@ -3,7 +3,8 @@ package com.example.ui
 import com.destinedfx.core.session.SessionEngine
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.max
+import kotlin.math.min
 
 data class MT5AnalyzerInsight(
     val trend: String = "NEUTRAL",
@@ -19,13 +20,28 @@ data class MT5AnalyzerInsight(
     val marketState: String = "WAITING",
     val swingHigh: Double? = null,
     val swingLow: Double? = null,
-    val ema20: Double? = null,
-    val ema50: Double? = null,
-    val rsi: Double? = null,
-    val macd: Double? = null,
-    val macdSignal: Double? = null,
     val atr: Double? = null,
-    val session: String = SessionEngine.state(System.currentTimeMillis()).label
+    val session: String = SessionEngine.state(System.currentTimeMillis()).label,
+    val bias: String = "NEUTRAL",
+    val htfStructure: String = "UNKNOWN",
+    val ltfConfirmation: String = "UNCONFIRMED",
+    val liquidityTaken: String = "None",
+    val poi: String = "None",
+    val poiTop: Double? = null,
+    val poiBottom: Double? = null,
+    val fvgTop: Double? = null,
+    val fvgBottom: Double? = null,
+    val orderBlockTop: Double? = null,
+    val orderBlockBottom: Double? = null,
+    val entry: Double? = null,
+    val takeProfit1: Double? = null,
+    val takeProfit2: Double? = null,
+    val riskReward: Double? = null,
+    val equilibrium: Double? = null,
+    val premiumDiscount: String = "UNKNOWN",
+    val ote: String = "UNKNOWN",
+    val killzone: String = "UNKNOWN",
+    val narrative: List<String> = emptyList()
 )
 
 /**
@@ -41,13 +57,28 @@ data class AnalyzerBar(
     val complete: Boolean = true,
 )
 
-private data class MT5Structure(
+private data class Swing(val index: Int, val price: Double, val isHigh: Boolean)
+
+private data class StructureRead(
     val direction: String,
-    val structure: String,
-    val marketState: String,
+    val label: String,
     val swingHigh: Double?,
     val swingLow: Double?,
-    val atr: Double?
+    val bos: String,
+    val choch: String,
+)
+
+private data class Zone(
+    val top: Double,
+    val bottom: Double,
+    val label: String,
+    val index: Int,
+)
+
+private data class LiquiditySweep(
+    val side: String,
+    val level: Double,
+    val label: String,
 )
 
 object MT5AnalyzerMath {
@@ -64,193 +95,415 @@ object MT5AnalyzerMath {
         val timeframe = selectedTimeframe.uppercase(Locale.ROOT)
             .takeIf { it in timeframes } ?: "M15"
         val symbolCandles = validCandles(candles)
-        val lowerBars = symbolCandles.filter { it.timeframe.equals(timeframe, true) }
+        val lowerBars = symbolCandles.filter { it.timeframe.equals(timeframe, true) }.takeLast(320)
         val higherTf = nextHigherTimeframe(timeframe)
-        val higherBars = symbolCandles.filter { it.timeframe.equals(higherTf, true) }
-        val lower = structure(lowerBars)
-        // A missing higher-timeframe series must never freeze the analyzer on "waiting".
-        // Fall back to this timeframe's own structure and say so in the report.
-        val htfFallback = higherBars.size < 21
-        val higher = if (htfFallback) lower else structure(higherBars)
-
-        val recent = lowerBars.takeLast(20)
-        val support = recent.minOfOrNull { it.low }
-        val resistance = recent.maxOfOrNull { it.high }
-        val higherLabel = if (htfFallback) "$higherTf (own $timeframe bars) ${higher.direction}" else "$higherTf ${higher.direction}"
-        val lowerLabel = "$timeframe ${lower.direction}"
-        val marketState = when {
-            lower.marketState == "RANGING" || higher.marketState == "RANGING" -> "RANGING"
-            lower.marketState == "COOLING" || higher.marketState == "COOLING" -> "COOLING"
-            higher.direction == "UNKNOWN" -> "WAITING FOR HTF"
-            lower.direction != higher.direction -> "TRANSITION"
-            lower.direction in setOf("UPTREND", "DOWNTREND") -> "TRENDING"
-            else -> "TRANSITION"
-        }
-
-        if (lowerBars.size < 21) {
+        val higherBars = symbolCandles.filter { it.timeframe.equals(higherTf, true) }.takeLast(320)
+        if (lowerBars.size < 30) {
             return MT5AnalyzerInsight(
-                reason = "Waiting for enough completed candles.",
-                support = support,
-                resistance = resistance,
-                higherTimeframe = higherLabel,
-                lowerTimeframe = lowerLabel,
-                structure = lower.structure,
-                marketState = marketState,
-                swingHigh = lower.swingHigh,
-                swingLow = lower.swingLow
+                reason = "Waiting for at least 30 completed $timeframe candles.",
+                higherTimeframe = higherTf,
+                lowerTimeframe = timeframe,
+                structure = "UNCONFIRMED",
+                marketState = "WAITING",
+                support = lowerBars.minOfOrNull { it.low },
+                resistance = lowerBars.maxOfOrNull { it.high },
+                swingHigh = lowerBars.maxOfOrNull { it.high },
+                swingLow = lowerBars.minOfOrNull { it.low },
+                session = analyzerSession(System.currentTimeMillis(), ""),
+                killzone = killzone(System.currentTimeMillis()),
             )
         }
-        val closes = lowerBars.map { it.close }
-        val ema20 = ema(closes, 20)
-        val ema50 = ema(closes, 50)
-        val rsi = rsi14(lowerBars)
-            ?: return MT5AnalyzerInsight(reason = "Waiting for valid RSI data.",
-                support = support, resistance = resistance, higherTimeframe = higherLabel,
-                lowerTimeframe = lowerLabel, structure = lower.structure, marketState = marketState,
-                swingHigh = lower.swingHigh, swingLow = lower.swingLow)
-        val macdSeries = closes.indices.map { index ->
-            val prefix = closes.take(index + 1)
-            ema(prefix, 12) - ema(prefix, 26)
-        }
-        val macd = macdSeries.last()
-        val macdSignal = ema(macdSeries, 9)
-        val macdHistogram = macd - macdSignal
-        val atr = atr14(lowerBars)
-            ?: return MT5AnalyzerInsight(reason = "Waiting for valid volatility data.",
-                support = support, resistance = resistance, higherTimeframe = higherLabel,
-                lowerTimeframe = lowerLabel, structure = lower.structure, marketState = marketState,
-                swingHigh = lower.swingHigh, swingLow = lower.swingLow)
 
-        val last = lowerBars.last()
-        val previous = lowerBars[lowerBars.lastIndex - 1]
-
-        // Signed vote from real indicators only: EMA stack, RSI, MACD, structure and MTF.
-        // No random number and no mock price enters this score.
-        val emaVote = when {
-            price > ema20 && ema20 > ema50 -> 2
-            price < ema20 && ema20 < ema50 -> -2
-            price >= ema20 -> 1
-            else -> -1
+        val atr = atr14(lowerBars) ?: 0.0
+        val lower = readStructure(lowerBars)
+        val htfFallback = higherBars.size < 30
+        val higher = if (htfFallback) lower else readStructure(higherBars)
+        val higherLabel = if (htfFallback) "$higherTf (own $timeframe bars)" else higherTf
+        val recent = lowerBars.takeLast(24)
+        val support = recent.minOf { it.low }
+        val resistance = recent.maxOf { it.high }
+        val rangeHigh = lowerBars.takeLast(50).maxOf { it.high }
+        val rangeLow = lowerBars.takeLast(50).minOf { it.low }
+        val equilibrium = (rangeHigh + rangeLow) / 2.0
+        val premiumDiscount = when {
+            price < equilibrium - (rangeHigh - rangeLow) * 0.10 -> "DISCOUNT"
+            price > equilibrium + (rangeHigh - rangeLow) * 0.10 -> "PREMIUM"
+            else -> "EQUILIBRIUM"
         }
-        val rsiVote = when {
-            rsi >= 55.0 -> 1
-            rsi <= 45.0 -> -1
-            else -> 0
-        }
-        val macdVote = when {
-            macdHistogram > 0.0 -> 1
-            macdHistogram < 0.0 -> -1
-            else -> 0
-        }
-        val lowerVote = when (lower.direction) {
-            "UPTREND" -> 1
-            "DOWNTREND" -> -1
-            else -> 0
-        }
-        val higherVote = when (higher.direction) {
-            "UPTREND" -> 1
-            "DOWNTREND" -> -1
-            else -> 0
-        }
-        val momentumVote = when {
-            last.close > previous.close -> 1
-            last.close < previous.close -> -1
-            else -> 0
-        }
-        val score = emaVote + rsiVote + macdVote + lowerVote + higherVote + momentumVote
-        val agreement = lowerVote + higherVote
-        val candidate = when {
-            score >= 3 -> "BUY"
-            score <= -3 -> "SELL"
+        val sweep = detectLiquiditySweep(lowerBars)
+        val fvg = detectFvg(lowerBars)
+        val orderBlock = detectOrderBlock(lowerBars, lower.direction)
+        val ote = oteState(lowerBars, price)
+        val session = analyzerSession(System.currentTimeMillis(), "")
+        val kz = killzone(System.currentTimeMillis())
+        val htfBias = when (higher.direction) {
+            "UPTREND" -> "BULLISH"
+            "DOWNTREND" -> "BEARISH"
             else -> "NEUTRAL"
         }
-        val rangingMarket = lower.marketState == "RANGING" || marketState == "RANGING"
-        // A lower-timeframe idea against a real higher-timeframe trend is a wait, not a trade.
-        val timeframeConflict = (candidate == "BUY" && higherVote < 0) || (candidate == "SELL" && higherVote > 0)
-        val trend = when {
-            candidate == "NEUTRAL" -> "NEUTRAL"
-            rangingMarket -> "NEUTRAL"
-            timeframeConflict -> "NEUTRAL"
-            else -> candidate
+        val ltfBias = when (lower.direction) {
+            "UPTREND" -> "BULLISH"
+            "DOWNTREND" -> "BEARISH"
+            else -> "NEUTRAL"
+        }
+        val marketState = when {
+            lower.direction == "RANGE" || higher.direction == "RANGE" -> "RANGING"
+            htfBias == "NEUTRAL" -> "TRANSITION"
+            ltfBias == "NEUTRAL" -> "TRANSITION"
+            htfBias == ltfBias -> "TRENDING"
+            else -> "TRANSITION"
+        }
+        val ltfConfirmation = when {
+            lower.choch.contains("BULLISH", true) -> "Bullish CHoCH"
+            lower.choch.contains("BEARISH", true) -> "Bearish CHoCH"
+            lower.bos.contains("BULLISH", true) -> "Bullish BOS"
+            lower.bos.contains("BEARISH", true) -> "Bearish BOS"
+            sweep?.side == "BULLISH" -> "Sell-side sweep + reclaim"
+            sweep?.side == "BEARISH" -> "Buy-side sweep + rejection"
+            else -> "No confirmed BOS/CHoCH"
         }
 
-        // Confidence is always a real number, even for a rejected setup.
-        // WAIT confidence is capped at 59% below. A WAIT with confidence > 59% therefore
-        // means insight.trend was BUY/SELL but the plan had no entry price or no valid stop.
-        // buildAnalyzerPlan names that exact blocker on screen (see planReason).
-        val distance = (abs(price - ema20) / atr).coerceIn(0.0, 2.0)
-        val rawConfidence = 40 + abs(score) * 5 + (distance * 3.0).roundToInt()
-        val confidence = if (trend == "NEUTRAL") rawConfidence.coerceIn(20, 59) else rawConfidence.coerceIn(55, 92)
-        val rsiText = String.format(Locale.US, "%.1f", rsi)
-        val macdText = if (macdHistogram >= 0.0) "bullish" else "bearish"
-        val trendText = when (lower.direction) {
-            "UPTREND" -> "uptrend"
-            "DOWNTREND" -> "downtrend"
-            "RANGING" -> "range"
-            "COOLING" -> "cooling"
-            else -> "mixed swings"
+        val bullishConfluence = buildList {
+            if (htfBias == "BULLISH") add("HTF bullish")
+            if (lower.direction == "UPTREND") add("LTF HH/HL")
+            if (lower.bos.contains("BULLISH", true)) add("bullish BOS")
+            if (lower.choch.contains("BULLISH", true)) add("bullish CHoCH")
+            if (sweep?.side == "BULLISH") add("sell-side sweep")
+            if (fvg?.label?.contains("Bullish", true) == true) add("bullish FVG")
+            if (orderBlock?.label?.contains("Bullish", true) == true) add("bullish OB")
+            if (premiumDiscount == "DISCOUNT") add("discount")
+            if (ote == "OTE LONG") add("OTE long")
         }
-        val htfText = (if (htfFallback) "$timeframe own bars" else higherTf) +
-            " " + higher.direction.lowercase(Locale.ROOT)
-        val reason = when {
-            trend == "BUY" -> "BUY: price above EMA20/EMA50, RSI $rsiText, MACD $macdText, $trendText, HTF $htfText (score +$score/8)."
-            trend == "SELL" -> "SELL: price below EMA20/EMA50, RSI $rsiText, MACD $macdText, $trendText, HTF $htfText (score $score/8)."
-            rangingMarket -> "NO TRADE — WAIT [BLOCKER: ranging market]: RSI $rsiText, MACD $macdText, score $score/8 (need +/-3). Market state RANGING on $timeframe or higher timeframe. No trade while ranging."
-            timeframeConflict -> "NO TRADE — WAIT [BLOCKER: timeframe conflict]: $timeframe says ${candidate.lowercase(Locale.ROOT)} (score $score/8), higher timeframe says ${higher.direction.lowercase(Locale.ROOT)} (higher vote $higherVote). No trade until timeframes agree."
-            else -> "NO TRADE — WAIT [BLOCKER: score below entry threshold]: score $score/8, need +/-3 (BUY >= +3, SELL <= -3). RSI $rsiText, MACD $macdText, $trendText, HTF $htfText."
+        val bearishConfluence = buildList {
+            if (htfBias == "BEARISH") add("HTF bearish")
+            if (lower.direction == "DOWNTREND") add("LTF LH/LL")
+            if (lower.bos.contains("BEARISH", true)) add("bearish BOS")
+            if (lower.choch.contains("BEARISH", true)) add("bearish CHoCH")
+            if (sweep?.side == "BEARISH") add("buy-side sweep")
+            if (fvg?.label?.contains("Bearish", true) == true) add("bearish FVG")
+            if (orderBlock?.label?.contains("Bearish", true) == true) add("bearish OB")
+            if (premiumDiscount == "PREMIUM") add("premium")
+            if (ote == "OTE SHORT") add("OTE short")
+        }
+        val direction = when {
+            htfBias == "BULLISH" && bullishConfluence.size >= 4 && lower.direction != "DOWNTREND" -> "BUY"
+            htfBias == "BEARISH" && bearishConfluence.size >= 4 && lower.direction != "UPTREND" -> "SELL"
+            else -> "NEUTRAL"
+        }
+        val confluence = if (direction == "BUY") bullishConfluence else bearishConfluence
+        val confidence = if (direction == "NEUTRAL") {
+            (35 + max(bullishConfluence.size, bearishConfluence.size) * 6).coerceIn(20, 59)
+        } else {
+            (52 + confluence.size * 6 + if (sweep != null) 4 else 0).coerceIn(55, 95)
         }
 
-        val stop: Double?
-        val target: Double?
-        when (trend) {
-            "BUY" -> {
-                val structuralStop = lower.swingLow ?: support
-                stop = minOf(structuralStop ?: (price - atr * 1.5), price - atr * 1.5)
-                    .takeIf { it.isFinite() && it > 0.0 && it < price }
-                val risk = stop?.let { price - it }
-                target = risk?.let { price + it * 2.0 }?.takeIf { it.isFinite() }
-            }
-            "SELL" -> {
-                val structuralStop = lower.swingHigh ?: resistance
-                stop = maxOf(structuralStop ?: (price + atr * 1.5), price + atr * 1.5)
-                    .takeIf { it.isFinite() && it > price }
-                val risk = stop?.let { it - price }
-                target = risk?.let { price - it * 2.0 }?.takeIf { it.isFinite() && it > 0.0 }
-            }
-            else -> {
-                stop = null
-                target = null
+        val zone = when (direction) {
+            "BUY" -> fvg?.takeIf { it.label.contains("Bullish", true) }
+                ?: orderBlock?.takeIf { it.label.contains("Bullish", true) }
+            "SELL" -> fvg?.takeIf { it.label.contains("Bearish", true) }
+                ?: orderBlock?.takeIf { it.label.contains("Bearish", true) }
+            else -> null
+        }
+        val entry = when {
+            direction == "NEUTRAL" || zone == null -> null
+            price in zone.bottom..zone.top -> price
+            direction == "BUY" && price > zone.top -> zone.top
+            direction == "SELL" && price < zone.bottom -> zone.bottom
+            else -> null
+        }
+        val structuralStop = when (direction) {
+            "BUY" -> min(zone?.bottom ?: support, lower.swingLow ?: support) - atr * 0.15
+            "SELL" -> max(zone?.top ?: resistance, lower.swingHigh ?: resistance) + atr * 0.15
+            else -> null
+        }
+        val risk = if (entry != null && structuralStop != null) abs(entry - structuralStop) else null
+        val validRisk = risk?.takeIf { it.isFinite() && it > 0.0 }
+        val structuralTarget1 = entry?.let { currentEntry ->
+            when (direction) {
+                "BUY" -> listOfNotNull(lower.swingHigh, resistance, higher.swingHigh)
+                    .filter { it > currentEntry }.minOrNull()
+                "SELL" -> listOfNotNull(lower.swingLow, support, higher.swingLow)
+                    .filter { it < currentEntry }.maxOrNull()
+                else -> null
             }
         }
+        val tp1 = if (entry != null && validRisk != null) {
+            val measured = if (direction == "BUY") entry + validRisk * 2.0 else entry - validRisk * 2.0
+            when (direction) {
+                "BUY" -> max(measured, structuralTarget1 ?: measured)
+                "SELL" -> min(measured, structuralTarget1 ?: measured)
+                else -> null
+            }
+        } else null
+        val tp2 = if (entry != null && validRisk != null) {
+            val measured = if (direction == "BUY") entry + validRisk * 3.0 else entry - validRisk * 3.0
+            when (direction) {
+                "BUY" -> max(tp1 ?: measured, higher.swingHigh ?: measured)
+                "SELL" -> min(tp1 ?: measured, higher.swingLow ?: measured)
+                else -> null
+            }
+        } else null
+        val rr = if (entry != null && validRisk != null && tp2 != null) {
+            abs(tp2 - entry) / validRisk
+        } else null
+        val validPlan = direction != "NEUTRAL" && entry != null && structuralStop != null &&
+            tp1 != null && tp2 != null && rr != null && rr >= 2.0
+        val trend = if (validPlan) direction else "NEUTRAL"
+        val finalConfidence = if (validPlan) confidence else confidence.coerceAtMost(59)
+        val reason = if (validPlan) {
+            buildString {
+                append(if (direction == "BUY") "BUY: " else "SELL: ")
+                append("$higherLabel ${higher.direction.lowercase(Locale.ROOT)} (${higher.label}), ")
+                append("$timeframe $ltfConfirmation. ")
+                if (sweep != null) append("${sweep.label}. ")
+                append("Price is $premiumDiscount. ")
+                append("POI is ${zone?.label ?: "unavailable"}")
+                zone?.let { append(" ${fmt(it.bottom)}–${fmt(it.top)}") }
+                append(". Entry ${fmt(entry!!)}, SL ${fmt(structuralStop!!)}, ")
+                append("TP1 ${fmt(tp1!!)}, TP2 ${fmt(tp2!!)}, R:R 1:${fmt(rr!!)}. ")
+                append("Confidence $finalConfidence%.")
+            }
+        } else {
+            waitReason(direction, htfBias, timeframe, lower, sweep, fvg, orderBlock, zone, entry, rr, premiumDiscount, ote)
+        }
+        val narrative = buildList {
+            add("Bias: $htfBias from $higherLabel ${higher.direction} (${higher.label}).")
+            add("HTF structure: ${higher.label}; last BOS ${higher.bos}; last CHoCH ${higher.choch}.")
+            add("LTF $timeframe: ${lower.label}; $ltfConfirmation.")
+            add("Liquidity: ${sweep?.label ?: "No recent sweep of a confirmed swing high/low"}.")
+            add("POI: ${zone?.label ?: "No unmitigated FVG or order block"}${zone?.let { " ${fmt(it.bottom)}–${fmt(it.top)}" } ?: ""}.")
+            add("Premium/discount: $premiumDiscount around equilibrium ${fmt(equilibrium)}; $ote.")
+            add("Session: $session · $kz.")
+            if (validPlan) add("Plan: entry ${fmt(entry!!)}, SL ${fmt(structuralStop!!)}, TP1 ${fmt(tp1!!)}, TP2 ${fmt(tp2!!)}, R:R 1:${fmt(rr!!)}.")
+        }
+
         return MT5AnalyzerInsight(
             trend = trend,
-            confidence = confidence,
+            confidence = finalConfidence,
             reason = reason,
             support = support,
             resistance = resistance,
-            stopLoss = stop,
-            takeProfit = target,
-            higherTimeframe = higherLabel,
-            lowerTimeframe = lowerLabel,
-            structure = lower.structure,
+            stopLoss = if (validPlan) structuralStop else null,
+            takeProfit = if (validPlan) tp1 else null,
+            higherTimeframe = "$higherLabel ${higher.direction}",
+            lowerTimeframe = "$timeframe ${lower.direction}",
+            structure = lower.label,
             marketState = marketState,
             swingHigh = lower.swingHigh,
             swingLow = lower.swingLow,
-            ema20 = ema20,
-            ema50 = ema50,
-            rsi = rsi,
-            macd = macd,
-            macdSignal = macdSignal,
-            atr = atr
+            atr = atr,
+            session = session,
+            bias = htfBias,
+            htfStructure = higher.label,
+            ltfConfirmation = ltfConfirmation,
+            liquidityTaken = sweep?.label ?: "None",
+            poi = zone?.label ?: "None",
+            poiTop = zone?.top,
+            poiBottom = zone?.bottom,
+            fvgTop = fvg?.top,
+            fvgBottom = fvg?.bottom,
+            orderBlockTop = orderBlock?.top,
+            orderBlockBottom = orderBlock?.bottom,
+            entry = if (validPlan) entry else null,
+            takeProfit1 = if (validPlan) tp1 else null,
+            takeProfit2 = if (validPlan) tp2 else null,
+            riskReward = if (validPlan) rr else null,
+            equilibrium = equilibrium,
+            premiumDiscount = premiumDiscount,
+            ote = ote,
+            killzone = kz,
+            narrative = narrative,
         )
     }
 
-    private fun ema(values: List<Double>, period: Int): Double {
-        if (values.isEmpty()) return Double.NaN
-        val alpha = 2.0 / (period.coerceAtLeast(1) + 1.0)
-        var value = values.first()
-        values.drop(1).forEach { item -> value = alpha * item + (1.0 - alpha) * value }
-        return value
+    private fun waitReason(
+        direction: String,
+        htfBias: String,
+        timeframe: String,
+        lower: StructureRead,
+        sweep: LiquiditySweep?,
+        fvg: Zone?,
+        orderBlock: Zone?,
+        zone: Zone?,
+        entry: Double?,
+        rr: Double?,
+        premiumDiscount: String,
+        ote: String,
+    ): String {
+        val biasText = when {
+            htfBias == "BULLISH" -> "HTF is bullish"
+            htfBias == "BEARISH" -> "HTF is bearish"
+            else -> "HTF has no clear direction"
+        }
+        return when {
+            htfBias == "NEUTRAL" -> "WAIT: $biasText. No higher-timeframe bias, so there is no trade."
+            lower.bos == "NONE" && lower.choch == "NONE" && sweep == null ->
+                "WAIT: $biasText, but LTF $timeframe has no BOS, CHoCH or liquidity sweep. Wait for confirmation."
+            zone == null -> "WAIT: $biasText and LTF structure is present, but there is no unmitigated FVG or order block to enter from."
+            entry == null -> "WAIT: $biasText, but price is outside the POI. Wait for a retest of ${zone.label} ${fmt(zone.bottom)}–${fmt(zone.top)}."
+            rr == null || rr < 2.0 -> "WAIT: $biasText, but the structural target gives less than 1:2 R:R. No trade."
+            premiumDiscount == "PREMIUM" && direction == "BUY" ->
+                "WAIT: $biasText, but price is in premium. Buy only from a discount POI."
+            premiumDiscount == "DISCOUNT" && direction == "SELL" ->
+                "WAIT: $biasText, but price is in discount. Sell only from a premium POI."
+            else -> "WAIT: $biasText, but confluence is not complete. $ote."
+        }
+    }
+
+    private fun readStructure(bars: List<AnalyzerBar>): StructureRead {
+        if (bars.size < 10) return StructureRead("RANGE", "MIXED SWINGS", null, null, "NONE", "NONE")
+        val swings = swings(bars, strength = 2)
+        val highs = swings.filter { it.isHigh }
+        val lows = swings.filter { !it.isHigh }
+        val lastHighs = highs.takeLast(2)
+        val lastLows = lows.takeLast(2)
+        val higherHigh = lastHighs.size == 2 && lastHighs[1].price > lastHighs[0].price
+        val lowerHigh = lastHighs.size == 2 && lastHighs[1].price < lastHighs[0].price
+        val higherLow = lastLows.size == 2 && lastLows[1].price > lastLows[0].price
+        val lowerLow = lastLows.size == 2 && lastLows[1].price < lastLows[0].price
+        val direction = when {
+            higherHigh && higherLow -> "UPTREND"
+            lowerHigh && lowerLow -> "DOWNTREND"
+            else -> "RANGE"
+        }
+        val label = when {
+            higherHigh && higherLow -> "HH + HL"
+            lowerHigh && lowerLow -> "LH + LL"
+            higherHigh && lowerLow -> "HH + LL"
+            lowerHigh && higherLow -> "LH + HL"
+            else -> "MIXED SWINGS"
+        }
+        val swingHigh = highs.lastOrNull()?.price
+        val swingLow = lows.lastOrNull()?.price
+        val lastClose = bars.last().close
+        val bos = when {
+            swingHigh != null && lastClose > swingHigh -> "BULLISH BOS"
+            swingLow != null && lastClose < swingLow -> "BEARISH BOS"
+            else -> "NONE"
+        }
+        val priorLow = lastLows.firstOrNull()?.price
+        val priorHigh = lastHighs.firstOrNull()?.price
+        val choch = when {
+            direction == "UPTREND" && priorLow != null && lastClose < priorLow -> "BEARISH CHoCH"
+            direction == "DOWNTREND" && priorHigh != null && lastClose > priorHigh -> "BULLISH CHoCH"
+            else -> "NONE"
+        }
+        return StructureRead(direction, label, swingHigh, swingLow, bos, choch)
+    }
+
+    private fun swings(bars: List<AnalyzerBar>, strength: Int): List<Swing> {
+        if (bars.size < strength * 2 + 1) return emptyList()
+        val result = mutableListOf<Swing>()
+        for (index in strength until bars.size - strength) {
+            val current = bars[index]
+            val neighbours = (index - strength..index + strength).filter { it != index }
+            if (neighbours.all { current.high > bars[it].high }) result += Swing(index, current.high, true)
+            if (neighbours.all { current.low < bars[it].low }) result += Swing(index, current.low, false)
+        }
+        return result
+    }
+
+    private fun detectLiquiditySweep(bars: List<AnalyzerBar>): LiquiditySweep? {
+        if (bars.size < 20) return null
+        val pivots = swings(bars, strength = 2)
+        val start = max(0, bars.size - 14)
+        var best: LiquiditySweep? = null
+        for (index in start until bars.size) {
+            val candle = bars[index]
+            val priorHighs = pivots.filter { it.isHigh && it.index < index - 1 }
+            val priorLows = pivots.filter { !it.isHigh && it.index < index - 1 }
+            val high = priorHighs.lastOrNull()?.price
+            val low = priorLows.lastOrNull()?.price
+            if (high != null && candle.high > high && candle.close < high) {
+                best = LiquiditySweep("BEARISH", high, "Buy-side liquidity swept above ${fmt(high)}")
+            }
+            if (low != null && candle.low < low && candle.close > low) {
+                best = LiquiditySweep("BULLISH", low, "Sell-side liquidity swept below ${fmt(low)}")
+            }
+        }
+        return best
+    }
+
+    private fun detectFvg(bars: List<AnalyzerBar>): Zone? {
+        if (bars.size < 5) return null
+        var found: Zone? = null
+        val start = max(2, bars.size - 80)
+        for (index in start until bars.size) {
+            val first = bars[index - 2]
+            val third = bars[index]
+            val bullish = third.low > first.high
+            val bearish = third.high < first.low
+            if (!bullish && !bearish) continue
+            val top = if (bullish) third.low else first.low
+            val bottom = if (bullish) first.high else third.high
+            val mitigated = bars.drop(index + 1).any { later ->
+                if (bullish) later.low <= bottom else later.high >= top
+            }
+            if (!mitigated) {
+                found = Zone(top, bottom, if (bullish) "Bullish FVG" else "Bearish FVG", index)
+            }
+        }
+        return found
+    }
+
+    private fun detectOrderBlock(bars: List<AnalyzerBar>, direction: String): Zone? {
+        if (bars.size < 10) return null
+        val atr = atr14(bars) ?: return null
+        val start = max(1, bars.size - 60)
+        var found: Zone? = null
+        for (index in start until bars.size) {
+            val candle = bars[index]
+            val body = abs(candle.close - candle.open)
+            if (body < atr * 0.45) continue
+            if (direction == "UPTREND" || direction == "RANGE") {
+                val previous = bars[index - 1]
+                if (previous.close < previous.open && candle.close > candle.open &&
+                    candle.close > previous.high
+                ) {
+                    found = Zone(previous.high, previous.low, "Bullish Order Block", index - 1)
+                }
+            }
+            if (direction == "DOWNTREND" || direction == "RANGE") {
+                val previous = bars[index - 1]
+                if (previous.close > previous.open && candle.close < candle.open &&
+                    candle.close < previous.low
+                ) {
+                    found = Zone(previous.high, previous.low, "Bearish Order Block", index - 1)
+                }
+            }
+        }
+        return found
+    }
+
+    private fun oteState(bars: List<AnalyzerBar>, price: Double): String {
+        if (bars.size < 20) return "OTE unavailable"
+        val recent = bars.takeLast(30)
+        val highIndex = recent.indices.maxByOrNull { recent[it].high } ?: return "OTE unavailable"
+        val lowIndex = recent.indices.minByOrNull { recent[it].low } ?: return "OTE unavailable"
+        val high = recent[highIndex].high
+        val low = recent[lowIndex].low
+        val range = high - low
+        if (range <= 0.0) return "OTE unavailable"
+        return if (lowIndex < highIndex) {
+            val zoneTop = high - range * 0.62
+            val zoneBottom = high - range * 0.79
+            if (price in zoneBottom..zoneTop) "OTE LONG" else "Above/below long OTE"
+        } else {
+            val zoneBottom = low + range * 0.62
+            val zoneTop = low + range * 0.79
+            if (price in zoneBottom..zoneTop) "OTE SHORT" else "Above/below short OTE"
+        }
+    }
+
+    private fun killzone(nowMs: Long): String {
+        val session = SessionEngine.state(nowMs).label
+        return when {
+            session.contains("London + New York", true) -> "London/NY overlap killzone"
+            session.contains("London", true) -> "London killzone"
+            session.contains("New York", true) -> "New York killzone"
+            session.contains("Tokyo", true) -> "Tokyo killzone"
+            else -> "Outside primary killzone"
+        }
     }
 
     private fun validCandles(candles: List<AnalyzerBar>): List<AnalyzerBar> =
@@ -275,59 +528,6 @@ object MT5AnalyzerMath {
         else -> "H1"
     }
 
-    private fun structure(bars: List<AnalyzerBar>): MT5Structure {
-        if (bars.size < 21) return MT5Structure("UNKNOWN", "UNCONFIRMED", "WAITING", null, null, null)
-        val atr = atr14(bars)
-        val recent = bars.takeLast(20)
-        val range = recent.maxOf { it.high } - recent.minOf { it.low }
-        val netMove = abs(recent.last().close - recent.first().open)
-        val recentAtr = averageTrueRange(bars.takeLast(7))
-        val previousAtr = averageTrueRange(bars.dropLast(7).takeLast(14))
-        val cooling = recentAtr != null && previousAtr != null &&
-            recentAtr < previousAtr * 0.70 && netMove < previousAtr * 2.0
-        val ranging = atr != null && range < atr * 5.0 && netMove < atr * 2.5
-
-        val swingHighs = mutableListOf<Double>()
-        val swingLows = mutableListOf<Double>()
-        for (i in 2 until bars.size - 2) {
-            val current = bars[i]
-            val neighbors = (i - 2..i + 2).filter { it != i }
-            if (neighbors.all { current.high > bars[it].high }) swingHighs += current.high
-            if (neighbors.all { current.low < bars[it].low }) swingLows += current.low
-        }
-        val lastHighs = swingHighs.takeLast(2)
-        val lastLows = swingLows.takeLast(2)
-        val higherHigh = lastHighs.size == 2 && lastHighs[1] > lastHighs[0]
-        val lowerHigh = lastHighs.size == 2 && lastHighs[1] < lastHighs[0]
-        val higherLow = lastLows.size == 2 && lastLows[1] > lastLows[0]
-        val lowerLow = lastLows.size == 2 && lastLows[1] < lastLows[0]
-
-        val direction = when {
-            ranging -> "RANGING"
-            cooling -> "COOLING"
-            higherHigh && higherLow -> "UPTREND"
-            lowerHigh && lowerLow -> "DOWNTREND"
-            else -> "MIXED"
-        }
-        val detail = when {
-            higherHigh && higherLow -> "HH + HL"
-            lowerHigh && lowerLow -> "LH + LL"
-            higherHigh && lowerLow -> "HH + LL"
-            lowerHigh && higherLow -> "LH + HL"
-            ranging -> "RANGE"
-            cooling -> "COOLING"
-            else -> "MIXED SWINGS"
-        }
-        val recentSwingHigh = swingHighs.lastOrNull()
-        val recentSwingLow = swingLows.lastOrNull()
-        val marketState = when {
-            ranging -> "RANGING"
-            cooling -> "COOLING"
-            else -> direction
-        }
-        return MT5Structure(direction, detail, marketState, recentSwingHigh, recentSwingLow, atr)
-    }
-
     private fun averageTrueRange(bars: List<AnalyzerBar>): Double? {
         if (bars.size < 3) return null
         val ranges = (1 until bars.size).map { i ->
@@ -342,19 +542,10 @@ object MT5AnalyzerMath {
         return ranges.average().takeIf { it.isFinite() && it > 0.0 }
     }
 
-    private fun rsi14(bars: List<AnalyzerBar>): Double? {
-        if (bars.size < 15) return null
-        val changes = bars.takeLast(15).zipWithNext { a, b -> b.close - a.close }
-        val gain = changes.sumOf { it.coerceAtLeast(0.0) } / 14.0
-        val loss = changes.sumOf { (-it).coerceAtLeast(0.0) } / 14.0
-        if (!gain.isFinite() || !loss.isFinite()) return null
-        if (loss <= 0.0) return 100.0
-        val rs = gain / loss
-        return (100.0 - 100.0 / (1.0 + rs)).takeIf { it.isFinite() }
-    }
-
     private fun atr14(bars: List<AnalyzerBar>): Double? {
         if (bars.size < 15) return null
         return averageTrueRange(bars.takeLast(15))
     }
+
+    private fun fmt(value: Double): String = String.format(Locale.US, "%.5f", value).trimEnd('0').trimEnd('.')
 }

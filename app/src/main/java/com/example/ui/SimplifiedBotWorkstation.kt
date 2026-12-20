@@ -73,6 +73,9 @@ import com.example.data.codespaces.isSafeHostStopPreflight
 import com.example.data.broker.BrokerType
 import com.example.data.broker.BrokerEndpointVerifier
 import com.example.data.broker.BrokerEndpointStatus
+import com.example.data.broker.LoginMode
+import com.example.data.broker.Mt5ServerCatalog
+import com.example.data.mt5.MT5AccountSlot
 import com.example.data.ctrader.CTraderAccountOption
 import com.example.data.ctrader.CTraderVerifiedAccount
 import com.example.data.ctrader.CTraderSymbolMetadata
@@ -101,6 +104,10 @@ import com.example.ui.bot.botTradingUi
 import com.example.ui.bot.loadBotHistory
 import com.example.ui.bot.DerivOptionsLoginVerifier
 import com.example.ui.bot.CTraderLoginVerifier
+import com.example.ui.bot.Mt5AccountPickerScreen
+import com.example.ui.bot.Mt5BrokerLoginScreen
+import com.example.ui.bot.Mt5BotBrokerIds
+import com.example.ui.bot.mt5BotBrokerName
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
@@ -320,6 +327,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     val selectedMt5BrokerFromViewModel by viewModel.selectedMt5BrokerBrand.collectAsStateWithLifecycle()
     var mt5Mode by remember { mutableStateOf(selectedMt5ModeFromViewModel) }
     var selectedMt5Broker by remember { mutableStateOf(selectedMt5BrokerFromViewModel) }
+    var showAccountPicker by remember { mutableStateOf(true) }
+    var brokerQuery by remember { mutableStateOf("") }
+    var savedAccounts by remember { mutableStateOf<List<MT5AccountSlot>>(emptyList()) }
     LaunchedEffect(selectedMt5ModeFromViewModel) { mt5Mode = selectedMt5ModeFromViewModel }
     LaunchedEffect(selectedMt5BrokerFromViewModel) { selectedMt5Broker = selectedMt5BrokerFromViewModel }
     val mt5Profile = "${selectedMt5Broker}_${mt5Mode}"
@@ -370,6 +380,19 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var pendingMt5DemoPassDocument by remember { mutableStateOf<String?>(null) }
     var pendingMt5DemoPassIdentity by remember { mutableStateOf<com.example.data.broker.ModeAccountIdentity?>(null) }
     val secrets = viewModel.app.secretsManager
+    fun refreshSavedAccounts() {
+        savedAccounts = secrets.getManagedMT5AccountRegistry()
+            .filter { it.broker in Mt5BotBrokerIds }
+            .sortedWith(compareBy({ Mt5BotBrokerIds.indexOf(it.broker) }, { if (it.accountMode == "DEMO") 0 else 1 }))
+    }
+    fun defaultServer(brand: String, mode: String): String {
+        val loginMode = if (mode == "LIVE") LoginMode.LIVE else LoginMode.DEMO
+        return Mt5ServerCatalog.labelsForMode(brand, loginMode).firstOrNull().orEmpty()
+    }
+    LaunchedEffect(Unit) {
+        refreshSavedAccounts()
+        runCatching { viewModel.app.prewarmManagedMt5Host() }
+    }
     fun mt5Client(profile: String, mode: String, brand: String): MT5RemoteBridgeClient =
         MT5RemoteBridgeClient(
             secrets, profile, { AppSecurityGuard.authorizeSensitiveAction() },
@@ -758,6 +781,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 (selectedDerivAccountId.isBlank() || selectedDerivAccountId == it.loginId) } == true
         else -> connectionStatus == com.example.data.broker.BrokerConnectionStatus.CONNECTED
     }
+    LaunchedEffect(connected, mt5Snapshot?.actualLogin, mt5Snapshot?.actualServer) {
+        refreshSavedAccounts()
+    }
     val running = when (broker) {
         in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS) -> mt5Snapshot?.state in setOf("RUNNING", "PAUSED")
         BrokerType.DERIV -> derivBotServiceState in setOf("RUNNING", "PAUSED")
@@ -838,56 +864,126 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
 
     if (!connected) {
-        Mt5ManualLoginScreen(
-            initialLogin = login,
-            initialServer = server,
-            initialMode = mt5Mode,
-            busy = busy,
-            message = message,
-            onSignIn = { typedLogin, typedPassword, typedServer, save ->
-                if (!busy) scope.launch {
-                    busy = true
+        if (showAccountPicker) {
+            Mt5AccountPickerScreen(
+                selectedMode = mt5Mode,
+                query = brokerQuery,
+                savedAccounts = savedAccounts,
+                onModeChange = { mode ->
+                    mt5Mode = mode
+                    if (mode != selectedMt5ModeFromViewModel) viewModel.selectMt5Mode(mode)
                     message = null
-                    val mode = if (typedServer.contains("live", ignoreCase = true)) "LIVE" else "DEMO"
-                    val profile = "DERIV_$mode"
-                    try {
-                        viewModel.adoptVerifiedMt5AccountProfile("DERIV", mode)
-                        val client = mt5Client(profile, mode, "DERIV")
-                        var snapshot = client.registerManagedAccount(
-                            login = typedLogin,
-                            password = typedPassword,
-                            server = typedServer,
-                            accessType = "MASTER",
-                            consent = true,
-                            savePasswordLocally = save,
+                },
+                onQueryChange = { brokerQuery = it },
+                onSelectBroker = { brand ->
+                    selectedMt5Broker = brand
+                    broker = BrokerType.forBrand(brand)
+                    viewModel.selectBroker(BrokerType.forBrand(brand))
+                    viewModel.selectMt5AccountProfile(brand, mt5Mode)
+                    val profile = "${brand}_${mt5Mode}"
+                    login = secrets.getManagedMT5AccountLogin(profile)
+                    server = secrets.getManagedMT5AccountServer(profile).ifBlank { defaultServer(brand, mt5Mode) }
+                    message = null
+                    showAccountPicker = false
+                },
+                onSelectSaved = { slot ->
+                    selectedMt5Broker = slot.broker
+                    mt5Mode = slot.accountMode
+                    broker = BrokerType.forBrand(slot.broker)
+                    viewModel.selectBroker(BrokerType.forBrand(slot.broker))
+                    viewModel.selectMt5AccountProfile(slot.broker, slot.accountMode)
+                    login = slot.login
+                    server = slot.server.ifBlank { defaultServer(slot.broker, slot.accountMode) }
+                    message = null
+                    val active = mt5Snapshot
+                    if (active != null && active.actualLogin == slot.login &&
+                        active.actualServer == slot.server && active.actualAccountMode == slot.accountMode
+                    ) {
+                        viewModel.adoptVerifiedMt5AccountProfile(slot.broker, slot.accountMode)
+                        viewModel.startManagedMt5BridgeMonitor(
+                            mt5Client(slot.accountId, slot.accountMode, slot.broker),
+                            slot.accountId,
+                            slot.accountMode,
                         )
-                        mt5Snapshot = snapshot
-                        mt5SnapshotReceivedAtMs = System.currentTimeMillis()
-                        viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
-                        for (attempt in 0 until 30) {
-                            if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
-                            delay(500L)
-                            snapshot = runCatching { client.state() }.getOrElse { snapshot }
+                    }
+                    showAccountPicker = false
+                },
+                onAddAccount = {
+                    brokerQuery = ""
+                    showAccountPicker = true
+                    message = null
+                },
+            )
+        } else {
+            Mt5BrokerLoginScreen(
+                brand = selectedMt5Broker,
+                mode = mt5Mode,
+                initialLogin = login,
+                initialServer = server,
+                busy = busy,
+                message = message,
+                onModeChange = { mode ->
+                    mt5Mode = mode
+                    if (mode != selectedMt5ModeFromViewModel) viewModel.selectMt5Mode(mode)
+                    server = defaultServer(selectedMt5Broker, mode)
+                    message = null
+                },
+                onBack = {
+                    showAccountPicker = true
+                    message = null
+                },
+                onSignIn = { typedLogin, typedPassword, typedServer, save ->
+                    if (!busy) scope.launch {
+                        busy = true
+                        message = null
+                        val startedAt = System.currentTimeMillis()
+                        val brand = selectedMt5Broker
+                        val mode = mt5Mode
+                        val profile = "${brand}_$mode"
+                        try {
+                            viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
+                            viewModel.selectBroker(BrokerType.forBrand(brand))
+                            broker = BrokerType.forBrand(brand)
+                            val client = mt5Client(profile, mode, brand)
+                            var snapshot = client.registerManagedAccount(
+                                login = typedLogin,
+                                password = typedPassword,
+                                server = typedServer,
+                                accessType = "MASTER",
+                                consent = true,
+                                savePasswordLocally = save,
+                            )
                             mt5Snapshot = snapshot
                             mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                            viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
+                            val deadline = System.currentTimeMillis() + 10_000L
+                            while (System.currentTimeMillis() < deadline) {
+                                if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
+                                delay(350L)
+                                snapshot = runCatching { client.state() }.getOrElse { snapshot }
+                                mt5Snapshot = snapshot
+                                mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                            }
+                            if (snapshot.connected && snapshot.terminalOnline) {
+                                login = typedLogin
+                                server = typedServer
+                                val elapsed = System.currentTimeMillis() - startedAt
+                                message = "Signed in in ${String.format(Locale.US, "%.1f", elapsed / 1000.0)}s"
+                                refreshSavedAccounts()
+                                showAccountPicker = false
+                            } else {
+                                message = "MT5 accepted the login, but the terminal is not ready: " +
+                                    snapshot.connectionWarning.ifBlank { snapshot.state }
+                            }
+                        } catch (failure: Exception) {
+                            message = friendlyMt5LoginError(failure)
+                        } finally {
+                            busy = false
                         }
-                        if (snapshot.connected && snapshot.terminalOnline) {
-                            runCatching { client.rotateLightningPairingToken() }
-                            login = typedLogin
-                            server = typedServer
-                            message = null
-                        } else {
-                            message = "MT5 accepted the login but the terminal is not ready: " +
-                                snapshot.connectionWarning.ifBlank { snapshot.state }
-                        }
-                    } catch (failure: Exception) {
-                        message = friendlyMt5LoginError(failure)
-                    } finally {
-                        busy = false
                     }
-                }
-            },
-        )
+                },
+            )
+        }
         return
     }
 
@@ -910,9 +1006,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 onClosePosition = { ticket -> viewModel.closeAnalyzerPosition(ticket) },
                 onTightenStop = { ticket, newStopLoss -> viewModel.tightenAnalyzerStop(ticket, newStopLoss) },
                 onPlaceOrder = { side, volume, sl, tp ->
-                    val symbol = tradingUi.primarySymbol
+                    val symbol = tradingUi.primarySymbol.ifBlank { botSymbol }
+                        .ifBlank { tradingUi.quotes.firstOrNull()?.symbol.orEmpty() }
                     if (symbol.isBlank()) {
-                        "Order rejected: no EA-configured symbol."
+                        "Order rejected: no live symbol is available."
                     } else {
                         runCatching {
                             viewModel.placeAnalyzerMarketOrder(symbol, side, volume, sl, tp)
@@ -932,6 +1029,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 client.revoke()
                                 viewModel.clearManagedMt5BridgeMonitor()
                                 mt5Snapshot = null
+                                showAccountPicker = true
                                 message = "Logged out. MT5 terminal shut down; open positions remain at the broker."
                             } else {
                                 message = "No MT5 session to log out."
@@ -952,6 +1050,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 client.revoke()
                                 viewModel.clearManagedMt5BridgeMonitor()
                                 mt5Snapshot = null
+                                showAccountPicker = true
                                 message = "Account switched. Log in with the account you want to use."
                             } else {
                                 message = "No MT5 session to switch."

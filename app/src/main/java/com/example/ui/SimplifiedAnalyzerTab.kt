@@ -97,7 +97,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 private val analyzerTimeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN")
 
@@ -209,126 +208,72 @@ internal data class AnalyzerPlan(
     val lines: List<String>,
     val reason: String,
     val planReason: String = reason,
+    val htfStructure: String = "UNKNOWN",
+    val ltfConfirmation: String = "UNCONFIRMED",
+    val liquidityTaken: String = "None",
+    val poi: String = "None",
+    val poiTop: Double? = null,
+    val poiBottom: Double? = null,
+    val fvgTop: Double? = null,
+    val fvgBottom: Double? = null,
+    val orderBlockTop: Double? = null,
+    val orderBlockBottom: Double? = null,
+    val premiumDiscount: String = "UNKNOWN",
+    val ote: String = "UNKNOWN",
+    val killzone: String = "UNKNOWN",
 )
 
-/** Builds the analyser plan from real math only. No setup means WAIT with the reason. */
+/** Builds the analyzer plan from completed SMC/ICT structure only. No setup means WAIT. */
 internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, price: Double?): AnalyzerPlan {
-    val digits = analyzerDigits(symbol)
-    val entry = price?.takeIf { it.isFinite() && it > 0.0 }
-    val signal = when {
-        entry == null -> "WAIT"
-        insight.trend == "BUY" || insight.trend == "SELL" -> insight.trend
-        else -> "WAIT"
-    }
-    // A WAIT still gets reference levels so the screen is not just a confidence number.
-    // They are labelled REFERENCE and cannot be traded until the signal is actionable.
-    val referenceLong = insight.trend != "SELL"
-    val atr = insight.atr?.takeIf { it.isFinite() && it > 0.0 }
-    val fallbackRisk = entry?.let { px -> (px * 0.005).coerceAtLeast(0.0000001) }
+    val currentPrice = price?.takeIf { it.isFinite() && it > 0.0 }
+    val entry = insight.entry?.takeIf { it.isFinite() && it > 0.0 }
     val stop = insight.stopLoss?.takeIf { it.isFinite() && it > 0.0 }
-        ?: entry?.let { px ->
-            val distance = atr?.times(1.5) ?: fallbackRisk ?: 0.0
-            if (referenceLong) px - distance else px + distance
-        }?.takeIf { it.isFinite() && it > 0.0 }
-    val risk = if (entry != null && stop != null) kotlin.math.abs(entry - stop) else null
-    val validRisk = risk?.takeIf { it.isFinite() && it > 0.0 }
-    val tp1 = if (entry != null && validRisk != null) {
-        if (!referenceLong) entry - validRisk else entry + validRisk
-    } else null
-    val tp2 = if (entry != null && validRisk != null) {
-        if (!referenceLong) entry - validRisk * 2.0 else entry + validRisk * 2.0
-    } else null
-    val rr = if (validRisk != null && tp2 != null && entry != null) {
-        String.format(Locale.US, "1 : %.1f", kotlin.math.abs(tp2 - entry) / validRisk)
-    } else "—"
-
-    val ema20 = insight.ema20
-    val ema50 = insight.ema50
-    val rsi = insight.rsi
-    val macd = insight.macd
-    val macdSignal = insight.macdSignal
+    val tp1 = insight.takeProfit1?.takeIf { it.isFinite() && it > 0.0 }
+    val tp2 = insight.takeProfit2?.takeIf { it.isFinite() && it > 0.0 }
+    val rrValue = insight.riskReward?.takeIf { it.isFinite() && it >= 2.0 }
+    val valid = insight.trend in setOf("BUY", "SELL") && entry != null && stop != null &&
+        tp1 != null && tp2 != null && rrValue != null &&
+        if (insight.trend == "BUY") stop < entry && entry < tp1 && tp1 < tp2
+        else stop > entry && entry > tp1 && tp1 > tp2
+    val signal = if (valid) insight.trend else "WAIT"
+    val rr = if (valid) String.format(Locale.US, "1 : %.1f", rrValue) else "—"
     val lines = buildList {
-        if (entry != null && ema20 != null && ema50 != null) {
-            val above = entry > ema20 && ema20 > ema50
-            val below = entry < ema20 && ema20 < ema50
+        addAll(insight.narrative)
+        if (valid) {
             add(
-                when {
-                    above -> "Price ${formatAnalyzerTerminalPrice(entry, digits)} is above EMA20 " +
-                        "${analyzerFormat(ema20, symbol)} and EMA50 ${analyzerFormat(ema50, symbol)}."
-                    below -> "Price ${formatAnalyzerTerminalPrice(entry, digits)} is below EMA20 " +
-                        "${analyzerFormat(ema20, symbol)} and EMA50 ${analyzerFormat(ema50, symbol)}."
-                    else -> "Price ${formatAnalyzerTerminalPrice(entry, digits)} is between EMA20 " +
-                        "${analyzerFormat(ema20, symbol)} and EMA50 ${analyzerFormat(ema50, symbol)}."
-                }
-            )
-        } else {
-            add("Not enough completed bars for the EMA trend yet.")
-        }
-        if (rsi != null && macd != null && macdSignal != null) {
-            val bias = when {
-                rsi >= 60.0 -> "strong"
-                rsi >= 53.0 -> "bullish"
-                rsi <= 40.0 -> "weak"
-                rsi <= 47.0 -> "bearish"
-                else -> "flat"
-            }
-            add(
-                "RSI is ${String.format(Locale.US, "%.1f", rsi)} ($bias). MACD is " +
-                    (if (macd - macdSignal >= 0.0) "above its signal line." else "below its signal line.")
-            )
-        } else {
-            add("RSI and MACD are not ready on this timeframe.")
-        }
-        add("Higher timeframe ${insight.higherTimeframe}: structure ${insight.structure}, market ${insight.marketState}.")
-        if (signal == "WAIT") {
-            add("No clear setup: ${insight.reason}")
-            if (entry != null && stop != null && validRisk != null) {
-                add(
-                    "Reference levels only (NOT a trade): Entry ${analyzerFormat(entry, symbol)}, SL ${analyzerFormat(stop, symbol)}, " +
-                        "TP1 ${analyzerFormat(tp1, symbol)}, TP2 ${analyzerFormat(tp2, symbol)} (R:R $rr). " +
-                        "These are shown so you can see the math. Do not trade them while the blocker above is active."
-                )
-            }
-        } else {
-            add(
-                "Support ${analyzerFormat(insight.support, symbol)}, resistance " +
-                    "${analyzerFormat(insight.resistance, symbol)}. Stop goes beyond the swing " +
-                    (if (signal == "BUY") "low." else "high.")
-            )
-        }
-        if (signal != "WAIT") {
-            add(
-                "Entry ${analyzerFormat(entry, symbol)}, SL ${analyzerFormat(stop, symbol)}, " +
+                "Plan: Entry ${analyzerFormat(entry, symbol)}, SL ${analyzerFormat(stop, symbol)}, " +
                     "TP1 ${analyzerFormat(tp1, symbol)}, TP2 ${analyzerFormat(tp2, symbol)} (R:R $rr)."
             )
         }
     }
-
-    val planReason = when {
-        signal != "WAIT" -> insight.reason
-        entry == null -> "NO TRADE — WAIT [BLOCKER: no live price]: Analyzer has no fresh live price for $symbol, so no entry can be taken. Insight trend was ${insight.trend} at confidence ${insight.confidence}%. Wait for a live price, then tap again. ${insight.reason}"
-        stop == null || validRisk == null -> "NO TRADE — WAIT [BLOCKER: no valid stop]: Trend was ${insight.trend} at confidence ${insight.confidence}%, but no valid stop-loss could be built from structure/ATR for $symbol. Without a valid stop there is no trade. ${insight.reason}"
-        insight.trend == "NEUTRAL" -> insight.reason
-        else -> insight.reason
-    }
     return AnalyzerPlan(
         signal = signal,
-        bias = when (insight.trend) {
-            "BUY" -> "BULLISH"
-            "SELL" -> "BEARISH"
-            else -> "NEUTRAL"
-        },
-        currentPrice = entry,
-        entry = entry,
-        stopLoss = stop,
-        takeProfit1 = tp1,
-        takeProfit2 = tp2,
+        bias = insight.bias,
+        currentPrice = currentPrice,
+        entry = if (valid) entry else null,
+        stopLoss = if (valid) stop else null,
+        takeProfit1 = if (valid) tp1 else null,
+        takeProfit2 = if (valid) tp2 else null,
         rewardRisk = rr,
-        // The score is real for a rejected setup too, so a WAIT never shows a blind 0%.
         confidence = insight.confidence,
         lines = lines,
         reason = insight.reason,
-        planReason = planReason,
+        planReason = if (valid) insight.reason else insight.reason.ifBlank {
+            "WAIT: no completed SMC/ICT setup on this timeframe."
+        },
+        htfStructure = insight.htfStructure,
+        ltfConfirmation = insight.ltfConfirmation,
+        liquidityTaken = insight.liquidityTaken,
+        poi = insight.poi,
+        poiTop = insight.poiTop,
+        poiBottom = insight.poiBottom,
+        fvgTop = insight.fvgTop,
+        fvgBottom = insight.fvgBottom,
+        orderBlockTop = insight.orderBlockTop,
+        orderBlockBottom = insight.orderBlockBottom,
+        premiumDiscount = insight.premiumDiscount,
+        ote = insight.ote,
+        killzone = insight.killzone,
     )
 }
 
@@ -530,7 +475,6 @@ fun SimplifiedAnalyzerTab(
     var ticketSending by remember { mutableStateOf(false) }
     var ticketError by remember { mutableStateOf<String?>(null) }
     var chartStyle by remember { mutableStateOf("CANDLE") }
-    var indicators by remember { mutableStateOf(setOf("MA20")) }
     val executionAvailable = viewModel.analyzerExecutionAvailable()
 
     val nowMs by produceState(initialValue = System.currentTimeMillis()) {
@@ -864,7 +808,7 @@ fun SimplifiedAnalyzerTab(
             ) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (result.signal == "WAIT") tr("NO TRADE", "PAS DE TRADE", "SIN OPERACIÓN") else result.signal,
+                        Text(result.signal,
                             color = signalColor, fontSize = 26.sp, fontWeight = FontWeight.Black,
                             modifier = Modifier.testTag("analyzer_signal"))
                         Spacer(Modifier.width(10.dp))
@@ -887,38 +831,32 @@ fun SimplifiedAnalyzerTab(
                                 modifier = Modifier.testTag("analyzer_confidence"))
                         }
                     }
-                    if (result.signal == "WAIT") {
-                        Text(
-                            tr("REFERENCE LEVELS — NOT AN ORDER", "NIVEAUX DE RÉFÉRENCE — PAS UN ORDRE", "NIVELES DE REFERENCIA — NO ES UNA ORDEN"),
-                            color = WarningAmber,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
                     Row(Modifier.fillMaxWidth()) {
                         AnalyzerLevel(tr("CURRENT PRICE", "PRIX ACTUEL", "PRECIO ACTUAL"),
                             analyzerFormat(result.currentPrice, symbol), TextPrimary, Modifier.weight(1f))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AnalyzerLevel(if (result.signal == "WAIT") tr("ENTRY (REF)", "ENTRÉE (RÉF)", "ENTRADA (REF)") else tr("ENTRY", "ENTRÉE", "ENTRADA"),
-                            analyzerFormat(result.entry, symbol), TextPrimary, Modifier.weight(1f))
-                        AnalyzerLevel(if (result.signal == "WAIT") "SL (REF)" else "SL",
-                            analyzerFormat(result.stopLoss, symbol), LossRed, Modifier.weight(1f))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AnalyzerLevel(if (result.signal == "WAIT") "TP1 (REF)" else "TP1",
-                            analyzerFormat(result.takeProfit1, symbol), ProfitGreen, Modifier.weight(1f))
-                        AnalyzerLevel(if (result.signal == "WAIT") "TP2 (REF)" else "TP2",
-                            analyzerFormat(result.takeProfit2, symbol), ProfitGreen, Modifier.weight(1f))
-                        AnalyzerLevel(if (result.signal == "WAIT") "R:R (REF)" else "R:R",
-                            result.rewardRisk, ElectricCyan, Modifier.weight(1f))
-                    }
                     if (result.signal == "WAIT") {
-                        Text(result.planReason, color = LossRed, fontSize = 11.sp, lineHeight = 15.sp,
+                        Text(result.planReason, color = WarningAmber, fontSize = 11.sp, lineHeight = 15.sp,
                             modifier = Modifier.testTag("analyzer_blocker_reason"))
-                        Text(tr("Reference levels show the math from current price and ATR. They are not tradeable until the blocker above clears.", "Les niveaux de référence viennent du prix actuel et de l'ATR. Ils ne sont pas négociables tant que le blocage reste actif.", "Los niveles de referencia usan el precio actual y el ATR. No son operables mientras el bloqueo siga activo."), color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp)
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AnalyzerLevel(tr("ENTRY", "ENTRÉE", "ENTRADA"),
+                                analyzerFormat(result.entry, symbol), TextPrimary, Modifier.weight(1f))
+                            AnalyzerLevel("SL", analyzerFormat(result.stopLoss, symbol), LossRed, Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AnalyzerLevel("TP1", analyzerFormat(result.takeProfit1, symbol), ProfitGreen, Modifier.weight(1f))
+                            AnalyzerLevel("TP2", analyzerFormat(result.takeProfit2, symbol), ProfitGreen, Modifier.weight(1f))
+                            AnalyzerLevel("R:R", result.rewardRisk, ElectricCyan, Modifier.weight(1f))
+                        }
                     }
+                    Text(tr("SMC / ICT READ", "LECTURE SMC / ICT", "LECTURA SMC / ICT"), color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text("HTF structure: ${result.htfStructure}", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("LTF confirmation: ${result.ltfConfirmation}", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("Liquidity taken: ${result.liquidityTaken}", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("POI / FVG / OB: ${result.poi}", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("Premium / discount: ${result.premiumDiscount} · OTE: ${result.ote}", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("Session: ${result.killzone}", color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
                     Text(tr("REASON", "RAISON", "RAZÓN"), color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     Text(result.reason, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
                         modifier = Modifier.testTag("analyzer_reason"))
@@ -1034,21 +972,6 @@ fun SimplifiedAnalyzerTab(
                 )
             }
         }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf("MA20", "MA50", "BOLLINGER", "RSI14", "MACD", "STOCH").forEach { name ->
-                FilterChip(
-                    selected = name in indicators,
-                    onClick = {
-                        indicators = if (name in indicators) indicators - name else indicators + name
-                    },
-                    label = { Text(name, fontSize = 9.sp, fontWeight = FontWeight.Bold) },
-                    modifier = Modifier.testTag("indicator_$name")
-                )
-            }
-        }
         Box(
             Modifier.fillMaxWidth().height(220.dp).background(ChartBackground, RoundedCornerShape(6.dp))
                 .border(1.dp, CardBorder, RoundedCornerShape(6.dp)).testTag("mt5_chart")
@@ -1060,7 +983,6 @@ fun SimplifiedAnalyzerTab(
                 livePrice = displayedPrice,
                 levels = plan,
                 chartStyle = chartStyle,
-                overlays = indicators,
                 modifier = Modifier.fillMaxSize()
             )
             Text(
@@ -1069,10 +991,6 @@ fun SimplifiedAnalyzerTab(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
             )
         }
-        if (indicators.isNotEmpty()) {
-            AnalyzerIndicatorPanel(bars, indicators)
-        }
-
         // 5. Saved analysis list
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
@@ -1228,204 +1146,6 @@ private fun AnalyzerLevel(label: String, value: String, color: androidx.compose.
     }
 }
 
-private fun smaSeries(values: List<Double>, period: Int): List<Double?> {
-    if (period <= 0) return values.map { null }
-    var sum = 0.0
-    return values.indices.map { index ->
-        sum += values[index]
-        if (index >= period) sum -= values[index - period]
-        if (index >= period - 1) sum / period else null
-    }
-}
-
-private fun bollingerSeries(values: List<Double>, period: Int, multiplier: Double): List<Pair<Double?, Double?>> {
-    val means = smaSeries(values, period)
-    return values.indices.map { index ->
-        val mean = means[index]
-        if (mean == null || index < period - 1) null to null
-        else {
-            val slice = values.subList(index - period + 1, index + 1)
-            val variance = slice.sumOf { (it - mean) * (it - mean) } / period
-            val deviation = sqrt(variance)
-            (mean + multiplier * deviation) to (mean - multiplier * deviation)
-        }
-    }
-}
-
-private fun rsiLast(values: List<Double>, period: Int = 14): Double? {
-    if (values.size <= period) return null
-    var gain = 0.0
-    var loss = 0.0
-    for (index in 1..period) {
-        val delta = values[index] - values[index - 1]
-        if (delta >= 0.0) gain += delta else loss -= delta
-    }
-    var averageGain = gain / period
-    var averageLoss = loss / period
-    for (index in period + 1 until values.size) {
-        val delta = values[index] - values[index - 1]
-        averageGain = (averageGain * (period - 1) + maxOf(delta, 0.0)) / period
-        averageLoss = (averageLoss * (period - 1) + maxOf(-delta, 0.0)) / period
-    }
-    return if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
-}
-
-private fun rsiSeries(values: List<Double>, period: Int = 14): List<Double?> {
-    if (values.size <= period) return values.map { null }
-    val result = MutableList<Double?>(values.size) { null }
-    var gain = 0.0
-    var loss = 0.0
-    for (index in 1..period) {
-        val delta = values[index] - values[index - 1]
-        if (delta >= 0.0) gain += delta else loss -= delta
-    }
-    var averageGain = gain / period
-    var averageLoss = loss / period
-    result[period] = if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
-    for (index in period + 1 until values.size) {
-        val delta = values[index] - values[index - 1]
-        averageGain = (averageGain * (period - 1) + maxOf(delta, 0.0)) / period
-        averageLoss = (averageLoss * (period - 1) + maxOf(-delta, 0.0)) / period
-        result[index] = if (averageLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + averageGain / averageLoss)
-    }
-    return result
-}
-
-private fun macdSeries(values: List<Double>): List<Double?> {
-    if (values.size < 26) return values.map { null }
-    val fast = emaSeries(values, 12)
-    val slow = emaSeries(values, 26)
-    return fast.indices.map { index ->
-        val f = fast[index]
-        val s = slow[index]
-        if (f != null && s != null) f - s else null
-    }
-}
-
-private fun stochasticSeries(bars: List<AnalyzerBar>, period: Int = 14): List<Double?> {
-    if (bars.size < period) return bars.map { null }
-    return bars.indices.map { index ->
-        if (index < period - 1) null else {
-            val slice = bars.subList(index - period + 1, index + 1)
-            val high = slice.maxOf { it.high }
-            val low = slice.minOf { it.low }
-            if (!high.isFinite() || !low.isFinite() || high <= low) null
-            else (slice.last().close - low) / (high - low) * 100.0
-        }
-    }
-}
-
-private fun emaSeries(values: List<Double>, period: Int): List<Double?> {
-    if (values.isEmpty()) return emptyList()
-    val multiplier = 2.0 / (period + 1.0)
-    var previous = values.first()
-    return values.indices.map { index ->
-        previous = if (index == 0) values[0] else values[index] * multiplier + previous * (1.0 - multiplier)
-        if (index >= period - 1) previous else null
-    }
-}
-
-private fun macdLast(values: List<Double>): Triple<Double?, Double?, Double?> {
-    if (values.size < 26) return Triple(null, null, null)
-    val fast = emaSeries(values, 12)
-    val slow = emaSeries(values, 26)
-    val macd = fast.indices.map { index ->
-        val f = fast[index]
-        val s = slow[index]
-        if (f != null && s != null) f - s else null
-    }
-    val signal = emaSeries(macd.map { it ?: 0.0 }, 9)
-    val last = macd.lastOrNull { it != null }
-    val signalLast = signal.lastOrNull { it != null }
-    return Triple(last, signalLast, if (last != null && signalLast != null) last - signalLast else null)
-}
-
-private fun stochasticLast(bars: List<AnalyzerBar>, period: Int = 14): Double? {
-    if (bars.size < period) return null
-    val slice = bars.takeLast(period)
-    val high = slice.maxOf { it.high }
-    val low = slice.minOf { it.low }
-    if (!high.isFinite() || !low.isFinite() || high <= low) return null
-    return (slice.last().close - low) / (high - low) * 100.0
-}
-
-@Composable
-private fun AnalyzerIndicatorPanel(bars: List<AnalyzerBar>, selected: Set<String>) {
-    val values = remember(bars, selected) {
-        val closes = bars.filter { it.complete }.map { it.close }
-        val ma20 = smaSeries(closes, 20).lastOrNull { it != null }
-        val ma50 = smaSeries(closes, 50).lastOrNull { it != null }
-        val bands = bollingerSeries(closes, 20, 2.0).lastOrNull()
-        val macd = macdLast(closes)
-        mapOf(
-            "MA20" to ma20?.let { String.format(Locale.US, "%.5f", it) },
-            "MA50" to ma50?.let { String.format(Locale.US, "%.5f", it) },
-            "BOLLINGER" to bands?.let { (upper, lower) ->
-                if (upper != null && lower != null) String.format(Locale.US, "%.5f / %.5f", upper, lower) else null
-            },
-            "RSI14" to rsiLast(closes)?.let { String.format(Locale.US, "%.1f", it) },
-            "MACD" to macd.third?.let { String.format(Locale.US, "%.5f", it) },
-            "STOCH" to stochasticLast(bars)?.let { String.format(Locale.US, "%.1f", it) },
-        )
-    }
-    val series = remember(bars) {
-        val closes = bars.filter { it.complete }.map { it.close }
-        mapOf(
-            "RSI14" to rsiSeries(closes, 14),
-            "MACD" to macdSeries(closes),
-            "STOCH" to stochasticSeries(bars, 14),
-        )
-    }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = DarkSurface),
-        shape = RoundedCornerShape(6.dp),
-        modifier = Modifier.fillMaxWidth().testTag("analyzer_indicators")
-    ) {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tr("INDICATORS", "INDICATEURS", "INDICADORES"), color = ElectricCyan, fontSize = 9.sp, fontWeight = FontWeight.Black)
-            selected.forEach { name ->
-                Text(
-                    "$name: ${values[name] ?: tr("not enough bars", "pas assez de bougies", "velas insuficientes")}",
-                    color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
-                )
-                series[name]?.let { points ->
-                    if (points.any { it != null }) {
-                        IndicatorSparkline(
-                            points = points,
-                            color = when (name) {
-                                "RSI14" -> ElectricCyan
-                                "MACD" -> WarningAmber
-                                else -> ProfitGreen
-                            },
-                            modifier = Modifier.fillMaxWidth().height(28.dp).padding(top = 2.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun IndicatorSparkline(points: List<Double?>, color: Color, modifier: Modifier = Modifier) {
-    val values = points.filterNotNull()
-    if (values.size < 2) return
-    val min = values.min()
-    val max = values.max()
-    val range = (max - min).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-    Canvas(modifier) {
-        val path = Path()
-        var started = false
-        points.forEachIndexed { index, value ->
-            if (value == null || !value.isFinite()) return@forEachIndexed
-            val x = size.width * index / (points.size - 1).coerceAtLeast(1)
-            val y = size.height - ((value - min) / range * size.height).toFloat()
-            if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
-        }
-        drawPath(path, color, style = Stroke(width = 1.4.dp.toPx()))
-    }
-}
-
 @Composable
 private fun AnalyzerCandlestickChart(
     candles: List<AnalyzerBar>,
@@ -1434,7 +1154,6 @@ private fun AnalyzerCandlestickChart(
     livePrice: Double?,
     levels: AnalyzerPlan? = null,
     chartStyle: String = "CANDLE",
-    overlays: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val allBars = remember(candles, symbol, timeframe) {
@@ -1505,7 +1224,9 @@ private fun AnalyzerCandlestickChart(
                 val plotWidth = size.width - axisWidth
                 val plotHeight = bottom - top
                 val levelValues = listOfNotNull(
-                    levels?.entry, levels?.stopLoss, levels?.takeProfit1, levels?.takeProfit2
+                    levels?.entry, levels?.stopLoss, levels?.takeProfit1, levels?.takeProfit2,
+                    levels?.poiTop, levels?.poiBottom, levels?.fvgTop, levels?.fvgBottom,
+                    levels?.orderBlockTop, levels?.orderBlockBottom,
                 )
                 val prices = visible.flatMap { listOf(it.high, it.low) } + listOfNotNull(livePrice) + levelValues
                 val rawLow = prices.min()
@@ -1564,30 +1285,6 @@ private fun AnalyzerCandlestickChart(
                         }
                     }
                 }
-                val closes = visible.map { it.close }
-                fun overlayPath(series: List<Double?>): Path {
-                    val path = Path()
-                    var started = false
-                    series.forEachIndexed { index, value ->
-                        if (value == null || !value.isFinite()) return@forEachIndexed
-                        val x = (index + 0.5f) * slot
-                        val py = y(value)
-                        if (!started) { path.moveTo(x, py); started = true } else path.lineTo(x, py)
-                    }
-                    return path
-                }
-                if ("MA20" in overlays) {
-                    drawPath(overlayPath(smaSeries(closes, 20)), WarningAmber, style = Stroke(width = 1.2.dp.toPx()))
-                }
-                if ("MA50" in overlays) {
-                    drawPath(overlayPath(smaSeries(closes, 50)), ElectricCyan, style = Stroke(width = 1.2.dp.toPx()))
-                }
-                if ("BOLLINGER" in overlays) {
-                    val bands = bollingerSeries(closes, 20, 2.0)
-                    drawPath(overlayPath(bands.map { it.first }), TextSecondary, style = Stroke(width = 0.9.dp.toPx()))
-                    drawPath(overlayPath(bands.map { it.second }), TextSecondary, style = Stroke(width = 0.9.dp.toPx()))
-                }
-
                 fun drawLevel(priceValue: Double?, color: Color, label: String) {
                     val value = priceValue?.takeIf { it.isFinite() && it > 0.0 } ?: return
                     val py = y(value)
@@ -1598,6 +1295,22 @@ private fun AnalyzerCandlestickChart(
                     labelPaint.color = color.toArgb()
                     native.drawText(label, 5.dp.toPx(), py - 2.dp.toPx(), labelPaint)
                 }
+                fun drawZone(top: Double?, bottom: Double?, color: Color, label: String) {
+                    if (top == null || bottom == null) return
+                    if (!top.isFinite() || !bottom.isFinite() || top <= bottom) return
+                    val topY = y(top)
+                    val bottomY = y(bottom)
+                    drawRect(color.copy(alpha = 0.16f), Offset(0f, topY), Size(plotWidth, bottomY - topY))
+                    drawLine(color.copy(alpha = 0.75f), Offset(0f, topY), Offset(plotWidth, topY), strokeWidth = 1f)
+                    drawLine(color.copy(alpha = 0.75f), Offset(0f, bottomY), Offset(plotWidth, bottomY), strokeWidth = 1f)
+                    drawRect(DarkSurface.copy(alpha = 0.82f), Offset(2.dp.toPx(), topY + 1.dp.toPx()),
+                        Size(94.dp.toPx(), 14.dp.toPx()))
+                    labelPaint.color = color.toArgb()
+                    native.drawText(label, 5.dp.toPx(), topY + 11.dp.toPx(), labelPaint)
+                }
+                drawZone(levels?.fvgTop, levels?.fvgBottom, ElectricCyan, "FVG")
+                drawZone(levels?.orderBlockTop, levels?.orderBlockBottom, WarningAmber, "OB")
+                drawZone(levels?.poiTop, levels?.poiBottom, MT5Blue, "POI")
                 drawLevel(levels?.entry, ElectricCyan, "ENTRY")
                 drawLevel(levels?.stopLoss, LossRed, "SL")
                 drawLevel(levels?.takeProfit1, ProfitGreen, "TP1")
