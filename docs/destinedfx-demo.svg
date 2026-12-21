@@ -74,7 +74,7 @@
 </g>
 
 <g class="s1"><rect x="70" y="40" width="400" height="880" rx="44" fill="#12141C" stroke="#343848" stroke-width="3"/><rect x="215" y="58" width="110" height="18" rx="9" fill="#000"/>
-  <text x="96" y="118" fill="#F5C542" font-size="20" font-weight="bold">ANALYZER</text>
+  <text x="96" y="118" fill="#F5C542" font-size="20" font-weight="bold">ANALYZER · SMC/ICT STRATEGIES</text>
   <text x="444" y="118" fill="#00C389" font-size="16" font-weight="bold" text-anchor="end">● LIVE</text>
   <rect x="96" y="132" width="106" height="36" rx="8" fill="#1C1F2A"/><text x="149" y="156" fill="#F0F2F8" font-size="16" text-anchor="middle">EURUSD</text>
   <rect x="214" y="132" width="106" height="36" rx="8" fill="#2F80ED"/><text x="267" y="156" fill="#F0F2F8" font-size="16" font-weight="bold" text-anchor="middle">XAUUSD</text>
@@ -100,18 +100,18 @@
     <rect x="92" y="588" width="356" height="252" rx="12" fill="#1C1F2A" stroke="#343848"/>
     <text x="112" y="636" fill="#2F80ED" font-size="32" font-weight="bold">BUY</text>
     <text x="428" y="630" fill="#00C389" font-size="17" font-weight="bold" text-anchor="end">BULLISH 84%</text>
-    <g font-size="17"><text x="112" y="676" fill="#969CAC">Current Price</text><text x="428" y="676" fill="#F0F2F8" font-family="monospace" text-anchor="end">2,412.50</text>
+    <g font-size="17"><text x="112" y="676" fill="#969CAC">CURRENT PRICE</text><text x="428" y="676" fill="#F0F2F8" font-family="monospace" text-anchor="end">2,412.50</text>
     <text x="112" y="706" fill="#969CAC">Entry</text><text x="428" y="706" fill="#F0F2F8" font-family="monospace" text-anchor="end">2,408.00</text>
     <text x="112" y="736" fill="#969CAC">SL</text><text x="428" y="736" fill="#F0F2F8" font-family="monospace" text-anchor="end">2,396.00</text>
     <text x="112" y="766" fill="#969CAC">TP1</text><text x="428" y="766" fill="#F0F2F8" font-family="monospace" text-anchor="end">2,432.00</text>
     <text x="112" y="796" fill="#969CAC">TP2</text><text x="428" y="796" fill="#F0F2F8" font-family="monospace" text-anchor="end">2,448.00</text>
     <text x="112" y="826" fill="#969CAC">R:R</text><text x="428" y="826" fill="#F0F2F8" font-family="monospace" text-anchor="end">1 : 2.0</text></g>
   </g>
-  <line x1="102" y1="872" x2="182" y2="872" stroke="#C9A227" stroke-width="3"/><text x="142" y="902" fill="#F5C542" font-size="17" font-weight="bold" text-anchor="middle">Analyzer</text><text x="270" y="902" fill="#969Cac" font-size="17" font-weight="bold" text-anchor="middle">Bot</text><text x="398" y="902" fill="#969Cac" font-size="17" font-weight="bold" text-anchor="middle">Trade Review</text>
+  <line x1="102" y1="872" x2="182" y2="872" stroke="#C9A227" stroke-width="3"/><rect x="92" y="852" width="356" height="0" fill="none"/><text x="270" y="866" fill="#00C8DC" font-size="13" font-weight="bold" text-anchor="middle">CONCEPTS CHECKED EVERY ANALYSIS · ANALYZE</text><text x="142" y="902" fill="#F5C542" font-size="17" font-weight="bold" text-anchor="middle">Analyzer</text><text x="270" y="902" fill="#969Cac" font-size="17" font-weight="bold" text-anchor="middle">Bot</text><text x="398" y="902" fill="#969Cac" font-size="17" font-weight="bold" text-anchor="middle">Trade Review</text>
 </g>
 
 <g class="s2"><rect x="70" y="40" width="400" height="880" rx="44" fill="#12141C" stroke="#343848" stroke-width="3"/><rect x="215" y="58" width="110" height="18" rx="9" fill="#000"/>
-  <text x="96" y="118" fill="#F0F2F8" font-size="24" font-weight="bold">MT5 ACCOUNTS</text>
+  <text x="96" y="118" fill="#F0F2F8" font-size="24" font-weight="bold">BROKERS · SAVED ACCOUNTS</text>
   <rect x="96" y="140" width="168" height="52" rx="10" fill="#2F80ED"/>
   <text x="180" y="172" fill="#F0F2F8" font-size="14" text-anchor="middle">Open a demo account</text>
   <rect x="276" y="140" width="168" height="52" rx="10" fill="#1C1F2A" stroke="#343848"/>
@@ -132,7 +132,7 @@
 </g>
 
 <g class="s3"><rect x="70" y="40" width="400" height="880" rx="44" fill="#12141C" stroke="#343848" stroke-width="3"/><rect x="215" y="58" width="110" height="18" rx="9" fill="#000"/>
-  <text x="96" y="118" fill="#F0F2F8" font-size="19" font-weight="bold">BOT · DEMO TRADING</text>
+  <text x="96" y="118" fill="#F0F2F8" font-size="19" font-weight="bold">BOT · DEMO TRADING · SYMBOL / RISK</text>
   <text x="444" y="118" fill="#00C389" font-size="15" font-weight="bold" text-anchor="end">● LIVE</text>
   <text x="96" y="150" fill="#00C389" font-size="15" font-family="monospace">Deriv • DEMO • Deriv-Demo</text>
   <text x="96" y="186" fill="#00C389" font-size="18" font-weight="bold">BOT STATUS: Running</text>

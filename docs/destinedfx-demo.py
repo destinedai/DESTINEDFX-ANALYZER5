@@ -85,7 +85,7 @@ def scene_analyzer(t):
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     phone(d)
-    text(d, (96, 96), "ANALYZER", 20, GOLD_L)
+    text(d, (96, 96), "ANALYZER · SMC/ICT STRATEGIES", 20, GOLD_L)
     text(d, (444, 96), "● LIVE", 16, GREEN, anchor="ra")
     for i, sym in enumerate(["EURUSD", "XAUUSD", "BTCUSD"]):
         x = 96 + i * 118
@@ -126,7 +126,7 @@ def scene_analyzer(t):
     rr(d, (92, y, 448, y + 252), 12, fill=SURFACE2, outline=BORDER)
     text(d, (112, y + 16), "BUY", 32, BLUE)
     text(d, (428, y + 20), "BULLISH 84%", 17, GREEN, anchor="ra")
-    rows = [("Current Price", "2,412.50"), ("Entry", "2,408.00"), ("SL", "2,396.00"),
+    rows = [("CURRENT PRICE", "2,412.50"), ("Entry", "2,408.00"), ("SL", "2,396.00"),
             ("TP1", "2,432.00"), ("TP2", "2,448.00"), ("R:R", "1 : 2.0")]
     for i, (k, v) in enumerate(rows):
         ry = y + 66 + i * 30
@@ -154,7 +154,7 @@ def scene_bot(t):
     d = ImageDraw.Draw(img)
     phone(d)
     if t < 0.4:
-        text(d, (96, 96), "MT5 ACCOUNTS", 24, TEXT)
+        text(d, (96, 96), "BROKERS · SAVED ACCOUNTS", 24, TEXT)
         rr(d, (96, 140, 264, 192), 10, fill=BLUE)
         text(d, (180, 154), "Open a demo account", 14, TEXT, anchor="ma")
         rr(d, (276, 140, 444, 192), 10, fill=SURFACE2, outline=BORDER)
