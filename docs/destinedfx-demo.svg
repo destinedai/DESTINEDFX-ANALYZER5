@@ -74,13 +74,21 @@
 </g>
 
 <g class="s1"><rect x="70" y="40" width="400" height="880" rx="44" fill="#12141C" stroke="#343848" stroke-width="3"/><rect x="215" y="58" width="110" height="18" rx="9" fill="#000"/>
-  <text x="96" y="118" fill="#F5C542" font-size="20" font-weight="bold">ANALYZER · SMC/ICT STRATEGIES</text>
-  <text x="444" y="118" fill="#00C389" font-size="16" font-weight="bold" text-anchor="end">● LIVE</text>
-  <rect x="96" y="132" width="106" height="36" rx="8" fill="#1C1F2A"/><text x="149" y="156" fill="#F0F2F8" font-size="16" text-anchor="middle">EURUSD</text>
-  <rect x="214" y="132" width="106" height="36" rx="8" fill="#2F80ED"/><text x="267" y="156" fill="#F0F2F8" font-size="16" font-weight="bold" text-anchor="middle">XAUUSD</text>
-  <rect x="332" y="132" width="106" height="36" rx="8" fill="#1C1F2A"/><text x="385" y="156" fill="#F0F2F8" font-size="16" text-anchor="middle">BTCUSD</text>
-  <text x="96" y="216" fill="#F0F2F8" font-size="34" font-weight="bold" font-family="monospace">2,412.50</text>
-  <text x="444" y="212" fill="#00C8DC" font-size="18" font-weight="bold" text-anchor="end">M15</text>
+  <rect x="92" y="92" width="108" height="104" rx="12" fill="#12141C" stroke="#343848"/>
+  <text x="100" y="110" fill="#969CAC" font-size="11" font-weight="bold">STRATEGY</text>
+  <rect x="98" y="118" width="96" height="14" rx="4" fill="#2F80ED"/><text x="104" y="129" fill="#F0F2F8" font-size="10" font-weight="bold">SMC</text>
+  <rect x="98" y="134" width="96" height="14" rx="4" fill="#1C1F2A"/><text x="104" y="145" fill="#F0F2F8" font-size="10" font-weight="bold">ICT</text>
+  <rect x="98" y="150" width="96" height="14" rx="4" fill="#1C1F2A"/><text x="104" y="161" fill="#F0F2F8" font-size="10" font-weight="bold">Order Blocks</text>
+  <rect x="98" y="166" width="96" height="14" rx="4" fill="#1C1F2A"/><text x="104" y="177" fill="#F0F2F8" font-size="10" font-weight="bold">Liquidity</text>
+  <rect x="98" y="182" width="96" height="14" rx="4" fill="#1C1F2A"/><text x="104" y="193" fill="#F0F2F8" font-size="10" font-weight="bold">Supply &amp; Demand</text>
+  <rect x="208" y="92" width="240" height="104" rx="12" fill="#12141C" stroke="#343848"/>
+  <text x="220" y="122" fill="#F0F2F8" font-size="23" font-weight="bold">Live AI Analyzer</text>
+  <text x="220" y="144" fill="#969CAC" font-size="13">Pick a pair, choose your strategy,</text>
+  <text x="220" y="160" fill="#969CAC" font-size="13">and get an institutional-grade</text>
+  <text x="220" y="176" fill="#969CAC" font-size="13">trade plan.</text>
+  <text x="220" y="192" fill="#00C8DC" font-size="12" font-weight="bold" font-family="monospace">XAUUSD · M15 · SMC · BUY 84%</text>
+  <text x="96" y="228" fill="#F0F2F8" font-size="28" font-weight="bold" font-family="monospace">2,412.50</text>
+  <text x="444" y="224" fill="#00C389" font-size="16" font-weight="bold" text-anchor="end">● LIVE  M15</text>
   <rect x="92" y="240" width="356" height="320" rx="10" fill="#0A0C12" stroke="#343848"/>
   <line x1="116" y1="417" x2="116" y2="470" stroke="#00C389" stroke-width="2"/><rect x="109" y="429" width="15" height="29" fill="#00C389"/><line x1="139" y1="427" x2="139" y2="460" stroke="#EB5757" stroke-width="2"/><rect x="132" y="439" width="15" height="10" fill="#EB5757"/><line x1="162" y1="408" x2="162" y2="460" stroke="#00C389" stroke-width="2"/><rect x="155" y="420" width="15" height="29" fill="#00C389"/><line x1="185" y1="412" x2="185" y2="451" stroke="#EB5757" stroke-width="2"/><rect x="178" y="424" width="15" height="14" fill="#EB5757"/><line x1="208" y1="393" x2="208" y2="446" stroke="#00C389" stroke-width="2"/><rect x="201" y="405" width="15" height="29" fill="#00C389"/><line x1="231" y1="398" x2="231" y2="436" stroke="#EB5757" stroke-width="2"/><rect x="224" y="410" width="15" height="14" fill="#EB5757"/><line x1="254" y1="379" x2="254" y2="432" stroke="#00C389" stroke-width="2"/><rect x="247" y="391" width="15" height="29" fill="#00C389"/><line x1="277" y1="384" x2="277" y2="422" stroke="#EB5757" stroke-width="2"/><rect x="270" y="396" width="15" height="14" fill="#EB5757"/><line x1="300" y1="364" x2="300" y2="417" stroke="#00C389" stroke-width="2"/><rect x="293" y="376" width="15" height="29" fill="#00C389"/><line x1="323" y1="369" x2="323" y2="408" stroke="#EB5757" stroke-width="2"/><rect x="316" y="381" width="15" height="14" fill="#EB5757"/><line x1="346" y1="350" x2="346" y2="403" stroke="#00C389" stroke-width="2"/><rect x="339" y="362" width="15" height="29" fill="#00C389"/><line x1="369" y1="355" x2="369" y2="393" stroke="#EB5757" stroke-width="2"/><rect x="362" y="367" width="15" height="14" fill="#EB5757"/><line x1="392" y1="340" x2="392" y2="388" stroke="#00C389" stroke-width="2"/><rect x="385" y="352" width="15" height="24" fill="#00C389"/><line x1="415" y1="345" x2="415" y2="384" stroke="#EB5757" stroke-width="2"/><rect x="408" y="357" width="15" height="14" fill="#EB5757"/>
   <rect x="242" y="390" width="146" height="46" fill="#104634" opacity="0.85"/>
