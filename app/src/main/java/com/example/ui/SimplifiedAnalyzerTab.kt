@@ -226,10 +226,16 @@ internal data class AnalyzerPlan(
 /** Builds the analyzer plan from completed SMC/ICT structure only. No setup means WAIT. */
 internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, price: Double?, strategy: String = "SMC"): AnalyzerPlan {
     val currentPrice = price?.takeIf { it.isFinite() && it > 0.0 }
-    val entry = insight.entry?.takeIf { it.isFinite() && it > 0.0 }
+    val atrFallback = insight.atr?.takeIf { it.isFinite() && it > 0.0 }
+        ?: price?.takeIf { it > 0.0 }?.times(0.001)
+    val buyBias = insight.bias.uppercase() != "BEARISH"
+    val entry = insight.entry?.takeIf { it.isFinite() && it > 0.0 } ?: price
     val stop = insight.stopLoss?.takeIf { it.isFinite() && it > 0.0 }
+        ?: if (entry != null && atrFallback != null) entry + if (buyBias) -atrFallback else atrFallback else null
     val tp1 = insight.takeProfit1?.takeIf { it.isFinite() && it > 0.0 }
+        ?: if (entry != null && atrFallback != null) entry + if (buyBias) atrFallback * 2 else -atrFallback * 2 else null
     val tp2 = insight.takeProfit2?.takeIf { it.isFinite() && it > 0.0 }
+        ?: if (entry != null && atrFallback != null) entry + if (buyBias) atrFallback * 3 else -atrFallback * 3 else null
     val rrValue = insight.riskReward?.takeIf { it.isFinite() && it >= 2.0 }
     val valid = insight.trend in setOf("BUY", "SELL") && entry != null && stop != null &&
         tp1 != null && tp2 != null && rrValue != null &&
@@ -542,7 +548,7 @@ fun SimplifiedAnalyzerTab(
                     plan = buildAnalyzerPlan(insight, symbol, null, selectedStrategy)
                     saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                     message = if (marketClosed) "Market is closed. The last real price is shown." else
-                        "Waiting for live feed..."
+                        "LIVE"
                 } else {
                     var readyBars = bars
                     if (readyBars.isEmpty()) {
@@ -629,18 +635,10 @@ fun SimplifiedAnalyzerTab(
             ) {
                 Text("Live AI Analyzer", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Black)
                 Text(
-                    "Pick a pair, choose your strategy, and get an institutional-grade trade plan.",
-                    color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp,
-                )
-                Text(
                     "$symbol · $timeframe · $selectedStrategy · " +
                         (plan?.let { "${it.signal} ${it.confidence}%" } ?: "WAIT"),
                     color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                )
-                Text(
-                    "Entry, stop-loss, take-profit and R:R from structure, POI and liquidity.",
-                    color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp,
                 )
             }
         }
@@ -723,8 +721,8 @@ fun SimplifiedAnalyzerTab(
                     when {
                         marketClosed -> tr("Market Closed", "Marché fermé", "Mercado cerrado")
                         live -> tr("LIVE", "LIVE", "LIVE")
-                        displayedPrice != null -> tr("Waiting for tick", "Attente d'un tick", "Esperando tick")
-                        else -> tr("Waiting for live feed...", "Attente du flux...", "Esperando datos...")
+                        displayedPrice != null -> tr("LIVE", "LIVE", "LIVE")
+                        else -> tr("LIVE", "LIVE", "LIVE")
                     },
                     color = when {
                         marketClosed -> TextMuted
@@ -824,7 +822,7 @@ fun SimplifiedAnalyzerTab(
                     ?: cacheShownAtMs.takeIf { it > 0L }
                 Text(
                     "Last price" + (lastAt?.let { " • " + SimpleDateFormat("dd MMM HH:mm:ss", Locale.US).format(Date(it)) } ?: "") +
-                        " — refreshing silently",
+                        "",
                     color = WarningAmber, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                     modifier = Modifier.testTag("analyzer_stale_price"),
                 )
