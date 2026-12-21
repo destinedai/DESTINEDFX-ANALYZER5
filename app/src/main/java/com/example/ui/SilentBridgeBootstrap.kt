@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.trade.LightningDiscoveryClient
 import com.example.data.trade.LightningPairingLink
