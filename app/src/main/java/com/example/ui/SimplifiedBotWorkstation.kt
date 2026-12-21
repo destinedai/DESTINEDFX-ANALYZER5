@@ -1236,7 +1236,18 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
             raw.contains("PER_USER_TERMINAL_ISOLATION", true) ||
             failure is MT5RemoteBridgeClient.BridgeHttpException ->
             "Reconnecting… check your internet and tap SIGN IN again."
-        else -> "Login failed. Check your login, password and server, then try again."
+        raw.contains("timeout", true) || raw.contains("timed out", true) ->
+            "Terminal did not answer in time. It is recovering — tap SIGN IN again, it reconnects automatically."
+        raw.contains("terminal", true) || raw.contains("not connected", true) ||
+            raw.contains("offline", true) ->
+            "MT5 terminal is reconnecting. Wait a few seconds and tap SIGN IN again."
+        raw.contains("identity", true) || raw.contains("mismatch", true) ->
+            "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
+        raw.contains("mode", true) ->
+            "Demo/Live mode does not match this account. Check the mode and server, then try again."
+        raw.isNotBlank() ->
+            "MT5 said: " + raw.replace(Regex("[^A-Za-z0-9 _.:/-]"), " ").trim().take(140)
+        else -> "MT5 terminal gave no answer. It is reconnecting — tap SIGN IN again."
     }
 }
 

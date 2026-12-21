@@ -255,8 +255,7 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         takeProfit1 = if (valid) tp1 else null,
         takeProfit2 = if (valid) tp2 else null,
         rewardRisk = rr,
-        confidence = if (valid) MT5AnalyzerMath.strategyConfidence(strategy, insight)
-            else MT5AnalyzerMath.strategyConfidence(strategy, insight).coerceAtMost(59),
+        confidence = MT5AnalyzerMath.strategyConfidence(strategy, insight),
         lines = lines,
         reason = insight.reason,
         planReason = if (valid) insight.reason else insight.reason.ifBlank {
@@ -451,6 +450,7 @@ fun SimplifiedAnalyzerTab(
     var timeframe by remember { mutableStateOf(cachedAnalyzer?.timeframe ?: topTimeframe) }
     var bars by remember { mutableStateOf<List<AnalyzerBar>>(emptyList()) }
     var plan by remember { mutableStateOf(cachedAnalyzer?.plan) }
+    var lastInsight by remember { mutableStateOf<MT5AnalyzerInsight?>(null) }
     var cacheShownAtMs by remember { mutableStateOf(cachedAnalyzer?.savedAtMs ?: 0L) }
     LaunchedEffect(selectedPair) {
         val pair = selectedPair.replace("/", "").uppercase(Locale.ROOT)
@@ -534,6 +534,7 @@ fun SimplifiedAnalyzerTab(
                 val price = displayedPrice
                 if (price == null || marketClosed) {
                     val insight = MT5AnalyzerMath.analyze(null, bars, timeframe)
+                    lastInsight = insight
                     plan = buildAnalyzerPlan(insight, symbol, null, selectedStrategy)
                     saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                     message = if (marketClosed) "Market is closed. The last real price is shown." else
@@ -553,6 +554,7 @@ fun SimplifiedAnalyzerTab(
                     val insight = withContext(Dispatchers.Default) {
                         MT5AnalyzerMath.analyze(price, readyBars, timeframe)
                     }
+                    lastInsight = insight
                     plan = buildAnalyzerPlan(insight, symbol, price, selectedStrategy)
                     saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                 }
@@ -601,7 +603,9 @@ fun SimplifiedAnalyzerTab(
                 listOf("SMC", "ICT", "Order Blocks", "Liquidity", "Supply & Demand").forEach { name ->
                     val active = name == selectedStrategy
                     Text(
-                        name,
+                        name + (lastInsight?.let {
+                            " · ${MT5AnalyzerMath.strategyConfidence(name, it)}%"
+                        } ?: ""),
                         color = if (active) TextPrimary else TextSecondary,
                         fontSize = 11.sp,
                         fontWeight = if (active) FontWeight.Black else FontWeight.Medium,

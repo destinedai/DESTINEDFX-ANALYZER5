@@ -106,8 +106,7 @@ object MT5AnalyzerMath {
             "LIQUIDITY" -> { if (sweep) score += 12 else score -= 16; if (ranging) score += 4 }
             "SUPPLY & DEMAND" -> { if (discountOrPremium) score += 8 else score -= 8; if (poi) score += 4; if (ranging) score += 3 }
         }
-        val capped = score.coerceIn(5, 95)
-        return if (insight.trend in setOf("BUY", "SELL")) capped else capped.coerceAtMost(59)
+        return score.coerceIn(5, 95)
     }
 
     private val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN")

@@ -24,10 +24,10 @@ class StrategyConfidenceTest {
         assertTrue(plan.confidence >= 70)
     }
 
-    @Test fun waitNeverCarriesHighConfidence() {
+    @Test fun waitShowsBiasLeanConfidenceNotCap() {
         val plan = buildAnalyzerPlan(insight("NEUTRAL", 80), "XAUUSD", 100.0, "SMC")
         assertEquals("WAIT", plan.signal)
-        assertTrue(plan.confidence <= 59)
+        assertTrue(plan.confidence > 59)
     }
 
     @Test fun eachStrategyScoresByItsOwnRules() {
