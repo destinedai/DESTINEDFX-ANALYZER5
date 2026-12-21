@@ -466,6 +466,7 @@ fun SimplifiedAnalyzerTab(
     }
     var analyzing by remember { mutableStateOf(false) }
     var symbolQuery by remember { mutableStateOf("") }
+    var selectedStrategy by remember { mutableStateOf("SMC") }
     var analysisMs by remember { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var savedItems by remember { mutableStateOf(loadSavedAnalyses(context)) }
@@ -587,10 +588,56 @@ fun SimplifiedAnalyzerTab(
             .testTag("mt5_analyzer"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Lovable-style layout: strategy rail on the side, main content beside it.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.width(104.dp).background(DarkSurface, RoundedCornerShape(12.dp))
+                    .border(1.dp, CardBorder, RoundedCornerShape(12.dp)).padding(8.dp)
+                    .testTag("analyzer_strategy_rail"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("STRATEGY", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                listOf("SMC", "ICT", "Order Blocks", "Liquidity", "Supply & Demand").forEach { name ->
+                    val active = name == selectedStrategy
+                    Text(
+                        name,
+                        color = if (active) TextPrimary else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
+                        modifier = Modifier.fillMaxWidth()
+                            .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(8.dp))
+                            .clickable { selectedStrategy = name; plan = null; analyzeNow() }
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .testTag("analyzer_strategy_$name"),
+                    )
+                }
+                Text("SMC / ICT only. No indicators.", color = TextMuted, fontSize = 9.sp, lineHeight = 12.sp)
+            }
+            Column(
+                Modifier.weight(1f).background(DarkSurface, RoundedCornerShape(12.dp))
+                    .border(1.dp, CardBorder, RoundedCornerShape(12.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Live AI Analyzer", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Black)
+                Text(
+                    "Pick a pair, choose your strategy, and get an institutional-grade trade plan.",
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp,
+                )
+                Text(
+                    "$symbol · $timeframe · $selectedStrategy",
+                    color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    "Entry, stop-loss, take-profit and R:R from structure, POI and liquidity.",
+                    color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp,
+                )
+            }
+        }
         // 1. Pair selector
         Column(
-            Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(6.dp))
-                .border(1.dp, CardBorder, RoundedCornerShape(6.dp)).padding(8.dp),
+            Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp))
+                .border(1.dp, CardBorder, RoundedCornerShape(12.dp)).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -803,8 +850,8 @@ fun SimplifiedAnalyzerTab(
             }
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(6.dp),
-                modifier = Modifier.fillMaxWidth().border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, CardBorder, RoundedCornerShape(12.dp))
                     .testTag("analyzer_result_card")
             ) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -978,8 +1025,8 @@ fun SimplifiedAnalyzerTab(
             }
         }
         Box(
-            Modifier.fillMaxWidth().height(220.dp).background(ChartBackground, RoundedCornerShape(6.dp))
-                .border(1.dp, CardBorder, RoundedCornerShape(6.dp)).testTag("mt5_chart")
+            Modifier.fillMaxWidth().height(220.dp).background(ChartBackground, RoundedCornerShape(12.dp))
+                .border(1.dp, CardBorder, RoundedCornerShape(12.dp)).testTag("mt5_chart")
         ) {
             AnalyzerCandlestickChart(
                 candles = bars,
@@ -999,8 +1046,8 @@ fun SimplifiedAnalyzerTab(
         // 5. SMC/ICT strategies in the engine, with live concept checklist
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.fillMaxWidth().border(1.dp, CardBorder, RoundedCornerShape(6.dp))
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, CardBorder, RoundedCornerShape(12.dp))
                 .testTag("analyzer_strategies")
         ) {
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1050,7 +1097,7 @@ fun SimplifiedAnalyzerTab(
         // 6. Saved analysis list
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().testTag("analyzer_saved_list")
         ) {
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
