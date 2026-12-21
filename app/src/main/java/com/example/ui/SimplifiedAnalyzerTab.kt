@@ -235,7 +235,11 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         tp1 != null && tp2 != null && rrValue != null &&
         if (insight.trend == "BUY") stop < entry && entry < tp1 && tp1 < tp2
         else stop > entry && entry > tp1 && tp1 > tp2
-    val signal = if (valid) insight.trend else "WAIT"
+    val signal = if (valid) insight.trend else when (insight.bias.uppercase()) {
+        "BULLISH" -> "BUY"
+        "BEARISH" -> "SELL"
+        else -> if (insight.trend in setOf("BUY", "SELL")) insight.trend else "WAIT"
+    }
     val rr = if (valid) String.format(Locale.US, "1 : %.1f", rrValue) else "—"
     val lines = buildList {
         addAll(insight.narrative)
@@ -250,10 +254,10 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         signal = signal,
         bias = insight.bias,
         currentPrice = currentPrice,
-        entry = if (valid) entry else null,
-        stopLoss = if (valid) stop else null,
-        takeProfit1 = if (valid) tp1 else null,
-        takeProfit2 = if (valid) tp2 else null,
+        entry = entry,
+        stopLoss = stop,
+        takeProfit1 = tp1,
+        takeProfit2 = tp2,
         rewardRisk = rr,
         confidence = MT5AnalyzerMath.strategyConfidence(strategy, insight),
         lines = lines,

@@ -23,7 +23,7 @@ val mt5ManagedServiceUrlFromFile = rootProject.file(".env").takeIf { it.isFile }
 val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.takeIf { it.isNotBlank() }
   ?: mt5ManagedServiceUrlFromEnv.takeIf { it.isNotBlank() }
   ?: mt5ManagedServiceUrlFromFile.takeIf { it.isNotBlank() }
-  ?: ""
+  ?: "https://destinedfx-managed-bridge.onrender.com"
 val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl.ifBlank { "__CONFIGURATION_REQUIRED__" }
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
@@ -34,7 +34,7 @@ val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull
     ?.firstOrNull { it.trim().startsWith("MANAGEMENT_API_ORIGIN=") }
     ?.substringAfter("=")?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
     ?.takeIf { it.isNotBlank() }
-  ?: "__CONFIGURATION_REQUIRED__"
+  ?: "https://destinedfx-managed-bridge.onrender.com"
 val managementApiOriginBuildValue = managementApiOrigin.replace("\\", "\\\\").replace("\"", "\\\"")
 val endpointLockRaw = providers.gradleProperty("destinedfxEndpointsLocked").orNull?.trim()
   ?: System.getenv("DESTINEDFX_ENDPOINTS_LOCKED")?.trim().orEmpty()
@@ -113,8 +113,8 @@ android {
     applicationId = "com.aistudio.destinedfx.qwvzxp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 53
-    versionName = "1.0.53"
+    versionCode = 54
+    versionName = "1.0.54"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\"$mt5ManagedServiceUrlBuildValue\"")
