@@ -159,9 +159,10 @@ class BotLoginChainProofTest {
         assertEquals(0.02, config.getDouble("max_volume"), 0.001)
         assertEquals(2.0, config.getDouble("max_daily_loss_percent"), 0.001)
         assertTrue(config.getJSONArray("timeframes").length() >= 1)
-        // AUTO is only the fallback when the selected symbol is unavailable.
+        // AUTO scans the whole Market Watch and picks the suitable pair; it is also the fallback.
         assertEquals("AUTO", botStartSymbols("XAUUSD", listOf("EURUSD")).getString(0))
         assertEquals("EURUSD", botStartSymbols("EUR/USD", listOf("EURUSD")).getString(0))
+        assertEquals("AUTO", botStartSymbols("AUTO", listOf("EURUSD", "XAUUSD")).getString(0))
     }
 
     @Test

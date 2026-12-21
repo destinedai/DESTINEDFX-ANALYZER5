@@ -376,7 +376,7 @@ fun BotTradingDashboard(
         Text(
             "BOT STATUS: " + when (localBotState) {
                 "RUNNING" -> if (ui.positions.isEmpty())
-                    "Running · Scanning ${botSymbol.ifBlank { ui.primarySymbol }} for a valid SMC/ICT setup"
+                    "Running · Scanning " + if (botSymbol.equals("AUTO", true) || botSymbol.isBlank()) "the whole market for the best SMC/ICT pair" else "$botSymbol for a valid SMC/ICT setup"
                 else "Running · Position open"
                 "PAUSED" -> "Paused"
                 else -> "Stopped"
@@ -414,7 +414,7 @@ fun BotTradingDashboard(
                 )
             }
         }
-        val symbolChoices = (listOf(botSymbol, ui.primarySymbol) +
+        val symbolChoices = (listOf("AUTO", botSymbol, ui.primarySymbol) +
             ui.quotes.map { it.symbol } +
             listOf("EURUSD", "GBPUSD", "XAUUSD", "BTCUSD"))
             .filter { it.isNotBlank() }.distinct().take(12)
@@ -426,9 +426,9 @@ fun BotTradingDashboard(
             Text("SYMBOL", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             symbolChoices.forEach { sym ->
                 val active = sym.equals(botSymbol, true) ||
-                    (botSymbol.isBlank() && sym.equals(ui.primarySymbol, true))
+                    (botSymbol.isBlank() && sym == "AUTO")
                 Text(
-                    sym,
+                    if (sym == "AUTO") "AUTO · Scan market" else sym,
                     color = if (active) TextPrimary else TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = if (active) FontWeight.Black else FontWeight.Medium,

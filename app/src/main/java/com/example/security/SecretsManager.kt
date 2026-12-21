@@ -784,7 +784,7 @@ class SecretsManager internal constructor(
     fun saveOandaAccountId(v: String): Boolean = isSecureStorageAvailable && prefs.edit().putString(OANDA_ACC, v).commit()
     fun saveSelectedStrategy(v: String) = prefs.edit().putString(SELECTED_STRATEGY, v).apply()
     fun saveBotSymbol(v: String) { if (isSecureStorageAvailable && v.isNotBlank()) prefs.edit().putString(BOT_SYMBOL, v.trim()).apply() }
-    fun getBotSymbol(): String = if (isSecureStorageAvailable) prefs.getString(BOT_SYMBOL, "EUR/USD") ?: "EUR/USD" else "EUR/USD"
+    fun getBotSymbol(): String = if (isSecureStorageAvailable) prefs.getString(BOT_SYMBOL, "AUTO") ?: "AUTO" else "AUTO"
     fun saveBotStrategy(v: String) { if (isSecureStorageAvailable && v.isNotBlank()) prefs.edit().putString(BOT_STRATEGY, v.trim()).apply() }
     fun getBotStrategy(): String = if (isSecureStorageAvailable) prefs.getString(BOT_STRATEGY, "smc-confluence-1.0.0") ?: "smc-confluence-1.0.0" else "smc-confluence-1.0.0"
     fun saveBotTimeframe(v: String) { if (isSecureStorageAvailable && v.isNotBlank()) prefs.edit().putString(BOT_TIMEFRAME, v.trim()).apply() }
