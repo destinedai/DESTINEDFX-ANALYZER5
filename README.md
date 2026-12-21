@@ -1,7 +1,7 @@
 # DestinedFX
 
 <p align="center">
-  <img src="docs/destinedfx-demo.svg" alt="DestinedFX Analyzer and MT5 Bot demo" width="360">
+  <img src="docs/destinedfx-demo.svg" alt="DestinedFX Analyzer, Bot and Trade Review animated demo" width="100%">
 </p>
 
 <p align="center">
@@ -11,46 +11,47 @@
 
 ---
 
-## Analyzer
+## Status (2026-12-21)
 
-One live chart, SMC/ICT only — no indicator strategies.
+- **Latest published release: v1.0.58** (owner-signed APK).
+- **v1.0.59 pushed, CI green, ready for owner tag** on `lightning-drive` (`88536c5`).
+- **Analyzer: OK and frozen** — simple face below, no further changes.
+- **Bot terminal:** moved to InstaBox Linux (4 vCPU / 8 GiB / 20 GiB); Bridge running, Deriv MT5 terminal installed.
+- **Honest limit:** Bot login round-trip is **not yet live-proven** on phone (contract-verified, terminal login proof pending). No fake claims.
 
-- Structure HH/HL/LH/LL, BOS, CHoCH, liquidity sweep, inducement
-- FVG, Order Block, breaker/mitigation, premium/discount, OTE, retest
-- Killzone/session, HTF bias + LTF entry
-- Valid setup: Bias, Current Price, Entry, SL, TP1, TP2, R:R, Confidence
-- No setup: clear WAIT reason
-- Zones and Entry/SL/TP drawn on the chart; card price = chart price = live quote
-- Symbols: major FX, XAUUSD, BTCUSD, Volatility indices and broker Market Watch
+## Analyzer (frozen)
+
+Symbol selector + timeframe chips + strategy chips with own %, big
+TradingView-style chart, live price LIVE, one ANALYZE button, compact
+result: BUY/SELL, confidence %, Entry, SL, TP1, TP2, R:R, one short reason.
+SMC/ICT only — BOS, CHoCH, liquidity sweep, FVG, Order Block, OTE,
+premium/discount, killzone. No indicator strategies. Biquote direct data,
+independent of Bot login.
 
 ## Bot
 
-MT5 Android-style flow, DestinedFX branding.
-
-- Open a demo account / Open a live account, search for your broker, saved accounts
-- 4 brokers × Demo/Live: **FBS · Exness · HFM · Deriv**
-- Login ID, password (show/hide), real server dropdown, SIGN IN
-- After login: **QUOTES / CHART / TRADE / HISTORY / ACCOUNT**
-- Big **START BOT / STOP BOT** with strategy, symbol, risk and lot selectors
-- Notifications on login, bot start/stop, trade open/close and profit/loss
+- Broker selector: **FBS · Exness · HFM · Deriv** × **DEMO / LIVE** (8 combos)
+- Server auto-selected from catalog, editable via dropdown only
+- MT5 login, password show/hide, one SIGN IN button, exact human errors
+- Dashboard: QUOTES / CHART / TRADE / HISTORY / ACCOUNT, real balance /
+  equity / margin from terminal snapshot — no placeholders
+- Big **START BOT / STOP BOT**: market scanner scans, picks a suitable
+  pair for the selected strategy/risk/lot, and trades; Running · Scanning
+  with exact wait reason when no setup
 
 ## Trade Review
 
-Real closed trades only — profit/loss, win rate, share and CSV export.
-Empty state when there are no trades. No fake data anywhere in the app.
+Real closed trades only — P/L, win rate, share/CSV export, empty state if none.
 
 ## Install
-
-Latest owner-signed release APK:
 
 **[Download DestinedFX APK](https://github.com/destinedai/DESTINEDFX-ANALYZER5/releases/latest)**
 
 ## How it works
 
-APK → Render discovery → Lightning Bridge → Wine MT5 → DestinedFXTraderEA.
+APK → Render discovery → Bridge → Wine MT5 → DestinedFXTraderEA.
 Render is discovery only; broker passwords never go to Render.
-When the terminal is temporarily off, the app reconnects silently and
-recovers automatically — account, positions and settings stay safe.
+Terminal cycles are handled with silent reconnect and auto-recovery.
 
 ## License
 
