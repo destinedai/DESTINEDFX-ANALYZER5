@@ -85,41 +85,50 @@ def scene_analyzer(t):
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     phone(d)
-    text(d, (96, 96), "ANALYZER · SMC/ICT STRATEGIES", 20, GOLD_L)
-    text(d, (444, 96), "● LIVE", 16, GREEN, anchor="ra")
-    for i, sym in enumerate(["EURUSD", "XAUUSD", "BTCUSD"]):
-        x = 96 + i * 118
-        rr(d, (x, 132, x + 106, 168), 8, fill=BLUE if i == 1 else SURFACE2)
-        text(d, (x + 53, 140), sym, 16, TEXT, anchor="ma")
-    text(d, (96, 184), "2,412.50", 34, TEXT, mono=True)
-    text(d, (444, 192), "M15", 18, CYAN, anchor="ra")
+    # 1.0.52 Analyzer: slim strategy rail + Live AI Analyzer header card,
+    # exact in-app labels, DestinedFX blue highlight on the selected strategy.
+    rr(d, (92, 92, 200, 236), 12, fill=SURFACE, outline=BORDER)
+    text(d, (100, 100), "STRATEGY", 11, MUTED)
+    for i, name in enumerate(["SMC", "ICT", "Order Blocks", "Liquidity",
+                              "Supply & Demand"]):
+        y = 120 + i * 22
+        rr(d, (98, y, 194, y + 19), 6, fill=BLUE if i == 0 else SURFACE2)
+        text(d, (104, y + 3), name, 10 if len(name) > 12 else 11, TEXT)
+    rr(d, (208, 92, 448, 236), 12, fill=SURFACE, outline=BORDER)
+    text(d, (220, 104), "Live AI Analyzer", 23, TEXT)
+    text(d, (220, 140), "Pick a pair, choose your strategy,", 13, MUTED, bold=False)
+    text(d, (220, 160), "and get an institutional-grade", 13, MUTED, bold=False)
+    text(d, (220, 180), "trade plan.", 13, MUTED, bold=False)
+    text(d, (220, 206), "XAUUSD · M15 · SMC · BUY 84%", 12, CYAN, mono=True)
+    text(d, (96, 248), "2,412.50", 30, TEXT, mono=True)
+    text(d, (444, 254), "● LIVE  M15", 16, GREEN, anchor="ra")
     # chart
-    cx0, cy0, cx1, cy1 = 92, 240, 448, 560
+    cx0, cy0, cx1, cy1 = 92, 292, 448, 560
     rr(d, (cx0, cy0, cx1, cy1), 10, fill=(10, 12, 18), outline=BORDER)
     shown = max(1, int(len(CANDLES) * min(1.0, t / 0.45)))
     cw = (cx1 - cx0 - 30) / len(CANDLES)
     for i, (o, c) in enumerate(CANDLES[:shown]):
         x = cx0 + 15 + i * cw
-        yo, yc = cy1 - 30 - o * 240, cy1 - 30 - c * 240
+        yo, yc = cy1 - 24 - o * 175, cy1 - 24 - c * 175
         col = GREEN if c >= o else RED
         d.line((x + cw / 2, min(yo, yc) - 12, x + cw / 2, max(yo, yc) + 12), fill=col, width=2)
         d.rectangle((x + 2, min(yo, yc), x + cw - 2, max(yo, yc)), fill=col)
     if t > 0.45:  # FVG / OB zones
         a = min(1.0, (t - 0.45) / 0.2)
-        d.rectangle((cx0 + 150, cy0 + 150, cx1 - 60, cy0 + 196),
+        d.rectangle((cx0 + 150, cy0 + 108, cx1 - 60, cy0 + 146),
                     fill=tuple(int(v * a + 10 * (1 - a)) for v in (16, 70, 52)))
-        text(d, (cx0 + 158, cy0 + 156), "FVG", 14, GREEN)
-        d.rectangle((cx0 + 90, cy0 + 215, cx0 + 210, cy0 + 258),
+        text(d, (cx0 + 158, cy0 + 114), "FVG", 14, GREEN)
+        d.rectangle((cx0 + 90, cy0 + 168, cx0 + 210, cy0 + 206),
                     fill=tuple(int(v * a + 10 * (1 - a)) for v in (80, 64, 14)))
-        text(d, (cx0 + 98, cy0 + 221), "ORDER BLOCK", 13, GOLD_L)
-        text(d, (cx0 + 230, cy0 + 92), "BOS ↑", 16, CYAN)
+        text(d, (cx0 + 98, cy0 + 174), "ORDER BLOCK", 13, GOLD_L)
+        text(d, (cx0 + 170, cy0 + 48), "BOS ↑", 16, CYAN)
     if t > 0.65:  # Entry / SL / TP lines draw in
         p = min(1.0, (t - 0.65) / 0.25)
-        for y, label, col in [(cy0 + 178, "ENTRY", BLUE), (cy0 + 248, "SL", RED),
-                              (cy0 + 96, "TP1", GREEN), (cy0 + 44, "TP2", GREEN)]:
+        for y, label, col in [(cy0 + 130, "ENTRY", BLUE), (cy0 + 196, "SL", RED),
+                              (cy0 + 66, "TP1", GREEN), (cy0 + 26, "TP2", GREEN)]:
             d.line((cx0 + 12, y, cx0 + 12 + (cx1 - cx0 - 110) * p, y), fill=col, width=2)
             if p > 0.8:
-                text(d, (cx1 - 12, y - 10), label, 14, col, anchor="ra")
+                text(d, (cx1 - 64, y - 10), label, 14, col, anchor="ra")
     # result card slides up
     slide = max(0.0, min(1.0, (t - 0.55) / 0.3))
     y = int(860 - slide * 272)
