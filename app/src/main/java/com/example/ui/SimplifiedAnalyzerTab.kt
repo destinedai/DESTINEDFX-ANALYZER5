@@ -1053,6 +1053,69 @@ fun SimplifiedAnalyzerTab(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
             )
         }
+        // Site-order cards: Trade Plan, Rationale, Key Levels, Warnings
+        plan?.let { result ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+                    .testTag("analyzer_trade_plan")
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Trade Plan · $symbol", color = TextPrimary, fontSize = 15.sp,
+                            fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                        Text("Confidence ${result.confidence}%", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Text(
+                        "${result.signal} · R:R ${result.rewardRisk}",
+                        color = if (result.signal == "SELL") LossRed else MT5Blue,
+                        fontSize = 13.sp, fontWeight = FontWeight.Black,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "ENTRY" to result.entry, "STOP LOSS" to result.stopLoss,
+                            "TAKE PROFIT" to result.takeProfit1, "TP2" to result.takeProfit2,
+                        ).forEach { (label, value) ->
+                            Column(
+                                Modifier.weight(1f).background(DarkSurfaceVariant, RoundedCornerShape(8.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Text(label, color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    value?.let { analyzerFormat(it, symbol) } ?: "—",
+                                    color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                    }
+                    Text("RATIONALE", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    Text(result.reason, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                    Text("KEY LEVELS", color = ElectricCyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    listOf(
+                        "HTF structure" to result.htfStructure,
+                        "LTF confirmation" to result.ltfConfirmation,
+                        "Liquidity taken" to result.liquidityTaken,
+                        "POI" to result.poi,
+                        "Premium / discount" to result.premiumDiscount,
+                        "OTE" to result.ote,
+                        "Killzone / session" to result.killzone,
+                    ).forEach { (label, value) ->
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(label, color = TextMuted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text(value, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Text("Warnings", color = WarningAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "High-impact news can invalidate this plan. Wait for the retest at the POI; " +
+                            "a sustained close beyond stop loss invalidates the setup.",
+                        color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
+                    )
+                }
+            }
+        }
         // 5. SMC/ICT strategies in the engine, with live concept checklist
         Card(
             colors = CardDefaults.cardColors(containerColor = DarkSurface),
