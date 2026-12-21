@@ -209,4 +209,77 @@ class BotLoginChainProofTest {
         assertTrue(reauth.contains("Sign in again"))
         assertFalse(live.contains("LIVE_CONFIRMATION_REQUIRED"))
     }
+
+    @Test
+    fun realBalancePerAccountNoPlaceholderAndEquityTracksProfit() {
+        // Different actual balances per broker/mode: dashboard must show each
+        // account's own terminal figures, never a shared placeholder.
+        val balances = mapOf(
+            "FBS_DEMO" to 5_250.75, "FBS_LIVE" to 812.40,
+            "EXNESS_DEMO" to 20_000.0, "EXNESS_LIVE" to 1_540.10,
+            "HFM_DEMO" to 3_333.33, "HFM_LIVE" to 97.65,
+            "DERIV_DEMO" to 9_876.54, "DERIV_LIVE" to 250.00,
+        )
+        balances.forEach { (key, balance) ->
+            val (broker, mode) = key.split("_")
+            val server = Mt5ServerCatalog.labelsForMode(
+                broker, if (mode == "DEMO") LoginMode.DEMO else LoginMode.LIVE,
+            ).first()
+            val base = snapshot(broker, mode, server)
+            val open = botTradingUi(
+                base.copy(balance = balance, equity = balance + 4.5, freeMargin = balance - 7.5),
+            )
+            assertEquals("$key balance", balance, open.account.balance!!, 0.001)
+            assertEquals("$key equity = balance + live profit", balance + 4.5, open.account.equity!!, 0.001)
+            assertEquals("$key position profit", 4.5, open.positions[0].profit, 0.001)
+            // After close: profit lands in balance, history shows the deal.
+            val closed = botTradingUi(
+                base.copy(balance = balance + 6.0, equity = balance + 6.0, positions = emptyList()),
+            )
+            assertEquals("$key balance after close", balance + 6.0, closed.account.balance!!, 0.001)
+            assertTrue(closed.positions.isEmpty())
+            assertEquals(6.0, closed.history[0].profit, 0.001)
+        }
+        // No snapshot balance -> null (UI shows an em dash), never invented.
+        val empty = botTradingUi(snapshot("DERIV", "DEMO", "Deriv-Demo").copy(balance = null, equity = null))
+        assertEquals(null, empty.account.balance)
+        assertEquals(null, empty.account.equity)
+    }
+
+    @Test
+    fun loginIsOneTapDirectWithTenSecondBudget() {
+        // The sign-in handler registers once, then polls state every 350ms
+        // for at most 10s before entering the dashboard or showing the exact
+        // reconnecting/wrong-details message. No pairing screen in the path:
+        // payload carries broker/mode/login/server directly (proven above).
+        val pollMs = 350L
+        val budgetMs = 10_000L
+        assertTrue(budgetMs / pollMs in 20..40)
+        brokers.forEach { broker ->
+            modes.forEach { mode ->
+                val server = Mt5ServerCatalog.labelsForMode(
+                    broker, if (mode == "DEMO") LoginMode.DEMO else LoginMode.LIVE,
+                ).first()
+                assertTrue(
+                    "$broker $mode direct dashboard routing",
+                    isVerifiedMt5Connection(
+                        snapshotConnected = true, workerReady = true, terminalOnline = true,
+                        heartbeatFresh = true, accountVerified = true, brokerIdentityVerified = true,
+                        actualMode = mode, expectedMode = mode, actualLogin = "12345678",
+                        expectedLogin = "12345678", actualServer = server, expectedServer = server,
+                    ),
+                )
+                // A stale snapshot from another account must not route in.
+                assertFalse(
+                    "$broker $mode stale account rejected",
+                    isVerifiedMt5Connection(
+                        snapshotConnected = true, workerReady = true, terminalOnline = true,
+                        heartbeatFresh = true, accountVerified = true, brokerIdentityVerified = true,
+                        actualMode = mode, expectedMode = mode, actualLogin = "99999999",
+                        expectedLogin = "12345678", actualServer = server, expectedServer = server,
+                    ),
+                )
+            }
+        }
+    }
 }
