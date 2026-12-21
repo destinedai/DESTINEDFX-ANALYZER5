@@ -224,7 +224,7 @@ internal data class AnalyzerPlan(
 )
 
 /** Builds the analyzer plan from completed SMC/ICT structure only. No setup means WAIT. */
-internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, price: Double?): AnalyzerPlan {
+internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, price: Double?, strategy: String = "SMC"): AnalyzerPlan {
     val currentPrice = price?.takeIf { it.isFinite() && it > 0.0 }
     val entry = insight.entry?.takeIf { it.isFinite() && it > 0.0 }
     val stop = insight.stopLoss?.takeIf { it.isFinite() && it > 0.0 }
@@ -255,7 +255,8 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         takeProfit1 = if (valid) tp1 else null,
         takeProfit2 = if (valid) tp2 else null,
         rewardRisk = rr,
-        confidence = insight.confidence,
+        confidence = if (valid) MT5AnalyzerMath.strategyConfidence(strategy, insight)
+            else MT5AnalyzerMath.strategyConfidence(strategy, insight).coerceAtMost(59),
         lines = lines,
         reason = insight.reason,
         planReason = if (valid) insight.reason else insight.reason.ifBlank {
@@ -533,7 +534,7 @@ fun SimplifiedAnalyzerTab(
                 val price = displayedPrice
                 if (price == null || marketClosed) {
                     val insight = MT5AnalyzerMath.analyze(null, bars, timeframe)
-                    plan = buildAnalyzerPlan(insight, symbol, null)
+                    plan = buildAnalyzerPlan(insight, symbol, null, selectedStrategy)
                     saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                     message = if (marketClosed) "Market is closed. The last real price is shown." else
                         "Waiting for live feed..."
@@ -552,7 +553,7 @@ fun SimplifiedAnalyzerTab(
                     val insight = withContext(Dispatchers.Default) {
                         MT5AnalyzerMath.analyze(price, readyBars, timeframe)
                     }
-                    plan = buildAnalyzerPlan(insight, symbol, price)
+                    plan = buildAnalyzerPlan(insight, symbol, price, selectedStrategy)
                     saveAnalyzerCache(context, plan!!, symbol, timeframe, price, System.currentTimeMillis())
                 }
                 analysisMs = SystemClock.uptimeMillis() - started
@@ -624,7 +625,8 @@ fun SimplifiedAnalyzerTab(
                     color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp,
                 )
                 Text(
-                    "$symbol · $timeframe · $selectedStrategy",
+                    "$symbol · $timeframe · $selectedStrategy · " +
+                        (plan?.let { "${it.signal} ${it.confidence}%" } ?: "WAIT"),
                     color = ElectricCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
                 )

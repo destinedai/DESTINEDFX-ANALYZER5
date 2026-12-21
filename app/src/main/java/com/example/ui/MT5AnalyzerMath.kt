@@ -82,6 +82,34 @@ private data class LiquiditySweep(
 )
 
 object MT5AnalyzerMath {
+    /**
+     * Each strategy lens scores the same insight by its own rules, so the
+     * five strategies never share one copied confidence. Ranging markets
+     * lower trend-following lenses; a WAIT can never carry high confidence.
+     */
+    fun strategyConfidence(strategy: String, insight: MT5AnalyzerInsight): Int {
+        val ranging = insight.marketState.contains("RANG", true) ||
+            insight.structure.contains("RANG", true)
+        val sweep = !insight.liquidityTaken.equals("None", true)
+        val poi = !insight.poi.equals("None", true)
+        val ob = insight.orderBlockTop != null
+        val fvg = insight.fvgTop != null
+        val killzone = insight.killzone.contains("KILLZONE", true) ||
+            insight.killzone.contains("LONDON", true) || insight.killzone.contains("NEW YORK", true)
+        val ote = insight.ote.contains("OTE", true)
+        val discountOrPremium = insight.premiumDiscount in setOf("DISCOUNT", "PREMIUM")
+        var score = insight.confidence
+        when (strategy.uppercase(Locale.ROOT)) {
+            "SMC" -> { if (poi) score += 4; if (sweep) score += 3; if (ranging) score -= 12 }
+            "ICT" -> { if (killzone) score += 8 else score -= 10; if (ote) score += 5; if (fvg) score += 4; if (ranging) score -= 6 }
+            "ORDER BLOCKS" -> { if (ob) score += 10 else score -= 18; if (fvg) score += 3 }
+            "LIQUIDITY" -> { if (sweep) score += 12 else score -= 16; if (ranging) score += 4 }
+            "SUPPLY & DEMAND" -> { if (discountOrPremium) score += 8 else score -= 8; if (poi) score += 4; if (ranging) score += 3 }
+        }
+        val capped = score.coerceIn(5, 95)
+        return if (insight.trend in setOf("BUY", "SELL")) capped else capped.coerceAtMost(59)
+    }
+
     private val timeframes = listOf("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN")
 
     fun analyze(

@@ -986,14 +986,35 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             viewModel.selectBroker(BrokerType.forBrand(brand))
                             broker = BrokerType.forBrand(brand)
                             val client = mt5Client(profile, mode, brand)
-                            var snapshot = client.registerManagedAccount(
+                            // Terminal recovering (e.g. 4-hour cycle): retry once
+                            // automatically instead of dead-ending the sign-in.
+                            var snapshot = try {
+                                client.registerManagedAccount(
                                 login = typedLogin,
                                 password = typedPassword,
                                 server = typedServer,
                                 accessType = "MASTER",
                                 consent = true,
                                 savePasswordLocally = save,
-                            )
+                                )
+                            } catch (first: Exception) {
+                                val raw = first.message.orEmpty()
+                                val recovering = raw.contains("BRIDGE_UNREACHABLE", true) ||
+                                    raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
+                                    raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
+                                    first is MT5RemoteBridgeClient.BridgeHttpException
+                                if (!recovering) throw first
+                                message = "Reconnecting… terminal is recovering, signing you in automatically."
+                                delay(2_000L)
+                                client.registerManagedAccount(
+                                    login = typedLogin,
+                                    password = typedPassword,
+                                    server = typedServer,
+                                    accessType = "MASTER",
+                                    consent = true,
+                                    savePasswordLocally = save,
+                                )
+                            }
                             mt5Snapshot = snapshot
                             mt5SnapshotReceivedAtMs = System.currentTimeMillis()
                             viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
