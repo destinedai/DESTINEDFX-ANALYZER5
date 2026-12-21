@@ -339,7 +339,7 @@ object MT5AnalyzerMath {
             else -> "HTF has no clear direction"
         }
         return when {
-            htfBias == "NEUTRAL" -> "WAIT: $biasText. No higher-timeframe bias, so there is no trade."
+            htfBias == "NEUTRAL" -> "WAIT: $biasText. Waiting for higher-timeframe bias to form."
             lower.bos == "NONE" && lower.choch == "NONE" && sweep == null ->
                 "WAIT: $biasText, but LTF $timeframe has no BOS, CHoCH or liquidity sweep. Wait for confirmation."
             zone == null -> "WAIT: $biasText and LTF structure is present, but there is no unmitigated FVG or order block to enter from."
