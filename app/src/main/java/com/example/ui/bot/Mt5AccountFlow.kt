@@ -375,8 +375,9 @@ fun Mt5BrokerLoginScreen(
             }
         }
         Text(
-            "Your password goes only to your MT5 terminal. If the login, password or server is wrong, the exact MT5 error appears here.",
+            "DestinedFX " + com.example.BuildConfig.VERSION_NAME,
             color = TextMuted, fontSize = 10.sp, lineHeight = 14.sp,
+            modifier = Modifier.testTag("mt5_version_footer"),
         )
     }
 }
