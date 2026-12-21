@@ -117,12 +117,11 @@ class BiquoteService(
         if (cached.size == clean.size && cached.all { now - it.receivedAtMs < QUOTE_CACHE_TTL_MS }) {
             return@withContext cached
         }
-        val bridged = if (bridgeOrigin.isNotBlank()) {
-            runCatching { requestLatest("$bridgeOrigin/api/biquote/latest", clean) }.getOrNull()
-        } else null
-        val parsed = bridged?.takeIf { it.isNotEmpty() } ?: runCatching {
-            requestLatest("$directOrigin/api/latest", clean)
-        }.getOrNull().orEmpty()
+        // Direct Biquote first; bridge proxy only as silent fallback.
+        val direct = runCatching { requestLatest("$directOrigin/api/latest", clean) }.getOrNull()
+        val parsed = direct?.takeIf { it.isNotEmpty() } ?: if (bridgeOrigin.isNotBlank()) {
+            runCatching { requestLatest("$bridgeOrigin/api/biquote/latest", clean) }.getOrNull().orEmpty()
+        } else emptyList()
         parsed.forEach { quoteCache[it.symbol] = it }
         clean.mapNotNull { quoteCache[it] }
     }
@@ -139,21 +138,18 @@ class BiquoteService(
             val cleanInterval = normalizeInterval(interval)
             val safeLimit = limit.coerceIn(1, 1000)
             val cacheKey = "$cleanSymbol|$cleanInterval"
-            val bridgeUrl = "$bridgeOrigin/api/biquote/ohlc"
-            val bridged = if (bridgeOrigin.isNotBlank()) {
-                runCatching { requestCandles(bridgeUrl, cleanSymbol, cleanInterval, safeLimit) }.getOrNull()
-            } else null
-            val bridgedParsed = bridged?.let { parseCandles(it, cleanSymbol, cleanInterval) }.orEmpty()
-            val parsed = bridgedParsed.ifEmpty {
-                runCatching {
-                    requestCandles(
-                        "$directOrigin/api/$cleanSymbol/ohlc",
-                        cleanSymbol,
-                        cleanInterval,
-                        safeLimit,
-                        direct = true
-                    ).let { parseCandles(it, cleanSymbol, cleanInterval) }
-                }.getOrNull().orEmpty()
+            // Direct Biquote first; bridge proxy only as silent fallback.
+            val directParsed = runCatching {
+                requestCandles(
+                    "$directOrigin/api/$cleanSymbol/ohlc",
+                    cleanSymbol, cleanInterval, safeLimit, direct = true
+                ).let { parseCandles(it, cleanSymbol, cleanInterval) }
+            }.getOrNull().orEmpty()
+            val parsed = directParsed.ifEmpty {
+                if (bridgeOrigin.isNotBlank()) runCatching {
+                    requestCandles("$bridgeOrigin/api/biquote/ohlc", cleanSymbol, cleanInterval, safeLimit)
+                        .let { parseCandles(it, cleanSymbol, cleanInterval) }
+                }.getOrNull().orEmpty() else emptyList()
             }
             if (parsed.isNotEmpty()) candleCache[cacheKey] = parsed
             parsed.ifEmpty { candleCache[cacheKey].orEmpty() }
