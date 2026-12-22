@@ -4128,3 +4128,11 @@ def test_host_pairing_force_replaces_a_stale_terminal_token(monkeypatch, tmp_pat
     forced = local.post('/v1/host/ea-pairing', headers=headers, json={'profile': 'DERIV_DEMO', 'force': True})
     assert forced.status_code == 200
     assert forced.json()['pairing_code']
+
+
+def test_tunnel_bridge_urls_allowed():
+    assert app.validate_lightning_bridge_url('https://abc-def.trycloudflare.com')[0]=='https://abc-def.trycloudflare.com'
+    assert app.validate_lightning_bridge_url('https://destinedfx-instabox.tail1234.ts.net')[0]=='https://destinedfx-instabox.tail1234.ts.net'
+    assert app.validate_lightning_bridge_url('https://machine.ts.net')[0]=='https://machine.ts.net'
+    assert app.validate_lightning_bridge_url('https://evil.example.com') is None
+    assert app.validate_lightning_bridge_url('http://abc.trycloudflare.com') is None

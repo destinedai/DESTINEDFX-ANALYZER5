@@ -302,7 +302,7 @@ _MAIN_REGISTRATION_LOCK=threading.RLock()
 _MAIN_REGISTRATION_STATE={}
 RENDER_SUPPORT_URL=os.getenv('DESTINEDFX_RENDER_SUPPORT_URL','https://destinedfx-managed-bridge.onrender.com').strip().rstrip('/')
 LIGHTNING_REGISTRATION_SECRET=os.getenv('LIGHTNING_REGISTRATION_SECRET','').strip()
-LIGHTNING_HOST_DOMAINS=('cloudspaces.litng.ai','studios.litng.ai','litng.ai','lightning.ai')
+LIGHTNING_HOST_DOMAINS=('cloudspaces.litng.ai','studios.litng.ai','litng.ai','lightning.ai','trycloudflare.com','ts.net')
 DISCOVERY_REGISTRATION_ENABLED=os.getenv('DISCOVERY_REGISTRATION_ENABLED','true').strip().lower() in ('1','true','yes','on')
 DISCOVERY_REGISTRATION_INTERVAL_SECONDS=max(10,min(60,int(os.getenv('DISCOVERY_REGISTRATION_INTERVAL_SECONDS','20'))))
 _DISCOVERY_TASK=None
@@ -378,7 +378,7 @@ def validate_lightning_bridge_url(raw):
             suffix='.'+domain
             if host.endswith(suffix):
                 name=host[:-len(suffix)]
-                if name and '.' not in name:
+                if name and ('.' not in name or domain=='ts.net'):
                     return (f'https://{host}',name)
                 return None
         return None

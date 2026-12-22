@@ -43,6 +43,13 @@ class LightningPairingLinkTest {
     }
 
     @Test
+    fun acceptsTunnelOrigins() {
+        assertEquals("https://abc-def.trycloudflare.com", LightningPairingLinkParser.parse("https://abc-def.trycloudflare.com")?.origin)
+        assertEquals("https://machine.ts.net", LightningPairingLinkParser.parse("https://machine.ts.net")?.origin)
+        assertNull(LightningPairingLinkParser.parse("https://evil.example.com"))
+    }
+
+    @Test
     fun rejectsUnsupportedBrokerWithoutDiscardingOrigin() {
         val link = LightningPairingLinkParser.parse(
             "destinedfx://pair?url=https%3A%2F%2F8000-demo.studios.litng.ai&broker=UNKNOWN&mode=DEMO"
