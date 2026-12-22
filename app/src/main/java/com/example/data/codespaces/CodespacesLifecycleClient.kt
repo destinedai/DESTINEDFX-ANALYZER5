@@ -318,7 +318,7 @@ class CodespacesLifecycleClient(
                 val body = health.second
                 check(health.first == 200 && body.optString("status") == "ok" &&
                     body.optString("bridge_role") == "MAIN" &&
-                    body.optString("pairing_vault") == "READY") {
+                    (body.optString("pairing_vault") == "READY" || body.optString("auto_pairing") == "ENABLED")) {
                     "Lightning Bridge /health did not pass."
                 }
                 check(secrets.saveManagedMT5ServiceUrl(savedOrigin)) {

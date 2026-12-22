@@ -1272,6 +1272,7 @@ def auto_pairing_health():
     expires=float(state.get('expires_at') or 0)
     return {
         'auto_pairing':'ENABLED' if AUTO_PAIRING_ENABLED and PAIRING_VAULT_STATUS=='READY' else 'DISABLED',
+        'pairing_vault':PAIRING_VAULT_STATUS,
         'paired_app':bool(expires),
         'pairing_expires_at':iso(datetime.fromtimestamp(expires,timezone.utc)) if expires else '',
     }

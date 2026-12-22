@@ -3844,6 +3844,14 @@ def test_support_health_and_discovery_never_open_account_database(monkeypatch,tm
     assert client.get('/bridge/discovery').status_code == 200
 
 
+def test_health_reports_pairing_vault_status(monkeypatch):
+    monkeypatch.setattr(app,'PAIRING_VAULT_STATUS','READY')
+    monkeypatch.setattr(app,'AUTO_PAIRING_ENABLED',True)
+    health=app.auto_pairing_health()
+    assert health['pairing_vault']=='READY'
+    assert health['auto_pairing']=='ENABLED'
+
+
 def test_support_mode_never_initialises_local_pairing_vault(monkeypatch):
     monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
     monkeypatch.setenv('AUTO_PAIR_ON_BOOT','true')

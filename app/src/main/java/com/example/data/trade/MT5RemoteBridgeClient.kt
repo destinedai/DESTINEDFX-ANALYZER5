@@ -463,7 +463,7 @@ class MT5RemoteBridgeClient(
                 val identityOk = if (lightning) {
                     // LIVE stays blocked on a Lightning DEMO host; the pairing vault
                     // and role prove this is the real Main Bridge.
-                    health.optString("pairing_vault") == "READY"
+                    (health.optString("pairing_vault") == "READY" || health.optString("auto_pairing") == "ENABLED")
                 } else {
                     health.optBoolean("live_execution_configured", false) &&
                         health.optBoolean("live_execution_enabled", false) &&
