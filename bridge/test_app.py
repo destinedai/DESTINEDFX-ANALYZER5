@@ -3961,7 +3961,7 @@ def test_lightning_discovery_registry_claims_encrypted_token(monkeypatch,tmp_pat
         headers={'Authorization':'Bearer test-lightning-secret'},
         json={'url':'https://demo.studios.litng.ai','broker':'DERIV','mode':'DEMO',
               'login':'12345678','server':'Deriv-Demo','connected':True,
-              'trade_allowed':True,'heartbeat':app.iso(),'pairing_token':token})
+              'trade_allowed':False,'heartbeat':app.iso(),'pairing_token':token})
     assert registration.status_code==200,registration.text
     bridge_id=registration.json()['bridge_id']
     registry=client.get('/bridge/discovery/registry')
@@ -3970,6 +3970,8 @@ def test_lightning_discovery_registry_claims_encrypted_token(monkeypatch,tmp_pat
     assert body['status']=='ONLINE'
     assert body['selected']['bridge_id']==bridge_id
     assert body['selected']['login']=='12345678'
+    assert body['selected']['connected'] is True
+    assert body['selected']['trade_allowed'] is False
     assert 'token' not in body['selected']
     assert token not in registry.text
     session=client.post('/bridge/discovery/session',json={'device_id':'device-fixture-123456'})

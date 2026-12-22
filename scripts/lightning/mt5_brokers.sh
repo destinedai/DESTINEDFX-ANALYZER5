@@ -224,10 +224,12 @@ mt5_servers_dat_in() {
 
 # Copy the broker's real servers.dat into both Config and config. The branded
 # installer can write one case while an older generic file sits in the other;
-# MT5 reads Config, so the real list must exist there too.
+# MT5 reads Config, so the real list must exist there too. Only a trusted
+# file (broker labels, or the bundled Deriv file) is propagated: syncing the
+# largest file would copy the ~48K generic catalogue over the real list.
 mt5_sync_servers_dat() {
   local dir="$1" broker="$2" dat cfg
-  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
+  dat="$(mt5_trusted_servers_dat_in "$dir" "$broker")" || return 1
   [ -s "$dat" ] || return 1
   for cfg in "$dir/Config" "$dir/config"; do
     mkdir -p "$cfg" || return 1
@@ -237,30 +239,55 @@ mt5_sync_servers_dat() {
   return 0
 }
 
-# True when a folder has a real server list: the bundled official file, a
-# large installer-written file, or readable broker labels. The 47K Config
-# file on this Studio is real even when its labels are binary.
+# True when a servers.dat byte-matches the bundled official Deriv file.
+_mt5_dat_matches_bundled_deriv() {
+  local dat="$1" known
+  for known in \
+    "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
+    "${ROOT:-}/.data/deriv/servers.dat"; do
+    [ -s "$known" ] || continue
+    cmp -s "$known" "$dat" && return 0
+  done
+  return 1
+}
+
+# True when a folder has a real server list for this broker: readable broker
+# labels, or (Deriv) a byte-match with the bundled official file. Size alone
+# proves nothing: the generic MetaQuotes servers.dat is ~48K with no broker
+# labels, and trusting it made setup report "has servers" with an empty
+# label list and skip seeding the real list. Both Config and config are
+# checked, so a generic file in one case cannot shadow the real list in
+# the other. With no broker named, any broker's labels (or the bundled
+# Deriv file) count.
 mt5_dir_has_trusted_servers_dat() {
-  local dir="$1" broker="${2:-}" dat size known marker
-  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
-  size="$(stat -c%s "$dat" 2>/dev/null || echo 0)"
-  [ "$size" -ge 30000 ] && return 0
-  case "$broker" in
-    DERIV|"")
-      for known in \
-        "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
-        "${ROOT:-}/.data/deriv/servers.dat"; do
-        [ -s "$known" ] || continue
-        cmp -s "$known" "$dat" && return 0
+  mt5_trusted_servers_dat_in "$1" "${2:-}" >/dev/null
+}
+
+# Print the trusted servers.dat path in a folder, if one exists.
+mt5_trusted_servers_dat_in() {
+  local dir="$1" broker="${2:-}" dat prefix b
+  [ -n "$dir" ] || return 1
+  if [ -n "$broker" ]; then
+    prefix="$(mt5_broker_server_prefix "$broker" 2>/dev/null || true)"
+    [ -n "$prefix" ] || return 1
+  fi
+  for dat in "$dir/Config/servers.dat" "$dir/config/servers.dat"; do
+    [ -s "$dat" ] || continue
+    if [ -n "$broker" ]; then
+      if _mt5_dat_has_label_for "$dat" "$prefix"; then printf '%s\n' "$dat"; return 0; fi
+      if [ "$broker" = "DERIV" ] && _mt5_dat_matches_bundled_deriv "$dat"; then
+        printf '%s\n' "$dat"; return 0
+      fi
+    else
+      if _mt5_dat_matches_bundled_deriv "$dat"; then printf '%s\n' "$dat"; return 0; fi
+      for b in $(mt5_broker_list); do
+        if _mt5_dat_has_label_for "$dat" "$(mt5_broker_server_prefix "$b")"; then
+          printf '%s\n' "$dat"; return 0
+        fi
       done
-      marker='Deriv' ;;
-    FBS) marker='FBS' ;;
-    EXNESS) marker='Exness' ;;
-    HFM) marker='HFM' ;;
-    *) return 1 ;;
-  esac
-  strings -e l "$dat" 2>/dev/null | grep -qi "$marker" && return 0
-  strings -a "$dat" 2>/dev/null | grep -qi "$marker"
+    fi
+  done
+  return 1
 }
 
 # Readable server labels of one broker in one install folder, one per line.
@@ -288,31 +315,15 @@ mt5_broker_server_labels() {
 
 # True when this broker's servers.dat carries at least one of its servers.
 # The real Deriv servers.dat from the official installer is encrypted/binary,
-# so the readable-label check cannot see the names. A trusted real file
-# (the 47K Config one or the bundled official one) is accepted as well.
+# so the readable-label check cannot see the names; a byte-match with the
+# bundled official file is accepted instead. A large generic MetaQuotes
+# file (~48K, no broker labels) is NOT accepted: size is not proof.
 mt5_broker_has_servers() {
-  local broker="$1" dir dat known marker
+  local broker="$1" dir
   [ -n "$(mt5_broker_server_labels "$broker" 2>/dev/null)" ] && return 0
   dir="$(mt5_broker_installed_dir "$broker" 2>/dev/null || true)"
   [ -n "$dir" ] || return 1
-  dat="$(mt5_servers_dat_in "$dir" "$broker")" || return 1
-  [ "$(stat -c%s "$dat" 2>/dev/null || echo 0)" -ge 30000 ] && return 0
-  case "$broker" in
-    DERIV)
-      for known in \
-        "${ROOT:-}/scripts/lightning/deriv-servers/servers.dat" \
-        "${ROOT:-}/.data/deriv/servers.dat"; do
-        [ -s "$known" ] || continue
-        cmp -s "$known" "$dat" && return 0
-      done
-      marker='Deriv' ;;
-    FBS) marker='FBS' ;;
-    EXNESS) marker='Exness' ;;
-    HFM) marker='HFM' ;;
-    *) return 1 ;;
-  esac
-  strings -e l "$dat" 2>/dev/null | grep -qi "$marker" && return 0
-  strings -a "$dat" 2>/dev/null | grep -qi "$marker"
+  mt5_dir_has_trusted_servers_dat "$dir" "$broker"
 }
 
 # True when this folder carries a server list of any of the four brokers.
@@ -613,11 +624,15 @@ mt5_seed_server_files_from_dir() {
   [ -s "$src_dir/servers.dat" ] || return 1
   # The official installer writes "Config" with a capital C; older terminals
   # read "config". Write both so either build finds the real list, but never
-  # replace a real 47K Config file with the smaller bundled copy.
+  # replace a trusted Deriv list (readable labels or the bundled file) with
+  # the smaller bundled copy. A large generic file is not trusted and is
+  # replaced: size alone used to preserve the ~48K MetaQuotes catalogue.
+  # Decide once, before writing: after the first copy the seeded file itself
+  # would look trusted and the generic file in the other case would survive.
+  existing="$(mt5_trusted_servers_dat_in "$dest_dir" DERIV || true)"
   for cfg in "$dest_dir/config" "$dest_dir/Config"; do
     mkdir -p "$cfg" || return 1
-    existing="$(mt5_servers_dat_in "$dest_dir" || true)"
-    if [ -n "$existing" ] && [ "$(stat -c%s "$existing" 2>/dev/null || echo 0)" -ge 30000 ]; then
+    if [ -n "$existing" ]; then
       if [ "$existing" != "$cfg/servers.dat" ]; then
         cp -f "$existing" "$cfg/servers.dat" || return 1
       fi

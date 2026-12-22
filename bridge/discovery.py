@@ -129,7 +129,8 @@ def _select(bridges: list[dict], broker: str = "DERIV", mode: str = "DEMO") -> d
         and row.get("broker") == broker
         and row.get("mode") == mode
         and row.get("connected") is True
-        and row.get("trade_allowed") is True
+        # trade_allowed is false before START; selection is connected-only,
+        # trade_allowed is reported and enforced at START, not discovery.
         and isinstance(row.get("heartbeat_age_seconds"), int)
         and row["heartbeat_age_seconds"] <= SELECTION_TTL_SECONDS
         and str(row.get("url") or "").startswith("https://")
@@ -302,7 +303,7 @@ def discovery_claim(payload: dict):
     if not row:
         raise HTTPException(404, detail={"code": "DISCOVERY_BRIDGE_NOT_FOUND"})
     public = _public_row(bridge_id, row)
-    if public["status"] != "ONLINE" or not public["connected"] or not public["trade_allowed"]:
+    if public["status"] != "ONLINE" or not public["connected"]:  # trade_allowed enforced at START
         raise HTTPException(409, detail={"code": "DISCOVERY_BRIDGE_NOT_READY"})
     token_enc = str(row.get("token_enc") or "")
     if not token_enc:

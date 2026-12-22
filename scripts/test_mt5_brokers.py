@@ -666,33 +666,72 @@ def test_program_log_proof_fast_path_does_not_kill_terminal(tmp_path):
         proc.kill()
 
 
-def test_capital_config_servers_dat_is_found_and_not_overwritten(tmp_path):
+def test_generic_large_servers_dat_is_not_trusted_and_is_reseeded(tmp_path):
+    """A ~48K generic MetaQuotes servers.dat has no broker labels. Size alone
+    used to mark it trusted, so setup said DERIV "has servers" with an empty
+    label list and never seeded the real list. Only broker labels or a
+    byte-match with the bundled official file count now."""
     repo = tmp_path / "repo"
     terminal = tmp_path / "home/.wine/drive_c/Program"
     terminal.mkdir(parents=True)
     (terminal / "terminal64.exe").write_text("")
-    real = b"R" * 47000
+    generic = _servers_dat(["MetaQuotes-Demo", "Copyright MetaQuotes"])
+    generic += b"\0" * (48000 - len(generic))
     (terminal / "Config").mkdir()
-    (terminal / "Config/servers.dat").write_bytes(real)
+    (terminal / "Config/servers.dat").write_bytes(generic)
     bundled = repo / "scripts/lightning/deriv-servers"
     bundled.mkdir(parents=True)
     (bundled / "servers.dat").write_bytes(b"B" * 21880)
     shutil.copy(LIGHTNING / "mt5_brokers.sh", repo / "scripts/lightning/mt5_brokers.sh")
 
     script = f'''
-set -e
 ROOT="{repo}"
 WINEPREFIX="{tmp_path}/home/.wine"
 . "{repo}/scripts/lightning/mt5_brokers.sh"
-mt5_servers_dat_in "{terminal}"
-mt5_broker_has_servers DERIV
-mt5_seed_server_files_from_dir "{bundled}" "{terminal}"
-stat -c%s "{terminal}/Config/servers.dat"
+if mt5_dir_has_trusted_servers_dat "{terminal}" DERIV; then echo TRUSTED; else echo UNTRUSTED; fi
+if mt5_broker_has_servers DERIV; then echo HAS; else echo NO_SERVERS; fi
+mt5_server_labels_in "{terminal}" DERIV | wc -l
+mt5_seed_server_files_from_dir "{bundled}" "{terminal}" || echo SEED_FAILED
+if mt5_dir_has_trusted_servers_dat "{terminal}" DERIV; then echo TRUSTED_AFTER_SEED; else echo UNTRUSTED_AFTER_SEED; fi
+if mt5_broker_has_servers DERIV; then echo HAS_AFTER_SEED; else echo NO_SERVERS_AFTER_SEED; fi
 '''
     out = subprocess.check_output(["bash", "-c", script], text=True).strip().splitlines()
-    assert out[0] == str(terminal / "Config/servers.dat")
-    assert out[-1] == "47000"
-    assert (terminal / "Config/servers.dat").read_bytes() == real
+    assert out == ["UNTRUSTED", "NO_SERVERS", "0", "TRUSTED_AFTER_SEED", "HAS_AFTER_SEED"], out
+    # The generic file is replaced in both cases, not preserved for its size.
+    assert (terminal / "Config/servers.dat").read_bytes() == b"B" * 21880
+    assert (terminal / "config/servers.dat").read_bytes() == b"B" * 21880
+
+
+def test_labelled_servers_dat_is_trusted_and_never_overwritten(tmp_path):
+    """Readable broker labels trust a file at any size, for that broker only,
+    and seeding/syncing must keep it instead of the bundled copy."""
+    repo = tmp_path / "repo"
+    terminal = tmp_path / "home/.wine/drive_c/Program Files/Deriv MT5"
+    (terminal / "config").mkdir(parents=True)
+    (terminal / "terminal64.exe").write_text("")
+    labelled = _servers_dat(["Deriv-Demo", "Deriv-Server"])
+    (terminal / "config/servers.dat").write_bytes(labelled)
+    generic = b"G" * 48000
+    (terminal / "Config").mkdir()
+    (terminal / "Config/servers.dat").write_bytes(generic)
+    bundled = repo / "scripts/lightning/deriv-servers"
+    bundled.mkdir(parents=True)
+    (bundled / "servers.dat").write_bytes(b"B" * 21880)
+    shutil.copy(LIGHTNING / "mt5_brokers.sh", repo / "scripts/lightning/mt5_brokers.sh")
+
+    script = f'''
+ROOT="{repo}"
+WINEPREFIX="{tmp_path}/home/.wine"
+. "{repo}/scripts/lightning/mt5_brokers.sh"
+if mt5_dir_has_trusted_servers_dat "{terminal}" DERIV; then echo DERIV_TRUSTED; else echo DERIV_UNTRUSTED; fi
+if mt5_dir_has_trusted_servers_dat "{terminal}" FBS; then echo FBS_TRUSTED; else echo FBS_UNTRUSTED; fi
+mt5_seed_server_files_from_dir "{bundled}" "{terminal}" || echo SEED_FAILED
+mt5_sync_servers_dat "{terminal}" DERIV || echo SYNC_FAILED
+'''
+    out = subprocess.check_output(["bash", "-c", script], text=True).strip().splitlines()
+    assert out == ["DERIV_TRUSTED", "FBS_UNTRUSTED"], out
+    assert (terminal / "config/servers.dat").read_bytes() == labelled
+    assert (terminal / "Config/servers.dat").read_bytes() == labelled
 
 
 def test_live_scan_only_attaches_the_analyzer_feed_ea_to_eurusd_h1():
