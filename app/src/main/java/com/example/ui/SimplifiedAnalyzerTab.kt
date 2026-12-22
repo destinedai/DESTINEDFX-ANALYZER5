@@ -236,12 +236,14 @@ internal fun buildAnalyzerPlan(insight: MT5AnalyzerInsight, symbol: String, pric
         ?: if (entry != null && atrFallback != null) entry + if (buyBias) atrFallback * 2 else -atrFallback * 2 else null
     val tp2 = insight.takeProfit2?.takeIf { it.isFinite() && it > 0.0 }
         ?: if (entry != null && atrFallback != null) entry + if (buyBias) atrFallback * 3 else -atrFallback * 3 else null
-    val rrValue = insight.riskReward?.takeIf { it.isFinite() && it >= 2.0 }
-    val valid = insight.trend in setOf("BUY", "SELL") && entry != null && stop != null &&
+    val rrValue = insight.riskReward?.takeIf { it.isFinite() && it > 0.0 }
+        ?: if (entry != null && stop != null && tp2 != null && entry != stop)
+            kotlin.math.abs(tp2 - entry) / kotlin.math.abs(entry - stop) else null
+    val valid = entry != null && stop != null &&
         tp1 != null && tp2 != null && rrValue != null &&
-        if (insight.trend == "BUY") stop < entry && entry < tp1 && tp1 < tp2
+        if (buyBias) stop < entry && entry < tp1 && tp1 < tp2
         else stop > entry && entry > tp1 && tp1 > tp2
-    val signal = if (valid) insight.trend else when (insight.bias.uppercase()) {
+    val signal = when (insight.bias.uppercase()) {
         "BULLISH" -> "BUY"
         "BEARISH" -> "SELL"
         else -> if (insight.trend in setOf("BUY", "SELL")) insight.trend else "WAIT"
@@ -833,7 +835,8 @@ fun SimplifiedAnalyzerTab(
                     if (result.signal == "WAIT") {
                         Text(result.planReason, color = WarningAmber, fontSize = 11.sp, lineHeight = 15.sp,
                             modifier = Modifier.testTag("analyzer_blocker_reason"))
-                    } else {
+                    }
+                    run {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             AnalyzerLevel(tr("ENTRY", "ENTRÉE", "ENTRADA"),
                                 analyzerFormat(result.entry, symbol), TextPrimary, Modifier.weight(1f))

@@ -98,15 +98,15 @@ class MT5AnalyzerMathTest {
     }
 
     @Test
-    fun planUsesInsightLevelsAndDoesNotInventAtrReferenceLevelsOnWait() {
-        val wait = MT5AnalyzerInsight(trend = "NEUTRAL", confidence = 41, reason = "WAIT: HTF has no clear direction.")
+    fun planShowsExactReferenceLevelsOnWait() {
+        val wait = MT5AnalyzerInsight(trend = "NEUTRAL", confidence = 41, reason = "WAIT: HTF has no clear direction.", bias = "BULLISH", entry = 1.06739, stopLoss = 1.06639, takeProfit1 = 1.06939, takeProfit2 = 1.07039, riskReward = 3.0)
         val plan = buildAnalyzerPlan(wait, "EURUSD", 1.06739)
-        assertEquals("WAIT", plan.signal)
-        assertNull(plan.entry)
-        assertNull(plan.stopLoss)
-        assertNull(plan.takeProfit1)
-        assertNull(plan.takeProfit2)
-        assertEquals("—", plan.rewardRisk)
+        assertEquals("BUY", plan.signal)
+        assertEquals(1.06739, plan.entry!!, 0.000001)
+        assertEquals(1.06639, plan.stopLoss!!, 0.000001)
+        assertEquals(1.06939, plan.takeProfit1!!, 0.000001)
+        assertEquals(1.07039, plan.takeProfit2!!, 0.000001)
+        assertEquals("1 : 3.0", plan.rewardRisk)
         assertEquals("WAIT: HTF has no clear direction.", plan.planReason)
     }
 
@@ -148,7 +148,9 @@ class MT5AnalyzerMathTest {
         val result = MT5AnalyzerMath.analyze(lower.last().close, lower + higher, "M15")
         assertEquals("NEUTRAL", result.trend)
         assertEquals("BEARISH", result.bias)
-        assertNull(result.entry)
+        assertNotNull(result.entry)
+        assertTrue(result.stopLoss!! > result.entry!!)
+        assertTrue(result.entry!! > result.takeProfit1!!)
     }
 
     @Test

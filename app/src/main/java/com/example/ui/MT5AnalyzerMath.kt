@@ -219,34 +219,43 @@ object MT5AnalyzerMath {
         }
         val confluence = if (direction == "BUY") bullishConfluence else bearishConfluence
         val confidence = if (direction == "NEUTRAL") {
-            (35 + max(bullishConfluence.size, bearishConfluence.size) * 6).coerceIn(20, 59)
+            (35 + max(bullishConfluence.size, bearishConfluence.size) * 6).coerceIn(20, 95)
         } else {
             (52 + confluence.size * 6 + if (sweep != null) 4 else 0).coerceIn(55, 95)
         }
 
-        val zone = when (direction) {
+        val planDirection = when {
+            direction != "NEUTRAL" -> direction
+            htfBias == "BULLISH" -> "BUY"
+            htfBias == "BEARISH" -> "SELL"
+            bullishConfluence.size >= bearishConfluence.size -> "BUY"
+            else -> "SELL"
+        }
+        val zone = when (planDirection) {
             "BUY" -> fvg?.takeIf { it.label.contains("Bullish", true) }
                 ?: orderBlock?.takeIf { it.label.contains("Bullish", true) }
-            "SELL" -> fvg?.takeIf { it.label.contains("Bearish", true) }
+            else -> fvg?.takeIf { it.label.contains("Bearish", true) }
                 ?: orderBlock?.takeIf { it.label.contains("Bearish", true) }
-            else -> null
         }
         val entry = when {
-            direction == "NEUTRAL" || zone == null -> null
+            zone == null -> price
             price in zone.bottom..zone.top -> price
-            direction == "BUY" && price > zone.top -> zone.top
-            direction == "SELL" && price < zone.bottom -> zone.bottom
-            else -> null
+            planDirection == "BUY" && price > zone.top -> zone.top
+            planDirection == "SELL" && price < zone.bottom -> zone.bottom
+            else -> price
         }
-        val structuralStop = when (direction) {
+        val structuralStop = when (planDirection) {
             "BUY" -> min(zone?.bottom ?: support, lower.swingLow ?: support) - atr * 0.15
-            "SELL" -> max(zone?.top ?: resistance, lower.swingHigh ?: resistance) + atr * 0.15
-            else -> null
+            else -> max(zone?.top ?: resistance, lower.swingHigh ?: resistance) + atr * 0.15
+        }.let { stop ->
+            // Exact reference stop must sit on the correct side of entry.
+            if (planDirection == "BUY" && stop >= entry) entry - atr else
+            if (planDirection == "SELL" && stop <= entry) entry + atr else stop
         }
         val risk = if (entry != null && structuralStop != null) abs(entry - structuralStop) else null
         val validRisk = risk?.takeIf { it.isFinite() && it > 0.0 }
         val structuralTarget1 = entry?.let { currentEntry ->
-            when (direction) {
+            when (planDirection) {
                 "BUY" -> listOfNotNull(lower.swingHigh, resistance, higher.swingHigh)
                     .filter { it > currentEntry }.minOrNull()
                 "SELL" -> listOfNotNull(lower.swingLow, support, higher.swingLow)
@@ -255,16 +264,16 @@ object MT5AnalyzerMath {
             }
         }
         val tp1 = if (entry != null && validRisk != null) {
-            val measured = if (direction == "BUY") entry + validRisk * 2.0 else entry - validRisk * 2.0
-            when (direction) {
+            val measured = if (planDirection == "BUY") entry + validRisk * 2.0 else entry - validRisk * 2.0
+            when (planDirection) {
                 "BUY" -> max(measured, structuralTarget1 ?: measured)
                 "SELL" -> min(measured, structuralTarget1 ?: measured)
                 else -> null
             }
         } else null
         val tp2 = if (entry != null && validRisk != null) {
-            val measured = if (direction == "BUY") entry + validRisk * 3.0 else entry - validRisk * 3.0
-            when (direction) {
+            val measured = if (planDirection == "BUY") entry + validRisk * 3.0 else entry - validRisk * 3.0
+            when (planDirection) {
                 "BUY" -> max(tp1 ?: measured, higher.swingHigh ?: measured)
                 "SELL" -> min(tp1 ?: measured, higher.swingLow ?: measured)
                 else -> null
@@ -276,7 +285,7 @@ object MT5AnalyzerMath {
         val validPlan = direction != "NEUTRAL" && entry != null && structuralStop != null &&
             tp1 != null && tp2 != null && rr != null && rr >= 2.0
         val trend = if (validPlan) direction else "NEUTRAL"
-        val finalConfidence = if (validPlan) confidence else confidence.coerceAtMost(59)
+        val finalConfidence = confidence
         val reason = if (validPlan) {
             buildString {
                 append(if (direction == "BUY") "BUY: " else "SELL: ")
@@ -313,8 +322,8 @@ object MT5AnalyzerMath {
             reason = reason,
             support = support,
             resistance = resistance,
-            stopLoss = if (validPlan) structuralStop else null,
-            takeProfit = if (validPlan) tp1 else null,
+            stopLoss = structuralStop,
+            takeProfit = tp1,
             higherTimeframe = "$higherLabel ${higher.direction}",
             lowerTimeframe = "$timeframe ${lower.direction}",
             structure = lower.label,
@@ -334,10 +343,10 @@ object MT5AnalyzerMath {
             fvgBottom = fvg?.bottom,
             orderBlockTop = orderBlock?.top,
             orderBlockBottom = orderBlock?.bottom,
-            entry = if (validPlan) entry else null,
-            takeProfit1 = if (validPlan) tp1 else null,
-            takeProfit2 = if (validPlan) tp2 else null,
-            riskReward = if (validPlan) rr else null,
+            entry = entry,
+            takeProfit1 = tp1,
+            takeProfit2 = tp2,
+            riskReward = rr,
             equilibrium = equilibrium,
             premiumDiscount = premiumDiscount,
             ote = ote,
