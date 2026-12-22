@@ -617,14 +617,30 @@ def discovery_registration_payload():
         login=login or str(proof.get('login') or '')
         server=server or str(proof.get('server') or '')
         mode=mode or str(proof.get('account_mode') or '').upper()
+    connected=bool(current.get('terminal_online') and current.get('terminal_connected'))
+    trade_allowed=bool(current.get('trade_allowed'))
+    if not connected:
+        # EA WebRequest is blocked under Wine; fresh file claim is heartbeat.
+        try:
+            profile_path=os.getenv('DESTINEDFX_FILE_BRIDGE_PROFILE',os.path.join(HOST_CONTROL_DIR,'ea_file_bridge.json'))
+            for profile in file_bridge.load_profiles(profile_path):
+                if profile.get('broker')!=broker or profile.get('mode')!=mode:
+                    continue
+                claim=file_bridge.claim_state(profile)
+                if claim.get('connected') and str(claim.get('login'))==login and str(claim.get('server'))==server:
+                    connected=True
+                    trade_allowed=bool(claim.get('trade_allowed'))
+                    break
+        except Exception:
+            pass
     return {
         'url':url,
         'broker':broker,
         'mode':mode,
         'login':login,
         'server':server,
-        'connected':bool(current.get('terminal_online') and current.get('terminal_connected')),
-        'trade_allowed':bool(current.get('trade_allowed')),
+        'connected':connected,
+        'trade_allowed':trade_allowed,
         'heartbeat':iso(),
         'pairing_token':token,
     }
