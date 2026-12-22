@@ -999,7 +999,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 )
                             } catch (first: Exception) {
                                 val raw = first.message.orEmpty()
-                                val recovering = raw.contains("BRIDGE_UNREACHABLE", true) ||
+                                val recovering = raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
                                     raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
                                     raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
                                     first is MT5RemoteBridgeClient.BridgeHttpException
@@ -1230,7 +1230,7 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
         raw.contains("server", true) -> "Wrong server. Choose the exact server for your broker and Demo/Live mode."
-        raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
+        raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
             raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
             raw.contains("CONFIGURATION_REQUIRED", true) ||
             raw.contains("PER_USER_TERMINAL_ISOLATION", true) ||

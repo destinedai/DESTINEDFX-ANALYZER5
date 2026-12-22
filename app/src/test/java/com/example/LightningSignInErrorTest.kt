@@ -21,6 +21,11 @@ class LightningSignInErrorTest {
         assertEquals("Reconnecting… check your internet and tap SIGN IN again.", message)
     }
 
+    @Test fun managementOriginErrorIsHumanNotMt5Said() {
+        val message = friendlyMt5LoginError(IllegalStateException("MANAGEMENT_API_ORIGIN is not configured in this APK."))
+        assertEquals("Reconnecting… check your internet and tap SIGN IN again.", message)
+    }
+
     @Test fun wrongPasswordStaysFriendly() {
         val message = friendlyMt5LoginError(
             MT5RemoteBridgeClient.BridgeHttpException(401, "AUTH_FAILED")

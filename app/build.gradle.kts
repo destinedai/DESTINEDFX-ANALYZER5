@@ -10,6 +10,9 @@ plugins {
   id("com.google.protobuf") version "0.10.1"
 }
 
+fun String?.usableOrigin(): String? = this?.trim()?.takeIf {
+  it.isNotBlank() && !it.contains("CONFIGURATION_REQUIRED", true) && !it.contains("placeholder", true)
+}
 val mt5ManagedServiceUrlFromGradle = providers.gradleProperty("mt5ManagedServiceUrl").orNull.orEmpty().trim()
 val mt5ManagedServiceUrlFromEnv = System.getenv("MT5_MANAGED_SERVICE_URL").orEmpty().trim()
 val mt5ManagedServiceUrlFromFile = rootProject.file(".env").takeIf { it.isFile }
@@ -20,21 +23,23 @@ val mt5ManagedServiceUrlFromFile = rootProject.file(".env").takeIf { it.isFile }
   ?.removeSurrounding("\"")
   ?.removeSurrounding("'")
   .orEmpty()
-val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.takeIf { it.isNotBlank() }
-  ?: mt5ManagedServiceUrlFromEnv.takeIf { it.isNotBlank() }
-  ?: mt5ManagedServiceUrlFromFile.takeIf { it.isNotBlank() }
+val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.usableOrigin()
+  ?: mt5ManagedServiceUrlFromEnv.usableOrigin()
+  ?: mt5ManagedServiceUrlFromFile.usableOrigin()
   ?: "https://destinedfx-managed-bridge.onrender.com"
 val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl.ifBlank { "__CONFIGURATION_REQUIRED__" }
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
-val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull?.trim()
-  ?.takeIf { it.isNotBlank() }
-  ?: System.getenv("MANAGEMENT_API_ORIGIN")?.trim()?.takeIf { it.isNotBlank() }
+val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull.usableOrigin()
+  ?: System.getenv("MANAGEMENT_API_ORIGIN").usableOrigin()
   ?: rootProject.file(".env").takeIf { it.isFile }?.readLines()
     ?.firstOrNull { it.trim().startsWith("MANAGEMENT_API_ORIGIN=") }
     ?.substringAfter("=")?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
-    ?.takeIf { it.isNotBlank() }
+    .usableOrigin()
   ?: "https://destinedfx-managed-bridge.onrender.com"
+require(managementApiOrigin.isNotBlank() && !managementApiOrigin.contains("CONFIGURATION_REQUIRED", true)) {
+  "MANAGEMENT_API_ORIGIN must be configured; empty/placeholder origin fails the build."
+}
 val managementApiOriginBuildValue = managementApiOrigin.replace("\\", "\\\\").replace("\"", "\\\"")
 val endpointLockRaw = providers.gradleProperty("destinedfxEndpointsLocked").orNull?.trim()
   ?: System.getenv("DESTINEDFX_ENDPOINTS_LOCKED")?.trim().orEmpty()
@@ -113,8 +118,8 @@ android {
     applicationId = "com.aistudio.destinedfx.qwvzxp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 63
-    versionName = "1.0.63"
+    versionCode = 64
+    versionName = "1.0.64"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "MT5_MANAGED_SERVICE_URL", "\"$mt5ManagedServiceUrlBuildValue\"")

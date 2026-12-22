@@ -32,7 +32,7 @@ class ManagementApiClient(
     ) : this({ origin }, tokens, http)
 
     private fun currentBaseUrl(): String =
-        validatedOrigin(originProvider()) ?: throw ManagementException(ManagementFailure.UNCONFIGURED, "MANAGEMENT_API_ORIGIN is not configured in this APK.")
+        validatedOrigin(originProvider()) ?: throw ManagementException(ManagementFailure.UNCONFIGURED, "Sign-in service is reconnecting. Tap SIGN IN again.")
 
     private fun verifiedBaseUrl(): String {
         val origin = currentBaseUrl()
@@ -229,9 +229,11 @@ class ManagementApiClient(
                 }
         } else {
             validatedOrigin(savedOrigin).takeIf { savedOrigin.isNotBlank() }
-                ?: validatedOrigin(buildOrigin).orEmpty()
+                ?: validatedOrigin(buildOrigin)
+                ?: DEFAULT_MANAGEMENT_API_ORIGIN
         }
 
+        const val DEFAULT_MANAGEMENT_API_ORIGIN = "https://destinedfx-managed-bridge.onrender.com"
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private const val EXPECTED_STEP_UP_ISSUER = "destinedfx-management"
         private const val EXPECTED_STEP_UP_AUDIENCE = "destinedfx-bridge"

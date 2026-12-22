@@ -53,6 +53,13 @@ class ManagementApiClientTest {
         )
     }
 
+    @Test fun emptyOrPlaceholderBuildOriginFallsBackToRender() {
+        assertEquals(ManagementApiClient.DEFAULT_MANAGEMENT_API_ORIGIN,
+            ManagementApiClient.resolveConfiguredOrigin("", "", locked = false))
+        assertEquals(ManagementApiClient.DEFAULT_MANAGEMENT_API_ORIGIN,
+            ManagementApiClient.resolveConfiguredOrigin("", "__CONFIGURATION_REQUIRED__", locked = false))
+    }
+
     @Test fun lockedBuildUsesOnlyVerifiedCodespacesManagementPortWhenCapabilityIsEnabled() {
         val codespaces = "https://steady-lizard-abc123-8010.app.github.dev"
         assertTrue(isCodespacesForwardedManagementApiOrigin(codespaces))
