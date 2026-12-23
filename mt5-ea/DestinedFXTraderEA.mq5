@@ -543,7 +543,7 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="SMC/ICT candle range unavailable";return false;}
  MqlTick q;if(!SymbolInfoTick(sym,q)||q.bid<=0||q.ask<=q.bid||!QuoteFresh(sym,q)){why="SMC/ICT missing/stale quote";return false;}
  double mid=(q.bid+q.ask)/2.0,spread=q.ask-q.bid;
- if(spread>0.35*atr){why="SMC/ICT spread too wide vs candle range";return false;}
+ if(spread>0.20*atr){why="SMC/ICT spread too wide vs candle range";return false;}
  // dealing range + swings (confirmed pivots, closed candles only)
  double rangeHi=-DBL_MAX,rangeLo=DBL_MAX;for(int i=0;i<40;i++){rangeHi=MathMax(rangeHi,r[i].high);rangeLo=MathMin(rangeLo,r[i].low);}
  double eq=(rangeHi+rangeLo)/2.0;
@@ -556,14 +556,25 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  // recent displacement + BOS/CHOCH within last 6 closed candles
  int dispIdx=-1;bool dir=false,bos=false,choch=false;
  for(int i=0;i<=5;i++){
-  double body=MathAbs(r[i].close-r[i].open);if(body<0.55*atr)continue;
-  bool up=r[i].close>r[i].open&&r[i].close>lastSH;
-  bool down=r[i].close<r[i].open&&r[i].close<lastSL;
+  double body=MathAbs(r[i].close-r[i].open);if(body<0.70*atr)continue;
+  bool up=r[i].close>r[i].open&&r[i].close>lastSH+0.10*atr;
+  bool down=r[i].close<r[i].open&&r[i].close<lastSL-0.10*atr;
   if(up||down){dispIdx=i;dir=up;bos=true;
    choch=up?(prevSH>0&&lastSH<prevSH):(prevSL>0&&lastSL>prevSL);break;}
  }
  if(dispIdx<0){why="SMC/ICT waiting BOS/CHOCH displacement through swing";return false;}
  bull=dir;int score=3;string detail=(choch?"CHOCH":"BOS")+" displacement";
+ bool hh=prevSH>0&&lastSH>prevSH,hl=prevSL>0&&lastSL>prevSL,lh=prevSH>0&&lastSH<prevSH,ll=prevSL>0&&lastSL<prevSL;
+ bool structAligned=dir?(hh&&hl):(lh&&ll);
+ if(structAligned){score+=2;detail+=dir?" HH/HL":" LH/LL";}
+ // wick rejection: recent candle long wick against direction, close back in direction (wick-off)
+ bool wickReject=false;
+ for(int i=0;i<=5;i++){double rng=r[i].high-r[i].low;if(rng<0.5*atr)continue;
+  double lowerWick=MathMin(r[i].open,r[i].close)-r[i].low;
+  double upperWick=r[i].high-MathMax(r[i].open,r[i].close);
+  if(dir&&lowerWick>=0.45*rng&&r[i].close>r[i].open)wickReject=true;
+  if(!dir&&upperWick>=0.45*rng&&r[i].close<r[i].open)wickReject=true;}
+ if(wickReject){score+=2;detail+=" wick-rejection";}
  // FVG recent same direction + price mitigating CE
  bool fvg=false;double fvgLo=0,fvgHi=0;
  for(int i=0;i<=FVG_MAX_AGE&&i<80;i++){
@@ -604,8 +615,16 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  bool kz=IsKillzone(TimeGMT());
  if(kz){score+=1;detail+=" killzone";}
  if(requireKillzone&&!kz){why="ICT Silver Bullet outside killzone ("+detail+")";return false;}
- g_confluenceScore=MathMin(100.0,score*9.0);g_confluenceDetail=detail;
- if(score<7){why="SMC/ICT confluence "+IntegerToString(score)+"/13 waiting: "+detail;return false;}
+ g_confluenceScore=MathMin(100.0,score*6.0);g_confluenceDetail=detail;
+ // Calculative gates: no chase. Price must sit at a POI (FVG CE mitigation or
+ // OB/breaker retest) in discount/premium, with sweep or wick rejection, and
+ // structure aligned (or CHOCH+sweep reversal). Liquidity draw must pay.
+ bool atPoi=fvgMit||breaker||(ob&&(dir?(mid<=obEdge+0.5*atr&&mid>=obExtreme-0.2*atr):(mid>=obEdge-0.5*atr&&mid<=obExtreme+0.2*atr)));
+ if(!atPoi){why="SMC/ICT waiting POI retest (FVG/OB), no chase: "+detail;return false;}
+ if(!pd){why="SMC/ICT waiting discount/premium entry: "+detail;return false;}
+ if(!sweep&&!wickReject){why="SMC/ICT waiting liquidity sweep or wick rejection: "+detail;return false;}
+ if(!structAligned&&!(choch&&sweep)){why="SMC/ICT structure HH/HL LH/LL not aligned: "+detail;return false;}
+ if(score<10){why="SMC/ICT confluence "+IntegerToString(score)+"/17 waiting: "+detail;return false;}
  // SL beyond invalidation: sweep extreme / OB extreme / swing, buffered
  double inval=dir?MathMin(lastSL,MathMin(ob?obExtreme:DBL_MAX,sweep?sweepExtreme:DBL_MAX))
                  :MathMax(lastSH,MathMax(ob?obExtreme:0,sweep?sweepExtreme:0));
@@ -615,8 +634,9 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  // TP: opposing liquidity pool if it pays >=2R, else QuoteSetup 2R stands
  double dist=MathAbs(entry-sl);
  double liqTp=dir?rangeHi:rangeLo;
- if(dir&&liqTp>=entry+2.0*dist)tp=liqTp;
- if(!dir&&liqTp<=entry-2.0*dist)tp=liqTp;
+ double drawR=dist>0?MathAbs(liqTp-entry)/dist:0;
+ if(drawR<2.5){why="SMC/ICT liquidity draw only "+DoubleToString(drawR,1)+"R, need 2.5R: "+detail;return false;}
+ tp=liqTp;detail+=" liquidity-draw "+DoubleToString(drawR,1)+"R";
  why="SMC/ICT "+detail+" score "+IntegerToString(score);
  return true;
 }
@@ -1190,7 +1210,7 @@ void ReconcilePhonePositionStopState(){
 
 
 void SetWait(string sym,string tf,string why){g_sigState="WAIT";g_sigExecutionState="NONE";g_sigCommandId="";g_sigSymbol=sym;g_sigTf=tf;g_sigDirection="";g_sigEntry=0;g_sigSL=0;g_sigTP=0;g_sigRisk=g_riskPercent;g_sigRequestedVolume=0;g_sigExecutedVolume=0;g_sigRationale=why;g_sigRetcode="";g_sigDeal="";g_sigOrder="";g_sigPosition="";g_lastReason=why;}
-void Scan(){if(!g_startupRecoveryReady){g_state="STOPPED";g_lastError="Startup broker snapshot and persisted journals are not reconciled; new orders withheld";return;}if(PhoneTradeOutcomeUnresolved()){g_state="STOPPED";g_lastError="Unresolved MT5 trade result; reconcile before any new order";return;}if(g_sigExecutionState=="POSITION_SL_MODIFY_INTENT"||g_sigCommandId!=""){g_lastError="Position protection request is being reconciled; new entries held until broker acknowledgement";return;}if(g_state!="RUNNING"||g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)return;if((g_sigExecutionState=="POSITION_SL_TIGHTENED"||g_sigExecutionState=="POSITION_SL_NOT_APPLIED")&&g_sigSubmittedAt>0&&TimeGMT()-g_sigSubmittedAt<30)return;if(g_sigOrder!=""&&g_sigExecutionState!="CLOSED_DEAL_RECONCILED"&&g_sigExecutionState!="CANCELLED_OR_EXPIRED"&&g_sigExecutionState!="REJECTED"&&g_sigExecutionState!="UNKNOWN_REQUIRES_RECONCILIATION"&&g_sigExecutionState!="FILLED_POSITION_NOT_FOUND")return;SetWait("","","Scanning market (chunked)");int _total=ArraySize(g_symbols);if(_total<=0)return;if(g_scanCursor>=_total)g_scanCursor=0;int _chunk=MathMin(_total,3);for(int _i=0;_i<_chunk;_i++){if(g_fileBridge)WriteClaimFile();int s=(g_scanCursor+_i)%_total;string sym=g_symbols[s];if(!SymbolSelect(sym,true)){SetWait(sym,"","Symbol unavailable");continue;}for(int t=0;t<ArraySize(g_tfs);t++){ENUM_TIMEFRAMES tf=ParseTF(g_tfs[t]);string why;bool bull;double en,sl,tp;datetime bt;if(!FindStrategySetup(sym,tf,bull,en,sl,tp,why,bt)){SetWait(sym,g_tfs[t],why);continue;}if(!ConfirmHigherTimeframeDirection(sym,tf,bull,why)){SetWait(sym,g_tfs[t],why);continue;}string key=SignalKey(sym,tf,bt);g_sigSymbol=sym;g_sigTf=g_tfs[t];g_sigDirection=bull?"BUY":"SELL";g_sigEntry=en;g_sigActualEntry=0;g_sigSubmittedAt=0;g_sigOpenedAt=0;g_sigSL=sl;g_sigTP=tp;g_sigRisk=g_riskPercent;g_sigRationale="Eligible "+g_strategy+" closed-candle setup";g_sigConfidence=SignalConfidence(sym,tf,bull,en,sl,tp);if(Seen(key)){SetWait(sym,g_tfs[t],"Duplicate signal suppressed");continue;}bool accepted=Place(sym,tf,bull,en,sl,tp,bt,key);if(accepted)return;if(!accepted){g_sigState="REJECTED";g_sigRationale=g_lastReason;g_sigRetcode=IntegerToString((int)trade.ResultRetcode());g_sigDeal=(string)trade.ResultDeal();}}}g_scanCursor=(g_scanCursor+_chunk)%_total;}
+void Scan(){if(!g_startupRecoveryReady){g_state="STOPPED";g_lastError="Startup broker snapshot and persisted journals are not reconciled; new orders withheld";return;}if(PhoneTradeOutcomeUnresolved()){g_state="STOPPED";g_lastError="Unresolved MT5 trade result; reconcile before any new order";return;}if(g_sigExecutionState=="POSITION_SL_MODIFY_INTENT"||g_sigCommandId!=""){g_lastError="Position protection request is being reconciled; new entries held until broker acknowledgement";return;}if(g_state!="RUNNING"||g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)return;if((g_sigExecutionState=="POSITION_SL_TIGHTENED"||g_sigExecutionState=="POSITION_SL_NOT_APPLIED")&&g_sigSubmittedAt>0&&TimeGMT()-g_sigSubmittedAt<30)return;if(g_sigOrder!=""&&g_sigExecutionState!="CLOSED_DEAL_RECONCILED"&&g_sigExecutionState!="CANCELLED_OR_EXPIRED"&&g_sigExecutionState!="REJECTED"&&g_sigExecutionState!="UNKNOWN_REQUIRES_RECONCILIATION"&&g_sigExecutionState!="FILLED_POSITION_NOT_FOUND")return;SetWait("","","Scanning market (chunked)");int _total=ArraySize(g_symbols);if(_total<=0)return;if(g_scanCursor>=_total)g_scanCursor=0;int _chunk=MathMin(_total,3);double _bestScore=-1;string _bestSym="",_bestTf="",_bestKey="";bool _bestBull=false;double _bestEn=0,_bestSl=0,_bestTp=0;datetime _bestBt=0;ENUM_TIMEFRAMES _bestTfEnum=PERIOD_CURRENT;for(int _i=0;_i<_chunk;_i++){if(g_fileBridge)WriteClaimFile();int s=(g_scanCursor+_i)%_total;string sym=g_symbols[s];if(!SymbolSelect(sym,true)){SetWait(sym,"","Symbol unavailable");continue;}for(int t=0;t<ArraySize(g_tfs);t++){ENUM_TIMEFRAMES tf=ParseTF(g_tfs[t]);string why;bool bull;double en,sl,tp;datetime bt;if(!FindStrategySetup(sym,tf,bull,en,sl,tp,why,bt)){SetWait(sym,g_tfs[t],why);continue;}if(!ConfirmHigherTimeframeDirection(sym,tf,bull,why)){SetWait(sym,g_tfs[t],why);continue;}string key=SignalKey(sym,tf,bt);if(Seen(key)){SetWait(sym,g_tfs[t],"Duplicate signal suppressed");continue;}double _candScore=g_confluenceScore;if(_candScore>_bestScore){_bestScore=_candScore;_bestSym=sym;_bestTf=g_tfs[t];_bestTfEnum=tf;_bestBull=bull;_bestEn=en;_bestSl=sl;_bestTp=tp;_bestBt=bt;_bestKey=key;SetWait(sym,g_tfs[t],"Best pair candidate "+sym+" score "+DoubleToString(_candScore,0));}}}g_scanCursor=(g_scanCursor+_chunk)%_total;if(_bestSym!=""){g_sigSymbol=_bestSym;g_sigTf=_bestTf;g_sigDirection=_bestBull?"BUY":"SELL";g_sigEntry=_bestEn;g_sigActualEntry=0;g_sigSubmittedAt=0;g_sigOpenedAt=0;g_sigSL=_bestSl;g_sigTP=_bestTp;g_sigRisk=g_riskPercent;g_sigRationale="Best pair "+_bestSym+" "+g_strategy+" closed-candle setup"+" score "+DoubleToString(_bestScore,0);g_sigConfidence=SignalConfidence(_bestSym,_bestTfEnum,_bestBull,_bestEn,_bestSl,_bestTp);bool accepted=Place(_bestSym,_bestTfEnum,_bestBull,_bestEn,_bestSl,_bestTp,_bestBt,_bestKey);if(!accepted){g_sigState="REJECTED";g_sigRationale=g_lastReason;g_sigRetcode=IntegerToString((int)trade.ResultRetcode());g_sigDeal=(string)trade.ResultDeal();}}}
 bool Ack(string id,string outcome,string msg,string resultJson){if(resultJson==""){for(int i=0;i<ArraySize(g_processed);i++)if(g_processed[i]==id){resultJson=g_ackResults[i];break;}}if(resultJson=="")resultJson="[]";string b=StringFormat("{\"outcome\":\"%s\",\"state\":\"%s\",\"message\":\"%s\",\"results\":%s}",outcome,g_state,Esc(msg),resultJson);string response=Api("POST","/v1/terminal/commands/"+id+"/ack",b);return response!=""&&StringFind(response,"\"acknowledged\":true")>=0;}
 bool SaveCursor(){return AtomicWrite("DestinedFX_cursor.txt",IntegerToString(g_cursor));}
 bool PersistProcessed(){string text="";for(int i=0;i<ArraySize(g_processed);i++)text+=g_processed[i]+"|"+g_ackOutcomes[i]+"|"+g_ackMessages[i]+"|"+g_ackResults[i]+"\n";return AtomicWrite("DestinedFX_processed.txt",text);}

@@ -130,7 +130,7 @@ def test_bot_brain_scans_independently_after_start_without_analyzer_dependency()
     assert 'action=="STOP"' in source
     assert "void Scan()" in source and "Scan();" in timer
     assert "FindStrategySetup(sym,tf" in source
-    assert "if(accepted)return;" in source
+    assert "_bestScore" in source  # best-pair ranking before Place
 
 
 def test_bot_auto_market_watch_scan_expands_real_broker_symbols():
@@ -697,4 +697,6 @@ def test_smc_ict_concept_engine_no_indicators_and_signed_profit_r():
     assert "double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist" in source
     assert "MathAbs(cur-openPrice)/riskDist" not in source
     assert "DFX_RISK_" in source  # original risk persisted across BE/trailing
-    assert "score<7" in source
+    assert "score<10" in source
+    for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","Best pair candidate"]:
+        assert gate in source, gate
