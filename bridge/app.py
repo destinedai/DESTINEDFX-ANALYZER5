@@ -793,6 +793,26 @@ def _file_claim_match(broker,mode,login,server):
     if not prof or not prof.get('command_path'): return None,None
     return state,prof
 
+def _host_credential_password(broker,mode,login,server):
+    """Password the host terminal was authorized with, if a host secret file
+    exists for exactly this broker/mode/login/server. Never logged."""
+    name=f"{str(broker).lower()}-{str(mode).lower()}.ini"
+    roots=[os.getenv('MT5_SECRETS_DIR',''),str(Path(DB_PATH).parent/'secrets'),str(Path.cwd()/'.data'/'secrets')]
+    for root in roots:
+        if not root: continue
+        path=Path(root)/name
+        try:
+            if path.is_symlink() or not path.is_file(): continue
+            vals={}
+            for line in path.read_text(encoding='utf-8',errors='ignore').splitlines():
+                if '=' in line:
+                    k,v=line.split('=',1); vals[k.strip().upper()]=v.strip()
+            if vals.get('LOGIN')==str(login) and vals.get('SERVER')==str(server) and vals.get('PASSWORD'):
+                return vals['PASSWORD']
+        except OSError:
+            continue
+    return None
+
 def _file_trade_ready(claim):
     return bool(claim and claim.get('connected') and claim.get('terminal_trade_allowed')
         and claim.get('mql_trade_allowed') and claim.get('account_trade_allowed')
@@ -2816,6 +2836,11 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
             raise HTTPException(503,detail={'code':'PER_USER_TERMINAL_ISOLATION_REQUIRED','message':'Isolation attestation does not match the selected account'})
     elif not _isolation_evidence_verified():
         isolation_pending=True
+    _claim_pre,_prof_pre=_file_claim_match(brand,x.account_mode or '',x.login,x.server)
+    if _claim_pre:
+        _host_pw=_host_credential_password(brand,x.account_mode or '',x.login,x.server)
+        if _host_pw is not None and not secrets.compare_digest(_host_pw,x.password):
+            raise HTTPException(401,detail={'code':'WRONG_CREDENTIALS','message':'Password not matched for this account'})
     with tx(True) as c:
         active_job=c.execute(
             """SELECT id,status FROM worker_jobs

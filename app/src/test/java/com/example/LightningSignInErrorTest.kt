@@ -30,7 +30,12 @@ class LightningSignInErrorTest {
         val message = friendlyMt5LoginError(
             MT5RemoteBridgeClient.BridgeHttpException(401, "AUTH_FAILED")
         )
-        assertEquals("Wrong login, password, or server. Check and try again.", message)
+        assertEquals("Password not matched. Check your login ID, password and server, then try again.", message)
+    }
+
+    @Test fun invalidResponseIsHumanNotMt5Said() {
+        val message = friendlyMt5LoginError(IllegalStateException("INVALID_RESPONSE"))
+        assertEquals("Reconnecting… check your internet and tap SIGN IN again.", message)
     }
 
     @Test fun httpFailureShowsCleanReconnectingMessage() {

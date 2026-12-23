@@ -681,7 +681,6 @@ class MT5RemoteBridgeClient(
         ownerBootstrapCode: String = ""
     ): Snapshot {
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
-        val managementIdentityAssertion = managementIdentityAssertionProvider?.invoke().orEmpty()
         require(accessType == "MASTER" || accessType == "INVESTOR")
         require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
         require(consent) { "Explicit consent is required before sending broker credentials." }
@@ -703,7 +702,7 @@ class MT5RemoteBridgeClient(
         }
 
         val configuredOrigin = baseUrl()
-        val lightningCandidate = configuredOrigin.isBlank() || isLightningBridgeOrigin(configuredOrigin)
+        val lightningCandidate = configuredOrigin.isBlank() || isLightningBridgeOrigin(configuredOrigin) || configuredOrigin.equals(RENDER_SUPPORT_DEFAULT_ORIGIN, true)
         val lightningHost = if (lightningCandidate) {
             ensureReachableLightningBridge().also {
                 if (!it) throw IllegalStateException(
@@ -711,6 +710,11 @@ class MT5RemoteBridgeClient(
                 )
             }
         } else false
+        // Render is discovery-only and cannot issue management assertions;
+        // tunnel/Lightning hosts authenticate with the host-issued pairing
+        // token, so only fetch an assertion for non-lightning hosts.
+        val managementIdentityAssertion = if (lightningHost) "" else
+            runCatching { managementIdentityAssertionProvider?.invoke().orEmpty() }.getOrDefault("")
         if (!lightningHost) {
             require(managedConfigured()) { "CONFIGURATION_REQUIRED" }
             require(managementIdentityAssertion.length >= 100) {
@@ -1827,7 +1831,7 @@ class MT5RemoteBridgeClient(
                         }
                     }
                     if (secrets.isMT5BridgeAutoPaired(profile)) {
-                        val identity = managementIdentityAssertionProvider?.invoke().orEmpty()
+                        val identity = runCatching { managementIdentityAssertionProvider?.invoke().orEmpty() }.getOrDefault("")
                         val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
                         if (identity.length in 100..8192 && deviceId.isNotBlank()) {
                             autoPairWithIdentity(deviceId, identity)
