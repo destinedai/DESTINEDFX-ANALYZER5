@@ -137,6 +137,32 @@ def test_lightning_auto_pairing_feeds_app_and_ea(monkeypatch, tmp_path):
     assert ea.json()['pairing_code']
 
 
+def test_auto_pairing_after_revocation_mints_fresh_pairing(monkeypatch, tmp_path):
+    monkeypatch.setenv('CREDENTIALS_FERNET_KEY', AUTO_PAIR_TEST_FERNET_KEY)
+    monkeypatch.setattr(app, 'PAIRING_STATE_FILE', str(tmp_path / 'pairing.json'))
+    monkeypatch.setattr(app, 'AUTO_PAIRING_STATE', {})
+    assert app.auto_pair_on_boot() is True
+    first = client.get('/v1/pairing/auto').json()
+    revoked = client.delete(
+        '/v1/app/pairing',
+        headers={'Authorization': 'Bearer ' + first['pairing_token']},
+    )
+    assert revoked.status_code == 200
+    # The revoked token must stay rejected...
+    assert client.get(
+        '/v1/app/state',
+        headers={'Authorization': 'Bearer ' + first['pairing_token']},
+    ).status_code == 401
+    # ...and auto-pair must mint a fresh pairing, not reissue the dead token.
+    second = client.get('/v1/pairing/auto').json()
+    assert second['pairing_id'] != first['pairing_id']
+    assert second['pairing_token'] != first['pairing_token']
+    assert client.get(
+        '/v1/app/state',
+        headers={'Authorization': 'Bearer ' + second['pairing_token']},
+    ).status_code == 200
+
+
 def test_mt5_server_catalog_returns_only_terminal_reported_labels(monkeypatch):
     calls=[]
     def fake_catalog(broker, mode, query):

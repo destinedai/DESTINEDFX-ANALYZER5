@@ -1268,6 +1268,12 @@ def ensure_auto_pairing(force=False):
         state=_read_pairing_state()
         pairing_id=str(state.get('pairing_id') or '')
         row=c.execute('SELECT * FROM pairings WHERE id=?',(pairing_id,)).fetchone() if pairing_id else None
+        if row is not None and row['revocation_pending']:
+            # A revoked pairing can never authenticate again (auth() rejects
+            # it), so reissuing its token strands sign-in on 401 forever.
+            # Mint a fresh pairing; the revoked row stays for status checks.
+            row=None
+            pairing_id=''
         token_value=''
         if row is not None and state.get('token_enc'):
             try:
