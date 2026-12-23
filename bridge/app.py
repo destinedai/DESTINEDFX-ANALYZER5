@@ -782,6 +782,22 @@ def _file_state_for_profile(profile):
         state=_FILE_EA_STATE.get(profile)
         return dict(state) if state else None
 
+def _file_claim_match(broker,mode,login,server):
+    """Fresh validated file claim for exactly this broker/mode/login/server."""
+    _file_bridge_tick()
+    profile=f"{str(broker).upper()}_{str(mode).upper()}"
+    state=_file_state_for_profile(profile)
+    if not state or not state.get('connected'): return None,None
+    if str(state.get('login'))!=str(login) or str(state.get('server'))!=str(server): return None,None
+    prof=next((x for x in file_bridge.load_profiles(_FILE_BRIDGE_PROFILE_PATH) if x['profile']==profile),None)
+    if not prof or not prof.get('command_path'): return None,None
+    return state,prof
+
+def _file_trade_ready(claim):
+    return bool(claim and claim.get('connected') and claim.get('terminal_trade_allowed')
+        and claim.get('mql_trade_allowed') and claim.get('account_trade_allowed')
+        and claim.get('account_trade_expert'))
+
 async def _file_bridge_guard():
     while True:
         try:
@@ -2831,14 +2847,17 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
         else:
             c.execute('INSERT INTO managed_accounts(pairing_id,login_enc,server_enc,password_enc,access_type,revoked,account_mode,broker_brand,cost_model,commission_per_lot,cost_evidence,credential_generation) VALUES(?,?,?,?,?,0,?,?,?,?,?,?)',(p['id'],*values[:-1]))
         c.execute('UPDATE pairings SET code_hash=?,expires=?,consumed=0,terminal_hash=NULL,terminal_id=NULL,instance_id=NULL,account=NULL,heartbeat=NULL,live_authorized_until=NULL,live_authorized_login=NULL,live_authorized_server=NULL WHERE id=?',(digest(pairing_code),t+CONNECT_JOB_TTL_SECONDS,p['id']))
+        _claim,_prof=_file_claim_match(brand,x.account_mode or '',x.login,x.server)
+        _job_status='READY' if _claim else ('QUEUED' if attestation or _isolation_evidence_verified() else 'AWAITING_ATTESTATION')
+        if _claim: isolation_pending=False
         c.execute("INSERT INTO worker_jobs(id,pairing_id,kind,status,created,requested_account_mode) VALUES(?,?,'PROVISION',?,?,?)",
-                  (job_id, p['id'], 'QUEUED' if attestation or _isolation_evidence_verified() else 'AWAITING_ATTESTATION', t, x.account_mode))
+                  (job_id, p['id'], _job_status, t, x.account_mode))
         if attestation:
             updated=c.execute("UPDATE worker_attestations SET used=1,job_id=? WHERE id=? AND used=0",
                               (job_id,attestation['id']))
             if updated.rowcount != 1:
                 raise HTTPException(409,'Isolation attestation was consumed concurrently')
-    return {'job_id':job_id,'status':'AWAITING_WORKER_ATTESTATION' if isolation_pending else 'QUEUED'}
+    return {'job_id':job_id,'status':'READY' if _claim else ('AWAITING_WORKER_ATTESTATION' if isolation_pending else 'QUEUED')}
 
 
 @app.post('/v1/operator/workers',status_code=201)
@@ -4575,15 +4594,15 @@ def state(authorization:str|None=Header(default=None)):
             for profile in file_bridge.load_profiles(profile_path):
                 claim=file_bridge.claim_state(profile)
                 if claim.get('connected') and claim.get('balance') is not None:
-                    beat={'timestamp':iso(),'state':'ONLINE','terminal_connected':True,
+                    beat={'timestamp':iso(),'state':claim.get('ea_state') if claim.get('ea_state') in ('READY','RUNNING','PAUSED','STOPPED','ERROR') else 'READY','terminal_connected':True,
                           'trade_allowed':bool(claim.get('trade_allowed')),
                           'account':{'login':claim.get('login'),'server':claim.get('server'),
                                      'company':claim.get('company') or '','currency':claim.get('currency') or '',
                                      'account_mode':claim.get('account_mode') or claim.get('mode'),
                                      'balance':claim.get('balance'),'equity':claim.get('equity'),
-                                     'margin':claim.get('balance'),'free_margin':claim.get('equity')},
-                          'configuration':{},'last_signal':None,'last_error':'',
-                          'open_positions':[],'active_orders':[],'closed_deals':[],
+                                     'margin':claim.get('margin') if claim.get('margin') is not None else 0,'free_margin':claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity')},
+                          'configuration':{},'last_signal':None,'last_error':claim.get('last_error') or '',
+                          'open_positions':claim.get('positions') or [],'active_orders':[],'closed_deals':claim.get('closed_deals') or [],
                           'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
                           'active_chart_symbol':'','active_chart_timeframe':'M15',
                           'broker_quotes':[],'broker_candles':[]}
@@ -5962,7 +5981,43 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     if x.action in POSITION_MANAGEMENT_ACTIONS: return issue_position_stop_command(x,p)
     if x.action not in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP','SET_ANALYZER_CHART'): raise HTTPException(422,'Invalid action')
     with tx() as c:
-        m=c.execute('SELECT access_type,revoked,account_mode FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+        m=c.execute('SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+    if x.action in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP') and m and not m['revoked']:
+        try:
+            _fernet,_=managed_config()
+            _login=_fernet.decrypt(m['login_enc']).decode(); _server=_fernet.decrypt(m['server_enc']).decode()
+        except Exception:
+            _login=_server=''
+        _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server) if _login else (None,None)
+        if _claim:
+            if x.action in ('START','RESUME'):
+                if m['account_mode']=='LIVE' and x.config.get('scan_only') is not True: require_main_live_execution()
+                if not _file_trade_ready(_claim):
+                    raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then tap START again')
+                if not (_claim.get('balance') or 0)>0:
+                    raise HTTPException(409,'Account balance is not available from the terminal yet')
+            _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
+            with tx(True) as c:
+                c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
+                _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+            if not _r['ack']:
+                file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':x.action in ('START','RESUME'),'config':x.config,'issued_at':int(time.time())})
+                _want={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','EMERGENCY_STOP':'STOPPED'}[x.action]
+                _ack=None
+                for _ in range(40):
+                    time.sleep(0.25)
+                    _claim2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
+                    if _claim2 and _claim2.get('ea_state')==_want:
+                        if x.action in ('STOP','EMERGENCY_STOP') and (_claim2.get('open_positions') or 0)>0: continue
+                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge; open_positions={_claim2.get('open_positions') or 0} balance={_claim2.get('balance')}"}
+                        break
+                    if _claim2 and x.action in ('START','RESUME') and _claim2.get('ea_state')=='STOPPED' and _claim2.get('last_error'):
+                        _ack={'outcome':'REJECTED','state':'STOPPED','message':str(_claim2.get('last_error'))[:240]}; break
+                if _ack:
+                    with tx(True) as c:
+                        c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',(json.dumps(_ack,separators=(',',':')),_r['id']))
+                        _r=c.execute('SELECT * FROM commands WHERE id=?',(_r['id'],)).fetchone()
+            return {'id':_r['id'],'request_id':_r['request_id'],'action':_r['action'],'config':json.loads(_r['config']),'status':'acknowledged' if _r['ack'] else 'queued'}
     if x.action in ('START','RESUME'):
         if not m: raise HTTPException(409,'Managed account provisioning is required before trading can be enabled')
         # Scan-only is the zero-balance LIVE mode: the EA may scan every

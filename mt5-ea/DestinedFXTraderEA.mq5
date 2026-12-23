@@ -1552,8 +1552,8 @@ bool WriteClaimFile(){
    long claimTsGmt=(long)TimeGMT();
    long tsLocal=(long)TimeLocal();
    long nextTick=g_claimTick+1;
-   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"claim_ts\":%I64d,\"claim_ts_gmt\":%I64d,\"tick_count\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(actualMode),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false");
+   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"claim_ts\":%I64d,\"claim_ts_gmt\":%I64d,\"tick_count\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s,\"ea_state\":\"%s\",\"margin\":%.2f,\"free_margin\":%.2f,\"last_error\":\"%s\",\"positions\":%s,\"closed_deals\":%s}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(actualMode),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false",Esc(g_state),AccountInfoDouble(ACCOUNT_MARGIN),AccountInfoDouble(ACCOUNT_MARGIN_FREE),Esc(g_lastError),PositionsJson(),DealsJson());
    bool ok=AtomicWrite(InpFileClaim,body);
    if(ok){
       g_claimTick=nextTick;
@@ -1580,10 +1580,20 @@ void PollFileCommand(){
    if(action=="START"||action=="RESUME"||action=="ENABLE_TRADING"){
       g_tradingEnabled=(requested!="false");
       if(!g_configValid)g_tradingEnabled=false;
-      if(g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&(action=="START"||action=="RESUME"))g_state="RUNNING";
+      string cfgobj=ConfigObject(body);
+      if(cfgobj!=""&&cfgobj!="{}"){
+         string why;string syms[],tfs[];double risk,daily;int concurrent;
+         if(!ValidConfig(cfgobj,syms,tfs,risk,daily,concurrent,why)||!ExpandMarketWatchSymbols(syms,why)){
+            g_tradingEnabled=false;g_state="STOPPED";g_lastError=why;
+         }else{ArrayCopy(g_symbols,syms);ArrayCopy(g_tfs,tfs);g_riskPercent=risk;g_dailyLossPercent=daily;g_maxConcurrent=concurrent;}
+      }
+      if(g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&(action=="START"||action=="RESUME")){
+         if(!RiskDayOK()){g_tradingEnabled=false;g_state="STOPPED";g_lastError="DAILY RISK GUARD: START blocked";}
+         else{g_state="RUNNING";g_lastError="";}
+      }else if(action=="START"||action=="RESUME"){g_state="STOPPED";if(g_lastError=="")g_lastError="START blocked: terminal/account trade permission or config invalid";}
    }else if(action=="STOP"||action=="EMERGENCY_STOP"){
       g_tradingEnabled=false;
-      g_state="STOPPED";
+      string outcome,msg;StopAndCloseBotTrades(outcome,msg);
    }else if(action=="PAUSE"){
       g_tradingEnabled=false;
       g_state="PAUSED";

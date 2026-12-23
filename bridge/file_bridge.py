@@ -84,6 +84,10 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "tick_count": 0,
         "heartbeat_age_seconds": None,
         "open_positions": 0,
+        "positions": [],
+        "closed_deals": [],
+        "margin": None,
+        "free_margin": None,
         "scan_symbols": 0,
         "scan_only": False,
         "last_error": "",
@@ -132,6 +136,11 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         tick_count = int(claim.get("tick_count", 0) or 0)
     except (TypeError, ValueError):
         tick_count = 0
+    positions = claim.get("positions") if isinstance(claim.get("positions"), list) else []
+    deals = claim.get("closed_deals") if isinstance(claim.get("closed_deals"), list) else []
+    ea_state = _text(claim.get("ea_state")).upper()
+    if ea_state not in ("READY", "RUNNING", "PAUSED", "STOPPED", "ERROR"):
+        ea_state = "ONLINE" if connected else "DEGRADED"
     base.update({
         "login": _text(claim.get("login")),
         "server": _text(claim.get("server")),
@@ -141,7 +150,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "company": _text(claim.get("company")),
         "currency": _text(claim.get("currency")),
         "connected": connected,
-        "ea_state": "ONLINE" if connected else "DEGRADED",
+        "ea_state": ea_state if connected else "DEGRADED",
         "trading_enabled": connected and bool(claim.get("trading_enabled", False)),
         "trade_allowed": connected and bool(claim.get("trade_allowed", False)),
         "terminal_trade_allowed": bool(claim.get("terminal_trade_allowed", False)),
@@ -153,7 +162,12 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "claim_ts": claim.get("claim_ts"),
         "claim_ts_gmt": claim.get("claim_ts_gmt"),
         "tick_count": tick_count,
-        "last_error": "",
+        "open_positions": len(positions),
+        "positions": positions[:50],
+        "closed_deals": deals[:100],
+        "margin": claim.get("margin"),
+        "free_margin": claim.get("free_margin"),
+        "last_error": _text(claim.get("last_error"))[:240],
     })
     return base
 
