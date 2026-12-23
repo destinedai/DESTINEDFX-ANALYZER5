@@ -230,7 +230,7 @@ internal fun botStartConfig(bot: BotStartConfiguration, brokerSymbols: List<Stri
         .put("symbols", botStartSymbols(bot.symbol, brokerSymbols))
         .put("timeframes", botStartTimeframes(bot.timeframe))
         .put("risk_percent", bot.riskPercent)
-        .put("initial_volume", bot.lot)
+        .put("initial_volume", 0.01)
         .put("max_volume", bot.lot)
         .put("scaling_enabled", false)
         .put("max_daily_loss_percent", 2.0)
