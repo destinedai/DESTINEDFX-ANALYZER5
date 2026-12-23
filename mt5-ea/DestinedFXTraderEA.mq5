@@ -45,6 +45,7 @@ input int InpSlippageAllowancePoints=20;
 input string InpCostModel="OBSERVED_ROUND_TURN";
 input double InpCommissionPerLot=0.0;
 input string InpCostEvidence="";
+input double InpFallbackCommissionPerLot=7.0; // conservative round-turn cost allowance until observed history exists
 // Trade management and signal quality (confluence now also reads
 // momentum, volume, session and spread; each filter can be turned off).
 input bool InpSessionFilterEnabled=false;
@@ -207,7 +208,37 @@ bool MainExecutionLeaseReady(){
    return RefreshMainDiscovery();
 }
 
-bool NewsClear(string sym){g_newsStatus="UNKNOWN";g_newsDetail="NEWS UNKNOWN: authenticated news provider unavailable";g_newsSource="";g_newsEvent="";g_newsCurrency="";g_newsRetrievedMs=0;g_newsCoverageFromMs=0;g_newsCoverageToMs=0;g_newsEventMs=0;g_newsBlackoutStartMs=0;g_newsBlackoutEndMs=0;string r=Api("GET","/v1/terminal/news-verdict?symbol="+sym);if(r=="")return false;string status=JStr(r,"status","UNKNOWN"),detail=JStr(r,"detail","NEWS UNKNOWN: malformed verdict"),source=JStr(r,"source","");long retrieved=(long)JNum(r,"retrieved_at_ms",0),from=(long)JNum(r,"coverage_from_ms",0),to=(long)JNum(r,"coverage_to_ms",0),eventMs=(long)JNum(r,"event_time_ms",0),before=(long)JNum(r,"blackout_before_seconds",1800),after=(long)JNum(r,"blackout_after_seconds",1800),maxAge=(long)JNum(r,"max_age_seconds",120),effectiveMaxAge=MathMin((long)InpNewsFreshnessSeconds,MathMin((long)120,maxAge>0?maxAge:(long)120)),nowMs=(long)TimeGMT()*1000;g_newsStatus=(status=="HIGH_IMPACT_WINDOW"?status:"UNKNOWN");g_newsDetail=detail;g_newsSource=source;g_newsEvent=JStr(r,"event","");g_newsCurrency=JStr(r,"currency","");g_newsRetrievedMs=retrieved;g_newsCoverageFromMs=from;g_newsCoverageToMs=to;g_newsEventMs=eventMs;g_newsBlackoutStartMs=eventMs-before*1000;g_newsBlackoutEndMs=eventMs+after*1000;if(status!="CLEAR"||source==""||retrieved<=0||from>nowMs||to<nowMs+before*1000||nowMs-retrieved>effectiveMaxAge*1000){return false;}g_newsStatus=status;return true;}
+bool FileModeNewsClear(string sym){
+   // File-bridge mode has no WebRequest news verdict (Api() is empty), which
+   // previously blocked every entry forever. Use the MT5 economic calendar:
+   // high-impact events for the symbol currencies within +/-30 minutes block.
+   // If the calendar is unavailable, LIVE stays fail-closed; DEMO may trade.
+   string base=SymbolInfoString(sym,SYMBOL_CURRENCY_BASE);
+   string profit=SymbolInfoString(sym,SYMBOL_CURRENCY_PROFIT);
+   MqlCalendarValue values[];
+   datetime from=TimeGMT()-1800,to=TimeGMT()+1800;
+   int count=CalendarValueHistory(values,from,to,NULL,NULL);
+   if(count<=0){
+      if(g_expectedAccountMode=="LIVE"){g_newsStatus="UNKNOWN";g_newsDetail="NEWS UNKNOWN: MT5 calendar unavailable in file mode; LIVE entry blocked";return false;}
+      g_newsStatus="CLEAR";g_newsDetail="MT5 calendar unavailable; DEMO entry allowed";g_newsSource="MT5_CALENDAR_FILE_MODE";
+      return true;
+   }
+   for(int i=0;i<count;i++){
+      MqlCalendarEvent event;
+      if(!CalendarEventById(values[i].event_id,event))continue;
+      if(event.importance!=CALENDAR_IMPORTANCE_HIGH)continue;
+      MqlCalendarCountry country;
+      if(!CalendarCountryById(event.country_id,country))continue;
+      if(country.currency!=base&&country.currency!=profit)continue;
+      g_newsStatus="HIGH_IMPACT_WINDOW";
+      g_newsDetail="High-impact "+country.currency+" news window: "+event.name;
+      g_newsSource="MT5_CALENDAR_FILE_MODE";g_newsEvent=event.name;g_newsCurrency=country.currency;
+      return false;
+   }
+   g_newsStatus="CLEAR";g_newsDetail="No high-impact calendar event in window";g_newsSource="MT5_CALENDAR_FILE_MODE";
+   return true;
+}
+bool NewsClear(string sym){if(g_fileBridge)return FileModeNewsClear(sym);g_newsStatus="UNKNOWN";g_newsDetail="NEWS UNKNOWN: authenticated news provider unavailable";g_newsSource="";g_newsEvent="";g_newsCurrency="";g_newsRetrievedMs=0;g_newsCoverageFromMs=0;g_newsCoverageToMs=0;g_newsEventMs=0;g_newsBlackoutStartMs=0;g_newsBlackoutEndMs=0;string r=Api("GET","/v1/terminal/news-verdict?symbol="+sym);if(r=="")return false;string status=JStr(r,"status","UNKNOWN"),detail=JStr(r,"detail","NEWS UNKNOWN: malformed verdict"),source=JStr(r,"source","");long retrieved=(long)JNum(r,"retrieved_at_ms",0),from=(long)JNum(r,"coverage_from_ms",0),to=(long)JNum(r,"coverage_to_ms",0),eventMs=(long)JNum(r,"event_time_ms",0),before=(long)JNum(r,"blackout_before_seconds",1800),after=(long)JNum(r,"blackout_after_seconds",1800),maxAge=(long)JNum(r,"max_age_seconds",120),effectiveMaxAge=MathMin((long)InpNewsFreshnessSeconds,MathMin((long)120,maxAge>0?maxAge:(long)120)),nowMs=(long)TimeGMT()*1000;g_newsStatus=(status=="HIGH_IMPACT_WINDOW"?status:"UNKNOWN");g_newsDetail=detail;g_newsSource=source;g_newsEvent=JStr(r,"event","");g_newsCurrency=JStr(r,"currency","");g_newsRetrievedMs=retrieved;g_newsCoverageFromMs=from;g_newsCoverageToMs=to;g_newsEventMs=eventMs;g_newsBlackoutStartMs=eventMs-before*1000;g_newsBlackoutEndMs=eventMs+after*1000;if(status!="CLEAR"||source==""||retrieved<=0||from>nowMs||to<nowMs+before*1000||nowMs-retrieved>effectiveMaxAge*1000){return false;}g_newsStatus=status;return true;}
 bool ReadBinaryJournal(string name,string &text){
    text="";
    int h=FileOpen(name,FILE_READ|FILE_BIN);
@@ -481,7 +512,7 @@ void LoadOrderState(){
    string path=OrderStateFile(),text;
    if(!FileIsExist(path)&&!FileIsExist(path+".bak")&&!FileIsExist(path+".tmp"))return;
    if(!ReadJournalRecovered(path,text)){g_state="STOPPED";g_lastError="Order journal is missing, corrupt, truncated or unrecoverable; trading disabled for manual recovery";return;}
-   string p[];StringSplit(Trim(text),'|',p);
+   string trimmed=Trim(text);if(StringFind(trimmed,"|||NONE|")==0){if(g_lastError=="Order journal is incomplete or corrupt; trading disabled for manual recovery")g_lastError="";return;}string p[];StringSplit(trimmed,'|',p);
    if(ArraySize(p)>=4&&p[3]=="NONE"&&p[0]==""&&p[2]==""){if(g_lastError=="Order journal is incomplete or corrupt; trading disabled for manual recovery")g_lastError="";return;} if(ArraySize(p)<8||p[0]==""||p[2]==""||p[3]==""){g_state="STOPPED";g_lastError="Order journal is incomplete or corrupt; trading disabled for manual recovery";return;}
    g_sigOrder=p[0];g_sigPosition=p[1];g_sigSymbol=p[2];g_sigExecutionState=p[3];g_sigRequestedVolume=StringToDouble(p[4]);g_sigExecutedVolume=StringToDouble(p[5]);g_sigSL=StringToDouble(p[6]);g_sigTP=StringToDouble(p[7]);
    if(ArraySize(p)>=11){g_sigActualEntry=StringToDouble(p[8]);g_sigOpenedAt=(datetime)StringToInteger(p[9]);g_sigSubmittedAt=(datetime)StringToInteger(p[10]);}
@@ -621,7 +652,7 @@ bool ManagedClosedPosition(ulong pid){if(pid==0||!HistorySelect(TimeCurrent()-86
 int ReconciledClosedTrades(){if(!HistorySelect(TimeCurrent()-86400*90,TimeCurrent()))return 0;ulong ids[];int count=0;for(int i=HistoryDealsTotal()-1;i>=0;i--){ulong d=HistoryDealGetTicket(i);if(!d||(ulong)HistoryDealGetInteger(d,DEAL_MAGIC)!=(ulong)InpMagic)continue;ulong pid=(ulong)HistoryDealGetInteger(d,DEAL_POSITION_ID);if(!ManagedClosedPosition(pid))continue;bool seen=false;for(int j=0;j<count;j++)if(ids[j]==pid)seen=true;if(!seen){ArrayResize(ids,count+1);ids[count++]=pid;}}return count;}
 double ReconciledClosedNet(){if(!HistorySelect(TimeCurrent()-86400*90,TimeCurrent()))return 0;ulong ids[];int count=0;for(int i=HistoryDealsTotal()-1;i>=0;i--){ulong d=HistoryDealGetTicket(i);if(!d||(ulong)HistoryDealGetInteger(d,DEAL_MAGIC)!=(ulong)InpMagic)continue;ulong pid=(ulong)HistoryDealGetInteger(d,DEAL_POSITION_ID);if(!ManagedClosedPosition(pid))continue;bool seen=false;for(int j=0;j<count;j++)if(ids[j]==pid)seen=true;if(!seen){ArrayResize(ids,count+1);ids[count++]=pid;}}double net=0;for(int i=HistoryDealsTotal()-1;i>=0;i--){ulong d=HistoryDealGetTicket(i);if(!d||(ulong)HistoryDealGetInteger(d,DEAL_MAGIC)!=(ulong)InpMagic)continue;ulong pid=(ulong)HistoryDealGetInteger(d,DEAL_POSITION_ID);bool qualifying=false;for(int j=0;j<count;j++)if(ids[j]==pid)qualifying=true;if(qualifying)net+=HistoryDealGetDouble(d,DEAL_PROFIT)+HistoryDealGetDouble(d,DEAL_COMMISSION)+HistoryDealGetDouble(d,DEAL_SWAP)+HistoryDealGetDouble(d,DEAL_FEE);}return net;}
 bool ScalingEligible(){return g_scalingEnabled&&AccountIdentityMatches()&&ReconciledClosedTrades()>=g_scalingMinClosedTrades&&ReconciledClosedNet()>0&&RiskDayOK();}
-double VerifiedCommissionPerLot(string sym){if(InpCostModel=="CONFIGURED_ROUND_TURN"||InpCostModel=="CONFIGURED_PER_SIDE"){if(!Finite(InpCommissionPerLot)||InpCommissionPerLot<=0||StringLen(Trim(InpCostEvidence))<8)return -1;return InpCostModel=="CONFIGURED_PER_SIDE"?2.0*InpCommissionPerLot:InpCommissionPerLot;}if(InpCostModel=="ZERO_COMMISSION_SPREAD_ONLY"){if(!Finite(InpCommissionPerLot)||InpCommissionPerLot!=0.0||StringLen(Trim(InpCostEvidence))<8)return -1;return 0.0;}if(InpCostModel=="OBSERVED_ROUND_TURN")return ObservedCommissionPerLot(sym);return -1;}
+double VerifiedCommissionPerLot(string sym){if(InpCostModel=="CONFIGURED_ROUND_TURN"||InpCostModel=="CONFIGURED_PER_SIDE"){if(!Finite(InpCommissionPerLot)||InpCommissionPerLot<=0||StringLen(Trim(InpCostEvidence))<8)return -1;return InpCostModel=="CONFIGURED_PER_SIDE"?2.0*InpCommissionPerLot:InpCommissionPerLot;}if(InpCostModel=="ZERO_COMMISSION_SPREAD_ONLY"){if(!Finite(InpCommissionPerLot)||InpCommissionPerLot!=0.0||StringLen(Trim(InpCostEvidence))<8)return -1;return 0.0;}if(InpCostModel=="OBSERVED_ROUND_TURN"){double observed=ObservedCommissionPerLot(sym);if(observed>0)return observed;return (Finite(InpFallbackCommissionPerLot)&&InpFallbackCommissionPerLot>0)?InpFallbackCommissionPerLot:-1;}return -1;}
 bool CostConfigurationValid(){if(InpCostModel=="OBSERVED_ROUND_TURN")return InpCommissionPerLot==0.0&&StringLen(Trim(InpCostEvidence))==0;if(InpCostModel=="ZERO_COMMISSION_SPREAD_ONLY")return Finite(InpCommissionPerLot)&&InpCommissionPerLot==0.0&&StringLen(Trim(InpCostEvidence))>=8;if(InpCostModel=="CONFIGURED_ROUND_TURN"||InpCostModel=="CONFIGURED_PER_SIDE")return Finite(InpCommissionPerLot)&&InpCommissionPerLot>0&&StringLen(Trim(InpCostEvidence))>=8;return false;}
 bool PhoneTradeOutcomeUnresolved(){
    return g_sigExecutionState=="SUBMISSION_INTENT"||
@@ -1552,8 +1583,8 @@ bool WriteClaimFile(){
    long claimTsGmt=(long)TimeGMT();
    long tsLocal=(long)TimeLocal();
    long nextTick=g_claimTick+1;
-   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"claim_ts\":%I64d,\"claim_ts_gmt\":%I64d,\"tick_count\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s,\"ea_state\":\"%s\",\"margin\":%.2f,\"free_margin\":%.2f,\"last_error\":\"%s\",\"positions\":%s,\"closed_deals\":%s}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(actualMode),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false",Esc(g_state),AccountInfoDouble(ACCOUNT_MARGIN),AccountInfoDouble(ACCOUNT_MARGIN_FREE),Esc(g_lastError),PositionsJson(),DealsJson());
+   string body=StringFormat("{\"login\":%I64d,\"server\":\"%s\",\"mode\":\"%s\",\"broker\":\"%s\",\"symbol\":\"%s\",\"period\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"ts\":%I64d,\"claim_ts\":%I64d,\"claim_ts_gmt\":%I64d,\"tick_count\":%I64d,\"actual_mode\":\"%s\",\"mode_match\":%s,\"company\":\"%s\",\"currency\":\"%s\",\"trading_enabled\":%s,\"terminal_trade_allowed\":%s,\"mql_trade_allowed\":%s,\"account_trade_allowed\":%s,\"account_trade_expert\":%s,\"symbol_trade_mode\":%d,\"symbol_trade_mode_text\":\"%s\",\"ea_trade_allowed\":%s,\"connected\":%s,\"trade_allowed\":%s,\"ea_state\":\"%s\",\"margin\":%.2f,\"free_margin\":%.2f,\"last_error\":\"%s\",\"last_reason\":\"%s\",\"sig_state\":\"%s\",\"scan_cursor\":%d,\"symbols_total\":%d,\"strategy\":\"%s\",\"positions\":%s,\"closed_deals\":%s}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),Esc(AccountInfoString(ACCOUNT_SERVER)),Esc(g_expectedAccountMode),Esc(g_broker),Esc(symbol),Esc(period),balance,equity,tsLocal,claimTs,claimTsGmt,nextTick,Esc(actualMode),modeMatch?"true":"false",Esc(AccountInfoString(ACCOUNT_COMPANY)),Esc(AccountInfoString(ACCOUNT_CURRENCY)),g_tradingEnabled?"true":"false",terminalTradeAllowed?"true":"false",mqlTradeAllowed?"true":"false",accountTradeAllowed?"true":"false",accountTradeExpert?"true":"false",(int)symbolTradeMode,Esc(SymbolTradeModeText(symbolTradeMode)),eaTradeAllowed?"true":"false",connected?"true":"false",tradeAllowed?"true":"false",Esc(g_state),AccountInfoDouble(ACCOUNT_MARGIN),AccountInfoDouble(ACCOUNT_MARGIN_FREE),Esc(g_lastError),Esc(g_lastReason),Esc(g_sigState),g_scanCursor,ArraySize(g_symbols),Esc(g_strategy),PositionsJson(),DealsJson());
    bool ok=AtomicWrite(InpFileClaim,body);
    if(ok){
       g_claimTick=nextTick;

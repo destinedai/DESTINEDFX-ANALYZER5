@@ -91,6 +91,11 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "scan_symbols": 0,
         "scan_only": False,
         "last_error": "",
+        "wait_reason": "",
+        "sig_state": "",
+        "scan_cursor": 0,
+        "symbols_total": 0,
+        "strategy": "",
         "via": "file",
     }
     claim = read_json(claim_path)
@@ -168,6 +173,11 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "margin": claim.get("margin"),
         "free_margin": claim.get("free_margin"),
         "last_error": _text(claim.get("last_error"))[:240],
+        "wait_reason": _text(claim.get("last_reason"))[:240],
+        "sig_state": _text(claim.get("sig_state"))[:40],
+        "scan_cursor": int(claim.get("scan_cursor", 0) or 0) if str(claim.get("scan_cursor", 0)).lstrip("-").isdigit() else 0,
+        "symbols_total": int(claim.get("symbols_total", 0) or 0) if str(claim.get("symbols_total", 0)).lstrip("-").isdigit() else 0,
+        "strategy": _text(claim.get("strategy"))[:60],
     })
     return base
 
