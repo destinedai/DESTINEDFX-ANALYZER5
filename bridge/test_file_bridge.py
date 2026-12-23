@@ -103,10 +103,29 @@ def test_missing_trade_flags_are_not_trusted(tmp_path):
 
 def test_trade_enabled_claim_is_reported(tmp_path):
     profile_path, claim, _ = write_profile(tmp_path)
-    write_claim(claim, trading_enabled=True, trade_allowed=True)
+    write_claim(claim, trading_enabled=True, trade_allowed=True,
+                terminal_trade_allowed=True, mql_trade_allowed=True,
+                account_trade_allowed=True, account_trade_expert=True)
     state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
     assert state["trading_enabled"] is True
     assert state["trade_allowed"] is True
+
+
+def test_stopped_bot_with_permission_is_trade_allowed(tmp_path):
+    # Regression 1.0.78: EA reported trade_allowed=false while STOPPED
+    # (trading_enabled=false), so the app START gate blocked itself with
+    # "Broker or terminal trade permission is unavailable."
+    profile_path, claim, _ = write_profile(tmp_path)
+    write_claim(claim, connected=True, trading_enabled=False, trade_allowed=False,
+                ea_state="STOPPED", terminal_trade_allowed=True,
+                mql_trade_allowed=True, account_trade_allowed=True,
+                account_trade_expert=True,
+                broker_quotes=[{"symbol": "EURUSD", "bid": 1.1, "ask": 1.1002,
+                                "digits": 5, "timestamp_ms": 1}])
+    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
+    assert state["trading_enabled"] is False
+    assert state["trade_allowed"] is True
+    assert state["broker_quotes"][0]["symbol"] == "EURUSD"
 
 
 def test_file_claim_mismatch_is_rejected(tmp_path):

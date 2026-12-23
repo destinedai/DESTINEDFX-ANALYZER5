@@ -160,7 +160,7 @@ private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier.size(8.dp).clip(CircleShape)
-                                .background(if (hasFreshQuote) ProfitGreen else WarningAmber)
+                                .background(if (selectedScreen == DestinedFXScreen.Bot || hasFreshQuote) ProfitGreen else WarningAmber)
                                 .testTag("feed_status_dot")
                         )
                         // MT5-style header: pair name and timeframe only.
@@ -176,7 +176,7 @@ private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
                                 fontFamily = FontFamily.Monospace
                             )
                         }
-                        if (!hasFreshQuote) {
+                        if (!hasFreshQuote && selectedScreen != DestinedFXScreen.Bot) {
                             Text(
                                 text = tr("Connecting...", "Connexion...", "Conectando..."),
                                 fontSize = 11.sp, color = WarningAmber,

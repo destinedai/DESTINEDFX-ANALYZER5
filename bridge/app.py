@@ -4630,7 +4630,7 @@ def state(authorization:str|None=Header(default=None)):
                           'open_positions':claim.get('positions') or [],'active_orders':[],'closed_deals':claim.get('closed_deals') or [],
                           'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
                           'active_chart_symbol':'','active_chart_timeframe':'M15',
-                          'broker_quotes':[],'broker_candles':[]}
+                          'broker_quotes':claim.get('broker_quotes') or [],'broker_candles':[]}
                     age=int(claim.get('heartbeat_age_seconds') or 0); online=True
                     break
         except Exception:

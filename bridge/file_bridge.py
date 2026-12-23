@@ -92,6 +92,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "leverage": None,
         "profit": None,
         "sizing": {},
+        "broker_quotes": [],
         "scan_symbols": 0,
         "scan_only": False,
         "last_error": "",
@@ -161,7 +162,13 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "connected": connected,
         "ea_state": ea_state if connected else "DEGRADED",
         "trading_enabled": connected and bool(claim.get("trading_enabled", False)),
-        "trade_allowed": connected and bool(claim.get("trade_allowed", False)),
+        # Permission (terminal/MQL/account/expert), NOT bot RUNNING state.
+        # Old EA set trade_allowed=false while STOPPED, which made the app
+        # START gate block itself. Derive from the four permission flags.
+        "trade_allowed": connected and bool(claim.get("terminal_trade_allowed", False))
+        and bool(claim.get("mql_trade_allowed", False))
+        and bool(claim.get("account_trade_allowed", False))
+        and bool(claim.get("account_trade_expert", False)),
         "terminal_trade_allowed": bool(claim.get("terminal_trade_allowed", False)),
         "mql_trade_allowed": bool(claim.get("mql_trade_allowed", False)),
         "account_trade_allowed": bool(claim.get("account_trade_allowed", False)),
@@ -180,6 +187,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "leverage": claim.get("leverage"),
         "profit": claim.get("profit"),
         "sizing": claim.get("sizing") if isinstance(claim.get("sizing"), dict) else {},
+        "broker_quotes": claim.get("broker_quotes")[:64] if isinstance(claim.get("broker_quotes"), list) else [],
         "last_error": _text(claim.get("last_error"))[:240],
         "wait_reason": _text(claim.get("last_reason"))[:240],
         "sig_state": _text(claim.get("sig_state"))[:40],
