@@ -1006,7 +1006,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 if (!recovering) throw first
                                 message = "Reconnecting… terminal is recovering, signing you in automatically."
                                 delay(2_000L)
-                                client.registerManagedAccount(
+                                // Fresh client forces rediscovery: a stale/blocked
+                                // tunnel URL must not strand sign-in on retry.
+                                mt5Client(profile, mode, brand).registerManagedAccount(
                                     login = typedLogin,
                                     password = typedPassword,
                                     server = typedServer,
