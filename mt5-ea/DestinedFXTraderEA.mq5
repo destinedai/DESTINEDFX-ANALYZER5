@@ -77,6 +77,7 @@ int QuoteFreshnessSeconds(string sym){
    return limit;
 }
 bool QuoteFresh(string sym,MqlTick &q){return q.time>0&&TimeCurrent()>=q.time&&TimeCurrent()-q.time<=QuoteFreshnessSeconds(sym);}
+double g_confluenceScore=0; string g_confluenceDetail="";
 string g_state="READY",g_terminalToken="",g_terminalId="",g_lastSignal="",g_lastReason="Not started",g_lastError="";
 bool g_fileBridge=false;
 bool g_configValid=true;
@@ -525,30 +526,108 @@ bool PersistSeen(){string text="";for(int i=0;i<ArraySize(g_seenSignals);i++)tex
 bool Remember(string k){if(Seen(k))return true;int n=ArraySize(g_seenSignals);ArrayResize(g_seenSignals,n+1);g_seenSignals[n]=k;if(n>=1000){for(int i=1;i<n+1;i++)g_seenSignals[i-1]=g_seenSignals[i];ArrayResize(g_seenSignals,n);}if(!PersistSeen()){ArrayResize(g_seenSignals,n);return false;}return true;}
 // A qualifying setup requires a recent three-candle directional FVG, CE proximity, killzone,
 // and a sweep/rejection plus displacement candle in the same direction. This is a subset, not full app parity.
-bool FindIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){ MqlRates r[];ArraySetAsSeries(r,true);int got=CopyRates(sym,tf,0,80,r);if(got<50){why="Insufficient bars";return false;} MqlTick q;if(!SymbolInfoTick(sym,q)||!Finite(q.bid)||!Finite(q.ask)||q.bid<=0||q.ask<=q.bid||!QuoteFresh(sym,q)){why="Missing/stale quote";return false;} int ah=iATR(sym,tf,ATR_PERIOD);if(ah==INVALID_HANDLE){why="ATR unavailable";return false;}double ab[];ArraySetAsSeries(ab,true);if(CopyBuffer(ah,0,1,1,ab)!=1){IndicatorRelease(ah);why="ATR unavailable";return false;}double atr=ab[0];IndicatorRelease(ah);if(!Finite(atr)||atr<=0){why="ATR unavailable";return false;} double spread=q.ask-q.bid; int fvg=-1;bool dir=false;double lo=0,hi=0;
- for(int i=1;i<=FVG_MAX_AGE&&i<got-2;i++){ // index i newest closed candle; compare it with two bars older
-   if(r[i].low>r[i+2].high){fvg=i;dir=true;lo=r[i+2].high;hi=r[i].low;break;}
-   if(r[i].high<r[i+2].low){fvg=i;dir=false;lo=r[i].high;hi=r[i+2].low;break;}
- }
- if(fvg<0){why="No recent directional 3-candle FVG";return false;} double ce=(lo+hi)/2.0,mid=(q.bid+q.ask)/2.0;if(MathAbs(mid-ce)>MathMax(.25*atr,2.0*spread)){why="Price outside FVG CE tolerance";return false;} if(!IsKillzone(TimeGMT())){why="Outside UTC Silver Bullet killzones";return false;}
- // Sweep liquidity in prior swing range, then a directional displacement body >= 0.5 ATR.
- int sw=-1;double swing=0;for(int i=fvg+1;i<MathMin(fvg+SWING_LOOKBACK+1,got-2);i++){if(dir){double prior=r[i+1].low;if(r[i].low<prior&&r[i].close>prior){sw=i;swing=r[i].low;break;}}else{double prior=r[i+1].high;if(r[i].high>prior&&r[i].close<prior){sw=i;swing=r[i].high;break;}}}
- if(sw<0){why="No directional liquidity sweep/rejection";return false;} bool disp=dir?(r[fvg].close>r[fvg].open&&r[fvg].close-r[fvg].open>=.5*atr):(r[fvg].close<r[fvg].open&&r[fvg].open-r[fvg].close>=.5*atr);if(!disp){why="No same-direction displacement candle >= 0.5 ATR";return false;}
- bull=dir;entry=dir?q.ask:q.bid;double point=SymbolInfoDouble(sym,SYMBOL_POINT),tick=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);double minstop=(double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*point;double buffer=MathMax(.25*atr,MathMax(2*spread,minstop));sl=dir?swing-buffer:swing+buffer;if((dir&&sl>=entry)||(!dir&&sl<=entry)){why="Invalid stop side";return false;} if(MathAbs(entry-sl)<MathMax(minstop,tick)){why="Stop below broker minimum";return false;}double risk=MathAbs(entry-sl);tp=dir?entry+2.0*risk:entry-2.0*risk;signalBar=r[fvg].time;return true; }
+bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar,bool requireKillzone);
+bool FindIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,true);}
 bool ClosedRates(string sym,ENUM_TIMEFRAMES tf,MqlRates &r[],int need=80){ArraySetAsSeries(r,true);return CopyRates(sym,tf,1,need,r)>=need;}
 double OneBuffer(int handle,int buffer,int shift){double v[];ArraySetAsSeries(v,true);if(handle==INVALID_HANDLE||CopyBuffer(handle,buffer,shift,1,v)!=1){if(handle!=INVALID_HANDLE)IndicatorRelease(handle);return EMPTY_VALUE;}double out=v[0];IndicatorRelease(handle);return out;}
-double AtrClosed(string sym,ENUM_TIMEFRAMES tf,int shift=1){return OneBuffer(iATR(sym,tf,ATR_PERIOD),0,shift);}
-double EmaClosed(string sym,ENUM_TIMEFRAMES tf,int period,int shift=1){return OneBuffer(iMA(sym,tf,period,0,MODE_EMA,PRICE_CLOSE),0,shift);}
-double RsiClosed(string sym,ENUM_TIMEFRAMES tf,int shift=1){return OneBuffer(iRSI(sym,tf,14,PRICE_CLOSE),0,shift);}
+double AtrClosed(string sym,ENUM_TIMEFRAMES tf,int shift=1){MqlRates r[];ArraySetAsSeries(r,true);int need=shift+ATR_PERIOD+1;if(CopyRates(sym,tf,0,need,r)<need)return EMPTY_VALUE;double sum=0;for(int i=shift;i<shift+ATR_PERIOD;i++){double tr=MathMax(r[i].high-r[i].low,MathMax(MathAbs(r[i].high-r[i+1].close),MathAbs(r[i].low-r[i+1].close)));sum+=tr;}return sum/ATR_PERIOD;} // manual candle true-range, no indicator
 bool QuoteSetup(string sym,bool bull,double &entry,double &sl,double &tp,double risk,string why,datetime bar){MqlTick q;if(!SymbolInfoTick(sym,q)||!Finite(q.bid)||!Finite(q.ask)||q.ask<=q.bid||!QuoteFresh(sym,q)){return false;}entry=bull?q.ask:q.bid;double point=SymbolInfoDouble(sym,SYMBOL_POINT),tick=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);if(point<=0||tick<=0||!Finite(risk)||risk<=0)return false;double minstop=SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*point;sl=bull?MathFloor(sl/tick)*tick:MathCeil(sl/tick)*tick;sl=NormalizeDouble(sl,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));double dist=MathAbs(entry-sl);if((bull&&sl>=entry)||(!bull&&sl<=entry)||dist<MathMax(tick,minstop))return false;tp=bull?entry+2.0*dist:entry-2.0*dist;tp=NormalizeDouble(tp,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));return true;}
-bool FindSmcSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,80)){why="SMC insufficient closed candles";return false;}double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="SMC ATR unavailable";return false;}double hh=-DBL_MAX,ll=DBL_MAX;for(int i=3;i<=24;i++){hh=MathMax(hh,r[i].high);ll=MathMin(ll,r[i].low);}bool up=r[0].close>hh&&r[0].close>r[0].open,down=r[0].close<ll&&r[0].close<r[0].open;if(!up&&!down){why="SMC requires closed-candle BOS";return false;}bull=up;double ob=bull?0:DBL_MAX;for(int i=1;i<=8;i++){if(bull&&r[i].close<r[i].open)ob=r[i].low;if(!bull&&r[i].close>r[i].open)ob=r[i].high;}bool fvg=bull?(r[0].low>r[2].high):(r[0].high<r[2].low);if(!fvg||ob==0||ob==DBL_MAX){why="SMC requires BOS, order block and FVG confluence";return false;}sl=bull?ob-0.25*atr:ob+0.25*atr;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindWyckoffSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,60)){why="Wyckoff insufficient closed candles";return false;}double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="Wyckoff ATR unavailable";return false;}double hi=-DBL_MAX,lo=DBL_MAX,vol=0;for(int i=2;i<=30;i++){hi=MathMax(hi,r[i].high);lo=MathMin(lo,r[i].low);vol+=(double)r[i].tick_volume;}double avg=vol/29.0;bool spring=r[0].low<lo&&r[0].close>lo&&r[0].close>r[0].open&&r[0].tick_volume>=avg,utad=r[0].high>hi&&r[0].close<hi&&r[0].close<r[0].open&&r[0].tick_volume>=avg;if(!spring&&!utad){why="Wyckoff requires range extreme spring/UTAD with volume confirmation";return false;}bull=spring;sl=bull?r[0].low-0.25*atr:r[0].high+0.25*atr;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindSupplyDemandSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,60)){why="Supply/demand insufficient closed candles";return false;}double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="Supply/demand ATR unavailable";return false;}double bh=MathMax(r[2].high,MathMax(r[3].high,r[4].high)),bl=MathMin(r[2].low,MathMin(r[3].low,r[4].low)),base=bh-bl;bool dbR=base<=0.8*atr&&r[1].close>bh+1.5*atr&&r[0].close>r[0].open;bool rbD=base<=0.8*atr&&r[1].close<bl-1.5*atr&&r[0].close<r[0].open;if(!dbR&&!rbD){why="No fresh rally-base-drop or drop-base-rally departure";return false;}bull=dbR;sl=bull?bl-0.2*atr:bh+0.2*atr;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindBreakoutSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,80)){why="Breakout insufficient closed candles";return false;}double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="Breakout ATR unavailable";return false;}double hi=-DBL_MAX,lo=DBL_MAX,atrSum=0,vol=0;for(int i=1;i<=20;i++){hi=MathMax(hi,r[i].high);lo=MathMin(lo,r[i].low);double a=AtrClosed(sym,tf,i+1);if(Finite(a))atrSum+=a;vol+=(double)r[i].tick_volume;}double avgAtr=atrSum/20.0,avgVol=vol/20.0;bool up=r[0].close>hi&&atr>=1.25*avgAtr&&r[0].tick_volume>=1.5*avgVol,down=r[0].close<lo&&atr>=1.25*avgAtr&&r[0].tick_volume>=1.5*avgVol;if(!up&&!down){why="Breakout requires Donchian break, ATR expansion and broker tick-volume confirmation";return false;}bull=up;sl=bull?(hi+lo)/2.0:(hi+lo)/2.0;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindMeanReversionSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,50)){why="Mean reversion insufficient closed candles";return false;}double atr=AtrClosed(sym,tf),mid=OneBuffer(iBands(sym,tf,20,0,2.0,PRICE_CLOSE),0,1),upper=OneBuffer(iBands(sym,tf,20,0,2.0,PRICE_CLOSE),1,1),lower=OneBuffer(iBands(sym,tf,20,0,2.0,PRICE_CLOSE),2,1),rsi=RsiClosed(sym,tf);if(!Finite(atr)||!Finite(mid)||!Finite(upper)||!Finite(lower)||!Finite(rsi)||atr<=0){why="Mean reversion indicator data unavailable";return false;}double lw=MathMin(r[0].open,r[0].close)-r[0].low,uw=r[0].high-MathMax(r[0].open,r[0].close);bool up=r[0].low<=lower&&rsi<30&&lw>=0.5*(r[0].high-r[0].low)&&r[0].close>r[0].open,down=r[0].high>=upper&&rsi>70&&uw>=0.5*(r[0].high-r[0].low)&&r[0].close<r[0].open;if(!up&&!down){why="Mean reversion requires BB extreme, RSI and rejection";return false;}bull=up;sl=bull?r[0].low-0.2*atr:r[0].high+0.2*atr;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindTrendSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,60)){why="Trend following insufficient closed candles";return false;}double e20=EmaClosed(sym,tf,20),e50=EmaClosed(sym,tf,50),e200=EmaClosed(sym,tf,200),atr=AtrClosed(sym,tf);if(!Finite(e20)||!Finite(e50)||!Finite(e200)||!Finite(atr)){why="Trend EMA data unavailable";return false;}bool up=e20>e50&&e50>e200&&r[1].low<=e20&&r[0].close>r[0].open&&r[0].close>e20,down=e20<e50&&e50<e200&&r[1].high>=e20&&r[0].close<r[0].open&&r[0].close<e20;if(!up&&!down){why="Trend following requires EMA20/50/200 alignment, pullback and continuation";return false;}bull=up;sl=bull?e50-0.25*atr:e50+0.25*atr;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindLiquiditySetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){MqlRates r[];if(!ClosedRates(sym,tf,r,60)){why="Liquidity setup insufficient closed candles";return false;}double atr=AtrClosed(sym,tf);if(!Finite(atr)){why="Liquidity ATR unavailable";return false;}bool lowPool=false,highPool=false;double poolLow=0,poolHigh=0;for(int i=3;i<=25;i++)for(int j=i+1;j<=30;j++){if(MathAbs(r[i].low-r[j].low)<=0.2*atr){lowPool=true;poolLow=MathMax(r[i].low,r[j].low);}if(MathAbs(r[i].high-r[j].high)<=0.2*atr){highPool=true;poolHigh=MathMin(r[i].high,r[j].high);}}bool up=lowPool&&r[0].low<poolLow&&r[0].close>poolLow&&r[0].close>r[0].open,down=highPool&&r[0].high>poolHigh&&r[0].close<poolHigh&&r[0].close<r[0].open;if(!up&&!down){why="Liquidity stop hunt requires equal pool sweep and rejection";return false;}bull=up;sl=bull?r[0].low-0.2*atr:r[0].high+0.2*atr;signalBar=r[0].time;return QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar);}
-bool FindStrategySetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){if(g_strategy=="smc-confluence-1.0.0")return FindSmcSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="ict-silver-bullet")return FindIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="wyckoff-schematics")return FindWyckoffSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="supply-and-demand")return FindSupplyDemandSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="breakout-momentum")return FindBreakoutSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="mean-reversion")return FindMeanReversionSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="trend-following")return FindTrendSetup(sym,tf,bull,entry,sl,tp,why,signalBar);if(g_strategy=="liquidity-stop-hunts")return FindLiquiditySetup(sym,tf,bull,entry,sl,tp,why,signalBar);why="Unsupported managed strategy";return false;}
+
+// Unified SMC/ICT concept engine (no indicators): HTF structure bias is gated
+// separately; here BOS/CHOCH + displacement + FVG/CE + order block/breaker/
+// mitigation + liquidity sweep/inducement/equal pools + premium-discount/OTE
+// + killzone are scored. Entry needs structure shift + displacement + >=2
+// further confluences. SL beyond sweep/OB, TP opposing liquidity or 2R.
+bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar,bool requireKillzone){
+ MqlRates r[];if(!ClosedRates(sym,tf,r,90)){why="SMC/ICT insufficient closed candles";return false;}
+ double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="SMC/ICT candle range unavailable";return false;}
+ MqlTick q;if(!SymbolInfoTick(sym,q)||q.bid<=0||q.ask<=q.bid||!QuoteFresh(sym,q)){why="SMC/ICT missing/stale quote";return false;}
+ double mid=(q.bid+q.ask)/2.0,spread=q.ask-q.bid;
+ if(spread>0.35*atr){why="SMC/ICT spread too wide vs candle range";return false;}
+ // dealing range + swings (confirmed pivots, closed candles only)
+ double rangeHi=-DBL_MAX,rangeLo=DBL_MAX;for(int i=0;i<40;i++){rangeHi=MathMax(rangeHi,r[i].high);rangeLo=MathMin(rangeLo,r[i].low);}
+ double eq=(rangeHi+rangeLo)/2.0;
+ double lastSH=0,prevSH=0,lastSL=0,prevSL=0;int shIdx=-1,slIdx=-1;
+ for(int i=38;i>=3;i--){
+  if(r[i].high>r[i-1].high&&r[i].high>r[i-2].high&&r[i].high>r[i+1].high&&r[i].high>r[i+2].high){prevSH=lastSH;lastSH=r[i].high;shIdx=i;}
+  if(r[i].low<r[i-1].low&&r[i].low<r[i-2].low&&r[i].low<r[i+1].low&&r[i].low<r[i+2].low){prevSL=lastSL;lastSL=r[i].low;slIdx=i;}
+ }
+ if(lastSH<=0||lastSL<=0){why="SMC/ICT swing structure not confirmed";return false;}
+ // recent displacement + BOS/CHOCH within last 6 closed candles
+ int dispIdx=-1;bool dir=false,bos=false,choch=false;
+ for(int i=0;i<=5;i++){
+  double body=MathAbs(r[i].close-r[i].open);if(body<0.55*atr)continue;
+  bool up=r[i].close>r[i].open&&r[i].close>lastSH;
+  bool down=r[i].close<r[i].open&&r[i].close<lastSL;
+  if(up||down){dispIdx=i;dir=up;bos=true;
+   choch=up?(prevSH>0&&lastSH<prevSH):(prevSL>0&&lastSL>prevSL);break;}
+ }
+ if(dispIdx<0){why="SMC/ICT waiting BOS/CHOCH displacement through swing";return false;}
+ bull=dir;int score=3;string detail=(choch?"CHOCH":"BOS")+" displacement";
+ // FVG recent same direction + price mitigating CE
+ bool fvg=false;double fvgLo=0,fvgHi=0;
+ for(int i=0;i<=FVG_MAX_AGE&&i<80;i++){
+  if(dir&&r[i].low>r[i+2].high){fvg=true;fvgLo=r[i+2].high;fvgHi=r[i].low;break;}
+  if(!dir&&r[i].high<r[i+2].low){fvg=true;fvgLo=r[i].high;fvgHi=r[i+2].low;break;}
+ }
+ bool fvgMit=fvg&&mid>=fvgLo-0.3*atr&&mid<=fvgHi+0.3*atr;
+ if(fvg){score+=fvgMit?2:1;detail+=" FVG"+(fvgMit?"/CE-mitigation":"");}
+ // order block: last opposite candle before displacement; breaker if violated+retested
+ double obExtreme=dir?DBL_MAX:0,obEdge=0;bool ob=false,breaker=false;
+ for(int i=dispIdx+1;i<=dispIdx+10&&i<80;i++){
+  if(dir&&r[i].close<r[i].open){ob=true;obExtreme=r[i].low;obEdge=r[i].high;break;}
+  if(!dir&&r[i].close>r[i].open){ob=true;obExtreme=r[i].high;obEdge=r[i].low;break;}
+ }
+ if(ob){bool nearOb=dir?(mid<=obEdge+0.5*atr&&mid>=obExtreme-0.2*atr):(mid>=obEdge-0.5*atr&&mid<=obExtreme+0.2*atr);
+  breaker=dir?(r[0].low<obExtreme&&r[0].close>obExtreme):(r[0].high>obExtreme&&r[0].close<obExtreme);
+  if(nearOb||breaker){score+=2;detail+=breaker?" breaker/mitigation":" order-block retest";}else{score+=1;detail+=" order-block";}}
+ // liquidity sweep / inducement / equal pools
+ bool sweep=false;double sweepExtreme=dir?DBL_MAX:0;
+ for(int i=0;i<=12;i++){
+  if(dir&&r[i].low<lastSL&&r[i].close>lastSL){sweep=true;sweepExtreme=MathMin(sweepExtreme,r[i].low);}
+  if(!dir&&r[i].high>lastSH&&r[i].close<lastSH){sweep=true;sweepExtreme=MathMax(sweepExtreme,r[i].high);}
+ }
+ bool equalPool=false;
+ for(int i=3;i<=25&&!equalPool;i++)for(int j=i+1;j<=30;j++){
+  if(dir&&MathAbs(r[i].low-r[j].low)<=0.15*atr)equalPool=true;
+  if(!dir&&MathAbs(r[i].high-r[j].high)<=0.15*atr)equalPool=true;
+ }
+ if(sweep){score+=2;detail+=" liquidity-sweep/inducement";}
+ if(equalPool){score+=1;detail+=" equal-pool";}
+ // premium/discount + OTE of impulse leg (swing to displacement extreme)
+ bool pd=dir?mid<eq:mid>eq;
+ double legHi=rangeHi,legLo=rangeLo,leg=legHi-legLo;
+ double oteLo=dir?legHi-0.79*leg:legLo+0.62*leg,oteHi=dir?legHi-0.62*leg:legLo+0.79*leg;
+ bool ote=leg>0&&mid>=oteLo&&mid<=oteHi;
+ if(pd){score+=1;detail+=dir?" discount":" premium";}
+ if(ote){score+=1;detail+=" OTE";}
+ bool kz=IsKillzone(TimeGMT());
+ if(kz){score+=1;detail+=" killzone";}
+ if(requireKillzone&&!kz){why="ICT Silver Bullet outside killzone ("+detail+")";return false;}
+ g_confluenceScore=MathMin(100.0,score*9.0);g_confluenceDetail=detail;
+ if(score<7){why="SMC/ICT confluence "+IntegerToString(score)+"/13 waiting: "+detail;return false;}
+ // SL beyond invalidation: sweep extreme / OB extreme / swing, buffered
+ double inval=dir?MathMin(lastSL,MathMin(ob?obExtreme:DBL_MAX,sweep?sweepExtreme:DBL_MAX))
+                 :MathMax(lastSH,MathMax(ob?obExtreme:0,sweep?sweepExtreme:0));
+ double buffer=MathMax(0.18*atr,2.0*spread);
+ sl=dir?inval-buffer:inval+buffer;signalBar=r[dispIdx].time;
+ if(!QuoteSetup(sym,bull,entry,sl,tp,atr,why,signalBar)){why="SMC/ICT entry/stop invalid vs live quote";return false;}
+ // TP: opposing liquidity pool if it pays >=2R, else QuoteSetup 2R stands
+ double dist=MathAbs(entry-sl);
+ double liqTp=dir?rangeHi:rangeLo;
+ if(dir&&liqTp>=entry+2.0*dist)tp=liqTp;
+ if(!dir&&liqTp<=entry-2.0*dist)tp=liqTp;
+ why="SMC/ICT "+detail+" score "+IntegerToString(score);
+ return true;
+}
+bool FindSmcSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindWyckoffSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindSupplyDemandSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindBreakoutSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindMeanReversionSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindTrendSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindLiquiditySetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);}
+bool FindStrategySetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,double &sl,double &tp,string &why,datetime &signalBar){if(g_strategy=="ict-silver-bullet")return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,true);if(g_strategy=="smc-confluence-1.0.0"||g_strategy=="liquidity-stop-hunts"||g_strategy=="trend-following"||g_strategy=="supply-and-demand"||g_strategy=="breakout-momentum"||g_strategy=="mean-reversion"||g_strategy=="wyckoff-schematics")return FindSmcIctSetup(sym,tf,bull,entry,sl,tp,why,signalBar,false);why="Unsupported managed strategy";return false;}
 
 
 ENUM_TIMEFRAMES HigherTimeframeFor(const ENUM_TIMEFRAMES timeframe)
@@ -578,12 +657,9 @@ bool ConfirmHigherTimeframeDirection(string sym,ENUM_TIMEFRAMES executionTf,bool
       why="Higher-timeframe closed candles are unavailable";
       return false;
    }
-   double ema20=EmaClosed(sym,higherTf,20);
-   double ema50=EmaClosed(sym,higherTf,50);
    double atr=AtrClosed(sym,higherTf);
-   double adx=OneBuffer(iADX(sym,higherTf,14),0,1);
-   if(!Finite(ema20)||!Finite(ema50)||!Finite(atr)||!Finite(adx)||atr<=0){
-      why="Higher-timeframe trend or ADX data is unavailable";
+   if(!Finite(atr)||atr<=0){
+      why="Higher-timeframe candle range is unavailable";
       return false;
    }
 
@@ -593,7 +669,7 @@ bool ConfirmHigherTimeframeDirection(string sym,ENUM_TIMEFRAMES executionTf,bool
       rangeLow=MathMin(rangeLow,higher[i].low);
    }
    double netMove=MathAbs(higher[0].close-higher[19].open);
-   bool ranging=(adx<18.0)||((rangeHigh-rangeLow)<atr*4.0&&netMove<atr*1.8);
+   bool ranging=((rangeHigh-rangeLow)<atr*4.0&&netMove<atr*1.8);
    if(ranging){
       why="Higher timeframe is consolidating/ranging; trend entry withheld";
       return false;
@@ -628,8 +704,8 @@ bool ConfirmHigherTimeframeDirection(string sym,ENUM_TIMEFRAMES executionTf,bool
    bool higherLow=lastSwingLow>previousSwingLow;
    bool lowerHigh=lastSwingHigh<previousSwingHigh;
    bool lowerLow=lastSwingLow<previousSwingLow;
-   bool uptrend=ema20>ema50&&higher[0].close>ema20&&higherHigh&&higherLow;
-   bool downtrend=ema20<ema50&&higher[0].close<ema20&&lowerHigh&&lowerLow;
+   bool uptrend=higherHigh&&higherLow&&higher[0].close>lastSwingLow; // HTF bias: HH/HL structure
+   bool downtrend=lowerHigh&&lowerLow&&higher[0].close<lastSwingHigh; // HTF bias: LH/LL structure
    if(!uptrend&&!downtrend){
       why="Higher timeframe is mixed/cooling; no directional entry is allowed";
       return false;
@@ -676,27 +752,12 @@ bool SessionAllowed(){
    return h>=start||h<end;
 }
 double SignalConfidence(string sym,ENUM_TIMEFRAMES tf,bool bull,double entry,double sl,double tp){
-   // Deterministic multi-check score: strategy setup, higher-timeframe
-   // agreement, momentum, volume and a sane entry location. 0..100 only.
-   double score=50.0;
+   double score=35.0+g_confluenceScore*0.5; // SMC/ICT confluence score
    string why;
-   if(ConfirmHigherTimeframeDirection(sym,tf,bull,why))score+=15.0;
-   double macdBuf[],rsiBuf[];
-   if(CopyBuffer(iMACD(sym,tf,12,26,9,PRICE_CLOSE),0,1,1,macdBuf)>0){
-      double hist=macdBuf[0];
-      if(bull&&hist>0)score+=10.0; else if(!bull&&hist<0)score+=10.0;
-   }
-   if(CopyBuffer(iRSI(sym,tf,14,PRICE_CLOSE),0,1,1,rsiBuf)>0&&rsiBuf[0]>0){
-      double rsi=rsiBuf[0];
-      if(bull&&rsi>=50&&rsi<75)score+=10.0;
-      if(!bull&&rsi<=50&&rsi>25)score+=10.0;
-   }
-   if(entry>0&&sl>0&&tp>0){
-      double risk=MathAbs(entry-sl),reward=MathAbs(tp-entry);
-      if(risk>0&&reward>=2.0*risk)score+=10.0; else if(risk>0&&reward>=1.5*risk)score+=5.0;
-   }
-   MqlTick ticks[];long got=CopyTicks(sym,ticks,COPY_TICKS_ALL,0,200);
-   if(got>0)score+=5.0;
+   if(ConfirmHigherTimeframeDirection(sym,tf,bull,why))score+=10.0;
+   if(entry>0&&sl>0&&tp>0){double risk=MathAbs(entry-sl),reward=MathAbs(tp-entry);
+      if(risk>0&&reward>=2.0*risk)score+=5.0;}
+   if(IsKillzone(TimeGMT()))score+=3.0;
    return MathMax(0.0,MathMin(100.0,score));
 }
 // Move SL to breakeven, trail it, or bank part of the profit. Own magic only.
@@ -729,9 +790,15 @@ void ManageOpenPositions(){
       bool isBuy=(ptype==POSITION_TYPE_BUY);
       MqlTick q;if(!SymbolInfoTick(sym,q))continue;
       double cur=isBuy?q.bid:q.ask;
-      double riskDist=MathAbs(openPrice-sl);
-      if(sl<=0||riskDist<=0)continue;
-      double profitR=MathAbs(cur-openPrice)/riskDist;
+      if(sl<=0)continue;
+      string riskKey="DFX_RISK_"+(string)ticket;
+      double riskDist=GlobalVariableCheck(riskKey)?GlobalVariableGet(riskKey):0;
+      if(riskDist<=0){riskDist=MathAbs(openPrice-sl);
+         bool slBeyondBe=isBuy?sl>=openPrice:sl<=openPrice;
+         if(slBeyondBe&&tp>0)riskDist=MathAbs(tp-openPrice)/2.0; // original 2R target
+         if(riskDist>0){GlobalVariableSet(riskKey,riskDist);GlobalVariablesFlush();}}
+      if(riskDist<=0)continue;
+      double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist; // signed: loss never triggers BE/partial/trail
       double symPoint=SymbolInfoDouble(sym,SYMBOL_POINT);
       if(symPoint<=0)symPoint=point;
       double minStop=(double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*symPoint;
@@ -764,6 +831,7 @@ void ManageOpenPositions(){
       if(InpUseTrailingStop&&profitR>=InpTrailTriggerR){
          double trailDist=riskDist*InpTrailDistanceR;
          double candidate=isBuy?cur-trailDist:cur+trailDist;
+         if(profitR>=2.0){double lock=isBuy?openPrice+0.5*riskDist:openPrice-0.5*riskDist;candidate=isBuy?MathMax(candidate,lock):MathMin(candidate,lock);}
          bool better=isBuy?candidate>sl+symPoint:candidate<sl-symPoint;
          if(better){
             if(isBuy&&candidate>=cur-minStop)candidate=cur-minStop;

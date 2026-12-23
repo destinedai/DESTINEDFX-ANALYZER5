@@ -66,7 +66,7 @@ def test_ea_source_contract_and_balanced_delimiters():
         "nested command runtime config": "ConfigObject(obj)" in source and "ValidConfig(cfgobj,syms,tfs,risk,daily,concurrent,why)" in source,
         "all managed strategies accepted": all(x in source for x in ["smc-confluence-1.0.0", "ict-silver-bullet", "wyckoff-schematics", "supply-and-demand", "breakout-momentum", "mean-reversion", "trend-following", "liquidity-stop-hunts"]),
         "all managed strategies have actual setup paths": all(x in source for x in ["FindSmcSetup", "FindIctSetup", "FindWyckoffSetup", "FindSupplyDemandSetup", "FindBreakoutSetup", "FindMeanReversionSetup", "FindTrendSetup", "FindLiquiditySetup", "FindStrategySetup"]),
-        "closed candle strategy evidence": all(x in source for x in ["CopyRates(sym,tf,1,need", "Donchian", "Wyckoff requires range", "rally-base-drop", "BB extreme", "EMA20/50/200", "equal pool sweep"]),
+        "closed candle strategy evidence": all(x in source for x in ["CopyRates(sym,tf,1,need", "FindSmcIctSetup", "CHOCH", "liquidity-sweep/inducement", "order-block", "OTE", "killzone"]),
         "strategy selection reaches telemetry": "g_strategy+\" closed-candle setup\"" in source and '\\"strategy\\":\\"%s\\"' in source,
         "conservative initial volume and controlled scaling": all(x in source for x in ["InpInitialVolume=0.01", "InpMaxVolume=0.01", "InpScalingEnabled=false", "g_scalingEnabled?g_maxVolume:g_initialVolume", "scaling_min_closed_trades"]),
         "runtime configuration applied": "ArrayCopy(g_symbols,syms)" in source and "g_maxConcurrent=concurrent" in source and "g_dailyLossPercent=daily" in source,
@@ -685,3 +685,16 @@ def test_ea_stays_alive_on_mode_conflict_and_logs_heartbeat():
     assert "bool modeMatch=ClaimModeMatches();" in writer
     assert "string actualMode=ClaimActualMode();" in writer
     assert "g_configValid" in writer
+
+def test_smc_ict_concept_engine_no_indicators_and_signed_profit_r():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    for ind in ["iATR", "iMA(", "iRSI", "iBands", "iADX", "iMACD"]:
+        assert ind not in source, ind
+    for concept in ["BOS", "CHOCH", "displacement", "FVG", "order-block", "breaker/mitigation",
+                    "liquidity-sweep/inducement", "equal-pool", "discount", "premium", "OTE",
+                    "killzone", "HTF bias: HH/HL", "HTF bias: LH/LL"]:
+        assert concept in source, concept
+    assert "double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist" in source
+    assert "MathAbs(cur-openPrice)/riskDist" not in source
+    assert "DFX_RISK_" in source  # original risk persisted across BE/trailing
+    assert "score<7" in source
