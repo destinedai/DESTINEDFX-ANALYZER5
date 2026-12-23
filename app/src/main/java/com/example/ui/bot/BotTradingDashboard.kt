@@ -102,6 +102,18 @@ data class BotAccountUi(
     val leverage: Int? = null,
     val connected: Boolean = false,
     val profitToday: Double? = null,
+    val sizingSymbol: String = "",
+    val riskPercent: Double? = null,
+    val riskBudget: Double? = null,
+    val calculatedLot: Double? = null,
+    val volumeCap: Double? = null,
+    val volumeMin: Double? = null,
+    val volumeMax: Double? = null,
+    val volumeStep: Double? = null,
+    val contractSize: Double? = null,
+    val tickValue: Double? = null,
+    val requiredMargin: Double? = null,
+    val sizingReason: String = "",
 )
 
 data class BotQuoteUi(
@@ -197,6 +209,18 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
             leverage = snapshot.leverage,
             connected = snapshot.connected && snapshot.terminalConnected && snapshot.heartbeatFresh,
             profitToday = snapshot.profitToday,
+            sizingSymbol = snapshot.raw.optJSONObject("sizing")?.optString("symbol").orEmpty(),
+            riskPercent = snapshot.raw.optJSONObject("sizing")?.optDouble("risk_percent")?.takeIf { it.isFinite() },
+            riskBudget = snapshot.raw.optJSONObject("sizing")?.optDouble("risk_budget")?.takeIf { it.isFinite() },
+            calculatedLot = snapshot.raw.optJSONObject("sizing")?.optDouble("calculated_lot")?.takeIf { it.isFinite() && it > 0.0 },
+            volumeCap = snapshot.raw.optJSONObject("sizing")?.optDouble("volume_cap")?.takeIf { it.isFinite() && it > 0.0 },
+            volumeMin = snapshot.raw.optJSONObject("sizing")?.optDouble("volume_min")?.takeIf { it.isFinite() && it > 0.0 },
+            volumeMax = snapshot.raw.optJSONObject("sizing")?.optDouble("volume_max")?.takeIf { it.isFinite() && it > 0.0 },
+            volumeStep = snapshot.raw.optJSONObject("sizing")?.optDouble("volume_step")?.takeIf { it.isFinite() && it > 0.0 },
+            contractSize = snapshot.raw.optJSONObject("sizing")?.optDouble("contract_size")?.takeIf { it.isFinite() && it > 0.0 },
+            tickValue = snapshot.raw.optJSONObject("sizing")?.optDouble("tick_value")?.takeIf { it.isFinite() && it > 0.0 },
+            requiredMargin = snapshot.raw.optJSONObject("sizing")?.optDouble("required_margin")?.takeIf { it.isFinite() && it > 0.0 },
+            sizingReason = snapshot.raw.optJSONObject("sizing")?.optString("reason").orEmpty(),
         ),
         positions = positions,
         history = botHistoryFromSnapshot(snapshot),
@@ -465,11 +489,11 @@ fun BotTradingDashboard(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Text("LOT", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            listOf(0.01, 0.02, 0.05, 0.10).forEach { lot ->
+            Text("MAX LOT", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            listOf(0.01, 0.02, 0.05, 0.10, 5.0).forEach { lot ->
                 val active = lot == botLot
                 Text(
-                    String.format(Locale.US, "%.2f", lot),
+                    if (lot >= 5.0) "AUTO" else String.format(Locale.US, "%.2f", lot),
                     color = if (active) TextPrimary else TextSecondary,
                     fontSize = 11.sp,
                     fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
@@ -1007,6 +1031,12 @@ private fun AccountTab(
                 DetailLine("Broker", account.broker.ifBlank { "—" })
                 DetailLine("Currency", account.currency.ifBlank { "—" })
                 DetailLine("Leverage", account.leverage?.let { "1:$it" } ?: "—")
+                DetailLine("Auto lot", account.calculatedLot?.let { String.format(Locale.US, "%.2f", it) } ?: "Sized at setup")
+                DetailLine("Risk budget", account.riskBudget?.let { money(it, account.currency) + (account.riskPercent?.let { r -> String.format(Locale.US, " (%.2f%%)", r) } ?: "") } ?: "—")
+                DetailLine("Lot cap / min / max / step", listOf(account.volumeCap, account.volumeMin, account.volumeMax, account.volumeStep).joinToString(" / ") { it?.let { v -> String.format(Locale.US, "%.2f", v) } ?: "—" })
+                DetailLine("Contract / tick value", "${account.contractSize?.let { String.format(Locale.US, "%.2f", it) } ?: "—"} / ${account.tickValue?.let { money(it, account.currency) } ?: "—"}")
+                DetailLine("Required margin", account.requiredMargin?.let { money(it, account.currency) } ?: "—")
+                if (account.sizingReason.isNotBlank()) DetailLine("Sizing", account.sizingReason)
             }
         }
         AccountMetricsCard(account, title = "LIVE ACCOUNT METRICS")

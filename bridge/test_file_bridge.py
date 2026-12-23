@@ -211,7 +211,7 @@ def test_ea_command_writes_command_file(monkeypatch, tmp_path):
 def test_claim_exposes_ea_state_positions_and_deals(tmp_path):
     profile_path, claim, _ = write_profile(tmp_path)
     write_claim(claim, connected=True, ea_state="RUNNING", margin=12.5,
-                free_margin=987.5, last_error="",
+                free_margin=987.5, margin_level=8000.0, leverage=100, sizing={"calculated_lot":0.03,"risk_budget":250.0}, last_error="",
                 positions=[{"ticket": "111", "symbol": "EURUSD", "direction": "BUY", "volume": 0.01}],
                 closed_deals=[{"ticket": "99", "symbol": "GBPUSD", "profit": 3.25}])
     state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
@@ -221,3 +221,7 @@ def test_claim_exposes_ea_state_positions_and_deals(tmp_path):
     assert state["closed_deals"][0]["profit"] == 3.25
     assert state["margin"] == 12.5
     assert state["free_margin"] == 987.5
+    assert state["margin_level"] == 8000.0
+    assert state["leverage"] == 100
+    assert state["sizing"]["calculated_lot"] == 0.03
+    assert isinstance(state["sizing"], dict)
