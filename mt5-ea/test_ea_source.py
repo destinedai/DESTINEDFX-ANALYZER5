@@ -697,6 +697,19 @@ def test_smc_ict_concept_engine_no_indicators_and_signed_profit_r():
     assert "double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist" in source
     assert "MathAbs(cur-openPrice)/riskDist" not in source
     assert "DFX_RISK_" in source  # original risk persisted across BE/trailing
-    assert "score<10" in source
+    assert "score<needScore" in source
     for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","Best pair candidate"]:
         assert gate in source, gate
+
+def test_ultra_engine_homma_wyckoff_profile_playbook_rotation():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    for concept in ["Homma bullish-engulfing","Homma morning-star","Homma three-soldiers","Homma hammer",
+                    "Homma shooting-star","Homma opposite pattern vetoes",
+                    "Wyckoff spring","Wyckoff upthrust","Wyckoff SOS","Wyckoff SOW","Wyckoff LPS",
+                    "profile VAL-edge","profile VAH-edge","profile POC-magnet",
+                    "PairPlaybook","playbook[","range-edge reversal","trend continuation",
+                    "Winner banked","scanning next best pair","Stagnation exit","Invalidated: opposite displacement",
+                    "Ultra confluence","waiting Homma or Wyckoff"]:
+        assert concept in source, concept
+    for ind in ["iATR","iMA(","iRSI","iBands","iADX","iMACD"]:
+        assert ind not in source, ind

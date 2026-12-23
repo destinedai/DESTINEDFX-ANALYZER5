@@ -533,6 +533,109 @@ double OneBuffer(int handle,int buffer,int shift){double v[];ArraySetAsSeries(v,
 double AtrClosed(string sym,ENUM_TIMEFRAMES tf,int shift=1){MqlRates r[];ArraySetAsSeries(r,true);int need=shift+ATR_PERIOD+1;if(CopyRates(sym,tf,0,need,r)<need)return EMPTY_VALUE;double sum=0;for(int i=shift;i<shift+ATR_PERIOD;i++){double tr=MathMax(r[i].high-r[i].low,MathMax(MathAbs(r[i].high-r[i+1].close),MathAbs(r[i].low-r[i+1].close)));sum+=tr;}return sum/ATR_PERIOD;} // manual candle true-range, no indicator
 bool QuoteSetup(string sym,bool bull,double &entry,double &sl,double &tp,double risk,string why,datetime bar){MqlTick q;if(!SymbolInfoTick(sym,q)||!Finite(q.bid)||!Finite(q.ask)||q.ask<=q.bid||!QuoteFresh(sym,q)){return false;}entry=bull?q.ask:q.bid;double point=SymbolInfoDouble(sym,SYMBOL_POINT),tick=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);if(point<=0||tick<=0||!Finite(risk)||risk<=0)return false;double minstop=SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*point;sl=bull?MathFloor(sl/tick)*tick:MathCeil(sl/tick)*tick;sl=NormalizeDouble(sl,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));double dist=MathAbs(entry-sl);if((bull&&sl>=entry)||(!bull&&sl<=entry)||dist<MathMax(tick,minstop))return false;tp=bull?entry+2.0*dist:entry-2.0*dist;tp=NormalizeDouble(tp,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));return true;}
 
+
+// ---- Ultra engine: Homma Munehisa candlestick reading (no indicators) ----
+// Engulfing, hammer/shooting-star, morning/evening star, three soldiers/crows,
+// harami confirmation and doji-at-POI. Strong opposite pattern vetoes entry.
+int HommaRead(MqlRates &r[],bool dir,double atr,string &name,bool &opposite){
+ name="";opposite=false;int best=0;
+ double b0=MathAbs(r[0].close-r[0].open),b1=MathAbs(r[1].close-r[1].open),b2=MathAbs(r[2].close-r[2].open);
+ bool up0=r[0].close>r[0].open,up1=r[1].close>r[1].open,up2=r[2].close>r[2].open;
+ double rng0=r[0].high-r[0].low;if(rng0<=0)return 0;
+ double lw0=MathMin(r[0].open,r[0].close)-r[0].low,uw0=r[0].high-MathMax(r[0].open,r[0].close);
+ // engulfing (tsutsumi)
+ bool bullEng=up0&&!up1&&r[0].close>=r[1].open&&r[0].open<=r[1].close&&b0>=0.5*atr;
+ bool bearEng=!up0&&up1&&r[0].close<=r[1].open&&r[0].open>=r[1].close&&b0>=0.5*atr;
+ // hammer (takuri) / shooting star
+ bool hammer=lw0>=2.0*MathMax(b0,0.05*atr)&&uw0<=0.35*rng0&&r[0].close>=r[0].low+0.6*rng0;
+ bool star=uw0>=2.0*MathMax(b0,0.05*atr)&&lw0<=0.35*rng0&&r[0].close<=r[0].high-0.6*rng0;
+ // morning / evening star (sankei)
+ bool morning=!up2&&b2>=0.5*atr&&b1<=0.35*b2&&up0&&r[0].close>r[2].open-0.5*b2;
+ bool evening=up2&&b2>=0.5*atr&&b1<=0.35*b2&&!up0&&r[0].close<r[2].open+0.5*b2;
+ // three white soldiers / three black crows (sanpei)
+ bool soldiers=up0&&up1&&up2&&r[0].close>r[1].close&&r[1].close>r[2].close&&b0>=0.4*atr&&b1>=0.4*atr;
+ bool crows=!up0&&!up1&&!up2&&r[0].close<r[1].close&&r[1].close<r[2].close&&b0>=0.4*atr&&b1>=0.4*atr;
+ // harami + directional confirm, doji indecision at extreme
+ bool harami=b1>=0.6*atr&&b0<=0.4*b1&&MathMax(r[0].open,r[0].close)<=MathMax(r[1].open,r[1].close)&&MathMin(r[0].open,r[0].close)>=MathMin(r[1].open,r[1].close);
+ bool doji=b0<=0.1*rng0&&rng0>=0.5*atr;
+ if(dir){
+  if(bullEng){best=2;name="Homma bullish-engulfing";}
+  else if(morning){best=2;name="Homma morning-star";}
+  else if(soldiers){best=2;name="Homma three-soldiers";}
+  else if(hammer){best=2;name="Homma hammer";}
+  else if(harami&&up0){best=1;name="Homma harami-confirm";}
+  else if(doji&&lw0>=uw0){best=1;name="Homma doji-rejection";}
+  opposite=bearEng||evening||crows||star;
+ }else{
+  if(bearEng){best=2;name="Homma bearish-engulfing";}
+  else if(evening){best=2;name="Homma evening-star";}
+  else if(crows){best=2;name="Homma three-crows";}
+  else if(star){best=2;name="Homma shooting-star";}
+  else if(harami&&!up0){best=1;name="Homma harami-confirm";}
+  else if(doji&&uw0>=lw0){best=1;name="Homma doji-rejection";}
+  opposite=bullEng||morning||soldiers||hammer;
+ }
+ return best;
+}
+// ---- Wyckoff: spring/upthrust, SOS/SOW effort, LPS/LPSY, volume climax ----
+int WyckoffRead(MqlRates &r[],bool dir,double atr,bool sweep,double lastSH,double lastSL,string &name){
+ name="";int pts=0;
+ double volAvg=0;int vn=0;for(int i=3;i<23;i++){volAvg+=(double)r[i].tick_volume;vn++;}
+ if(vn>0)volAvg/=vn;
+ double vol0=(double)r[0].tick_volume,vol1=(double)r[1].tick_volume;
+ bool effort=volAvg>0&&(vol0>=1.6*volAvg||vol1>=1.6*volAvg);
+ if(sweep&&effort){pts=2;name=dir?"Wyckoff spring+volume-climax":"Wyckoff upthrust+volume-climax";}
+ else if(sweep){pts=1;name=dir?"Wyckoff spring":"Wyckoff upthrust";}
+ // LPS: pullback holds above prior swing low on contracting volume; LPSY mirror
+ if(dir&&r[0].low>lastSL&&r[0].close>r[0].open&&volAvg>0&&vol0<volAvg){if(pts<1){pts=1;name="Wyckoff LPS";}}
+ if(!dir&&r[0].high<lastSH&&r[0].close<r[0].open&&volAvg>0&&vol0<volAvg){if(pts<1){pts=1;name="Wyckoff LPSY";}}
+ // SOS/SOW: wide spread closing at extreme with effort
+ double rng0=r[0].high-r[0].low;
+ if(rng0>=1.2*atr&&effort){
+  if(dir&&r[0].close>=r[0].high-0.15*rng0){pts=MathMax(pts,2);name="Wyckoff SOS";}
+  if(!dir&&r[0].close<=r[0].low+0.15*rng0){pts=MathMax(pts,2);name="Wyckoff SOW";}
+ }
+ return pts;
+}
+// ---- Market profile: POC + 70% value area from closed-candle closes ----
+int ProfileRead(MqlRates &r[],bool dir,double mid,double atr,string &name,double &poc){
+ name="";poc=0;int bins=24;double hi=-DBL_MAX,lo=DBL_MAX;
+ for(int i=0;i<60;i++){hi=MathMax(hi,r[i].close);lo=MathMin(lo,r[i].close);}
+ if(hi<=lo)return 0;double step=(hi-lo)/bins;int cnt[];ArrayResize(cnt,bins);ArrayInitialize(cnt,0);
+ for(int i=0;i<60;i++){int b=(int)((r[i].close-lo)/step);if(b>=bins)b=bins-1;if(b<0)b=0;cnt[b]++;}
+ int pocBin=0;for(int b=1;b<bins;b++)if(cnt[b]>cnt[pocBin])pocBin=b;
+ poc=lo+(pocBin+0.5)*step;
+ int loBin=pocBin,hiBin=pocBin,covered=cnt[pocBin];
+ while(covered<42&&(loBin>0||hiBin<bins-1)){
+  int down=loBin>0?cnt[loBin-1]:-1,up=hiBin<bins-1?cnt[hiBin+1]:-1;
+  if(up>=down){hiBin++;covered+=cnt[hiBin];}else{loBin--;covered+=cnt[loBin];}
+ }
+ double val=lo+loBin*step,vah=lo+(hiBin+1)*step;
+ if(dir&&mid<=val+0.5*atr){name="profile VAL-edge";return 1;}
+ if(!dir&&mid>=vah-0.5*atr){name="profile VAH-edge";return 1;}
+ if(dir&&poc>mid+atr){name="profile POC-magnet";return 1;}
+ if(!dir&&poc<mid-atr){name="profile POC-magnet";return 1;}
+ return 0;
+}
+// ---- Pair-specific playbook: instrument class x regime picks the tactic ----
+string PairPlaybook(string sym,double atr,double rangeW,double netMove,bool &ranging,int &extraThreshold){
+ string u=sym;StringToUpper(u);ranging=(rangeW<5.0*atr&&netMove<2.0*atr);extraThreshold=0;
+ string cls="FX-major";
+ if(StringFind(u,"XAU")>=0||StringFind(u,"GOLD")>=0){cls="gold";extraThreshold=1;}
+ else if(StringFind(u,"XAG")>=0||StringFind(u,"SILVER")>=0)cls="silver";
+ else if(StringFind(u,"BTC")>=0||StringFind(u,"ETH")>=0||StringFind(u,"CRYPTO")>=0){cls="crypto";extraThreshold=1;}
+ else if(StringFind(u,"OIL")>=0||StringFind(u,"BRENT")>=0||StringFind(u,"WTI")>=0)cls="energy";
+ else if(StringFind(u,"US30")>=0||StringFind(u,"US500")>=0||StringFind(u,"USTEC")>=0||StringFind(u,"NAS")>=0||StringFind(u,"SPX")>=0||StringFind(u,"DAX")>=0||StringFind(u,"INDEX")>=0)cls="index";
+ else if(StringFind(u,"JPY")>=0)cls="JPY-cross";
+ else if(StringFind(u,"SEK")>=0||StringFind(u,"NOK")>=0||StringFind(u,"DKK")>=0||StringFind(u,"PLN")>=0||StringFind(u,"HUF")>=0||StringFind(u,"ZAR")>=0||StringFind(u,"MXN")>=0||StringFind(u,"TRY")>=0){cls="exotic";extraThreshold=2;}
+ else if(StringFind(u,"EUR")<0&&StringFind(u,"USD")<0&&StringFind(u,"GBP")<0)cls="FX-minor";
+ string tactic=ranging?"range-edge reversal (spring/POI/Homma)":"trend continuation (BOS/POI retest)";
+ if(cls=="gold")tactic=ranging?"gold killzone sweep-reversal":"gold displacement continuation";
+ if(cls=="crypto")tactic="crypto liquidity-draw only, strict spread";
+ if(cls=="exotic")tactic="exotic strict-confluence only";
+ return cls+" "+tactic;
+}
+
 // Unified SMC/ICT concept engine (no indicators): HTF structure bias is gated
 // separately; here BOS/CHOCH + displacement + FVG/CE + order block/breaker/
 // mitigation + liquidity sweep/inducement/equal pools + premium-discount/OTE
@@ -615,7 +718,18 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  bool kz=IsKillzone(TimeGMT());
  if(kz){score+=1;detail+=" killzone";}
  if(requireKillzone&&!kz){why="ICT Silver Bullet outside killzone ("+detail+")";return false;}
- g_confluenceScore=MathMin(100.0,score*6.0);g_confluenceDetail=detail;
+ // Ultra layers: Homma candlesticks + Wyckoff + market profile + pair playbook
+ string hommaName;bool hommaOpposite=false;
+ int homma=HommaRead(r,dir,atr,hommaName,hommaOpposite);
+ if(homma>0){score+=homma;detail+=" "+hommaName;}
+ string wyckName;int wyck=WyckoffRead(r,dir,atr,sweep,lastSH,lastSL,wyckName);
+ if(wyck>0){score+=wyck;detail+=" "+wyckName;}
+ string profName;double poc=0;int prof=ProfileRead(r,dir,mid,atr,profName,poc);
+ if(prof>0){score+=prof;detail+=" "+profName;}
+ double netMove=MathAbs(r[0].close-r[19].open);bool ranging=false;int extraThresh=0;
+ string playbook=PairPlaybook(sym,atr,rangeHi-rangeLo,netMove,ranging,extraThresh);
+ score+=1;detail+=" playbook["+playbook+"]";
+ g_confluenceScore=MathMin(100.0,score*4.3);g_confluenceDetail=detail;
  // Calculative gates: no chase. Price must sit at a POI (FVG CE mitigation or
  // OB/breaker retest) in discount/premium, with sweep or wick rejection, and
  // structure aligned (or CHOCH+sweep reversal). Liquidity draw must pay.
@@ -624,7 +738,11 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  if(!pd){why="SMC/ICT waiting discount/premium entry: "+detail;return false;}
  if(!sweep&&!wickReject){why="SMC/ICT waiting liquidity sweep or wick rejection: "+detail;return false;}
  if(!structAligned&&!(choch&&sweep)){why="SMC/ICT structure HH/HL LH/LL not aligned: "+detail;return false;}
- if(score<10){why="SMC/ICT confluence "+IntegerToString(score)+"/17 waiting: "+detail;return false;}
+ if(hommaOpposite){why="Homma opposite pattern vetoes entry: "+detail;return false;}
+ if(homma<1&&wyck<1){why="Ultra waiting Homma or Wyckoff confirmation: "+detail;return false;}
+ if(ranging&&!sweep&&homma<2){why="Range playbook needs spring/sweep or strong Homma reversal: "+detail;return false;}
+ int needScore=12+extraThresh;
+ if(score<needScore){why="Ultra confluence "+IntegerToString(score)+"/23 waiting (need "+IntegerToString(needScore)+"): "+detail;return false;}
  // SL beyond invalidation: sweep extreme / OB extreme / swing, buffered
  double inval=dir?MathMin(lastSL,MathMin(ob?obExtreme:DBL_MAX,sweep?sweepExtreme:DBL_MAX))
                  :MathMax(lastSH,MathMax(ob?obExtreme:0,sweep?sweepExtreme:0));
@@ -819,6 +937,30 @@ void ManageOpenPositions(){
          if(riskDist>0){GlobalVariableSet(riskKey,riskDist);GlobalVariablesFlush();}}
       if(riskDist<=0)continue;
       double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist; // signed: loss never triggers BE/partial/trail
+      // Ultra rotation: bank winners, cut invalidated losers, exit stagnation,
+      // then Scan picks the next best pair (close winning -> open another).
+      {
+       datetime openedAt=(datetime)PositionGetInteger(POSITION_TIME);
+       long ageSec=openedAt>0?(long)(TimeCurrent()-openedAt):0;
+       MqlRates mr[];ArraySetAsSeries(mr,true);
+       bool oppDisp=false,stall=false;
+       if(CopyRates(sym,PERIOD_M5,1,3,mr)>=3){
+        double mAtr=AtrClosed(sym,PERIOD_M5);
+        if(Finite(mAtr)&&mAtr>0){
+         double mb=MathAbs(mr[0].close-mr[0].open);
+         oppDisp=mb>=0.8*mAtr&&(isBuy?mr[0].close<mr[0].open:mr[0].close>mr[0].open);
+         double lw=MathMin(mr[0].open,mr[0].close)-mr[0].low,uw=mr[0].high-MathMax(mr[0].open,mr[0].close);
+         double mrng=mr[0].high-mr[0].low;
+         stall=mrng>0&&(isBuy?uw>=0.5*mrng:lw>=0.5*mrng);
+        }
+       }
+       string rotateWhy="";
+       if(profitR>=2.0)rotateWhy="Winner banked at "+DoubleToString(profitR,2)+"R; scanning next best pair";
+       else if(profitR>=1.2&&(oppDisp||stall))rotateWhy="Winner protected at "+DoubleToString(profitR,2)+"R on Homma stall/rejection; scanning next best pair";
+       else if(profitR<=-0.75&&oppDisp)rotateWhy="Invalidated: opposite displacement at "+DoubleToString(profitR,2)+"R; cut before full stop";
+       else if(ageSec>=2700&&MathAbs(profitR)<0.25)rotateWhy="Stagnation exit after 45min flat; capital rotated to next best pair";
+       if(rotateWhy!=""&&trade.PositionClose(ticket)){g_lastReason=rotateWhy+" ("+sym+" ticket "+(string)ticket+")";continue;}
+      }
       double symPoint=SymbolInfoDouble(sym,SYMBOL_POINT);
       if(symPoint<=0)symPoint=point;
       double minStop=(double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*symPoint;
