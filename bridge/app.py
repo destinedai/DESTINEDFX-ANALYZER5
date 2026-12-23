@@ -2130,7 +2130,7 @@ def validate_origin(raw, allow_loopback=False):
 def managed_config():
     key=secret_value('CREDENTIALS_FERNET_KEY')
     bootstrap=secret_value('WORKER_BOOTSTRAP_TOKEN') or secret_value('WORKER_TOKEN')
-    bridge_url=os.getenv('BRIDGE_BASE_URL','').strip() or os.getenv('RENDER_EXTERNAL_URL','').strip()
+    bridge_url=os.getenv('BRIDGE_BASE_URL','').strip() or os.getenv('BRIDGE_PUBLIC_URL','').strip() or os.getenv('RENDER_EXTERNAL_URL','').strip()
     if not key or len(bootstrap)<32 or len(bootstrap)>512 or not validate_origin(bridge_url, allow_loopback=ALLOW_LOOPBACK):
         raise HTTPException(503, detail={'code':'CONFIGURATION_REQUIRED','message':'Managed execution is not configured'})
     try: return Fernet(key.encode()), ''
@@ -3083,7 +3083,7 @@ def worker_claim(x:WorkerClaim, authorization:str|None=Header(default=None)):
             pass
         code=secrets.token_urlsafe(18)
         c.execute('UPDATE pairings SET code_hash=?,expires=? WHERE id=?',(digest(code),t+CONNECT_JOB_TTL_SECONDS,r['pairing_id']))
-        bridge_url=os.getenv('BRIDGE_BASE_URL','').strip() or os.getenv('RENDER_EXTERNAL_URL','').strip()
+        bridge_url=os.getenv('BRIDGE_BASE_URL','').strip() or os.getenv('BRIDGE_PUBLIC_URL','').strip() or os.getenv('RENDER_EXTERNAL_URL','').strip()
         return {'job_id':r['id'],'kind':'PROVISION','worker_id':x.worker_id,'pairing_id':r['pairing_id'],
                 'pairing_code':code,'bridge_url':bridge_url,'account':account,
                 'isolation_evidence':dict(attestation) if attestation else None}
@@ -6008,8 +6008,8 @@ def command(x:Command,authorization:str|None=Header(default=None)):
                     time.sleep(0.25)
                     _claim2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
                     if _claim2 and _claim2.get('ea_state')==_want:
-                        if x.action in ('STOP','EMERGENCY_STOP') and (_claim2.get('open_positions') or 0)>0: continue
-                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge; open_positions={_claim2.get('open_positions') or 0} balance={_claim2.get('balance')}"}
+                        if x.action in ('STOP','EMERGENCY_STOP') and len(_claim2.get('positions') or [])>0: continue
+                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge; open_positions={len(_claim2.get('positions') or [])} balance={_claim2.get('balance')}"}
                         break
                     if _claim2 and x.action in ('START','RESUME') and _claim2.get('ea_state')=='STOPPED' and _claim2.get('last_error'):
                         _ack={'outcome':'REJECTED','state':'STOPPED','message':str(_claim2.get('last_error'))[:240]}; break
