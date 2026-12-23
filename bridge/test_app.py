@@ -4146,3 +4146,20 @@ def test_tunnel_bridge_urls_allowed():
     assert app.validate_lightning_bridge_url('https://machine.ts.net')[0]=='https://machine.ts.net'
     assert app.validate_lightning_bridge_url('https://evil.example.com') is None
     assert app.validate_lightning_bridge_url('http://abc.trycloudflare.com') is None
+
+
+def test_file_claim_state_carries_company_currency(tmp_path):
+    import json as _json, time as _time
+    import file_bridge as _fb
+    claim = tmp_path / 'claim.json'
+    claim.write_text(_json.dumps({
+        'login': 123, 'server': 'Deriv-Demo', 'mode': 'DEMO', 'broker': 'DERIV',
+        'balance': 100000.0, 'equity': 100000.0, 'company': 'Deriv.com Limited',
+        'currency': 'USD', 'connected': True, 'trade_allowed': False,
+        'ts': _time.time(), 'tick_count': 9}))
+    st = _fb.claim_state({'profile': 'DERIV_DEMO', 'broker': 'DERIV', 'mode': 'DEMO',
+                          'login': '123', 'server': 'Deriv-Demo', 'claim_path': str(claim)})
+    assert st['connected'] is True
+    assert st['balance'] == 100000.0
+    assert st['company'] == 'Deriv.com Limited'
+    assert st['currency'] == 'USD'

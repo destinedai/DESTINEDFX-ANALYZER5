@@ -4567,6 +4567,30 @@ def state(authorization:str|None=Header(default=None)):
     p=auth(authorization,'app'); beat=json.loads(p['heartbeat']) if p['heartbeat'] else None
     age=max(0,int(time.time()-datetime.fromisoformat(beat['timestamp'].replace('Z','+00:00')).timestamp())) if beat else None
     online=bool(beat and age is not None and age<=STALE)
+    if not online:
+        # EA WebRequest blocked under Wine: fresh validated file claim is the
+        # terminal heartbeat, same fallback discovery registration uses.
+        try:
+            profile_path=os.getenv('DESTINEDFX_FILE_BRIDGE_PROFILE',os.path.join(HOST_CONTROL_DIR,'ea_file_bridge.json'))
+            for profile in file_bridge.load_profiles(profile_path):
+                claim=file_bridge.claim_state(profile)
+                if claim.get('connected') and claim.get('balance') is not None:
+                    beat={'timestamp':iso(),'state':'ONLINE','terminal_connected':True,
+                          'trade_allowed':bool(claim.get('trade_allowed')),
+                          'account':{'login':claim.get('login'),'server':claim.get('server'),
+                                     'company':claim.get('company') or '','currency':claim.get('currency') or '',
+                                     'account_mode':claim.get('account_mode') or claim.get('mode'),
+                                     'balance':claim.get('balance'),'equity':claim.get('equity'),
+                                     'margin':claim.get('balance'),'free_margin':claim.get('equity')},
+                          'configuration':{},'last_signal':None,'last_error':'',
+                          'open_positions':[],'active_orders':[],'closed_deals':[],
+                          'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
+                          'active_chart_symbol':'','active_chart_timeframe':'M15',
+                          'broker_quotes':[],'broker_candles':[]}
+                    age=int(claim.get('heartbeat_age_seconds') or 0); online=True
+                    break
+        except Exception:
+            pass
     with tx() as c: cmd=c.execute('SELECT * FROM commands WHERE pairing_id=? ORDER BY id DESC LIMIT 1',(p['id'],)).fetchone()
     last_command=None
     if cmd:
