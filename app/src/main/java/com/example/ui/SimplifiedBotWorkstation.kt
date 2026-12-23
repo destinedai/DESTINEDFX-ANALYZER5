@@ -382,6 +382,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var showAdvancedConnection by remember { mutableStateOf(false) }
     var mt5Snapshot by remember { mutableStateOf<MT5RemoteBridgeClient.Snapshot?>(null) }
     var mt5SnapshotReceivedAtMs by remember { mutableStateOf(0L) }
+    // Session latch: once verified connected, a transient heartbeat/identity
+    // flip must not bounce the user back to the login screen ("logged out
+    // immediately"). Dashboard stays with a reconnecting banner; only
+    // explicit logout/switch or a different account clears it.
+    var sessionLatched by remember { mutableStateOf(false) }
     var liveHostLifecycle by remember { mutableStateOf<MT5RemoteBridgeClient.HostLifecycle?>(null) }
     var liveHostLifecycleFetchedAtMs by remember { mutableStateOf(0L) }
     val appOpenedAtEpochSeconds = viewModel.app.appOpenedAtEpochSeconds
@@ -822,6 +827,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         else -> connectionStatus == com.example.data.broker.BrokerConnectionStatus.CONNECTED
     }
     LaunchedEffect(connected, mt5Snapshot?.actualLogin, mt5Snapshot?.actualServer) {
+        if (connected) sessionLatched = true
+        val snap = mt5Snapshot
+        if (snap != null && snap.actualLogin.isNotBlank() &&
+            snap.actualLogin != secrets.getManagedMT5AccountLogin(mt5Profile)) sessionLatched = false
         refreshSavedAccounts()
     }
     val running = when (broker) {
@@ -904,7 +913,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         return outcome
     }
 
-    if (!connected) {
+    if (!connected && !sessionLatched) {
         if (showAccountPicker) {
             Mt5AccountPickerScreen(
                 selectedMode = mt5Mode,
@@ -1123,6 +1132,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 client.revoke()
                                 viewModel.clearManagedMt5BridgeMonitor()
                                 mt5Snapshot = null
+                                sessionLatched = false
                                 showAccountPicker = true
                                 message = "Logged out. MT5 terminal shut down; open positions remain at the broker."
                             } else {
@@ -1144,6 +1154,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 client.revoke()
                                 viewModel.clearManagedMt5BridgeMonitor()
                                 mt5Snapshot = null
+                                sessionLatched = false
                                 showAccountPicker = true
                                 message = "Account switched. Log in with the account you want to use."
                             } else {

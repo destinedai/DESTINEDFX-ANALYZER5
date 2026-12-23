@@ -172,7 +172,7 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
     val symbols = configured?.let { array ->
         (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
     }.orEmpty()
-    val primary = symbols.firstOrNull().orEmpty()
+    val primary = symbols.firstOrNull { it.uppercase() != "AUTO" } ?: snapshot.brokerQuotes.orEmpty().firstOrNull()?.symbol.orEmpty()
     val quote = snapshot.brokerQuotes.orEmpty().firstOrNull { it.symbol.equals(primary, true) }
     val positions = snapshot.positions.orEmpty().map { position ->
         val symbol = position.optString("symbol")
@@ -352,8 +352,12 @@ fun BotTradingDashboard(
             historyLoading = false
         }
     }
-    LaunchedEffect(ui.history.firstOrNull()?.ticket) {
-        if (historyRows.isEmpty()) historyRows = ui.history
+    LaunchedEffect(ui.history) {
+        if (ui.history.isNotEmpty()) {
+            val known = historyRows.map { it.ticket }.toSet()
+            val merged = (ui.history.filter { it.ticket !in known } + historyRows)
+            if (merged.size != historyRows.size) historyRows = merged
+        }
     }
 
     Column(
@@ -418,7 +422,7 @@ fun BotTradingDashboard(
             Button(
                 onClick = {
                     scope.launch {
-                        actionMessage = onStartBot()
+                        actionMessage = runCatching { onStartBot() }.getOrElse { it.message ?: "Action failed. Try again." }
                     }
                 },
                 enabled = !busy && localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
@@ -429,7 +433,7 @@ fun BotTradingDashboard(
             Button(
                 onClick = {
                     scope.launch {
-                        actionMessage = onStopBot()
+                        actionMessage = runCatching { onStopBot() }.getOrElse { it.message ?: "Action failed. Try again." }
                     }
                 },
                 enabled = !busy && botRunning,
@@ -441,7 +445,7 @@ fun BotTradingDashboard(
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            actionMessage = onContinueBot()
+                            actionMessage = runCatching { onContinueBot() }.getOrElse { it.message ?: "Action failed. Try again." }
                         }
                     },
                     enabled = !busy,
@@ -464,8 +468,13 @@ fun BotTradingDashboard(
                         if (closingTicket == null) {
                             scope.launch {
                                 closingTicket = ticket
-                                actionMessage = onClosePosition(ticket)
-                                closingTicket = null
+                                try {
+                                    actionMessage = onClosePosition(ticket)
+                                } catch (e: Exception) {
+                                    actionMessage = e.message ?: "Close failed. Try again."
+                                } finally {
+                                    closingTicket = null
+                                }
                                 onPoll()
                             }
                         }

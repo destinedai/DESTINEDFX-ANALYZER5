@@ -1870,6 +1870,33 @@ void PollFileCommand(){
    }else if(action=="PAUSE"){
       g_tradingEnabled=false;
       g_state="PAUSED";
+   }else if(action=="CLOSE_POSITION_SELECTED"||action=="CLOSE_ALL"){
+      string cfg=ConfigObject(body); int closed=0,failed=0;
+      for(int i=PositionsTotal()-1;i>=0;i--){
+         ulong ticket=PositionGetTicket(i); if(ticket==0)continue;
+         ulong pid=(ulong)PositionGetInteger(POSITION_IDENTIFIER);
+         if(action!="CLOSE_ALL"&&StringFind(cfg,IntegerToString((long)ticket))<0&&StringFind(cfg,IntegerToString((long)pid))<0)continue;
+         if(trade.PositionClose(ticket)&&!PositionSelectByTicket(ticket))closed++; else failed++;
+      }
+      if(failed>0)g_lastError="FILECMD close failed for "+IntegerToString(failed)+" position(s): "+trade.ResultRetcodeDescription();
+      else {g_lastError=""; g_lastReason="Closed "+IntegerToString(closed)+" position(s) from app";}
+   }else if(action=="TIGHTEN_POSITION_SL"){
+      string cfg=ConfigObject(body); ulong ticket=(ulong)StringToInteger(JStr(cfg,"ticket","0"));
+      double newSl=JNum(cfg,"new_stop_loss",0);
+      if(ticket==0||newSl<=0||!PositionSelectByTicket(ticket)){g_lastError="FILECMD tighten: position not found";}
+      else if(trade.PositionModify(ticket,newSl,PositionGetDouble(POSITION_TP))){g_lastError="";g_lastReason="Stop-loss tightened from app";}
+      else g_lastError="FILECMD tighten failed: "+trade.ResultRetcodeDescription();
+   }else if(action=="PLACE_MARKET_ORDER"){
+      string cfg=ConfigObject(body); string sym=JStr(cfg,"symbol",""); string side=JStr(cfg,"side","");
+      double vol=JNum(cfg,"requested_volume",0.01),sl=JNum(cfg,"stop_loss",0),tp=JNum(cfg,"take_profit",0);
+      if(sym==""||(side!="BUY"&&side!="SELL")||vol<0.01||sl<=0||tp<=0||!SymbolSelect(sym,true)){g_lastError="FILECMD order invalid symbol/side/volume/SL/TP";}
+      else{
+         trade.SetExpertMagicNumber(InpMagic); trade.SetDeviationInPoints(InpDeviationPoints); trade.SetTypeFillingBySymbol(sym);
+         bool ok=(side=="BUY")?trade.Buy(vol,sym,0,sl,tp,"DFX manual"):trade.Sell(vol,sym,0,sl,tp,"DFX manual");
+         uint rc=trade.ResultRetcode();
+         if(ok&&(rc==TRADE_RETCODE_DONE||rc==TRADE_RETCODE_PLACED)){g_lastError="";g_lastReason="Manual "+side+" "+sym+" placed from app";}
+         else g_lastError="FILECMD order failed retcode "+IntegerToString((int)rc)+": "+trade.ResultRetcodeDescription();
+      }
    }
    PrintFormat("DestinedFXTraderEA FILE COMMAND action=%s trading_enabled=%s internal_trading_enabled=%s state=%s terminal_trade_allowed=%d mql_trade_allowed=%d account_trade_allowed=%d account_trade_expert=%d",
       action,requested!=""?requested:"<none>",g_tradingEnabled?"true":"false",g_state,

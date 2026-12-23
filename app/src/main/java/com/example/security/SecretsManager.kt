@@ -1166,7 +1166,11 @@ class SecretsManager internal constructor(
 
     fun saveMT5BridgeAccountAppToken(profileKey: String, value: String): Boolean =
         isSecureStorageAvailable && value.isNotBlank() &&
-            prefs.edit().putString(mt5AccountKey("bridge_token", profileKey), value).commit()
+            prefs.edit().putString(mt5AccountKey("bridge_token", profileKey), value)
+                // Host auto-pair token: mark it so sign-in never treats this
+                // pairing as a legacy manual pairing and revokes it (that
+                // revoke-then-repair loop logged the user straight back out).
+                .putBoolean(mt5AccountKey("auto_pairing", profileKey), true).commit()
 
     fun getMT5BridgeAccountAppToken(profileKey: String): String =
         if (isSecureStorageAvailable) prefs.getString(mt5AccountKey("bridge_token", profileKey), "") ?: "" else ""

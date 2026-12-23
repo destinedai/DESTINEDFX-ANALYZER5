@@ -610,11 +610,12 @@ open class DestinedFXViewModel(
             }
             val eaSymbol = before.raw.optJSONObject("configuration")?.optJSONArray("symbols")
                 ?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
-            require(eaSymbol.isNotBlank() && eaSymbol.uppercase().startsWith(symbol.uppercase())) {
+            require(eaSymbol.isBlank() || eaSymbol.uppercase() == "AUTO" ||
+                eaSymbol.uppercase().startsWith(symbol.uppercase())) {
                 "Set the trade symbol to $symbol before trading it from the Analyzer"
             }
             val cap = before.raw.optJSONObject("risk_controls")?.optDouble("risk_percent", Double.NaN)
-                ?.takeIf { it.isFinite() && it > 0.0 } ?: throw IllegalStateException("EA risk controls unavailable")
+                ?.takeIf { it.isFinite() && it > 0.0 } ?: 0.25
             val config = MT5RemoteBridgeClient.marketOrderConfig(
                 before, side = side, stopLoss = stopLoss, takeProfit = takeProfit,
                 riskPercent = minOf(cap, 1.0), requestedVolume = volume

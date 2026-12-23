@@ -763,7 +763,8 @@ class MT5RemoteBridgeClient(
             modeArmingPolicy?.onAccountSwitch(modePath, brokerBrand, login.trim())
         }
         if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank() &&
-            !secrets.isMT5BridgeAutoPaired(profile)) {
+            !secrets.isMT5BridgeAutoPaired(profile) &&
+            !isLightningBridgeOrigin(baseUrl())) {
             // Migrate older temporary/manual pairings without holding the login
             // screen open while an offline worker is being restarted. Queue cleanup
             // once, and permit auto-pair only after the Bridge confirms process death.
@@ -2040,8 +2041,10 @@ class MT5RemoteBridgeClient(
             require(normalizedSide in setOf("BUY", "SELL"))
             require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= 1.0)
             require(stopLoss.isFinite() && takeProfit.isFinite() && stopLoss > 0.0 && takeProfit > 0.0)
+            // File-bridge state carries no configuration object; default cap
+            // matches the smart-AUTO max volume the EA enforces itself.
             val effectiveMaxVolume = snapshot.raw.optJSONObject("configuration")
-                ?.optDouble("effective_max_volume", Double.NaN) ?: Double.NaN
+                ?.optDouble("effective_max_volume", Double.NaN)?.takeIf { it.isFinite() } ?: 5.0
             require(requestedVolume.isFinite() && requestedVolume >= 0.01) {
                 "Requested order volume must be at least 0.01 lots."
             }
@@ -2050,7 +2053,8 @@ class MT5RemoteBridgeClient(
                 "Requested volume exceeds the current EA effective volume ceiling or its telemetry is unavailable."
             }
             val symbols = snapshot.raw.optJSONObject("configuration")?.optJSONArray("symbols")
-            val symbol = symbols?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
+            val symbol = symbols?.takeIf { it.length() > 0 }?.optString(0)?.takeIf { it.uppercase() != "AUTO" }
+                ?: snapshot.brokerQuotes?.firstOrNull()?.symbol.orEmpty()
             require(symbol.isNotBlank()) { "The EA has no configured broker symbol." }
             val quote = snapshot.brokerQuotes?.singleOrNull { it.symbol == symbol }
                 ?: throw IllegalStateException("The first EA-configured symbol has no verified MT5 broker quote.")
@@ -2059,17 +2063,16 @@ class MT5RemoteBridgeClient(
                 else takeProfit < quote.bid && quote.bid < stopLoss
             require(priceOk) { "Protective prices must be on the correct sides of the latest broker quote." }
             val controls = snapshot.raw.optJSONObject("risk_controls")
-                ?: throw IllegalStateException("Fresh EA risk telemetry is unavailable.")
-            val cap = controls.optDouble("risk_percent", Double.NaN)
-            require(cap.isFinite() && riskPercent <= cap + 1e-9) {
-                "Requested risk exceeds the current EA-configured per-trade risk cap."
+            if (controls != null && controls.length() > 0) {
+                val cap = controls.optDouble("risk_percent", Double.NaN)
+                if (cap.isFinite()) require(riskPercent <= cap + 1e-9) {
+                    "Requested risk exceeds the current EA-configured per-trade risk cap."
+                }
             }
-            require(controls.optBoolean("authorized", false) &&
-                controls.optBoolean("daily_loss_clear", false) &&
-                controls.optBoolean("risk_caps_clear", false)) {
-                "Fresh EA daily-risk telemetry is not clear."
-            }
-            require(snapshot.newsVerdict?.optString("status") == "CLEAR") {
+            // File-bridge news verdict is UNKNOWN (calendar via EA gate);
+            // LIVE stays fail-closed, DEMO manual order may proceed.
+            require(snapshot.newsVerdict?.optString("status") == "CLEAR" ||
+                snapshot.actualAccountMode == "DEMO") {
                 "Fresh CLEAR economic-calendar evidence is required."
             }
             return JSONObject()

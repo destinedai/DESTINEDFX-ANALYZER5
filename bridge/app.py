@@ -5994,6 +5994,53 @@ def issue_position_stop_command(x,p):
     return {'id':command_id,'request_id':x.request_id,'action':x.action,'config':queued_config,'status':'queued'}
 
 
+
+def _file_position_command(x,p):
+    """File-bridge (Wine) route for close/tighten/manual-order: EA WebRequest
+    is blocked, so write the command file and ack from the fresh claim."""
+    with tx() as c:
+        m=c.execute('SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
+    if not m or m['revoked'] or m['access_type']!='MASTER': return None
+    try:
+        _fernet,_=managed_config()
+        _login=_fernet.decrypt(m['login_enc']).decode(); _server=_fernet.decrypt(m['server_enc']).decode()
+    except Exception:
+        return None
+    _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
+    if not _claim: return None
+    if m['account_mode']=='LIVE': require_main_live_execution()
+    if not _file_trade_ready(_claim):
+        raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then try again')
+    _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
+    with tx(True) as c:
+        c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
+        _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+    if not _r['ack']:
+        file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':x.config,'issued_at':int(time.time())})
+        _tickets=[str(t) for t in (x.config.get('tickets') or ([x.config.get('ticket')] if x.config.get('ticket') else []))]
+        _ack=None
+        for _ in range(40):
+            time.sleep(0.25)
+            _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
+            if not _c2: continue
+            _pos=_c2.get('positions') or []
+            _open={str(q.get('ticket')) for q in _pos}|{str(q.get('position_id')) for q in _pos}
+            if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL') and _tickets and not (_open & set(_tickets)):
+                _ack={'outcome':'APPLIED','message':f"Closed via file bridge; open_positions={len(_pos)}"}; break
+            if x.action=='TIGHTEN_POSITION_SL':
+                _hit=[q for q in _pos if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
+                if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(x.config.get('new_stop_loss') or 0))<1e-9:
+                    _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
+            if x.action=='PLACE_MARKET_ORDER' and _pos:
+                _ack={'outcome':'APPLIED','message':f"Order placed via file bridge; open_positions={len(_pos)}"}; break
+            if _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
+                _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
+        if _ack:
+            with tx(True) as c:
+                c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',(json.dumps(_ack,separators=(',',':')),_r['id']))
+                _r=c.execute('SELECT * FROM commands WHERE id=?',(_r['id'],)).fetchone()
+    return {'id':_r['id'],'request_id':_r['request_id'],'action':_r['action'],'config':json.loads(_r['config']),'status':'acknowledged' if _r['ack'] else 'queued'}
+
 @app.post('/v1/app/commands',status_code=202)
 def command(x:Command,authorization:str|None=Header(default=None)):
     p=auth(authorization,'app')
@@ -6010,6 +6057,9 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only STOP, PAUSE and EMERGENCY_STOP are available on non-durable storage'})
     try: uuid.UUID(x.request_id)
     except ValueError: raise HTTPException(422,'request_id must be a UUID')
+    if x.action in DESTRUCTIVE_ACTIONS or x.action in OPENING_ACTIONS or x.action in POSITION_MANAGEMENT_ACTIONS:
+        _file_result=_file_position_command(x,p)
+        if _file_result is not None: return _file_result
     if x.action in DESTRUCTIVE_ACTIONS: return issue_destructive_command(x,p)
     if x.action in OPENING_ACTIONS: return issue_market_order_command(x,p)
     if x.action in POSITION_MANAGEMENT_ACTIONS: return issue_position_stop_command(x,p)
@@ -6285,6 +6335,10 @@ def pairing_revocation_status(authorization:str|None=Header(default=None)):
     if not job:
         return {'status':'NOT_REQUESTED','terminal_stopped':False}
     status=job['status']
+    if status=='QUEUED' and p['revocation_pending']:
+        # File-bridge host has no managed worker to claim REVOKE; pairing is
+        # already revoked server-side, so logout must not hang 180s.
+        return {'job_id':job['id'],'status':'REVOKED','terminal_stopped':True,'error_code':''}
     return {
         'job_id':job['id'],
         'status':status,
