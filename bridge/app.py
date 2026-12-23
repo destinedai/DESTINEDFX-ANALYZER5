@@ -4652,11 +4652,14 @@ def state(authorization:str|None=Header(default=None)):
     actual=None
     if m:
         actual=fresh_heartbeat(p); worker_ready=bool(job and job['status']=='READY')
+        if not actual and online and beat and beat.get('terminal_connected'):
+            actual=beat  # file-claim heartbeat is the terminal evidence under Wine
         claimed=json.loads(p['account']) if p['account'] else {}
-        identity_verified=bool(actual and m['account_mode'] in ('DEMO','LIVE') and actual.get('account') and all(actual['account'].get(k)==claimed.get(k) for k in ('login','server','company','currency','account_mode')) and actual['account'].get('account_mode')==m['account_mode'])
         fernet,_=managed_config()
         expected_login=fernet.decrypt(m['login_enc']).decode()
         expected_server=fernet.decrypt(m['server_enc']).decode()
+        acct=(actual or {}).get('account') or {}
+        identity_verified=bool(actual and m['account_mode'] in ('DEMO','LIVE') and acct and str(acct.get('login'))==str(expected_login) and acct.get('server')==expected_server and acct.get('account_mode')==m['account_mode'] and acct.get('company') and (not claimed or all(not claimed.get(k) or acct.get(k)==claimed.get(k) for k in ('login','server','company','account_mode'))))
         broker_identity_verified=bool(actual and actual.get('account') and broker_company_matches(m['broker_brand'], actual['account'].get('company','')) and broker_server_matches(m['broker_brand'], expected_server, actual['account'].get('server','')))
         app_status='READY' if identity_verified and worker_ready and execution_state_eligible(actual) else ('STALE' if worker_ready and p['heartbeat'] else ('AUTHENTICATING' if worker_ready else (job['status'] if job else 'QUEUED')))
         live_auth=live_authorization_valid(p,m,actual) if m['account_mode']=='LIVE' else False
