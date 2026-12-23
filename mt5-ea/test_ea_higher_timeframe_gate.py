@@ -9,9 +9,8 @@ def test_every_automatic_ea_entry_is_gated_by_closed_higher_timeframe_structure(
     gate = EA[gate_start:gate_end]
     assert "HigherTimeframeFor(executionTf)" in gate
     assert "ClosedRates(sym,higherTf,higher,80)" in gate
-    assert "EmaClosed(sym,higherTf,20)" in gate
-    assert "EmaClosed(sym,higherTf,50)" in gate
-    assert "iADX(sym,higherTf,14)" in gate
+    assert "HTF bias: HH/HL" in gate and "HTF bias: LH/LL" in gate
+    assert "iADX" not in gate and "EmaClosed" not in gate  # structure only, no indicators
     assert "higherHigh&&higherLow" in gate
     assert "lowerHigh&&lowerLow" in gate
     assert "bool ranging=" in gate
@@ -30,6 +29,6 @@ def test_every_automatic_ea_entry_is_gated_by_closed_higher_timeframe_structure(
 def test_bot_start_keeps_market_watch_auto_scan_and_never_replaces_it_with_phone_symbol():
     assert 'requested=="AUTO"' in EA
     assert "SymbolsTotal(true)" in EA
-    assert "ArraySize(symbols)<32" in EA
+    assert "ArraySize(symbols)<128" in EA
     assert 'g_state="RUNNING"' in EA
     assert "Scan();" in EA
