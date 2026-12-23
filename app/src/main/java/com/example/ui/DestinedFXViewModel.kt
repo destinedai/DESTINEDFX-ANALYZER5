@@ -2265,11 +2265,13 @@ open class DestinedFXViewModel(
      * selectedStrategyId and generated Analyzer opportunities are deliberately not read here.
      */
     suspend fun findBestBotOpportunity(): BotStartConfiguration = withContext(Dispatchers.Default) {
-        val symbol = botSelectedTicker.value.trim()
-        val timeframe = botSelectedTimeframe.value.trim().uppercase()
-        val strategyId = botSelectedStrategyId.value.trim()
-        val riskPercent = botRiskPercent.value
-        val lot = botLot.value
+        // Smart AUTO only: Bot scans whole market in background, picks best
+        // pair + fitting SMC/ICT strategy, exact lot from risk/margin.
+        val symbol = "AUTO"
+        val timeframe = "M15"
+        val strategyId = "smc-confluence-1.0.0"
+        val riskPercent = 0.25
+        val lot = 5.0
         require(symbol.isNotBlank() && !symbol.any { it.isWhitespace() }) {
             "Trade symbol is not configured."
         }

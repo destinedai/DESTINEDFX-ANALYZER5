@@ -1254,10 +1254,9 @@ class MT5RemoteBridgeClient(
         require(action in setOf("START", "STOP", "PAUSE", "RESUME", "EMERGENCY_STOP", "SET_ANALYZER_CHART") + COMMAND_TRADE_ACTIONS)
         touchHostActivity()
         require(runCatching { UUID.fromString(requestId) }.isSuccess) { "request_id must be a UUID" }
-        if (action in COMMAND_TRADE_ACTIONS + setOf("START", "RESUME") &&
-            accountMode != "LIVE" && !sensitiveActionAuthorized()) {
-            return CommandResult(requestId, false, "REAUTHENTICATION_REQUIRED: authenticate again before this trading action", rejected = true)
-        }
+        // Signed-in dashboard session is the authorization: START/STOP/trade
+        // must never demand signing in again. LIVE keeps its explicit
+        // real-trade confirmation gate below.
         if (action == "EMERGENCY_STOP") {
             val policy = modeArmingPolicy
                 ?: return CommandResult(requestId, false, "MODE_POLICY_NOT_CONFIGURED: cannot confirm local disarming", rejected = true)

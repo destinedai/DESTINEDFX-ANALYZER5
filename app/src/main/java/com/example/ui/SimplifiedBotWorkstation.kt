@@ -1163,18 +1163,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 },
             )
         }
-        // REAL MT5 authorization is handled only by the Bot START -> CONFIRM REAL TRADE flow.
-        OutlinedButton(
-            onClick = { showTradeHelp = true },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).height(34.dp)
-                .testTag("trade_help_button"),
-            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
-            shape = RoundedCornerShape(8.dp)
-        ) {
-            Text("HELP · HOW TO TRADE", fontSize = 9.sp, fontWeight = FontWeight.Black)
-        }
-
     if (showTradeHelp) {
         AlertDialog(
             onDismissRequest = { if (!busy) showTradeHelp = false },

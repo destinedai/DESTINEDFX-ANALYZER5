@@ -400,7 +400,7 @@ fun BotTradingDashboard(
         Text(
             "BOT STATUS: " + when (localBotState) {
                 "RUNNING" -> if (ui.positions.isEmpty())
-                    "Running · Scanning " + if (botSymbol.equals("AUTO", true) || botSymbol.isBlank()) "the whole market for the best SMC/ICT pair" else "$botSymbol for a valid SMC/ICT setup"
+                    "Running · Scanning the market for the best pair"
                 else "Running · Position open"
                 "PAUSED" -> "Paused"
                 else -> "Stopped"
@@ -410,103 +410,6 @@ fun BotTradingDashboard(
             fontSize = 13.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.testTag("bot_status"),
         )
-        // Strategy / symbol / risk / lot selectors: these are the exact values
-        // sent with START, persisted by the workstation.
-        val smcStrategies = listOf(
-            "smc-confluence-1.0.0" to "SMC Confluence",
-            "liquidity-stop-hunts" to "Liquidity Stop Hunts",
-            "ict-silver-bullet" to "ICT Silver Bullet",
-        )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            smcStrategies.forEach { (id, label) ->
-                val active = id == botStrategyId
-                Text(
-                    label,
-                    color = if (active) TextPrimary else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
-                    modifier = Modifier
-                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
-                        .clickable(enabled = !botRunning) {
-                            onBotConfigChange(id, botSymbol, botRiskPercent, botLot)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("bot_strategy_$id"),
-                )
-            }
-        }
-        val symbolChoices = (listOf("AUTO", botSymbol, ui.primarySymbol) +
-            ui.quotes.map { it.symbol } +
-            listOf("EURUSD", "GBPUSD", "XAUUSD", "BTCUSD"))
-            .filter { it.isNotBlank() }.distinct().take(12)
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("SYMBOL", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            symbolChoices.forEach { sym ->
-                val active = sym.equals(botSymbol, true) ||
-                    (botSymbol.isBlank() && sym == "AUTO")
-                Text(
-                    if (sym == "AUTO") "AUTO · Scan market" else sym,
-                    color = if (active) TextPrimary else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
-                    modifier = Modifier
-                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
-                        .clickable(enabled = !botRunning) {
-                            onBotConfigChange(botStrategyId, sym, botRiskPercent, botLot)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("bot_symbol_$sym"),
-                )
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("RISK", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            listOf(0.25, 0.5, 1.0).forEach { risk ->
-                val active = risk == botRiskPercent
-                Text(
-                    String.format(Locale.US, "%.2f%%", risk),
-                    color = if (active) TextPrimary else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
-                    modifier = Modifier
-                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
-                        .clickable(enabled = !botRunning) {
-                            onBotConfigChange(botStrategyId, botSymbol, risk, botLot)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("bot_risk_$risk"),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text("MAX LOT", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            listOf(0.01, 0.02, 0.05, 0.10, 5.0).forEach { lot ->
-                val active = lot == botLot
-                Text(
-                    if (lot >= 5.0) "AUTO" else String.format(Locale.US, "%.2f", lot),
-                    color = if (active) TextPrimary else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
-                    modifier = Modifier
-                        .background(if (active) MT5Blue else DarkSurfaceVariant, RoundedCornerShape(4.dp))
-                        .clickable(enabled = !botRunning) {
-                            onBotConfigChange(botStrategyId, botSymbol, botRiskPercent, lot)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("bot_lot_$lot"),
-                )
-            }
-        }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
