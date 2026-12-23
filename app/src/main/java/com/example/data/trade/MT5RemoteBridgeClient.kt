@@ -691,16 +691,14 @@ class MT5RemoteBridgeClient(
         }
         require(password.isNotBlank()) { "Broker password is required." }
 
-        // If this exact account is already authorized, open the Trade screen
-        // immediately. MT5 must not be restarted just because the user tapped SIGN IN.
-        val currentSnapshot = runCatching { state() }.getOrNull()
-        if (currentSnapshot != null && currentSnapshot.terminalOnline && currentSnapshot.terminalConnected &&
-            currentSnapshot.actualLogin == login.trim() && currentSnapshot.actualServer == exactServer &&
-            currentSnapshot.actualAccountMode == accountMode) {
-            secrets.saveManagedMT5Profile(profile, login.trim(), exactServer, accessType, "", false)
-            return state()
-        }
-
+        // Never bypass the Bridge login POST just because the terminal is
+        // already authorized: that skipped password verification (wrong
+        // password appeared to sign in) and never updated the expected
+        // login/server keys state() identity-matches against, so a stale
+        // saved login left connected=false forever ("Reconnecting...").
+        // The Bridge verifies the password first, then returns 409
+        // PAIRING_TERMINAL_ALREADY_ACTIVE for the same account, handled
+        // below by returning the verified active snapshot.
         val configuredOrigin = baseUrl()
         val lightningCandidate = configuredOrigin.isBlank() || isLightningBridgeOrigin(configuredOrigin) || configuredOrigin.equals(RENDER_SUPPORT_DEFAULT_ORIGIN, true)
         val lightningHost = if (lightningCandidate) {

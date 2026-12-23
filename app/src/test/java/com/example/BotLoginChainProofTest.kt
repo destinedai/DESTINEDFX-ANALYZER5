@@ -67,6 +67,16 @@ class BotLoginChainProofTest {
             MT5RemoteBridgeClient.BridgeHttpException(401, "AUTH_FAILED"),
         )
         assertEquals("Password not matched. Check your login ID, password and server, then try again.", wrong)
+        assertEquals(
+            "Password not matched. Check your login ID, password and server, then try again.",
+            friendlyMt5LoginError(MT5RemoteBridgeClient.BridgeHttpException(401, "WRONG_CREDENTIALS")),
+        )
+        assertEquals(
+            "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in.",
+            friendlyMt5LoginError(
+                IllegalStateException("MT5_ACCOUNT_PROFILE_MISMATCH: selected login/server differs"),
+            ),
+        )
         val reconnect = friendlyMt5LoginError(IllegalStateException("BRIDGE_UNREACHABLE: host down"))
         assertTrue(reconnect.startsWith("Reconnecting"))
         assertFalse(reconnect.contains("BRIDGE", true))

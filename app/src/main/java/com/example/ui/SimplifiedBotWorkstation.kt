@@ -999,10 +999,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 )
                             } catch (first: Exception) {
                                 val raw = first.message.orEmpty()
-                                val recovering = raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
+                                val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
+                                    raw.contains("INVALID_ACCOUNT", true) || raw.contains("password", true) ||
+                                    raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
+                                    (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
+                                val recovering = !credentialFailure && (raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
                                     raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
                                     raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
-                                    first is MT5RemoteBridgeClient.BridgeHttpException
+                                    first is MT5RemoteBridgeClient.BridgeHttpException)
                                 if (!recovering) throw first
                                 message = "Reconnecting… terminal is recovering, signing you in automatically."
                                 delay(2_000L)
@@ -1041,8 +1045,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 refreshSavedAccounts()
                                 showAccountPicker = false
                             } else {
-                                message = "Reconnecting… your account is signing in. " +
-                                    "If this stays, check the server and tap SIGN IN again."
+                                message = friendlyMt5LoginError(
+                                    IllegalStateException(snapshot.connectionWarning),
+                                )
                                 com.example.autobot.AutoBotRuntime.loginAudit(
                                     broker = brand, server = typedServer, login = typedLogin,
                                     elapsedMs = System.currentTimeMillis() - startedAt,
@@ -1220,6 +1225,8 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
             "Password not matched. Check your login ID, password and server, then try again."
         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
+        raw.contains("identity", true) || raw.contains("mismatch", true) ->
+            "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
         raw.contains("server", true) -> "Wrong server. Choose the exact server for your broker and Demo/Live mode."
         raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
             raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
@@ -1232,8 +1239,6 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
         raw.contains("terminal", true) || raw.contains("not connected", true) ||
             raw.contains("offline", true) ->
             "MT5 terminal is reconnecting. Wait a few seconds and tap SIGN IN again."
-        raw.contains("identity", true) || raw.contains("mismatch", true) ->
-            "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
         raw.contains("mode", true) ->
             "Demo/Live mode does not match this account. Check the mode and server, then try again."
         raw.isNotBlank() ->
