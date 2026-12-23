@@ -1972,18 +1972,18 @@ int OnInit(){
 }
 void OnDeinit(const int reason){EventKillTimer();}
 bool StartupBrokerSnapshotReady(){
-   if(!g_journalsLoaded||!TerminalInfoInteger(TERMINAL_CONNECTED)||!AccountIdentityMatches())return false;
+   if(!g_journalsLoaded||!TerminalInfoInteger(TERMINAL_CONNECTED)||!AccountIdentityMatches()){static datetime _l=0;if(TimeLocal()-_l>=30){_l=TimeLocal();PrintFormat("STARTUP_NOT_READY journals=%s connected=%d identity=%d last_error=%s",g_journalsLoaded?"true":"false",(int)TerminalInfoInteger(TERMINAL_CONNECTED),AccountIdentityMatches()?1:0,g_lastError);}return false;}
    datetime now=TimeCurrent();
-   if(now<=0||!HistorySelect(now-86400*30,now))return false;
+   if(now<=0||!HistorySelect(now-86400*30,now)){PrintFormat("STARTUP_NOT_READY history now=%I64d err=%d",(long)now,GetLastError());return false;}
    for(int i=PositionsTotal()-1;i>=0;i--){ulong ticket=PositionGetTicket(i);if(ticket==0||!PositionSelectByTicket(ticket))return false;}
    for(int i=OrdersTotal()-1;i>=0;i--){ulong ticket=OrderGetTicket(i);if(ticket==0||!OrderSelect(ticket))return false;}
    // Reconciliation APIs read the terminal-synchronized broker history, positions, and orders.
    ReconcileOrder();
    ReconcileOperations();
-   for(int j=0;j<ArraySize(g_opRequest);j++)if(g_opPhase[j]=="IN_PROGRESS")return false;
-   for(int k=0;k<ArraySize(g_ackOutcomes);k++)if(g_ackOutcomes[k]=="IN_PROGRESS")return false;
-   if(!PersistOrderState()||!PersistOperations())return false;
-   if(g_sigExecutionState=="SUBMISSION_INTENT"||g_sigExecutionState=="SUBMISSION_UNKNOWN"||g_sigExecutionState=="UNKNOWN_REQUIRES_RECONCILIATION")return false;
+   for(int j=0;j<ArraySize(g_opRequest);j++)if(g_opPhase[j]=="IN_PROGRESS"){PrintFormat("STARTUP_NOT_READY op_in_progress %s",g_opRequest[j]);return false;}
+   for(int k=0;k<ArraySize(g_ackOutcomes);k++)if(g_ackOutcomes[k]=="IN_PROGRESS"){PrintFormat("STARTUP_NOT_READY ack_in_progress %s",g_processed[k]);return false;}
+   if(!PersistOrderState()||!PersistOperations()){PrintFormat("STARTUP_NOT_READY persist err=%d",GetLastError());return false;}
+   if(g_sigExecutionState=="SUBMISSION_INTENT"||g_sigExecutionState=="SUBMISSION_UNKNOWN"||g_sigExecutionState=="UNKNOWN_REQUIRES_RECONCILIATION"){PrintFormat("STARTUP_NOT_READY sig_state=%s",g_sigExecutionState);return false;}
    return true;
 }
 void OnTimer(){
