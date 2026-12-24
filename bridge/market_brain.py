@@ -277,19 +277,28 @@ def blended_strength_move(h1: float | None, m15: float | None, m5: float | None)
     return sum(w * v for w, v in avail) / sum(w for w, _ in avail)
 
 def partial_trigger_points(why: str, setup: bool, direction_matches: bool) -> tuple[float, float]:
+    """Structured partial credit (1.0.90): same-direction only, never for
+    waiting states, pre-setup trigger+POI capped at 25."""
     if setup and direction_matches:
         return 25.0, 15.0
+    if not direction_matches:
+        return 0.0, 0.0
+    if "waiting BOS" in why or "insufficient" in why or "stale" in why:
+        return 0.0, 0.0
     trig = poi = 0.0
-    if "BOS" in why or "CHOCH" in why: trig += 8
-    if "liquidity-sweep" in why or "inducement" in why: trig += 6
+    if "BOS displacement" in why or "CHOCH displacement" in why: trig += 10
+    if "liquidity-sweep" in why or "inducement" in why: trig += 7
     if "wick-rejection" in why: trig += 4
-    if "Homma" in why and "vetoes" not in why: trig += 4
-    if "Wyckoff" in why: trig += 3
     if "waiting POI" in why: trig = max(trig, 15)
-    if "FVG" in why: poi += 7
-    if "order-block" in why or "breaker" in why: poi += 8
-    if "discount" in why or "premium" in why: poi += 3
-    return min(25.0, trig), min(15.0, poi)
+    if "FVG/CE-mitigation" in why: poi += 8
+    elif "FVG" in why: poi += 4
+    if "order-block retest" in why or "breaker" in why: poi += 8
+    elif "order-block" in why: poi += 4
+    if "waiting discount" not in why and (" discount" in why or " premium" in why): poi += 3
+    trig, poi = min(25.0, trig), min(15.0, poi)
+    if trig + poi > 25:
+        k = 25.0 / (trig + poi); trig, poi = trig * k, poi * k
+    return trig, poi
 
 def live_pulse(homma_points: int, homma_opposite: bool, momentum_atr: float,
                tick_volume_ratio: float, body_atr_with_bias: float) -> dict:

@@ -7,7 +7,7 @@ unit-testable off-terminal. Keep constants in sync with APLUS_* in the EA.
 """
 from __future__ import annotations
 
-UNIVERSE = ("XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "NZDUSD", "USDCHF")
+UNIVERSE = ("XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "NZDUSD", "USDCHF", "GBPJPY", "EURJPY")  # GBPCHF excluded: not quoted/no Deriv-Demo history
 CURRENCIES = ("USD", "EUR", "GBP", "JPY", "AUD", "CAD", "NZD", "CHF")
 THRESHOLD = 80.0
 RISK_PERCENT = 0.5

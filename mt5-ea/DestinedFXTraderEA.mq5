@@ -82,7 +82,7 @@ input bool InpScanOnly=false;
 #define APLUS_W_TRIGGER 25.0
 #define APLUS_W_POI 15.0
 #define APLUS_W_CONDITIONS 15.0
-string APLUS_UNIVERSE[8]={"XAUUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","USDCHF"};
+string APLUS_UNIVERSE[10]={"XAUUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","USDCHF","GBPJPY","EURJPY"}; // GBPCHF excluded: not quoted/no history on Deriv-Demo (audit 2026-12-24)
 string g_scanStatus="Waiting A+"; string g_scanReason="Scanning — no A+ setup";
 string g_rankSym[3]={"","",""}; double g_rankScore[3]={0,0,0}; int g_rankBias[3]={0,0,0}; string g_rankWhy[3]={"","",""};
 datetime g_rankCacheBar=0; int g_tradesToday=0; double g_dailyPnl=0;
@@ -102,6 +102,11 @@ datetime g_cooldownUntil=0,g_lossBlockUntil=0;
 // score + setup + guards remain the only trade gate.
 string g_brainHomma="forming",g_brainMomentum="flat",g_brainNews="news check pending",g_brainCancel="waiting closed-candle trigger";
 double g_focusClosedScore=0,g_brainPulseAdj=0; int g_brainNextCheckSec=0; datetime g_brainPulseAt=0;
+// Stateful trigger / armed POI (1.0.90 calibration): sweep -> BOS -> POI
+// retest tracked over time, not required on one candle. POI zone exported
+// for pending-limit arming + proximity alert (within 0.25 ATR).
+double g_poiPrice=0,g_poiSl=0,g_poiTp=0,g_poiAtr=0; bool g_poiBull=false; string g_poiSym=""; datetime g_poiArmedAt=0;
+string g_triggerState="IDLE";
 
 // Deliberately conservative deterministic closed-candle strategy parameters.
 #define HEARTBEAT_STALE_SECONDS 15
@@ -158,7 +163,7 @@ string JsonArray(string &a[]){string r="[";for(int i=0;i<ArraySize(a);i++){if(i)
 bool MarketReady(string sym,ENUM_TIMEFRAMES tf){ MqlRates rates[]; ArraySetAsSeries(rates,true); if(CopyRates(sym,tf,0,2,rates)<2)return false; return rates[0].time>0 && TimeCurrent()-rates[0].time<=MathMax(120,PeriodSeconds(tf)*3); }
 bool AplusInUniverse(string sym){
    string u=sym;StringToUpper(u);
-   for(int i=0;i<8;i++)if(StringFind(u,APLUS_UNIVERSE[i])==0)return true;
+   for(int i=0;i<10;i++)if(StringFind(u,APLUS_UNIVERSE[i])==0)return true;
    return false;
 }
 bool ExpandMarketWatchSymbols(string &symbols[],string &why){
@@ -167,7 +172,7 @@ bool ExpandMarketWatchSymbols(string &symbols[],string &why){
    string suffixes[6]={"",".a",".pro",".raw","#",".m"};
    bool wantAuto=(ArraySize(symbols)==1&&StringCompare(symbols[0],"AUTO",false)==0);
    string resolved[];
-   for(int i=0;i<8;i++){
+   for(int i=0;i<10;i++){
       if(!wantAuto){
          bool asked=false;
          for(int j=0;j<ArraySize(symbols);j++){string u=symbols[j];StringToUpper(u);if(StringFind(u,APLUS_UNIVERSE[i])==0)asked=true;}
@@ -180,7 +185,7 @@ bool ExpandMarketWatchSymbols(string &symbols[],string &why){
          int n=ArraySize(resolved);ArrayResize(resolved,n+1);resolved[n]=candidate;break;
       }
    }
-   if(ArraySize(resolved)==0){why="A+ universe symbols unavailable in Market Watch (XAUUSD, EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, NZDUSD, USDCHF)";return false;}
+   if(ArraySize(resolved)==0){why="A+ universe symbols unavailable in Market Watch (10-symbol A+ universe incl GBPJPY/EURJPY)";return false;}
    ArrayCopy(symbols,resolved);
    return true;
 }
@@ -727,12 +732,17 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
   if(r[i].low<r[i-1].low&&r[i].low<r[i-2].low&&r[i].low<r[i+1].low&&r[i].low<r[i+2].low){prevSL=lastSL;lastSL=r[i].low;slIdx=i;}
  }
  if(lastSH<=0||lastSL<=0){why="SMC/ICT swing structure not confirmed";return false;}
- // recent displacement + BOS/CHOCH within last 6 closed candles
+ // Stateful sequence: displacement BOS/CHOCH within last 18 closed M5
+ // (90 min armed window), level = swing formed BEFORE the displacement
+ // candle (a swing created by the displacement itself can never be broken
+ // by it — that self-reference made BOS near-impossible after pullback).
  int dispIdx=-1;bool dir=false,bos=false,choch=false;
- for(int i=0;i<=5;i++){
+ for(int i=0;i<=17;i++){
   double body=MathAbs(r[i].close-r[i].open);if(body<0.70*atr)continue;
-  bool up=r[i].close>r[i].open&&r[i].close>lastSH+0.10*atr;
-  bool down=r[i].close<r[i].open&&r[i].close<lastSL-0.10*atr;
+  double lvlSH=(shIdx>i?lastSH:prevSH),lvlSL=(slIdx>i?lastSL:prevSL);
+  if(lvlSH<=0&&lvlSL<=0)continue;
+  bool up=lvlSH>0&&r[i].close>r[i].open&&r[i].close>lvlSH+0.05*atr;
+  bool down=lvlSL>0&&r[i].close<r[i].open&&r[i].close<lvlSL-0.05*atr;
   if(up||down){dispIdx=i;dir=up;bos=true;
    choch=up?(prevSH>0&&lastSH<prevSH):(prevSL>0&&lastSL>prevSL);break;}
  }
@@ -743,7 +753,7 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  if(structAligned){score+=2;detail+=dir?" HH/HL":" LH/LL";}
  // wick rejection: recent candle long wick against direction, close back in direction (wick-off)
  bool wickReject=false;
- for(int i=0;i<=5;i++){double rng=r[i].high-r[i].low;if(rng<0.5*atr)continue;
+ for(int i=0;i<=17;i++){double rng=r[i].high-r[i].low;if(rng<0.5*atr)continue;
   double lowerWick=MathMin(r[i].open,r[i].close)-r[i].low;
   double upperWick=r[i].high-MathMax(r[i].open,r[i].close);
   if(dir&&lowerWick>=0.45*rng&&r[i].close>r[i].open)wickReject=true;
@@ -768,7 +778,7 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
   if(nearOb||breaker){score+=2;detail+=breaker?" breaker/mitigation":" order-block retest";}else{score+=1;detail+=" order-block";}}
  // liquidity sweep / inducement / equal pools
  bool sweep=false;double sweepExtreme=dir?DBL_MAX:0;
- for(int i=0;i<=12;i++){
+ for(int i=dispIdx;i<=36;i++){ // sweep at/before BOS in time (series: higher index = older)
   if(dir&&r[i].low<lastSL&&r[i].close>lastSL){sweep=true;sweepExtreme=MathMin(sweepExtreme,r[i].low);}
   if(!dir&&r[i].high>lastSH&&r[i].close<lastSH){sweep=true;sweepExtreme=MathMax(sweepExtreme,r[i].high);}
  }
@@ -805,6 +815,14 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  // OB/breaker retest) in discount/premium, with sweep or wick rejection, and
  // structure aligned (or CHOCH+sweep reversal). Liquidity draw must pay.
  bool atPoi=fvgMit||breaker||(ob&&(dir?(mid<=obEdge+0.5*atr&&mid>=obExtreme-0.2*atr):(mid>=obEdge-0.5*atr&&mid<=obExtreme+0.2*atr)));
+ // Export armed POI for pending-limit / proximity state.
+ g_poiSym=sym;g_poiBull=dir;g_poiAtr=atr;g_poiArmedAt=TimeGMT();
+ g_poiPrice=fvg?(fvgLo+fvgHi)/2.0:(ob?obEdge:mid);
+ double poiInval=dir?MathMin(lastSL,MathMin(ob?obExtreme:DBL_MAX,sweep?sweepExtreme:DBL_MAX))
+                    :MathMax(lastSH,MathMax(ob?obExtreme:0,sweep?sweepExtreme:0));
+ g_poiSl=dir?poiInval-MathMax(0.18*atr,2.0*spread):poiInval+MathMax(0.18*atr,2.0*spread);
+ g_poiTp=dir?rangeHi:rangeLo;
+ g_triggerState=atPoi?"RETEST_CONFIRMED":(MathAbs(mid-g_poiPrice)<=0.25*atr?"POI_PROXIMITY":"POI_ARMED");
  if(!atPoi){why="SMC/ICT waiting POI retest (FVG/OB), no chase: "+detail;return false;}
  if(!pd){why="SMC/ICT waiting discount/premium entry: "+detail;return false;}
  if(!sweep&&!wickReject){why="SMC/ICT waiting liquidity sweep or wick rejection: "+detail;return false;}
@@ -824,7 +842,7 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  double dist=MathAbs(entry-sl);
  double liqTp=dir?rangeHi:rangeLo;
  double drawR=dist>0?MathAbs(liqTp-entry)/dist:0;
- if(drawR<2.5){why="SMC/ICT liquidity draw only "+DoubleToString(drawR,1)+"R, need 2.5R: "+detail;return false;}
+ if(drawR<2.0){why="SMC/ICT liquidity draw only "+DoubleToString(drawR,1)+"R, need 2.0R: "+detail;return false;}
  tp=liqTp;detail+=" liquidity-draw "+DoubleToString(drawR,1)+"R";
  why="SMC/ICT "+detail+" score "+IntegerToString(score);
  return true;
@@ -1584,17 +1602,42 @@ bool AplusSessionOk(){
    MqlDateTime x;TimeToStruct(TimeGMT(),x);int m=x.hour*60+x.min;
    return (m>=480&&m<720)||(m>=780&&m<1020); // London 08-12, NY 13-17 GMT
 }
-double AplusSpreadRatio(string sym){
-   MqlTick q;if(!SymbolInfoTick(sym,q)||q.ask<=q.bid)return 99;
-   double point=SymbolInfoDouble(sym,SYMBOL_POINT);if(point<=0)return 99;
-   double cur=(q.ask-q.bid)/point;
+// Spread guard units: current (ask-bid)/SYMBOL_POINT in POINTS vs median
+// MqlRates.spread, also POINTS (MT5 bar spread field). Ratio dimensionless;
+// point size cancels per symbol (XAU 0.01, JPY 0.001, FX 0.00001) — no
+// points-vs-pips factor. Baseline = rolling median of same-session M5 bar
+// spreads over ~5 days (London 08-12 / NY 13-17 / other GMT), true median.
+double AplusSpreadBaseline(string sym,double &curOut){
+   curOut=0;MqlTick q;if(!SymbolInfoTick(sym,q)||q.ask<=q.bid)return 0;
+   double point=SymbolInfoDouble(sym,SYMBOL_POINT);if(point<=0)return 0;
+   curOut=(q.ask-q.bid)/point;
+   MqlDateTime now;TimeToStruct(TimeGMT(),now);
+   int bucket=(now.hour>=8&&now.hour<12)?1:((now.hour>=13&&now.hour<17)?2:0);
    MqlRates r[];ArraySetAsSeries(r,true);
-   if(CopyRates(sym,PERIOD_M5,1,50,r)<20)return 99;
+   int got=CopyRates(sym,PERIOD_M5,1,1500,r);
+   if(got<50)return 0;
    double spreads[];int n=0;
-   for(int i=0;i<ArraySize(r);i++)if(r[i].spread>0){ArrayResize(spreads,n+1);spreads[n++]=(double)r[i].spread;}
-   if(n<10)return 99;
-   ArraySort(spreads);double median=spreads[n/2];
-   return median>0?cur/median:99;
+   for(int i=0;i<got;i++){
+      if(r[i].spread<=0)continue;
+      MqlDateTime b;TimeToStruct(r[i].time,b); // bar time is broker time; bucket by hour-of-day consistency
+      int bb=(b.hour>=8&&b.hour<12)?1:((b.hour>=13&&b.hour<17)?2:0);
+      // Broker GMT offset shifts both now-bucket and bar bucket equally only
+      // if offset is whole hours; accept same-bucket or, if sparse, all bars.
+      if(bucket!=0&&bb!=bucket)continue;
+      ArrayResize(spreads,n+1);spreads[n++]=(double)r[i].spread;
+   }
+   if(n<30){ // sparse session bucket: fall back to all recent bars
+      n=0;ArrayResize(spreads,0);
+      for(int i=0;i<got&&i<300;i++)if(r[i].spread>0){ArrayResize(spreads,n+1);spreads[n++]=(double)r[i].spread;}
+   }
+   if(n<10)return 0;
+   ArraySort(spreads);
+   return (n%2==1)?spreads[n/2]:(spreads[n/2-1]+spreads[n/2])/2.0;
+}
+double AplusSpreadRatio(string sym){
+   double cur=0;double median=AplusSpreadBaseline(sym,cur);
+   if(median<=0||cur<=0)return 99; // fail closed: no baseline, no entry
+   return cur/median;
 }
 void AplusDailyStats(int &trades,int &losses,double &pnl){
    trades=0;losses=0;pnl=0;
@@ -1814,21 +1857,81 @@ string AplusScannerJson(){
          Esc(g_rankSym[i]),g_rankScore[i],g_rankBias[i]>0?"BUY":(g_rankBias[i]<0?"SELL":"—"),Esc(g_rankWhy[i]));
    }
    top+="]";
-   string brain=StringFormat("{\"state\":\"%s\",\"focus_symbol\":\"%s\",\"focus_tier\":\"%s\",\"focus_score\":%.1f,\"focus_bias\":\"%s\",\"regime\":\"%s\",\"pattern\":\"%s\",\"amd\":\"%s\",\"destination\":%.5f,\"distance_to_trigger\":%.5f,\"trigger_awaited\":\"%s\",\"votes_agree\":%d,\"votes_of\":%d,\"votes\":\"%s\",\"macro\":\"%s\",\"insight\":\"%s\",\"journal_trades\":%d,\"journal_win_rate\":%.1f,\"journal_expectancy_r\":%.3f,\"journal_best\":\"%s\",\"last_close_reason\":\"%s\",\"homma\":\"%s\",\"momentum\":\"%s\",\"news\":\"%s\",\"cancel_reason\":\"%s\",\"closed_score\":%.1f,\"pulse_adj\":%.1f,\"next_check_sec\":%d}",
+   string brain=StringFormat("{\"state\":\"%s\",\"focus_symbol\":\"%s\",\"focus_tier\":\"%s\",\"focus_score\":%.1f,\"focus_bias\":\"%s\",\"regime\":\"%s\",\"pattern\":\"%s\",\"amd\":\"%s\",\"destination\":%.5f,\"distance_to_trigger\":%.5f,\"trigger_awaited\":\"%s\",\"votes_agree\":%d,\"votes_of\":%d,\"votes\":\"%s\",\"macro\":\"%s\",\"insight\":\"%s\",\"journal_trades\":%d,\"journal_win_rate\":%.1f,\"journal_expectancy_r\":%.3f,\"journal_best\":\"%s\",\"last_close_reason\":\"%s\",\"homma\":\"%s\",\"momentum\":\"%s\",\"news\":\"%s\",\"cancel_reason\":\"%s\",\"closed_score\":%.1f,\"pulse_adj\":%.1f,\"next_check_sec\":%d,\"trigger_state\":\"%s\",\"poi_price\":%.5f}",
       Esc(g_brainState),Esc(g_focusSym),Esc(g_focusTier),g_focusScore,g_focusBias>0?"BUY":(g_focusBias<0?"SELL":"—"),
       Esc(g_brainRegime),Esc(g_brainPattern),Esc(g_brainAmd),g_focusDest,g_focusDist,Esc(g_brainTrigger),
       g_brainAgree,g_brainVoteOf,Esc(g_brainVotes),Esc(g_brainMacro),Esc(g_brainInsight),
       g_journalTrades,g_journalWinRate,g_journalExpectancy,Esc(g_journalBest),Esc(g_lastCloseReason),
       Esc(g_brainHomma),Esc(g_brainMomentum),Esc(g_brainNews),Esc(g_brainCancel),
-      g_focusClosedScore,g_brainPulseAdj,g_brainNextCheckSec);
+      g_focusClosedScore,g_brainPulseAdj,g_brainNextCheckSec,Esc(g_triggerState),g_poiPrice);
    return StringFormat("{\"status\":\"%s\",\"reason\":\"%s\",\"top\":%s,\"trades_today\":%d,\"daily_pnl\":%.2f,\"pause_reason\":\"%s\",\"threshold\":%.0f,\"brain\":%s}",
       Esc(g_scanStatus),Esc(g_scanReason),top,g_tradesToday,g_dailyPnl,Esc(g_pauseReason),APLUS_THRESHOLD,brain);
+}
+
+// ===== Pending limit at armed POI (1.0.90) =====
+// One pending counts as the one open exposure. Expiry 45 min / session end;
+// cancelled on invalidation (price closes through SL side), news, session
+// end. Fill is reconciled by existing order/position paths; STOP cancels.
+int CountOurPending(){int n=0;for(int i=OrdersTotal()-1;i>=0;i--){ulong t=OrderGetTicket(i);if(t>0&&OrderGetInteger(ORDER_MAGIC)==(long)InpMagic&&PendingType(OrderGetInteger(ORDER_TYPE)))n++;}return n;}
+bool PlacePoiLimit(string sym,bool bull,double price,double sl,double tp,double riskPct,string tier){
+   if(g_scanOnly||CountOurPositions()>0||CountOurPending()>0)return false;
+   MqlTick q;if(!SymbolInfoTick(sym,q)||q.bid<=0||!QuoteFresh(sym,q))return false;
+   double point=SymbolInfoDouble(sym,SYMBOL_POINT);
+   long stops=(long)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL);
+   if(point<=0)return false;
+   if(bull&&(price>=q.ask-stops*point||sl>=price||tp<=price))return false;
+   if(!bull&&(price<=q.bid+stops*point||sl<=price||tp>=price))return false;
+   double rr=MathAbs(price-sl)>0?MathAbs(tp-price)/MathAbs(price-sl):0;
+   if(rr<APLUS_MIN_RR)return false;
+   double base=MathMin(AccountInfoDouble(ACCOUNT_BALANCE),AccountInfoDouble(ACCOUNT_EQUITY));
+   double loss=0;
+   if(base<=0||!OrderCalcProfit(bull?ORDER_TYPE_BUY:ORDER_TYPE_SELL,sym,1.0,price,sl,loss)||loss>=0)return false;
+   double step=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP),vmin=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN);
+   double raw=(base*riskPct/100.0)/MathAbs(loss);
+   double vol=step>0?MathFloor(raw/step)*step:0;
+   vol=MathMin(vol,g_maxVolume>0?g_maxVolume:0.01);
+   if(vol<vmin){g_scanReason="POI limit skipped: min lot exceeds risk cap on "+sym;return false;}
+   int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+   price=NormalizeDouble(price,digits);sl=NormalizeDouble(sl,digits);tp=NormalizeDouble(tp,digits);
+   trade.SetExpertMagicNumber(InpMagic);trade.SetTypeFillingBySymbol(sym);
+   datetime expiry=TimeCurrent()+45*60;
+   bool ok=bull?trade.BuyLimit(vol,price,sym,sl,tp,ORDER_TIME_SPECIFIED,expiry,"DFX POI Tier "+tier)
+               :trade.SellLimit(vol,price,sym,sl,tp,ORDER_TIME_SPECIFIED,expiry,"DFX POI Tier "+tier);
+   uint rc=trade.ResultRetcode();
+   if(!ok||(rc!=TRADE_RETCODE_DONE&&rc!=TRADE_RETCODE_PLACED)){
+      g_scanReason="POI limit rejected retcode "+IntegerToString((int)rc)+": "+trade.ResultRetcodeDescription();
+      PrintFormat("POI_LIMIT_REJECT %s rc=%u %s",sym,rc,trade.ResultRetcodeDescription());return false;}
+   g_sigSymbol=sym;g_sigDirection=bull?"BUY":"SELL";g_sigEntry=price;g_sigSL=sl;g_sigTP=tp;
+   g_sigOrder=(string)trade.ResultOrder();g_sigExecutionState="ORDER_SUBMITTED";
+   g_tradeDest=tp;g_tradeInval=sl;g_triggerState="POI_LIMIT_PLACED";
+   g_scanStatus="Waiting A+";g_brainState="Waiting Trigger";
+   g_scanReason="Tier "+tier+" POI limit placed "+sym+" @ "+DoubleToString(price,digits)+" expiry 45m";
+   PrintFormat("POI_LIMIT %s %s tier=%s price=%.5f sl=%.5f tp=%.5f vol=%.2f",sym,bull?"BUY":"SELL",tier,price,sl,tp,vol);
+   return true;
+}
+bool ManagePoiPending(){
+   if(CountOurPending()==0)return false;
+   for(int i=OrdersTotal()-1;i>=0;i--){ulong t=OrderGetTicket(i);
+      if(!t||OrderGetInteger(ORDER_MAGIC)!=(long)InpMagic||!PendingType(OrderGetInteger(ORDER_TYPE)))continue;
+      string sym=OrderGetString(ORDER_SYMBOL);
+      datetime expiry=(datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+      bool cancel=false;string why="";
+      if(!AplusSessionOk()){cancel=true;why="session end";}
+      else if(!NewsClear(sym)){cancel=true;why="news window";}
+      else if(expiry>0&&TimeCurrent()>=expiry){cancel=true;why="expiry";}
+      if(cancel){trade.OrderDelete(t);g_scanReason="POI limit cancelled: "+why+" on "+sym;
+         g_triggerState="IDLE";if(g_sigExecutionState=="ORDER_SUBMITTED"){g_sigExecutionState="CANCELLED_OR_EXPIRED";g_sigOrder="";}}
+      else{g_scanStatus="Waiting A+";g_brainState="Waiting Trigger";
+         g_scanReason="POI limit working on "+sym+" — awaiting retest fill or cancel";}
+   }
+   return true;
 }
 void Scan(){
    if(!g_startupRecoveryReady){g_state="STOPPED";g_lastError="Startup broker snapshot and persisted journals are not reconciled; new orders withheld";return;}
    if(PhoneTradeOutcomeUnresolved()){g_state="STOPPED";g_lastError="Unresolved MT5 trade result; reconcile before any new order";return;}
    if(g_state!="RUNNING"||g_lastHeartbeatAcceptedUtc==0||TimeGMT()-g_lastHeartbeatAcceptedUtc>=HEARTBEAT_STALE_SECONDS)return;
    if((g_sigExecutionState=="POSITION_SL_TIGHTENED"||g_sigExecutionState=="POSITION_SL_NOT_APPLIED")&&g_sigSubmittedAt>0&&TimeGMT()-g_sigSubmittedAt<30)return;
+   if(g_sigExecutionState=="ORDER_SUBMITTED"&&CountOurPending()>0){ManagePoiPending();SetWait("","",g_scanReason);return;}
    if(g_sigOrder!=""&&g_sigExecutionState!="CLOSED_DEAL_RECONCILED"&&g_sigExecutionState!="CANCELLED_OR_EXPIRED"&&g_sigExecutionState!="REJECTED"&&g_sigExecutionState!="UNKNOWN_REQUIRES_RECONCILIATION"&&g_sigExecutionState!="FILLED_POSITION_NOT_FOUND")return;
    int trades,losses;double pnl;AplusDailyStats(trades,losses,pnl);
    g_tradesToday=trades;g_dailyPnl=pnl;g_pauseReason="";
@@ -1852,15 +1955,15 @@ void Scan(){
    // layer below still requires closed M5 setup.
    datetime m5bar=ArraySize(g_symbols)>0&&CopyRates(g_symbols[0],PERIOD_M1,1,1,m5probe)>=1?m5probe[0].time:0;
    bool session=AplusSessionOk();
-   static string rankRegime[8];static string rankPattern[8];static double rankDest[8];
-   static int rankPatternDir[8];static string rankMacro[8];static double rankHtfQ[8];
+   static string rankRegime[10];static string rankPattern[10];static double rankDest[10];
+   static int rankPatternDir[10];static string rankMacro[10];static double rankHtfQ[10];static double rankDiff[10];
    if(m5bar!=g_rankCacheBar){
       g_rankCacheBar=m5bar;
       BrainJournalStats();
       double strength[];AplusStrength(strength);
-      string syms[8];double scores[8];int biases[8];string whys[8];
-      string regimes[8];string patterns[8];double dests[8];int pdirs[8];string macros[8];double htfQs[8];
-      int total=MathMin(8,ArraySize(g_symbols));
+      string syms[10];double scores[10];int biases[10];string whys[10];
+      string regimes[10];string patterns[10];double dests[10];int pdirs[10];string macros[10];double htfQs[10];double diffs[10];
+      int total=MathMin(10,ArraySize(g_symbols));
       for(int i=0;i<total;i++){
          string sym=g_symbols[i];syms[i]=sym;scores[i]=0;biases[i]=0;whys[i]="";
          regimes[i]="RANGING";patterns[i]="NONE";dests[i]=0;pdirs[i]=0;macros[i]="";htfQs[i]=0;
@@ -1880,7 +1983,7 @@ void Scan(){
                if(mv!=EMPTY_VALUE)diff=(bias>0?mv:-mv)-AplusStrengthOf("USD",strength)*0.5*(bias>0?1:-1);
             }else diff=bias*(AplusStrengthOf(AplusBase(sym),strength)-AplusStrengthOf(AplusQuote(sym),strength));
          }
-         biases[i]=bias;htfQs[i]=htfQ;
+         biases[i]=bias;htfQs[i]=htfQ;diffs[i]=diff;
          double htfPts=APLUS_W_HTF*htfQ;
          double strPts=diff>0?APLUS_W_STRENGTH*MathMin(1.0,diff/2.0):0;
          double condPts=0;
@@ -1895,11 +1998,11 @@ void Scan(){
          string macroLabel;double macro=BrainMacro(sym,bias,diff,macroLabel);
          macros[i]=macroLabel;brainAdj+=3.0*macro;
          if(regimes[i]=="TRENDING"||regimes[i]=="EXPANSION")brainAdj+=2.0*regimeConf;
-         scores[i]=MathMin(62.0,htfPts+strPts+condPts+brainAdj);
+         scores[i]=MathMin(60.0,htfPts+strPts+condPts+brainAdj); // calibration: base max60 + trigger25 + POI15 = 100
          if(!htfOk)scores[i]=MathMin(scores[i],58.0); // weak HTF cannot reach Tier B on base alone
          if(diff<=0)scores[i]=MathMin(scores[i],54.0);
-         whys[i]=StringFormat("%s %s dest %.5f HTF %.0f strength %.0f conditions %.0f brain %.1f",
-            regimes[i],patterns[i],dests[i],htfPts,strPts,condPts,brainAdj);
+         whys[i]=StringFormat("%s %s dest %.5f HTF %.1f/25 strength %.1f/20 conditions %.0f/15 brain %.1f spreadRatio %.2f diff %.2f",
+            regimes[i],patterns[i],dests[i],htfPts,strPts,condPts,brainAdj,sr,diff);
          PrintFormat("BRAIN_SCAN %s bias=%d score=%.1f %s amd=%s macro=%s",sym,bias,scores[i],whys[i],BrainAmd(sym),macroLabel);
       }
       for(int a=0;a<total;a++)for(int b=a+1;b<total;b++)if(scores[b]>scores[a]){
@@ -1913,13 +2016,14 @@ void Scan(){
          int tpd=pdirs[a];pdirs[a]=pdirs[b];pdirs[b]=tpd;
          string tm=macros[a];macros[a]=macros[b];macros[b]=tm;
          double tq=htfQs[a];htfQs[a]=htfQs[b];htfQs[b]=tq;
+         double tdf=diffs[a];diffs[a]=diffs[b];diffs[b]=tdf;
       }
       for(int i=0;i<APLUS_TOP_N;i++){
          g_rankSym[i]=i<total?syms[i]:"";g_rankScore[i]=i<total?scores[i]:0;
          g_rankBias[i]=i<total?biases[i]:0;g_rankWhy[i]=i<total?whys[i]:"";
          rankRegime[i]=i<total?regimes[i]:"";rankPattern[i]=i<total?patterns[i]:"NONE";
          rankDest[i]=i<total?dests[i]:0;rankPatternDir[i]=i<total?pdirs[i]:0;
-         rankMacro[i]=i<total?macros[i]:"";rankHtfQ[i]=i<total?htfQs[i]:0;
+         rankMacro[i]=i<total?macros[i]:"";rankHtfQ[i]=i<total?htfQs[i]:0;rankDiff[i]=i<total?diffs[i]:0;
       }
       // Focus pair with 5-point hysteresis.
       int focusIdx=0;
@@ -1971,18 +2075,24 @@ void Scan(){
       // Granular partial credit from the exact setup detail so the score
       // moves as confluences appear/disappear on each closed M5 candle.
       double trigPts=0,poiPts=0;
-      if(setup&&(bull==(g_rankBias[i]>0))){trigPts=APLUS_W_TRIGGER;poiPts=APLUS_W_POI;}
-      else{
-         if(StringFind(why,"BOS")>=0||StringFind(why,"CHOCH")>=0)trigPts+=8;
-         if(StringFind(why,"liquidity-sweep")>=0||StringFind(why,"inducement")>=0)trigPts+=6;
+      // Structured partial credit (calibration): same-direction only, and
+      // never for a "waiting X" state — substring credit for missing BOS /
+      // missing discount was inflating scores. Pre-setup cap 25 total.
+      bool dirMatch=(bull==(g_rankBias[i]>0));
+      if(setup&&dirMatch){trigPts=APLUS_W_TRIGGER;poiPts=APLUS_W_POI;}
+      else if(dirMatch&&StringFind(why,"waiting BOS")<0&&StringFind(why,"insufficient")<0&&StringFind(why,"stale")<0){
+         if(StringFind(why,"BOS displacement")>=0||StringFind(why,"CHOCH displacement")>=0)trigPts+=10;
+         if(StringFind(why,"liquidity-sweep")>=0||StringFind(why,"inducement")>=0)trigPts+=7;
          if(StringFind(why,"wick-rejection")>=0)trigPts+=4;
-         if(StringFind(why,"Homma")>=0&&StringFind(why,"vetoes")<0)trigPts+=4;
-         if(StringFind(why,"Wyckoff")>=0)trigPts+=3;
-         if(StringFind(why,"waiting POI")>=0)trigPts=MathMax(trigPts,15);
-         if(StringFind(why,"FVG")>=0)poiPts+=7;
-         if(StringFind(why,"order-block")>=0||StringFind(why,"breaker")>=0)poiPts+=8;
-         if(StringFind(why,"discount")>=0||StringFind(why,"premium")>=0)poiPts+=3;
+         if(StringFind(why,"vetoes")<0&&(StringFind(why,"engulfing")>=0||StringFind(why,"hammer")>=0||StringFind(why,"star")>=0||StringFind(why,"soldiers")>=0||StringFind(why,"crows")>=0))trigPts+=4;
+         if(StringFind(why,"waiting POI")>=0)trigPts=MathMax(trigPts,15); // sweep+BOS done, awaiting retest
+         if(StringFind(why,"FVG/CE-mitigation")>=0)poiPts+=8;
+         else if(StringFind(why,"FVG")>=0)poiPts+=4;
+         if(StringFind(why,"order-block retest")>=0||StringFind(why,"breaker")>=0)poiPts+=8;
+         else if(StringFind(why,"order-block")>=0)poiPts+=4;
+         if(StringFind(why,"waiting discount")<0&&(StringFind(why," discount")>=0||StringFind(why," premium")>=0))poiPts+=3;
          trigPts=MathMin(APLUS_W_TRIGGER,trigPts);poiPts=MathMin(APLUS_W_POI,poiPts);
+         if(trigPts+poiPts>25){double k=25.0/(trigPts+poiPts);trigPts*=k;poiPts*=k;}
       }
       double total=MathMin(100.0,g_rankScore[i]+trigPts+poiPts); // closed-candle score gates entry
       if(sym==g_focusSym){
@@ -2005,9 +2115,19 @@ void Scan(){
       }
       PrintFormat("BRAIN_TRIGGER %s setup=%s score=%.1f tier=%s %s",sym,setup?"true":"false",total,
          total>=APLUS_THRESHOLD?"A":(total>=BRAIN_TIER_B_MIN?"B":"WATCH"),why);
-      if(!setup)continue;
+      if(!setup){
+         // Armed POI -> pending limit captures retest between M5 closes.
+         if(dirMatch&&StringFind(why,"waiting POI")>=0&&total>=BRAIN_TIER_B_MIN&&
+            rankHtfQ[i]>=0.75&&rankDiff[i]>0&&AplusSessionOk()&&NewsClear(sym)&&
+            AplusSpreadRatio(sym)<=APLUS_SPREAD_MAX_RATIO&&g_poiSym==sym&&g_poiPrice>0){
+            string ptier=total>=APLUS_THRESHOLD?"A":"B";
+            double prisk=ptier=="A"?APLUS_RISK_PERCENT:BRAIN_TIER_B_RISK;
+            if(PlacePoiLimit(sym,bull,g_poiPrice,g_poiSl,g_poiTp,prisk,ptier))return;
+         }
+         continue;}
       if(bull!=(g_rankBias[i]>0))continue;
       if(rankHtfQ[i]<0.75){g_scanReason="H4/H1 alignment too weak on "+sym+" — entry cancelled, watching";continue;}
+      if(rankDiff[i]<=0){g_scanReason="Currency strength differential against "+sym+" — entry cancelled";continue;}
       if(!AplusSessionOk())continue;
       if(AplusSpreadRatio(sym)>APLUS_SPREAD_MAX_RATIO){g_scanReason="Spread too wide on "+sym;continue;}
       if(!NewsClear(sym)){g_scanReason="News window — waiting";continue;}
@@ -2026,7 +2146,7 @@ void Scan(){
          bool bos=StringFind(why,"BOS")>=0||StringFind(why,"CHOCH")>=0;
          bool poi=StringFind(why,"order-block")>=0||StringFind(why,"FVG")>=0||StringFind(why,"breaker")>=0;
          bool regimeOk=(rankRegime[i]=="TRENDING"||rankRegime[i]=="EXPANSION"||rankRegime[i]=="REVERSAL-RISK");
-         double destRr=MathAbs(en-sl)>0&&rankDest[i]>0?MathAbs(rankDest[i]-en)/MathAbs(en-sl):0;
+         double destRr=MathAbs(en-sl)>0?MathAbs(tp-en)/MathAbs(en-sl):0; // destination = liquidity TP, not nearest pool
          string tbKey=DayKey()+"_TIERB";
          int tbUsed=GlobalVariableCheck(tbKey)?(int)GlobalVariableGet(tbKey):0;
          if(sym!=g_focusSym||!sweep||!bos||!poi||!regimeOk||destRr<APLUS_MIN_RR||tbUsed>=1){
@@ -2047,10 +2167,10 @@ void Scan(){
    g_sigSL=bestSl;g_sigTP=bestTp;g_sigRisk=bestRisk;
    g_sigRationale="Tier "+bestTier+" "+bestSym+" score "+DoubleToString(bestScore,0)+" "+bestWhy+" votes "+g_brainVotes;
    g_sigConfidence=bestScore;
-   g_tradeDest=bestDest>0?bestDest:bestTp;g_tradeInval=bestSl;
+   g_tradeDest=bestTp; // destination close only at liquidity TP (>=2R), never nearest poolg_tradeInval=bestSl;
    PrintFormat("BRAIN_ORDER %s %s tier=%s score=%.1f risk=%.2f entry=%.5f sl=%.5f tp=%.5f dest=%.5f",
       bestSym,bestBull?"BUY":"SELL",bestTier,bestScore,bestRisk,bestEn,bestSl,bestTp,g_tradeDest);
-   bool accepted=Place(bestSym,PERIOD_M5,bestBull,bestEn,bestSl,bestTp,bestBt,bestKey);
+   bool accepted=Place(bestSym,PERIOD_M5,bestBull,bestEn,bestSl,bestTp,bestBt,bestKey,true); // preserve liquidity TP
    if(accepted&&bestTier=="B"){string tbKey=DayKey()+"_TIERB";
       GlobalVariableSet(tbKey,(GlobalVariableCheck(tbKey)?GlobalVariableGet(tbKey):0)+1);GlobalVariablesFlush();}
    if(!accepted){g_sigState="REJECTED";g_sigRationale=g_lastReason;g_sigRetcode=IntegerToString((int)trade.ResultRetcode());g_sigDeal=(string)trade.ResultDeal();
@@ -2622,6 +2742,28 @@ void Heartbeat(){
       g_lastHeartbeatAcceptedUtc=TimeGMT();
    }
 }
+
+// Replay export: if flag file exists, dump 40d M5/H1/H4 bars + spread for
+// universe to Files/DestinedFX_replay.csv (real MT5 history, bar-based).
+void ExportReplayBars(){
+   if(!FileIsExist("DestinedFX_export_replay.txt"))return;
+   int h=FileOpen("DestinedFX_replay.csv",FILE_WRITE|FILE_CSV|FILE_ANSI,",");
+   if(h==INVALID_HANDLE)return;
+   FileWrite(h,"symbol","tf","time","open","high","low","close","tick_volume","spread_points","digits","point");
+   ENUM_TIMEFRAMES tfs[3]={PERIOD_M5,PERIOD_H1,PERIOD_H4};string tfn[3]={"M5","H1","H4"};
+   for(int i=0;i<10;i++){string sym=APLUS_UNIVERSE[i];if(!SymbolSelect(sym,true))continue;
+      int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+      double point=SymbolInfoDouble(sym,SYMBOL_POINT);
+      for(int t=0;t<3;t++){MqlRates r[];ArraySetAsSeries(r,true);
+         int need=t==0?12000:(t==1?1100:300);
+         int got=CopyRates(sym,tfs[t],1,need,r);
+         for(int k=got-1;k>=0;k--)
+            FileWrite(h,sym,tfn[t],(long)r[k].time,DoubleToString(r[k].open,digits),DoubleToString(r[k].high,digits),
+               DoubleToString(r[k].low,digits),DoubleToString(r[k].close,digits),(long)r[k].tick_volume,(long)r[k].spread,digits,DoubleToString(point,8));
+      }}
+   FileClose(h);FileDelete("DestinedFX_export_replay.txt");
+   Print("REPLAY_EXPORT done");
+}
 int OnInit(){
    g_expectedLogin=InpExpectedLogin;
    g_expectedServer=InpExpectedServer;
@@ -2631,6 +2773,7 @@ int OnInit(){
    g_pairingCode=InpPairingCode;
    g_scanOnly=InpScanOnly;
    LoadEaConfigFile();
+   ExportReplayBars();
    StringToUpper(g_expectedAccountMode);
    // The file claim is the Bridge's only liveness proof. Write it before any
    // validation so a disabled Algo Trading flag is reported as trade_allowed=false,
