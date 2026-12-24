@@ -799,25 +799,92 @@ def _file_claim_match(broker,mode,login,server):
     if not prof or not prof.get('command_path'): return None,None
     return state,prof
 
-def _host_credential_password(broker,mode,login,server):
-    """Password the host terminal was authorized with, if a host secret file
-    exists for exactly this broker/mode/login/server. Never logged."""
+def _host_credential_candidates(broker,mode,login,server):
+    """Every host secret file for exactly this broker/mode/login/server.
+
+    A Bridge restart with a different working directory or environment can
+    change which secrets root is found first; a stale duplicate in one root
+    must not lock out the correct password stored in another. Passwords are
+    never logged. Returns [(path, password), ...] in root order."""
     name=f"{str(broker).lower()}-{str(mode).lower()}.ini"
     roots=[os.getenv('MT5_SECRETS_DIR',''),str(Path(DB_PATH).parent/'secrets'),str(Path.cwd()/'.data'/'secrets')]
+    candidates=[]; seen=set()
     for root in roots:
         if not root: continue
         path=Path(root)/name
         try:
+            resolved=str(path.resolve())
+            if resolved in seen: continue
+            seen.add(resolved)
             if path.is_symlink() or not path.is_file(): continue
             vals={}
             for line in path.read_text(encoding='utf-8',errors='ignore').splitlines():
                 if '=' in line:
                     k,v=line.split('=',1); vals[k.strip().upper()]=v.strip()
             if vals.get('LOGIN')==str(login) and vals.get('SERVER')==str(server) and vals.get('PASSWORD'):
-                return vals['PASSWORD']
+                candidates.append((path,vals['PASSWORD']))
         except OSError:
             continue
-    return None
+    return candidates
+
+def _host_credential_password(broker,mode,login,server):
+    candidates=_host_credential_candidates(broker,mode,login,server)
+    return candidates[0][1] if candidates else None
+
+def _heal_host_credential_files(candidates,login,server,password):
+    """Rewrite stale duplicate secret files to the verified password.
+
+    Only files already bound to this exact login/server are touched, and
+    only after the typed password matched a host candidate or the stored
+    managed credential. Best effort; never logs the password."""
+    for path,stored in candidates:
+        if secrets.compare_digest(stored,password): continue
+        try:
+            if path.is_symlink(): continue
+            tmp=path.with_suffix('.ini.tmp')
+            tmp.write_text(f"LOGIN={login}\nSERVER={server}\nPASSWORD={password}\n",encoding='utf-8')
+            try: tmp.chmod(0o600)
+            except OSError: pass
+            tmp.replace(path)
+        except OSError:
+            continue
+
+def _stored_managed_password(pairing_id,brand,mode,login,server,fernet):
+    """Previously verified password for this pairing, if identity matches."""
+    try:
+        with tx() as c:
+            row=c.execute(
+                'SELECT login_enc,server_enc,password_enc,broker_brand,account_mode,revoked '
+                'FROM managed_accounts WHERE pairing_id=?',(pairing_id,)).fetchone()
+        if not row or row['revoked']: return None
+        if str(row['broker_brand']).upper()!=str(brand).upper(): return None
+        if str(row['account_mode']).upper()!=str(mode).upper(): return None
+        if fernet.decrypt(str(row['login_enc']).encode()).decode()!=str(login): return None
+        if fernet.decrypt(str(row['server_enc']).encode()).decode()!=str(server): return None
+        password=fernet.decrypt(str(row['password_enc']).encode()).decode()
+        return password or None
+    except Exception:
+        return None
+
+def _persist_verified_managed_password(pairing_id,brand,mode,login,server,password,fernet):
+    """Keep the stored credential current after a verified sign-in.
+
+    The already-active 409 path previously skipped this, so the stored
+    password could go stale while phone logins kept succeeding."""
+    try:
+        with tx(True) as c:
+            row=c.execute(
+                'SELECT login_enc,server_enc,broker_brand,account_mode,revoked '
+                'FROM managed_accounts WHERE pairing_id=?',(pairing_id,)).fetchone()
+            if not row or row['revoked']: return
+            if str(row['broker_brand']).upper()!=str(brand).upper(): return
+            if str(row['account_mode']).upper()!=str(mode).upper(): return
+            if fernet.decrypt(str(row['login_enc']).encode()).decode()!=str(login): return
+            if fernet.decrypt(str(row['server_enc']).encode()).decode()!=str(server): return
+            c.execute('UPDATE managed_accounts SET password_enc=? WHERE pairing_id=?',
+                      (fernet.encrypt(password.encode()).decode(),pairing_id))
+    except Exception:
+        pass
 
 def _file_trade_ready(claim):
     return bool(claim and claim.get('connected') and claim.get('terminal_trade_allowed')
@@ -2850,9 +2917,21 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
         isolation_pending=True
     _claim_pre,_prof_pre=_file_claim_match(brand,x.account_mode or '',x.login,x.server)
     if _claim_pre:
-        _host_pw=_host_credential_password(brand,x.account_mode or '',x.login,x.server)
-        if _host_pw is not None and not secrets.compare_digest(_host_pw,x.password):
-            raise HTTPException(401,detail={'code':'WRONG_CREDENTIALS','message':'Password not matched for this account'})
+        _candidates=_host_credential_candidates(brand,x.account_mode or '',x.login,x.server)
+        if _candidates:
+            _source=None
+            if any(secrets.compare_digest(stored,x.password) for _path,stored in _candidates):
+                _source='host_secret'
+            else:
+                _stored_pw=_stored_managed_password(p['id'],brand,x.account_mode or '',x.login,x.server,fernet)
+                if _stored_pw is not None and secrets.compare_digest(_stored_pw,x.password):
+                    _source='stored_managed'
+            print(f"LOGIN_CHECK broker={brand} mode={x.account_mode or ''} "
+                  f"candidates={len(_candidates)} result={_source or 'mismatch'}",flush=True)
+            if _source is None:
+                raise HTTPException(401,detail={'code':'WRONG_CREDENTIALS','message':'Password not matched for this account'})
+            _heal_host_credential_files(_candidates,x.login,x.server,x.password)
+            _persist_verified_managed_password(p['id'],brand,x.account_mode or '',x.login,x.server,x.password,fernet)
     with tx(True) as c:
         active_job=c.execute(
             """SELECT id,status FROM worker_jobs

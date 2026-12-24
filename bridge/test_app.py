@@ -4199,3 +4199,23 @@ def test_file_claim_state_carries_company_currency(tmp_path):
     assert st['balance'] == 100000.0
     assert st['company'] == 'Deriv.com Limited'
     assert st['currency'] == 'USD'
+
+
+def test_host_credential_candidates_stale_duplicate_root(tmp_path, monkeypatch):
+    stale_root = tmp_path / 'stale'; stale_root.mkdir()
+    db_root = tmp_path / 'dbroot'; (db_root / 'secrets').mkdir(parents=True)
+    (stale_root / 'deriv-demo.ini').write_text('LOGIN=123456\nSERVER=Deriv-Demo\nPASSWORD=stale-pass\n')
+    (db_root / 'secrets' / 'deriv-demo.ini').write_text('LOGIN=123456\nSERVER=Deriv-Demo\nPASSWORD=correct-pass\n')
+    monkeypatch.setenv('MT5_SECRETS_DIR', str(stale_root))
+    monkeypatch.setattr(app, 'DB_PATH', str(db_root / 'bridge.db'))
+    monkeypatch.chdir(tmp_path)
+    candidates = app._host_credential_candidates('DERIV', 'DEMO', '123456', 'Deriv-Demo')
+    passwords = [pw for _path, pw in candidates]
+    assert 'correct-pass' in passwords and 'stale-pass' in passwords
+    # Wrong password matches no candidate: login still rejects.
+    assert not any(app.secrets.compare_digest(pw, 'wrong-pass') for pw in passwords)
+    # Verified password heals the stale duplicate.
+    app._heal_host_credential_files(candidates, '123456', 'Deriv-Demo', 'correct-pass')
+    assert 'PASSWORD=correct-pass' in (stale_root / 'deriv-demo.ini').read_text()
+    # Other login/server never matches.
+    assert app._host_credential_candidates('DERIV', 'DEMO', '999999', 'Deriv-Demo') == []

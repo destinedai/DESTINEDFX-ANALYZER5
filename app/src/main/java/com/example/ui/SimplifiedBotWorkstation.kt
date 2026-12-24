@@ -1009,7 +1009,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             } catch (first: Exception) {
                                 val raw = first.message.orEmpty()
                                 val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
-                                    raw.contains("INVALID_ACCOUNT", true) || raw.contains("password", true) ||
+                                    raw.contains("INVALID_ACCOUNT", true) ||
                                     raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
                                     (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
                                 val recovering = !credentialFailure && (raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
@@ -1233,8 +1233,7 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
     val raw = failure.message.orEmpty()
     return when {
         raw.contains("WRONG_CREDENTIALS", true) || raw.contains("INVALID_ACCOUNT", true) ||
-            raw.contains("INVALID_LOGIN", true) || raw.contains("AUTH_FAILED", true) ||
-            raw.contains("password", true) ->
+            raw.contains("INVALID_LOGIN", true) || raw.contains("AUTH_FAILED", true) ->
             "Password not matched. Check your login ID, password and server, then try again."
         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
