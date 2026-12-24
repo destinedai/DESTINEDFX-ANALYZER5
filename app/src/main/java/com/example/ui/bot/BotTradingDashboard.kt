@@ -168,6 +168,12 @@ data class BotScannerUi(
     val focusTier: String = "",
     val focusScore: Double = 0.0,
     val insight: String = "",
+    val homma: String = "",
+    val momentum: String = "",
+    val news: String = "",
+    val cancelReason: String = "",
+    val closedScore: Double = 0.0,
+    val nextCheckSec: Int = 0,
     val journalBest: String = "",
     val journalWinRate: Double? = null,
     val journalExpectancyR: Double? = null,
@@ -267,6 +273,12 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
                 focusTier = sc.optJSONObject("brain")?.optString("focus_tier").orEmpty(),
                 focusScore = sc.optJSONObject("brain")?.optDouble("focus_score", 0.0) ?: 0.0,
                 insight = sc.optJSONObject("brain")?.optString("insight").orEmpty(),
+                homma = sc.optJSONObject("brain")?.optString("homma").orEmpty(),
+                momentum = sc.optJSONObject("brain")?.optString("momentum").orEmpty(),
+                news = sc.optJSONObject("brain")?.optString("news").orEmpty(),
+                cancelReason = sc.optJSONObject("brain")?.optString("cancel_reason").orEmpty(),
+                closedScore = sc.optJSONObject("brain")?.optDouble("closed_score", 0.0) ?: 0.0,
+                nextCheckSec = sc.optJSONObject("brain")?.optInt("next_check_sec", 0) ?: 0,
                 journalBest = sc.optJSONObject("brain")?.optString("journal_best").orEmpty(),
                 journalWinRate = sc.optJSONObject("brain")?.optDouble("journal_win_rate", Double.NaN)
                     ?.takeIf { it.isFinite() && it >= 0.0 },
@@ -514,6 +526,16 @@ fun BotTradingDashboard(
                         "Focus: ${ui.scanner.focusSymbol} · Tier ${ui.scanner.focusTier} · " +
                             String.format(Locale.US, "%.0f", ui.scanner.focusScore),
                         color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    )
+                    if (ui.scanner.homma.isNotBlank() || ui.scanner.news.isNotBlank()) Text(
+                        listOf(
+                            ui.scanner.homma.takeIf { it.isNotBlank() }?.let { "Homma: $it" },
+                            ui.scanner.momentum.takeIf { it.isNotBlank() }?.let { "Momentum: $it" },
+                            ui.scanner.news.takeIf { it.isNotBlank() }?.let { "News: $it" },
+                            ui.scanner.cancelReason.takeIf { it.isNotBlank() }?.let { "Cancel/wait: $it" },
+                            if (ui.scanner.nextCheckSec > 0) "Next M5 close: ${ui.scanner.nextCheckSec}s" else null,
+                        ).filterNotNull().joinToString(" · "),
+                        color = TextMuted, fontSize = 10.sp,
                     )
                     if (ui.scanner.insight.isNotBlank()) Text(ui.scanner.insight, color = TextSecondary, fontSize = 11.sp)
                     else if (ui.scanner.reason.isNotBlank()) Text(ui.scanner.reason, color = TextSecondary, fontSize = 11.sp)

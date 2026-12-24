@@ -740,3 +740,16 @@ def test_institutional_market_brain():
                     "Destination close","News protection close","Time stop",
                     "g_cooldownUntil","g_lossBlockSym","trail behind M15 swing","Partial 50% at 1:1"]:
         assert concept in source, concept
+
+
+def test_live_pulse_homma_news_cancel_1089():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    for concept in ["BrainLivePulse","BrainNewsInsight","BrainCancelReason","AplusHtfBiasGraded",
+                    "Homma marubozu/belt-hold","Homma piercing-line","Homma dark-cloud-cover",
+                    "dragonfly/tweezer-bottom","gravestone/tweezer-top",
+                    "closed_score","cancel_reason","next_check_sec",
+                    "never authorizes entry","tick-volume proxy only",
+                    "Re-rank every closed M1","entry-grade HTF",
+                    "outside London/New York session","spread above 1.5x normal",
+                    "closed score below 70"]:
+        assert concept in source, concept

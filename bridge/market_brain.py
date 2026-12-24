@@ -261,3 +261,55 @@ class Journal:
     def best(self, key: str) -> str:
         s = self.stats(key)
         return max(s, key=lambda k: s[k]["expectancy_r"]) if s else "UNAVAILABLE"
+
+# --- 1.0.89 live pulse mirror: responsiveness without forcing trades ---
+def graded_htf(h4_structure: int, h4_ema: int, h1_structure: int, h1_ema: int) -> dict:
+    vote = 0.55 * (0.6 * h4_structure + 0.4 * h4_ema) + 0.45 * (0.6 * h1_structure + 0.4 * h1_ema)
+    quality = min(1.0, abs(vote))
+    bias = 1 if vote >= 0.25 else -1 if vote <= -0.25 else 0
+    return {"bias": bias, "quality": round(quality, 3), "entry_grade": quality >= 0.75 and bias != 0}
+
+def blended_strength_move(h1: float | None, m15: float | None, m5: float | None) -> float | None:
+    parts = [(0.5, h1), (0.3, m15), (0.2, m5)]
+    avail = [(w, v) for w, v in parts if v is not None]
+    if not avail:
+        return None
+    return sum(w * v for w, v in avail) / sum(w for w, _ in avail)
+
+def partial_trigger_points(why: str, setup: bool, direction_matches: bool) -> tuple[float, float]:
+    if setup and direction_matches:
+        return 25.0, 15.0
+    trig = poi = 0.0
+    if "BOS" in why or "CHOCH" in why: trig += 8
+    if "liquidity-sweep" in why or "inducement" in why: trig += 6
+    if "wick-rejection" in why: trig += 4
+    if "Homma" in why and "vetoes" not in why: trig += 4
+    if "Wyckoff" in why: trig += 3
+    if "waiting POI" in why: trig = max(trig, 15)
+    if "FVG" in why: poi += 7
+    if "order-block" in why or "breaker" in why: poi += 8
+    if "discount" in why or "premium" in why: poi += 3
+    return min(25.0, trig), min(15.0, poi)
+
+def live_pulse(homma_points: int, homma_opposite: bool, momentum_atr: float,
+               tick_volume_ratio: float, body_atr_with_bias: float) -> dict:
+    """Bounded +/-6 display adjustment. Never authorizes entry."""
+    adj = -3.0 if homma_opposite else 2.5 * max(0, min(2, homma_points))
+    adj += max(-2.5, min(2.5, momentum_atr * 1.2))
+    if tick_volume_ratio >= 1.5 and body_atr_with_bias > 0.3:
+        adj += 0.8  # tick-volume proxy only, not interbank order flow
+    return {"pulse_adj": round(max(-6.0, min(6.0, adj)), 3), "authorizes_entry": False}
+
+def cancel_reason(session_ok: bool, spread_ratio: float, news_window: bool,
+                  htf_quality: float, closed_score: float, trigger_why: str) -> str:
+    if not session_ok:
+        return "outside London/New York session — insight only, no entry"
+    if spread_ratio > 1.5:
+        return "spread above 1.5x normal — entry cancelled until spread normalizes"
+    if news_window:
+        return "NEWS WINDOW — entries paused"
+    if htf_quality < 0.75:
+        return f"H4/H1 not aligned enough for entry (quality {htf_quality:.2f}/0.75) — watching, not forcing"
+    if closed_score < TIER_B_MIN:
+        return "closed score below 70 — no forced trade; waiting sweep + CHoCH + POI retest"
+    return trigger_why

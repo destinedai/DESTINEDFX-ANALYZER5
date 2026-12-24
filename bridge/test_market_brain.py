@@ -90,3 +90,27 @@ def test_journal_expectancy_weights_disable():
     assert j.weights()["bad"] == 0.0  # losing combo auto-disabled
     assert 0.5 <= j.weights()["smc"] <= 1.5
     assert j.best("session") == "London"
+
+def test_live_pulse_responsiveness_without_forcing():
+    # Graded HTF moves instead of binary freeze; entry needs quality>=0.75
+    assert b.graded_htf(1, 1, 1, 1)["entry_grade"]
+    weak = b.graded_htf(1, 0, 0, 1)
+    assert 0 < weak["quality"] < 0.75 and not weak["entry_grade"]
+    assert b.blended_strength_move(1.0, None, None) == 1.0
+    assert b.blended_strength_move(None, None, None) is None
+    assert b.blended_strength_move(0.0, 1.0, 2.0) > 0  # live M15/M5 move strength intra-hour
+    # Partial confluence credit moves score before full setup
+    t1, p1 = b.partial_trigger_points("SMC/ICT waiting BOS/CHOCH displacement", False, True)
+    t2, p2 = b.partial_trigger_points("waiting POI retest BOS liquidity-sweep Homma FVG order-block discount", False, True)
+    assert t2 > t1 and p2 > p1
+    assert b.partial_trigger_points("setup", True, True) == (25.0, 15.0)
+    # Pulse bounded and never authorizes entry; opposite Homma cancels momentum
+    assert b.live_pulse(2, False, 2.0, 2.0, 0.5)["pulse_adj"] <= 6.0
+    assert b.live_pulse(0, True, -2.0, 1.0, -0.5)["pulse_adj"] >= -6.0
+    assert not b.live_pulse(2, False, 2.0, 2.0, 0.5)["authorizes_entry"]
+    # Exact cancel reasons
+    assert "session" in b.cancel_reason(False, 1.0, False, 1.0, 90, "x")
+    assert "spread" in b.cancel_reason(True, 2.0, False, 1.0, 90, "x")
+    assert "NEWS" in b.cancel_reason(True, 1.0, True, 1.0, 90, "x")
+    assert "H4/H1" in b.cancel_reason(True, 1.0, False, 0.5, 90, "x")
+    assert "below 70" in b.cancel_reason(True, 1.0, False, 1.0, 43, "x")
