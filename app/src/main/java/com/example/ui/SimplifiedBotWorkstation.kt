@@ -229,12 +229,12 @@ internal fun botStartConfig(bot: BotStartConfiguration, brokerSymbols: List<Stri
         .put("strategy", bot.strategyId)
         .put("symbols", botStartSymbols(bot.symbol, brokerSymbols))
         .put("timeframes", botStartTimeframes(bot.timeframe))
-        .put("risk_percent", bot.riskPercent)
+        .put("risk_percent", 0.5)
         .put("initial_volume", 0.01)
         .put("max_volume", bot.lot)
         .put("scaling_enabled", false)
-        .put("max_daily_loss_percent", 2.0)
-        .put("max_concurrent_positions", 2)
+        .put("max_daily_loss_percent", 1.5)
+        .put("max_concurrent_positions", 1)
         .put("scan_only", false)
 
 internal fun botStartSymbols(selected: String, brokerSymbols: List<String>): JSONArray {

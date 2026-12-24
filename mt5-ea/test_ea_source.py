@@ -129,16 +129,16 @@ def test_bot_brain_scans_independently_after_start_without_analyzer_dependency()
     assert 'action=="START"' in source
     assert 'action=="STOP"' in source
     assert "void Scan()" in source and "Scan();" in timer
-    assert "FindStrategySetup(sym,tf" in source
-    assert "_bestScore" in source  # best-pair ranking before Place
+    assert "FindSmcIctSetup(sym,PERIOD_M5" in source  # A+ M5 trigger, top-3 only
+    assert "bestScore" in source  # A+ ranking before Place
 
 
 def test_bot_auto_market_watch_scan_expands_real_broker_symbols():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     assert 'input string InpSymbols="AUTO";' in source
     assert "bool ExpandMarketWatchSymbols(string &symbols[],string &why)" in source
-    assert "SymbolsTotal(true)" in source and "SymbolName(i,true)" in source
-    assert "ArraySize(symbols)<128" in source
+    assert "APLUS_UNIVERSE" in source  # A+ v1: 8-symbol universe only
+    assert "AplusInUniverse" in source
     assert "ExpandMarketWatchSymbols(syms,why)" in source
     assert "ExpandMarketWatchSymbols(g_symbols,autoWhy)" in source
     assert "Requested symbols/timeframes lack fresh quotes or sufficient history" in source
@@ -698,7 +698,7 @@ def test_smc_ict_concept_engine_no_indicators_and_signed_profit_r():
     assert "MathAbs(cur-openPrice)/riskDist" not in source
     assert "DFX_RISK_" in source  # original risk persisted across BE/trailing
     assert "score<needScore" in source
-    for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","Best pair candidate"]:
+    for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","A+ setup "]:
         assert gate in source, gate
 
 def test_ultra_engine_homma_wyckoff_profile_playbook_rotation():
@@ -713,3 +713,16 @@ def test_ultra_engine_homma_wyckoff_profile_playbook_rotation():
         assert concept in source, concept
     for ind in ["iATR","iMA(","iRSI","iBands","iADX","iMACD"]:
         assert ind not in source, ind
+
+def test_aplus_ranking_engine():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    for concept in ["APLUS_THRESHOLD 80.0","APLUS_RISK_PERCENT 0.5","APLUS_MAX_OPEN 1",
+                    "APLUS_MAX_TRADES_DAY 3","APLUS_DAILY_STOP_PERCENT 1.5",
+                    '"XAUUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","USDCHF"',
+                    "AplusStrength","AplusHtfBias","AplusSessionOk","AplusSpreadRatio",
+                    "Scanning — no A+ setup","APLUS_SCAN","APLUS_TRIGGER","APLUS_ORDER",
+                    "AplusScannerJson","Daily stop: 2 losses","TRADE_RETCODE_REQUOTE"]:
+        assert concept in source, concept
+    # exotics/crypto/indices no longer seeded into AUTO scan
+    assert '"BTCUSD","ETHUSD"' not in source
+    assert '"USDMXN","USDZAR"' not in source

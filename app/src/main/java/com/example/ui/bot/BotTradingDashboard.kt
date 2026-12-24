@@ -155,6 +155,16 @@ data class BotHistoryUi(
     val fees: Double? = null,
 )
 
+data class BotScannerRankUi(val symbol: String, val score: Double, val bias: String)
+data class BotScannerUi(
+    val status: String = "",
+    val reason: String = "",
+    val top: List<BotScannerRankUi> = emptyList(),
+    val tradesToday: Int = 0,
+    val dailyPnl: Double? = null,
+    val pauseReason: String = "",
+)
+
 data class BotTradingUi(
     val account: BotAccountUi,
     val positions: List<BotPositionUi>,
@@ -163,6 +173,7 @@ data class BotTradingUi(
     val quote: BotQuoteUi?,
     val secondarySymbols: List<String> = emptyList(),
     val quotes: List<BotQuoteUi> = emptyList(),
+    val scanner: BotScannerUi = BotScannerUi(),
 )
 
 internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTradingUi {
@@ -230,6 +241,21 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
         quotes = snapshot.brokerQuotes.orEmpty().map {
             BotQuoteUi(it.symbol, it.bid, it.ask, it.digits, it.timestampMs)
         },
+        scanner = snapshot.raw.optJSONObject("scanner")?.let { sc ->
+            val topArr = sc.optJSONArray("top")
+            BotScannerUi(
+                status = sc.optString("status"),
+                reason = sc.optString("reason"),
+                top = (0 until (topArr?.length() ?: 0)).mapNotNull { i ->
+                    topArr?.optJSONObject(i)?.let { row ->
+                        BotScannerRankUi(row.optString("symbol"), row.optDouble("score", 0.0), row.optString("bias"))
+                    }
+                }.filter { it.symbol.isNotBlank() },
+                tradesToday = sc.optInt("trades_today", 0),
+                dailyPnl = sc.optDouble("daily_pnl", Double.NaN).takeIf { it.isFinite() },
+                pauseReason = sc.optString("pause_reason"),
+            )
+        } ?: BotScannerUi(),
     )
 }
 
@@ -453,6 +479,38 @@ fun BotTradingDashboard(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
                     shape = RoundedCornerShape(8.dp),
                 ) { Text("CONTINUE", fontSize = 11.sp, fontWeight = FontWeight.Black) }
+            }
+        }
+        if (ui.scanner.status.isNotBlank() || ui.scanner.top.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth().testTag("bot_scanner"),
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "A+ SCANNER · " + ui.scanner.status.ifBlank { "Scanning" },
+                        color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black,
+                    )
+                    if (ui.scanner.reason.isNotBlank()) Text(ui.scanner.reason, color = TextSecondary, fontSize = 11.sp)
+                    ui.scanner.top.forEach { rank ->
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(rank.symbol, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(
+                                (if (rank.bias == "BUY") "▲ " else if (rank.bias == "SELL") "▼ " else "") +
+                                    String.format(Locale.US, "%.0f", rank.score),
+                                color = if (rank.score >= 80) ProfitGreen else TextSecondary,
+                                fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                    Text(
+                        "Today: ${ui.scanner.tradesToday}/3 trades · Daily P/L " +
+                            money(ui.scanner.dailyPnl, ui.account.currency) +
+                            if (ui.scanner.pauseReason.isNotBlank()) " · ${ui.scanner.pauseReason}" else "",
+                        color = TextMuted, fontSize = 10.sp,
+                    )
+                }
             }
         }
         HorizontalDivider(color = CardBorder)
