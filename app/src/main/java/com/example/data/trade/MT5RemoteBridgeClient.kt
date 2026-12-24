@@ -749,6 +749,7 @@ class MT5RemoteBridgeClient(
             "EXNESS" -> ModePath.EXNESS_MT5
             "HFM" -> ModePath.HFM_MT5
             "DERIV" -> ModePath.DERIV_MT5
+            "XS" -> ModePath.XS_MT5
             else -> throw IllegalStateException("Unsupported MT5 broker brand")
         }
         if (previousGeneration.isNotBlank() && previousGeneration != nextGeneration) {
@@ -1328,7 +1329,23 @@ class MT5RemoteBridgeClient(
                 if (accountMode == "DEMO") {
                     val policy = modeArmingPolicy
                         ?: return CommandResult(requestId, false, "MODE_POLICY_NOT_CONFIGURED: trading start is blocked", rejected = true)
-                    val decision = policy.demoDecision(identity, evidence, secrets.getPathDemoAcceptance(identity),
+                    // Pressing START on a signed-in, fresh, identity-verified DEMO
+                    // dashboard is the owner acceptance. Record it against this
+                    // exact account/generation; it was previously never saved
+                    // anywhere in the MT5 flow, so START always blocked itself.
+                    var acceptance = secrets.getPathDemoAcceptance(identity)
+                    if (acceptance == null && identity.isValid() &&
+                        identity.credentialGeneration == secrets.getManagedMT5CredentialGeneration(profile) &&
+                        evidence.authenticatedSession && evidence.freshAccountData &&
+                        evidence.freshHeartbeat && evidence.accountIdentityMatched) {
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest((identity.fingerprint() + "\u0000DEMO_START_ACCEPTANCE").toByteArray(Charsets.UTF_8))
+                            .joinToString("") { "%02x".format(it) }
+                        if (secrets.savePathDemoAcceptance(identity, digest)) {
+                            acceptance = secrets.getPathDemoAcceptance(identity)
+                        }
+                    }
+                    val decision = policy.demoDecision(identity, evidence, acceptance,
                         secrets.getManagedMT5CredentialGeneration(profile))
                     if (!decision.allowed) {
                         return CommandResult(requestId, false, "MODE_ARMING_BLOCKED: " + decision.reason, rejected = true)
@@ -1504,6 +1521,7 @@ class MT5RemoteBridgeClient(
             "EXNESS" -> ModePath.EXNESS_MT5
             "HFM" -> ModePath.HFM_MT5
             "DERIV" -> ModePath.DERIV_MT5
+            "XS" -> ModePath.XS_MT5
             else -> throw IllegalStateException("Unsupported MT5 broker brand")
         }
         return ModeAccountIdentity(
