@@ -60,7 +60,7 @@ input double InpBreakevenTriggerR=1.0;
 input double InpBreakevenOffsetPoints=10;
 input bool InpUsePartialClose=true;
 input double InpPartialClosePercent=50.0;
-input double InpPartialTriggerR=1.5;
+input double InpPartialTriggerR=1.0; // Brain: partial 50% at 1:1 + breakeven
 input int InpTickScanSeconds=1;
 input bool InpScanOnly=false;
 
@@ -87,6 +87,16 @@ string g_scanStatus="Waiting A+"; string g_scanReason="Scanning — no A+ setup"
 string g_rankSym[3]={"","",""}; double g_rankScore[3]={0,0,0}; int g_rankBias[3]={0,0,0}; string g_rankWhy[3]={"","",""};
 datetime g_rankCacheBar=0; int g_tradesToday=0; double g_dailyPnl=0;
 string g_pauseReason="";
+// ===== INSTITUTIONAL MARKET BRAIN config (Bot only; probability, never certainty) =====
+#define BRAIN_TIER_B_MIN 70.0
+#define BRAIN_TIER_B_RISK 0.25
+#define BRAIN_FOCUS_SWITCH_POINTS 5.0
+#define BRAIN_LOSS_BLOCK_SEC 3600
+#define BRAIN_TIME_STOP_M5 12
+string g_focusSym="",g_focusTier="WATCH",g_brainState="Scanning",g_brainInsight="Scanning — ranking all pairs for focus",g_brainRegime="",g_brainPattern="NONE",g_brainAmd="",g_brainTrigger="sweep + M5 CHoCH + POI retest",g_brainVotes="",g_brainMacro="UNAVAILABLE",g_journalBest="UNAVAILABLE",g_lastCloseReason="",g_lossBlockSym="";
+double g_focusScore=0,g_focusDest=0,g_focusDist=0,g_journalWinRate=-1,g_journalExpectancy=0,g_tradeDest=0,g_tradeInval=0;
+int g_focusBias=0,g_brainAgree=0,g_brainVoteOf=0,g_journalTrades=0;
+datetime g_cooldownUntil=0,g_lossBlockUntil=0;
 
 // Deliberately conservative deterministic closed-candle strategy parameters.
 #define HEARTBEAT_STALE_SECONDS 15
@@ -951,6 +961,53 @@ bool PartialAlreadyDone(ulong ticket){
 void MarkPartialDone(ulong ticket){
    int n=ArraySize(g_partialDone);ArrayResize(g_partialDone,n+1);g_partialDone[n]=(string)ticket;
 }
+
+// ===== Brain self-knowledge journal (persisted, capped) =====
+string BrainClean(string v){StringReplace(v,"|","/");StringReplace(v,"\n"," ");return v;}
+void BrainJournalAppend(string sym,string regime,string pattern,double score,string tier,string strategy,string session,string outcomeR,string reason){
+   string path="DestinedFX_brain_journal.txt",old="";
+   if(FileIsExist(path))ReadJournalRecovered(path,old);
+   string line=StringFormat("%I64d|%s|%s|%s|%.1f|%s|%s|%s|%s|%s\n",(long)TimeGMT(),BrainClean(sym),BrainClean(regime),BrainClean(pattern),score,BrainClean(tier),BrainClean(strategy),BrainClean(session),outcomeR,BrainClean(reason));
+   string text=old+line; string rows[]; int n=StringSplit(text,'\n',rows);
+   if(n>501){text="";for(int i=n-501;i<n;i++)if(rows[i]!="")text+=rows[i]+"\n";}
+   AtomicWrite(path,text);
+}
+double BrainStrategyWeight(string strategy){
+   string path="DestinedFX_brain_journal.txt",text="";
+   if(!FileIsExist(path)||!ReadJournalRecovered(path,text))return 1.0;
+   string rows[];int n=StringSplit(text,'\n',rows);double vals[];int c=0;
+   for(int i=0;i<n;i++){string f[];if(StringSplit(rows[i],'|',f)<9)continue;
+      if(f[6]!=strategy||f[8]=="")continue;ArrayResize(vals,c+1);vals[c++]=StringToDouble(f[8]);}
+   if(c==0)return 1.0;int from=MathMax(0,c-30);double sum=0;int k=0;
+   for(int i=from;i<c;i++){sum+=vals[i];k++;}
+   double avg=k>0?sum/k:0;
+   if(k>=10&&avg<0)return 0.0; // losing combination auto-disabled until demo re-qualification
+   return MathMax(0.5,MathMin(1.5,1.0+avg*0.25));
+}
+void BrainJournalStats(){
+   string path="DestinedFX_brain_journal.txt",text="";
+   g_journalTrades=0;g_journalWinRate=-1;g_journalExpectancy=0;g_journalBest="UNAVAILABLE";
+   if(!FileIsExist(path)||!ReadJournalRecovered(path,text))return;
+   string rows[];int n=StringSplit(text,'\n',rows);int wins=0;double sum=0;
+   string names[];double sums[];int counts[];
+   for(int i=0;i<n;i++){string f[];if(StringSplit(rows[i],'|',f)<9||f[8]=="")continue;
+      double r=StringToDouble(f[8]);g_journalTrades++;sum+=r;if(r>0)wins++;
+      int idx=-1;for(int j=0;j<ArraySize(names);j++)if(names[j]==f[6])idx=j;
+      if(idx<0){idx=ArraySize(names);ArrayResize(names,idx+1);ArrayResize(sums,idx+1);ArrayResize(counts,idx+1);names[idx]=f[6];sums[idx]=0;counts[idx]=0;}
+      sums[idx]+=r;counts[idx]++;}
+   if(g_journalTrades>0){g_journalWinRate=100.0*wins/g_journalTrades;g_journalExpectancy=sum/g_journalTrades;}
+   double best=-1e9;for(int j=0;j<ArraySize(names);j++){double e=counts[j]>0?sums[j]/counts[j]:-1e9;
+      if(e>best){best=e;g_journalBest=names[j]+" ("+DoubleToString(e,2)+"R)";}}
+}
+void BrainRecordClose(string sym,double profitR,string reason){
+   g_lastCloseReason=reason;g_brainState="Closed-Rescanning";
+   datetime now=TimeCurrent();g_cooldownUntil=now+(300-(now%300))+1; // 1 closed M5 candle + rescan
+   if(profitR<0){g_lossBlockSym=sym;g_lossBlockUntil=now+BRAIN_LOSS_BLOCK_SEC;}
+   MqlDateTime x;TimeToStruct(TimeGMT(),x);
+   string session=(x.hour>=8&&x.hour<12)?"London":((x.hour>=13&&x.hour<17)?"New York":"Off-session");
+   BrainJournalAppend(sym,g_brainRegime,g_brainPattern,g_focusScore,g_focusTier,g_strategy,session,DoubleToString(profitR,3),reason);
+   PrintFormat("BRAIN_CLOSE %s R=%.2f %s",sym,profitR,reason);
+}
 void ManageOpenPositions(){
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))return;
    if(!RiskDayOK())return;
@@ -994,12 +1051,25 @@ void ManageOpenPositions(){
          stall=mrng>0&&(isBuy?uw>=0.5*mrng:lw>=0.5*mrng);
         }
        }
+       // Brain lifecycle: MAE/MFE, invalidation, destination, news, time/session stops.
+       {string mk="DFX_MFE_"+(string)ticket,nk="DFX_MAE_"+(string)ticket;
+        if(!GlobalVariableCheck(mk)||profitR>GlobalVariableGet(mk))GlobalVariableSet(mk,profitR);
+        if(!GlobalVariableCheck(nk)||profitR<GlobalVariableGet(nk))GlobalVariableSet(nk,profitR);}
+       bool brainInvalid=(g_tradeInval>0&&(isBuy?cur<g_tradeInval:cur>g_tradeInval))||(profitR<0&&oppDisp);
+       bool brainDest=(g_tradeDest>0&&(isBuy?cur>=g_tradeDest:cur<=g_tradeDest));
+       MqlDateTime gx;TimeToStruct(TimeGMT(),gx);
+       bool brainNews=!NewsClear(sym)&&MathAbs(profitR)<0.25;
        string rotateWhy="";
-       if(profitR>=2.0)rotateWhy="Winner banked at "+DoubleToString(profitR,2)+"R; scanning next best pair";
+       if(brainInvalid)rotateWhy="Invalidation close: structure/POI broken at "+DoubleToString(profitR,2)+"R";
+       else if(brainDest)rotateWhy="Destination close: draw on liquidity reached at "+DoubleToString(profitR,2)+"R";
+       else if(brainNews)rotateWhy="News protection close near breakeven";
+       else if(ageSec>=BRAIN_TIME_STOP_M5*300&&MathAbs(profitR)<0.25)rotateWhy="Time stop: no progress in 12 M5 candles";
+       else if(gx.hour>=17&&profitR<0.25)rotateWhy="Session-end close without progress";
+       else if(profitR>=2.0)rotateWhy="Winner banked at "+DoubleToString(profitR,2)+"R; scanning next best pair";
        else if(profitR>=1.2&&(oppDisp||stall))rotateWhy="Winner protected at "+DoubleToString(profitR,2)+"R on Homma stall/rejection; scanning next best pair";
        else if(profitR<=-0.75&&oppDisp)rotateWhy="Invalidated: opposite displacement at "+DoubleToString(profitR,2)+"R; cut before full stop";
        else if(ageSec>=2700&&MathAbs(profitR)<0.25)rotateWhy="Stagnation exit after 45min flat; capital rotated to next best pair";
-       if(rotateWhy!=""&&trade.PositionClose(ticket)){g_lastReason=rotateWhy+" ("+sym+" ticket "+(string)ticket+")";continue;}
+       if(rotateWhy!=""&&trade.PositionClose(ticket)){g_lastReason=rotateWhy+" ("+sym+" ticket "+(string)ticket+")";BrainRecordClose(sym,profitR,rotateWhy);continue;}
       }
       double symPoint=SymbolInfoDouble(sym,SYMBOL_POINT);
       if(symPoint<=0)symPoint=point;
@@ -1033,6 +1103,14 @@ void ManageOpenPositions(){
       if(InpUseTrailingStop&&profitR>=InpTrailTriggerR){
          double trailDist=riskDist*InpTrailDistanceR;
          double candidate=isBuy?cur-trailDist:cur+trailDist;
+         // Brain: trail behind M15 swing structure, not fixed pips.
+         {MqlRates sw[];if(ClosedRates(sym,PERIOD_M15,sw,30)){
+            double swing=isBuy?DBL_MAX:0;
+            for(int k=3;k<25;k++){
+               if(isBuy&&sw[k].low<sw[k-1].low&&sw[k].low<sw[k+1].low)swing=MathMin(swing,sw[k].low);
+               if(!isBuy&&sw[k].high>sw[k-1].high&&sw[k].high>sw[k+1].high)swing=MathMax(swing,sw[k].high);}
+            if(isBuy&&swing<DBL_MAX)candidate=MathMax(candidate,swing);
+            if(!isBuy&&swing>0)candidate=MathMin(candidate,swing);}}
          if(profitR>=2.0){double lock=isBuy?openPrice+0.5*riskDist:openPrice-0.5*riskDist;candidate=isBuy?MathMax(candidate,lock):MathMin(candidate,lock);}
          bool better=isBuy?candidate>sl+symPoint:candidate<sl-symPoint;
          if(better){
@@ -1488,6 +1566,137 @@ void AplusDailyStats(int &trades,int &losses,double &pnl){
    }
    pnl+=AccountInfoDouble(ACCOUNT_PROFIT);
 }
+
+// ===== Brain: regime, liquidity, AMD, patterns, macro, ensemble =====
+string BrainRegime(string sym,int &biasOut,double &confOut){
+   biasOut=0;confOut=0.5;
+   MqlRates r[];if(!ClosedRates(sym,PERIOD_H1,r,80))return "RANGING";
+   double atr=AtrClosed(sym,PERIOD_H1);if(!Finite(atr)||atr<=0)return "RANGING";
+   double ranges[];ArrayResize(ranges,60);int below=0;
+   for(int i=0;i<60;i++){ranges[i]=r[i].high-r[i].low;if(ranges[i]<atr)below++;}
+   double atrPct=100.0*below/60.0;
+   double net=MathAbs(r[0].close-r[19].close),path=0;
+   for(int i=0;i<19;i++)path+=MathAbs(r[i].close-r[i+1].close);
+   double eff=path>0?net/path:0;
+   double slope=0;double ema=AplusEma50(sym,PERIOD_H1,slope);
+   int st=AplusStructure(sym,PERIOD_H1);
+   biasOut=st!=0?st:(slope>0.03*atr?1:(slope<-0.03*atr?-1:0));
+   double disp=MathAbs(r[0].close-r[0].open)/atr;
+   MqlRates m15[];bool choch=false;
+   if(ClosedRates(sym,PERIOD_M15,m15,30)){
+      double mAtr=AtrClosed(sym,PERIOD_M15);
+      if(Finite(mAtr)&&mAtr>0)choch=MathAbs(m15[0].close-m15[0].open)>=0.8*mAtr&&
+         ((biasOut>0&&m15[0].close<m15[0].open)||(biasOut<0&&m15[0].close>m15[0].open));}
+   if(choch&&disp>=0.8){confOut=0.75;return "REVERSAL-RISK";}
+   if(atrPct>=80&&disp>=1.0){confOut=0.8;return "EXPANSION";}
+   if(atrPct<=25&&eff<0.35){confOut=0.75;return "COMPRESSION";}
+   if(st!=0&&eff>=0.45&&MathAbs(slope)>=0.03*atr){confOut=MathMin(0.95,0.55+eff*0.4);return "TRENDING";}
+   confOut=0.65;return "RANGING";
+}
+double BrainLiquidityDest(string sym,int bias,double price,double &above,double &below){
+   above=0;below=0;double bestAbove=DBL_MAX,bestBelow=0;
+   ENUM_TIMEFRAMES tfs[3]={PERIOD_H1,PERIOD_D1,PERIOD_W1};
+   for(int t=0;t<3;t++){MqlRates r[];int need=t==0?60:10;
+      if(!ClosedRates(sym,tfs[t],r,need))continue;
+      for(int i=0;i<need;i++){
+         if(r[i].high>price)bestAbove=MathMin(bestAbove,r[i].high);
+         if(r[i].low<price)bestBelow=MathMax(bestBelow,r[i].low);}}
+   int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+   double step=digits<=3?0.5:0.005; // round-number liquidity
+   double up=MathCeil(price/step)*step,down=MathFloor(price/step)*step;
+   if(up>price)bestAbove=MathMin(bestAbove,up);
+   if(down<price)bestBelow=MathMax(bestBelow,down);
+   above=bestAbove<DBL_MAX?bestAbove:0;below=bestBelow;
+   return bias>0?above:(bias<0?below:0);
+}
+string BrainAmd(string sym){
+   MqlDateTime x;TimeToStruct(TimeGMT(),x);
+   MqlRates r[];bool swept=false,disp=false;
+   if(ClosedRates(sym,PERIOD_H1,r,30)){
+      double asiaHi=-DBL_MAX,asiaLo=DBL_MAX;
+      for(int i=0;i<24;i++){MqlDateTime b;TimeToStruct(r[i].time,b);
+         if(b.hour<8){asiaHi=MathMax(asiaHi,r[i].high);asiaLo=MathMin(asiaLo,r[i].low);}}
+      double atr=AtrClosed(sym,PERIOD_H1);
+      if(asiaHi>asiaLo&&Finite(atr)&&atr>0){
+         swept=(r[0].high>asiaHi&&r[0].close<asiaHi)||(r[0].low<asiaLo&&r[0].close>asiaLo);
+         disp=MathAbs(r[0].close-r[0].open)>=0.8*atr;}}
+   if(x.hour<8)return "ACCUMULATION (Asia range)";
+   if(x.hour<12&&swept&&!disp)return "MANIPULATION (London sweep)";
+   if(x.hour>=8&&x.hour<17&&disp)return "DISTRIBUTION (expansion to destination)";
+   if(x.hour<12)return "MANIPULATION_WATCH";
+   return x.hour<17?"DISTRIBUTION_WATCH":"OFF_SESSION";
+}
+string BrainPattern(string sym,int &dirOut,double &qualityOut,double &boundaryOut){
+   dirOut=0;qualityOut=0;boundaryOut=0;
+   MqlRates r[];if(!ClosedRates(sym,PERIOD_M15,r,80))return "NONE";
+   double atr=AtrClosed(sym,PERIOD_M15);if(!Finite(atr)||atr<=0)return "NONE";
+   double hs[],ls[];int hn=0,ln=0;
+   for(int i=60;i>=3;i--){
+      if(r[i].high>r[i-1].high&&r[i].high>r[i+1].high){ArrayResize(hs,hn+1);hs[hn++]=r[i].high;}
+      if(r[i].low<r[i-1].low&&r[i].low<r[i+1].low){ArrayResize(ls,ln+1);ls[ln++]=r[i].low;}}
+   if(hn<2||ln<2)return "NONE";
+   double tol=0.25*atr,h1=hs[hn-1],h2=hs[hn-2],l1=ls[ln-1],l2=ls[ln-2];
+   if(hn>=3&&hs[hn-2]>hs[hn-3]+tol&&hs[hn-2]>h1+tol){dirOut=-1;qualityOut=0.85;boundaryOut=MathMin(l1,l2);return "HEAD_AND_SHOULDERS";}
+   if(ln>=3&&ls[ln-2]<ls[ln-3]-tol&&ls[ln-2]<l1-tol){dirOut=1;qualityOut=0.85;boundaryOut=MathMax(h1,h2);return "INVERSE_HEAD_AND_SHOULDERS";}
+   bool flatH=MathAbs(h1-h2)<=tol,flatL=MathAbs(l1-l2)<=tol,riseL=l1>l2+tol,fallH=h1<h2-tol;
+   if(flatH&&riseL){dirOut=1;qualityOut=0.8;boundaryOut=h1;return "ASCENDING_TRIANGLE";}
+   if(flatL&&fallH){dirOut=-1;qualityOut=0.8;boundaryOut=l1;return "DESCENDING_TRIANGLE";}
+   if(riseL&&fallH){qualityOut=0.7;boundaryOut=(h1+l1)/2;return "SYMMETRICAL_TRIANGLE";}
+   if(flatH&&flatL){qualityOut=0.65;boundaryOut=h1;return "RECTANGLE";}
+   if(h1>h2&&riseL&&(h1-l1)<(h2-l2)*0.7){dirOut=1;qualityOut=0.7;boundaryOut=h1;return "BULL_FLAG";}
+   if(fallH&&l1<l2&&(h1-l1)<(h2-l2)*0.7){dirOut=-1;qualityOut=0.7;boundaryOut=l1;return "BEAR_FLAG";}
+   if(riseL&&h1>h2){dirOut=-1;qualityOut=0.65;boundaryOut=l1;return "RISING_WEDGE";}
+   if(fallH&&l1<l2){dirOut=1;qualityOut=0.65;boundaryOut=h1;return "FALLING_WEDGE";}
+   return "NONE";
+}
+double BrainMacro(string sym,int bias,double diff,string &label){
+   // DXY only if broker actually provides it; else UNAVAILABLE + renormalize.
+   string dxyNames[3]={"DXY","USDX","DX"};int dxyBias=0;bool dxyOk=false;
+   for(int i=0;i<3;i++){if(!SymbolSelect(dxyNames[i],true))continue;
+      MqlTick q;if(!SymbolInfoTick(dxyNames[i],q)||q.bid<=0)continue;
+      double mv=AplusH1MovePct(dxyNames[i]);if(mv==EMPTY_VALUE)continue;
+      dxyBias=mv>0?1:-1;dxyOk=true;break;}
+   double parts=0;int n=0;label="";
+   if(dxyOk){int usdSide=AplusQuote(sym)=="USD"?-1:(AplusBase(sym)=="USD"?1:0);
+      parts+=(bias*usdSide*dxyBias>0)?1:0;n++;label+="DXY ";}
+   else label+="DXY:UNAVAILABLE ";
+   label+="gold/USD-inverse strength";parts+=MathMax(0,MathMin(1,diff/2.0));n++;
+   return n>0?parts/n:0;
+}
+bool BrainEnsemble(string sym,int bias,string regime,string setupWhy,int patternDir,
+                   int &agreeOut,int &ofOut,string &votesOut){
+   // Existing strategies as ensemble voters; none trades alone.
+   string names[8]={"smc-confluence-1.0.0","ict-silver-bullet","liquidity-stop-hunts","trend-following","supply-and-demand","breakout-momentum","mean-reversion","wyckoff-schematics"};
+   double buyW=0,sellW=0;agreeOut=0;ofOut=0;votesOut="";
+   bool sweep=StringFind(setupWhy,"sweep")>=0||StringFind(setupWhy,"inducement")>=0;
+   bool bos=StringFind(setupWhy,"BOS")>=0||StringFind(setupWhy,"CHOCH")>=0;
+   bool poi=StringFind(setupWhy,"order-block")>=0||StringFind(setupWhy,"FVG")>=0||StringFind(setupWhy,"breaker")>=0;
+   for(int i=0;i<8;i++){
+      bool eligible=true;
+      if(names[i]=="mean-reversion"&&regime!="RANGING")eligible=false;
+      if(names[i]=="breakout-momentum"&&regime!="COMPRESSION"&&regime!="EXPANSION")eligible=false;
+      if((names[i]=="trend-following"||names[i]=="ict-silver-bullet")&&regime=="RANGING")eligible=false;
+      if(!eligible)continue;
+      int vote=0;double conf=0.5;
+      if(names[i]=="liquidity-stop-hunts"||names[i]=="wyckoff-schematics")vote=sweep?bias:0;
+      else if(names[i]=="supply-and-demand")vote=poi?bias:0;
+      else if(names[i]=="breakout-momentum")vote=(bos&&patternDir==bias)?bias:0;
+      else if(names[i]=="mean-reversion")vote=sweep?bias:0;
+      else vote=(bos||poi)?bias:0;
+      if(vote==0)continue;
+      conf=0.6+((sweep?0.1:0)+(bos?0.1:0)+(poi?0.1:0));
+      double w=conf*BrainStrategyWeight(names[i]); // suitability x rolling performance
+      if(w<=0)continue;
+      ofOut++;if(vote==bias)agreeOut++;
+      if(vote>0)buyW+=w;else sellW+=w;
+      votesOut+=names[i]+"="+(vote>0?"BUY":"SELL")+" ";
+   }
+   double total=buyW+sellW;
+   if(total<=0||ofOut==0)return false;
+   double loser=MathMin(buyW,sellW);
+   if(loser/total>=0.4)return false; // strong conflict = WAIT
+   return (bias>0&&buyW>sellW)||(bias<0&&sellW>buyW);
+}
 string AplusScannerJson(){
    string top="[";
    for(int i=0;i<APLUS_TOP_N;i++){
@@ -1496,8 +1705,13 @@ string AplusScannerJson(){
          Esc(g_rankSym[i]),g_rankScore[i],g_rankBias[i]>0?"BUY":(g_rankBias[i]<0?"SELL":"—"),Esc(g_rankWhy[i]));
    }
    top+="]";
-   return StringFormat("{\"status\":\"%s\",\"reason\":\"%s\",\"top\":%s,\"trades_today\":%d,\"daily_pnl\":%.2f,\"pause_reason\":\"%s\",\"threshold\":%.0f}",
-      Esc(g_scanStatus),Esc(g_scanReason),top,g_tradesToday,g_dailyPnl,Esc(g_pauseReason),APLUS_THRESHOLD);
+   string brain=StringFormat("{\"state\":\"%s\",\"focus_symbol\":\"%s\",\"focus_tier\":\"%s\",\"focus_score\":%.1f,\"focus_bias\":\"%s\",\"regime\":\"%s\",\"pattern\":\"%s\",\"amd\":\"%s\",\"destination\":%.5f,\"distance_to_trigger\":%.5f,\"trigger_awaited\":\"%s\",\"votes_agree\":%d,\"votes_of\":%d,\"votes\":\"%s\",\"macro\":\"%s\",\"insight\":\"%s\",\"journal_trades\":%d,\"journal_win_rate\":%.1f,\"journal_expectancy_r\":%.3f,\"journal_best\":\"%s\",\"last_close_reason\":\"%s\"}",
+      Esc(g_brainState),Esc(g_focusSym),Esc(g_focusTier),g_focusScore,g_focusBias>0?"BUY":(g_focusBias<0?"SELL":"—"),
+      Esc(g_brainRegime),Esc(g_brainPattern),Esc(g_brainAmd),g_focusDest,g_focusDist,Esc(g_brainTrigger),
+      g_brainAgree,g_brainVoteOf,Esc(g_brainVotes),Esc(g_brainMacro),Esc(g_brainInsight),
+      g_journalTrades,g_journalWinRate,g_journalExpectancy,Esc(g_journalBest),Esc(g_lastCloseReason));
+   return StringFormat("{\"status\":\"%s\",\"reason\":\"%s\",\"top\":%s,\"trades_today\":%d,\"daily_pnl\":%.2f,\"pause_reason\":\"%s\",\"threshold\":%.0f,\"brain\":%s}",
+      Esc(g_scanStatus),Esc(g_scanReason),top,g_tradesToday,g_dailyPnl,Esc(g_pauseReason),APLUS_THRESHOLD,brain);
 }
 void Scan(){
    if(!g_startupRecoveryReady){g_state="STOPPED";g_lastError="Startup broker snapshot and persisted journals are not reconciled; new orders withheld";return;}
@@ -1508,104 +1722,193 @@ void Scan(){
    int trades,losses;double pnl;AplusDailyStats(trades,losses,pnl);
    g_tradesToday=trades;g_dailyPnl=pnl;g_pauseReason="";
    double dayBase=g_dayStartEquity>0?g_dayStartEquity:AccountInfoDouble(ACCOUNT_EQUITY);
-   if(CountOurPositions()>=APLUS_MAX_OPEN){g_scanStatus="In Trade";g_scanReason="Position open — managing trade";SetWait("","",g_scanReason);return;}
+   if(CountOurPositions()>=APLUS_MAX_OPEN){
+      g_scanStatus="In Trade";g_brainState="In Trade Managing";
+      g_scanReason="Position open — managing trade";
+      g_brainInsight="In trade: managing to destination "+DoubleToString(g_tradeDest,5)+
+         ", invalidation "+DoubleToString(g_tradeInval,5)+
+         ". Partial 50% at 1:1, breakeven, M15 swing trail, news/time protection active.";
+      SetWait("","",g_scanReason);return;}
    if(trades>=APLUS_MAX_TRADES_DAY||losses>=APLUS_MAX_LOSSES_DAY||(dayBase>0&&pnl<=-dayBase*APLUS_DAILY_STOP_PERCENT/100.0)){
       g_pauseReason=trades>=APLUS_MAX_TRADES_DAY?"Daily trade limit reached":(losses>=APLUS_MAX_LOSSES_DAY?"Daily stop: 2 losses":"Daily stop: -1.5% equity");
-      g_scanStatus="Paused";g_scanReason=g_pauseReason;SetWait("","",g_pauseReason);return;
+      g_scanStatus="Paused";g_brainState="Paused";g_scanReason=g_pauseReason;
+      g_brainInsight="Paused: "+g_pauseReason;SetWait("","",g_pauseReason);return;
    }
-   // H1 bias layer, cached per closed H1 candle.
-   MqlRates h1probe[];ArraySetAsSeries(h1probe,true);
-   datetime h1bar=CopyRates(g_symbols[0],PERIOD_H1,1,1,h1probe)>=1?h1probe[0].time:0;
+   // Brain ranking: H1 bias/strength + regime/liquidity/pattern/macro,
+   // re-ranked every closed M5 candle; focus pair always chosen.
+   MqlRates m5probe[];ArraySetAsSeries(m5probe,true);
+   datetime m5bar=ArraySize(g_symbols)>0&&CopyRates(g_symbols[0],PERIOD_M5,1,1,m5probe)>=1?m5probe[0].time:0;
    bool session=AplusSessionOk();
-   if(h1bar!=g_rankCacheBar){
-      g_rankCacheBar=h1bar;
+   static string rankRegime[8];static string rankPattern[8];static double rankDest[8];
+   static int rankPatternDir[8];static string rankMacro[8];
+   if(m5bar!=g_rankCacheBar){
+      g_rankCacheBar=m5bar;
+      BrainJournalStats();
       double strength[];AplusStrength(strength);
-      string syms[8];double scores[8];int biases[8];string whys[8];int total=MathMin(8,ArraySize(g_symbols));
+      string syms[8];double scores[8];int biases[8];string whys[8];
+      string regimes[8];string patterns[8];double dests[8];int pdirs[8];string macros[8];
+      int total=MathMin(8,ArraySize(g_symbols));
       for(int i=0;i<total;i++){
          string sym=g_symbols[i];syms[i]=sym;scores[i]=0;biases[i]=0;whys[i]="";
+         regimes[i]="RANGING";patterns[i]="NONE";dests[i]=0;pdirs[i]=0;macros[i]="";
          if(!SymbolSelect(sym,true)){whys[i]="unavailable";continue;}
+         MqlTick q;if(!SymbolInfoTick(sym,q)||q.bid<=0||q.ask<=q.bid||!QuoteFresh(sym,q)){
+            whys[i]="stale quote — fail closed";continue;}
+         double mid=(q.bid+q.ask)/2.0;
          double htfQ=0;int bias=AplusHtfBias(sym,htfQ);
-         if(bias==0){whys[i]="HTF conflict";continue;}
-         double diff;
-         if(AplusBase(sym)=="XAU"){
-            double mv=AplusH1MovePct(sym);if(mv==EMPTY_VALUE){whys[i]="no H1 data";continue;}
-            diff=(bias>0?mv:-mv)-AplusStrengthOf("USD",strength)*0.5*(bias>0?1:-1);
-         }else{
-            diff=bias*(AplusStrengthOf(AplusBase(sym),strength)-AplusStrengthOf(AplusQuote(sym),strength));
+         int regimeBias=0;double regimeConf=0;
+         regimes[i]=BrainRegime(sym,regimeBias,regimeConf);
+         bool htfOk=(bias!=0);
+         if(!htfOk)bias=regimeBias; // focus insight only; trade gate needs HTF
+         double diff=0;
+         if(bias!=0){
+            if(AplusBase(sym)=="XAU"){
+               double mv=AplusH1MovePct(sym);
+               if(mv!=EMPTY_VALUE)diff=(bias>0?mv:-mv)-AplusStrengthOf("USD",strength)*0.5*(bias>0?1:-1);
+            }else diff=bias*(AplusStrengthOf(AplusBase(sym),strength)-AplusStrengthOf(AplusQuote(sym),strength));
          }
-         if(diff<=0){whys[i]="strength against bias";continue;}
          biases[i]=bias;
-         double htfPts=APLUS_W_HTF*htfQ;
-         double strPts=APLUS_W_STRENGTH*MathMin(1.0,diff/2.0);
+         double htfPts=htfOk?APLUS_W_HTF*htfQ:(bias!=0?8.0:0);
+         double strPts=diff>0?APLUS_W_STRENGTH*MathMin(1.0,diff/2.0):0;
          double condPts=0;
          if(session)condPts+=6;
          double sr=AplusSpreadRatio(sym);
          if(sr<=APLUS_SPREAD_MAX_RATIO)condPts+=5;else if(sr<=2.0)condPts+=2;
          if(NewsClear(sym))condPts+=4;
-         scores[i]=htfPts+strPts+condPts; // trigger+POI added at M5 layer (max 40)
-         whys[i]=StringFormat("HTF %.0f strength %.0f conditions %.0f",htfPts,strPts,condPts);
-         PrintFormat("APLUS_SCAN %s bias=%d score=%.1f %s",sym,bias,scores[i],whys[i]);
+         double above,below;dests[i]=BrainLiquidityDest(sym,bias,mid,above,below);
+         double pqual=0,pbound=0;patterns[i]=BrainPattern(sym,pdirs[i],pqual,pbound);
+         double brainAdj=0;
+         if(pdirs[i]==bias&&bias!=0&&dests[i]>0)brainAdj+=5.0*pqual; // pattern+HTF+destination bonus
+         string macroLabel;double macro=BrainMacro(sym,bias,diff,macroLabel);
+         macros[i]=macroLabel;brainAdj+=3.0*macro;
+         if(regimes[i]=="TRENDING"||regimes[i]=="EXPANSION")brainAdj+=2.0*regimeConf;
+         scores[i]=MathMin(62.0,htfPts+strPts+condPts+brainAdj);
+         if(!htfOk)scores[i]=MathMin(scores[i],45.0); // HTF conflict can never reach Tier B
+         if(diff<=0)scores[i]=MathMin(scores[i],50.0);
+         whys[i]=StringFormat("%s %s dest %.5f HTF %.0f strength %.0f conditions %.0f brain %.1f",
+            regimes[i],patterns[i],dests[i],htfPts,strPts,condPts,brainAdj);
+         PrintFormat("BRAIN_SCAN %s bias=%d score=%.1f %s amd=%s macro=%s",sym,bias,scores[i],whys[i],BrainAmd(sym),macroLabel);
       }
-      // rank descending, keep top 3
       for(int a=0;a<total;a++)for(int b=a+1;b<total;b++)if(scores[b]>scores[a]){
          double ts=scores[a];scores[a]=scores[b];scores[b]=ts;
          string ty=syms[a];syms[a]=syms[b];syms[b]=ty;
          int tb=biases[a];biases[a]=biases[b];biases[b]=tb;
          string tw=whys[a];whys[a]=whys[b];whys[b]=tw;
+         string tr=regimes[a];regimes[a]=regimes[b];regimes[b]=tr;
+         string tp2=patterns[a];patterns[a]=patterns[b];patterns[b]=tp2;
+         double td=dests[a];dests[a]=dests[b];dests[b]=td;
+         int tpd=pdirs[a];pdirs[a]=pdirs[b];pdirs[b]=tpd;
+         string tm=macros[a];macros[a]=macros[b];macros[b]=tm;
       }
       for(int i=0;i<APLUS_TOP_N;i++){
          g_rankSym[i]=i<total?syms[i]:"";g_rankScore[i]=i<total?scores[i]:0;
          g_rankBias[i]=i<total?biases[i]:0;g_rankWhy[i]=i<total?whys[i]:"";
+         rankRegime[i]=i<total?regimes[i]:"";rankPattern[i]=i<total?patterns[i]:"NONE";
+         rankDest[i]=i<total?dests[i]:0;rankPatternDir[i]=i<total?pdirs[i]:0;
+         rankMacro[i]=i<total?macros[i]:"";
+      }
+      // Focus pair with 5-point hysteresis.
+      int focusIdx=0;
+      if(g_focusSym!=""&&total>0){
+         for(int i=0;i<total;i++)if(syms[i]==g_focusSym&&scores[0]-scores[i]<BRAIN_FOCUS_SWITCH_POINTS)focusIdx=i;
+      }
+      if(total>0){
+         g_focusSym=syms[focusIdx];g_focusScore=scores[focusIdx];g_focusBias=biases[focusIdx];
+         g_brainRegime=regimes[focusIdx];g_brainPattern=patterns[focusIdx];
+         g_focusDest=dests[focusIdx];g_brainMacro=macros[focusIdx];
+         g_brainAmd=BrainAmd(g_focusSym);
+         MqlTick fq;double fmid=SymbolInfoTick(g_focusSym,fq)?(fq.bid+fq.ask)/2.0:0;
+         g_focusDist=g_focusDest>0&&fmid>0?MathAbs(g_focusDest-fmid):0;
+         g_focusTier=g_focusScore>=APLUS_THRESHOLD?"A":(g_focusScore>=BRAIN_TIER_B_MIN?"B":"WATCH");
+         g_brainTrigger="sweep of opposing liquidity + M5 CHoCH + POI retest toward "+
+            DoubleToString(g_focusDest,5);
+         g_brainInsight=StringFormat("Focus: %s (Tier %s, %.0f). %s, bias %s, destination %.5f, %s, %s. Waiting: %s.",
+            g_focusSym,g_focusTier,g_focusScore,g_brainRegime,
+            g_focusBias>0?"buy":(g_focusBias<0?"sell":"neutral"),g_focusDest,
+            g_brainPattern,g_brainAmd,g_brainTrigger);
+         static datetime lastJournalBar=0;
+         if(m5bar!=lastJournalBar){lastJournalBar=m5bar;
+            MqlDateTime jx;TimeToStruct(TimeGMT(),jx);
+            BrainJournalAppend(g_focusSym,g_brainRegime,g_brainPattern,g_focusScore,g_focusTier,
+               g_strategy,(jx.hour>=8&&jx.hour<12)?"London":((jx.hour>=13&&jx.hour<17)?"New York":"Off-session"),
+               "",g_brainInsight);}
       }
    }
-   g_scanStatus="Scanning";g_scanReason="Scanning — no A+ setup";
-   if(!session){g_scanStatus="Waiting A+";g_scanReason="Waiting for London/New York session";SetWait("","",g_scanReason);return;}
-   // M5 trigger layer: top 3 only, closed M5 candle (setup engine reads
-   // closed candles; signal bar dedupe prevents intra-candle re-entry).
-   double bestScore=-1;string bestSym="";bool bestBull=false;
-   double bestEn=0,bestSl=0,bestTp=0;datetime bestBt=0;string bestKey="",bestWhy="";
+   g_scanStatus="Scanning";g_brainState="Focus Watch";
+   g_scanReason="Scanning — no A+ setup";
+   if(TimeCurrent()<g_cooldownUntil){
+      g_brainState="Closed-Rescanning";g_scanReason="Cooldown after close — rescanning all pairs";
+      SetWait("","",g_scanReason);return;}
+   if(!session){g_scanStatus="Waiting A+";g_brainState="Waiting Trigger";
+      g_scanReason="Waiting for London/New York session";SetWait("","",g_scanReason);return;}
+   // M5 trigger layer: top 3 only, closed M5 candle.
+   double bestScore=-1;string bestSym="";bool bestBull=false;string bestTier="";double bestRisk=APLUS_RISK_PERCENT;
+   double bestEn=0,bestSl=0,bestTp=0,bestDest=0;datetime bestBt=0;string bestKey="",bestWhy="";
    for(int i=0;i<APLUS_TOP_N;i++){
       string sym=g_rankSym[i];if(sym==""||g_rankBias[i]==0)continue;
+      if(sym==g_lossBlockSym&&TimeCurrent()<g_lossBlockUntil)continue;
       if(g_fileBridge)WriteClaimFile();
       string why;bool bull;double en,sl,tp;datetime bt;
       bool setup=FindSmcIctSetup(sym,PERIOD_M5,bull,en,sl,tp,why,bt,false);
-      // trigger 25 + POI 15 from setup quality; no setup = partial credit only
       double trigPts=0,poiPts=0;
-      if(setup&&(bull==(g_rankBias[i]>0))){
-         trigPts=APLUS_W_TRIGGER;poiPts=APLUS_W_POI;
-      }else if(StringFind(why,"waiting POI")>=0||StringFind(why,"waiting discount")>=0){
-         trigPts=15;poiPts=5;
-      }else if(StringFind(why,"waiting BOS")>=0||StringFind(why,"waiting liquidity")>=0){
-         trigPts=8;poiPts=5;
-      }
-      double total=g_rankScore[i]+trigPts+poiPts;
-      PrintFormat("APLUS_TRIGGER %s setup=%s score=%.1f %s",sym,setup?"true":"false",total,why);
-      if(i==0||total>g_rankScore[i]){/* display score stays H1 base; full score in reason */}
+      if(setup&&(bull==(g_rankBias[i]>0))){trigPts=APLUS_W_TRIGGER;poiPts=APLUS_W_POI;}
+      else if(StringFind(why,"waiting POI")>=0||StringFind(why,"waiting discount")>=0){trigPts=15;poiPts=5;}
+      else if(StringFind(why,"waiting BOS")>=0||StringFind(why,"waiting liquidity")>=0){trigPts=8;poiPts=5;}
+      double total=MathMin(100.0,g_rankScore[i]+trigPts+poiPts);
+      if(sym==g_focusSym){g_focusScore=total;
+         g_focusTier=total>=APLUS_THRESHOLD?"A":(total>=BRAIN_TIER_B_MIN?"B":"WATCH");
+         g_brainTrigger=setup?"trigger present — final guards":why;}
+      PrintFormat("BRAIN_TRIGGER %s setup=%s score=%.1f tier=%s %s",sym,setup?"true":"false",total,
+         total>=APLUS_THRESHOLD?"A":(total>=BRAIN_TIER_B_MIN?"B":"WATCH"),why);
       if(!setup)continue;
       if(bull!=(g_rankBias[i]>0))continue;
-      // guards at trigger moment
       if(!AplusSessionOk())continue;
       if(AplusSpreadRatio(sym)>APLUS_SPREAD_MAX_RATIO){g_scanReason="Spread too wide on "+sym;continue;}
       if(!NewsClear(sym)){g_scanReason="News window — waiting";continue;}
       double rr=MathAbs(en-sl)>0?MathAbs(tp-en)/MathAbs(en-sl):0;
       if(rr<APLUS_MIN_RR)continue;
-      if(total<APLUS_THRESHOLD){g_scanReason="Scanning — no A+ setup (best "+sym+" "+DoubleToString(total,0)+")";continue;}
+      // Ensemble: existing strategies vote; strong conflict = WAIT.
+      int agree=0,of=0;string votes="";
+      bool ens=BrainEnsemble(sym,g_rankBias[i],rankRegime[i],why,rankPatternDir[i],agree,of,votes);
+      if(sym==g_focusSym){g_brainAgree=agree;g_brainVoteOf=of;g_brainVotes=votes;}
+      if(!ens){g_scanReason="Ensemble conflict on "+sym+" — WAIT";continue;}
+      string tier="";double riskPct=0;
+      if(total>=APLUS_THRESHOLD){tier="A";riskPct=APLUS_RISK_PERCENT;}
+      else if(total>=BRAIN_TIER_B_MIN){
+         // Tier B: focus pair only, ALL confirmations, half risk, 1/day.
+         bool sweep=StringFind(why,"sweep")>=0||StringFind(why,"inducement")>=0;
+         bool bos=StringFind(why,"BOS")>=0||StringFind(why,"CHOCH")>=0;
+         bool poi=StringFind(why,"order-block")>=0||StringFind(why,"FVG")>=0||StringFind(why,"breaker")>=0;
+         bool regimeOk=(rankRegime[i]=="TRENDING"||rankRegime[i]=="EXPANSION"||rankRegime[i]=="REVERSAL-RISK");
+         double destRr=MathAbs(en-sl)>0&&rankDest[i]>0?MathAbs(rankDest[i]-en)/MathAbs(en-sl):0;
+         string tbKey=DayKey()+"_TIERB";
+         int tbUsed=GlobalVariableCheck(tbKey)?(int)GlobalVariableGet(tbKey):0;
+         if(sym!=g_focusSym||!sweep||!bos||!poi||!regimeOk||destRr<APLUS_MIN_RR||tbUsed>=1){
+            g_scanReason="Tier B "+sym+" "+DoubleToString(total,0)+" waiting full confirmations";continue;}
+         tier="B";riskPct=BRAIN_TIER_B_RISK;
+      }else{g_scanReason="Focus Watch — "+g_focusSym+" below 70, no forced trade";continue;}
       string key=SignalKey(sym,PERIOD_M5,bt);
       if(Seen(key))continue;
-      if(total>bestScore){bestScore=total;bestSym=sym;bestBull=bull;bestEn=en;bestSl=sl;bestTp=tp;bestBt=bt;bestKey=key;bestWhy=why;}
+      if(total>bestScore){bestScore=total;bestSym=sym;bestBull=bull;bestEn=en;bestSl=sl;bestTp=tp;
+         bestBt=bt;bestKey=key;bestWhy=why;bestTier=tier;bestRisk=riskPct;bestDest=rankDest[i];}
    }
-   if(bestSym==""){SetWait("","",g_scanReason);return;}
-   g_scanStatus="In Trade";g_scanReason="A+ setup "+bestSym+" score "+DoubleToString(bestScore,0);
-   g_riskPercent=APLUS_RISK_PERCENT;g_dailyLossPercent=APLUS_DAILY_STOP_PERCENT;g_maxConcurrent=APLUS_MAX_OPEN;
+   if(bestSym==""){g_brainState="Waiting Trigger";SetWait("","",g_scanReason);return;}
+   g_scanStatus="In Trade";g_brainState="In Trade Managing";
+   g_scanReason="Tier "+bestTier+" setup "+bestSym+" score "+DoubleToString(bestScore,0);
+   g_riskPercent=bestRisk;g_dailyLossPercent=APLUS_DAILY_STOP_PERCENT;g_maxConcurrent=APLUS_MAX_OPEN;
    g_sigSymbol=bestSym;g_sigTf="M5";g_sigDirection=bestBull?"BUY":"SELL";
    g_sigEntry=bestEn;g_sigActualEntry=0;g_sigSubmittedAt=0;g_sigOpenedAt=0;
-   g_sigSL=bestSl;g_sigTP=bestTp;g_sigRisk=APLUS_RISK_PERCENT;
-   g_sigRationale="A+ "+bestSym+" score "+DoubleToString(bestScore,0)+" "+bestWhy;
+   g_sigSL=bestSl;g_sigTP=bestTp;g_sigRisk=bestRisk;
+   g_sigRationale="Tier "+bestTier+" "+bestSym+" score "+DoubleToString(bestScore,0)+" "+bestWhy+" votes "+g_brainVotes;
    g_sigConfidence=bestScore;
-   PrintFormat("APLUS_ORDER %s %s score=%.1f entry=%.5f sl=%.5f tp=%.5f",bestSym,bestBull?"BUY":"SELL",bestScore,bestEn,bestSl,bestTp);
+   g_tradeDest=bestDest>0?bestDest:bestTp;g_tradeInval=bestSl;
+   PrintFormat("BRAIN_ORDER %s %s tier=%s score=%.1f risk=%.2f entry=%.5f sl=%.5f tp=%.5f dest=%.5f",
+      bestSym,bestBull?"BUY":"SELL",bestTier,bestScore,bestRisk,bestEn,bestSl,bestTp,g_tradeDest);
    bool accepted=Place(bestSym,PERIOD_M5,bestBull,bestEn,bestSl,bestTp,bestBt,bestKey);
+   if(accepted&&bestTier=="B"){string tbKey=DayKey()+"_TIERB";
+      GlobalVariableSet(tbKey,(GlobalVariableCheck(tbKey)?GlobalVariableGet(tbKey):0)+1);GlobalVariablesFlush();}
    if(!accepted){g_sigState="REJECTED";g_sigRationale=g_lastReason;g_sigRetcode=IntegerToString((int)trade.ResultRetcode());g_sigDeal=(string)trade.ResultDeal();
-      g_scanStatus="Scanning";g_scanReason=g_lastReason;}
+      g_scanStatus="Scanning";g_brainState="Waiting Trigger";g_scanReason=g_lastReason;}
 }
 bool Ack(string id,string outcome,string msg,string resultJson){if(resultJson==""){for(int i=0;i<ArraySize(g_processed);i++)if(g_processed[i]==id){resultJson=g_ackResults[i];break;}}if(resultJson=="")resultJson="[]";string b=StringFormat("{\"outcome\":\"%s\",\"state\":\"%s\",\"message\":\"%s\",\"results\":%s}",outcome,g_state,Esc(msg),resultJson);string response=Api("POST","/v1/terminal/commands/"+id+"/ack",b);return response!=""&&StringFind(response,"\"acknowledged\":true")>=0;}
 bool SaveCursor(){return AtomicWrite("DestinedFX_cursor.txt",IntegerToString(g_cursor));}

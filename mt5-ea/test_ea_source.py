@@ -720,9 +720,23 @@ def test_aplus_ranking_engine():
                     "APLUS_MAX_TRADES_DAY 3","APLUS_DAILY_STOP_PERCENT 1.5",
                     '"XAUUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","USDCHF"',
                     "AplusStrength","AplusHtfBias","AplusSessionOk","AplusSpreadRatio",
-                    "Scanning — no A+ setup","APLUS_SCAN","APLUS_TRIGGER","APLUS_ORDER",
+                    "Scanning — no A+ setup","BRAIN_SCAN","BRAIN_TRIGGER","BRAIN_ORDER",
                     "AplusScannerJson","Daily stop: 2 losses","TRADE_RETCODE_REQUOTE"]:
         assert concept in source, concept
     # exotics/crypto/indices no longer seeded into AUTO scan
     assert '"BTCUSD","ETHUSD"' not in source
     assert '"USDMXN","USDZAR"' not in source
+
+def test_institutional_market_brain():
+    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
+    for concept in ["BRAIN_TIER_B_MIN 70.0","BRAIN_TIER_B_RISK 0.25","BRAIN_FOCUS_SWITCH_POINTS 5.0",
+                    "BrainRegime","TRENDING","RANGING","EXPANSION","COMPRESSION","REVERSAL-RISK",
+                    "BrainLiquidityDest","BrainAmd","ACCUMULATION","MANIPULATION","DISTRIBUTION",
+                    "BrainPattern","HEAD_AND_SHOULDERS","ASCENDING_TRIANGLE","RECTANGLE","BULL_FLAG",
+                    "BrainMacro","DXY:UNAVAILABLE","BrainEnsemble","strong conflict = WAIT",
+                    "Focus Watch","Waiting Trigger","In Trade Managing","Closed-Rescanning",
+                    "Tier B","BrainJournalAppend","BrainStrategyWeight",
+                    "auto-disabled until demo re-qualification","Invalidation close",
+                    "Destination close","News protection close","Time stop",
+                    "g_cooldownUntil","g_lossBlockSym","trail behind M15 swing","Partial 50% at 1:1"]:
+        assert concept in source, concept

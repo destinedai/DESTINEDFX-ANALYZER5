@@ -163,6 +163,14 @@ data class BotScannerUi(
     val tradesToday: Int = 0,
     val dailyPnl: Double? = null,
     val pauseReason: String = "",
+    val brainState: String = "",
+    val focusSymbol: String = "",
+    val focusTier: String = "",
+    val focusScore: Double = 0.0,
+    val insight: String = "",
+    val journalBest: String = "",
+    val journalWinRate: Double? = null,
+    val journalExpectancyR: Double? = null,
 )
 
 data class BotTradingUi(
@@ -254,6 +262,16 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
                 tradesToday = sc.optInt("trades_today", 0),
                 dailyPnl = sc.optDouble("daily_pnl", Double.NaN).takeIf { it.isFinite() },
                 pauseReason = sc.optString("pause_reason"),
+                brainState = sc.optJSONObject("brain")?.optString("state").orEmpty(),
+                focusSymbol = sc.optJSONObject("brain")?.optString("focus_symbol").orEmpty(),
+                focusTier = sc.optJSONObject("brain")?.optString("focus_tier").orEmpty(),
+                focusScore = sc.optJSONObject("brain")?.optDouble("focus_score", 0.0) ?: 0.0,
+                insight = sc.optJSONObject("brain")?.optString("insight").orEmpty(),
+                journalBest = sc.optJSONObject("brain")?.optString("journal_best").orEmpty(),
+                journalWinRate = sc.optJSONObject("brain")?.optDouble("journal_win_rate", Double.NaN)
+                    ?.takeIf { it.isFinite() && it >= 0.0 },
+                journalExpectancyR = sc.optJSONObject("brain")?.optDouble("journal_expectancy_r", Double.NaN)
+                    ?.takeIf { it.isFinite() },
             )
         } ?: BotScannerUi(),
     )
@@ -489,10 +507,22 @@ fun BotTradingDashboard(
             ) {
                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        "A+ SCANNER · " + ui.scanner.status.ifBlank { "Scanning" },
+                        "MARKET BRAIN · " + ui.scanner.brainState.ifBlank { ui.scanner.status.ifBlank { "Scanning" } },
                         color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black,
                     )
-                    if (ui.scanner.reason.isNotBlank()) Text(ui.scanner.reason, color = TextSecondary, fontSize = 11.sp)
+                    if (ui.scanner.focusSymbol.isNotBlank()) Text(
+                        "Focus: ${ui.scanner.focusSymbol} · Tier ${ui.scanner.focusTier} · " +
+                            String.format(Locale.US, "%.0f", ui.scanner.focusScore),
+                        color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    )
+                    if (ui.scanner.insight.isNotBlank()) Text(ui.scanner.insight, color = TextSecondary, fontSize = 11.sp)
+                    else if (ui.scanner.reason.isNotBlank()) Text(ui.scanner.reason, color = TextSecondary, fontSize = 11.sp)
+                    if (ui.scanner.journalBest.isNotBlank() && ui.scanner.journalBest != "UNAVAILABLE") Text(
+                        "Journal best: ${ui.scanner.journalBest}" +
+                            (ui.scanner.journalWinRate?.let { " · win " + String.format(Locale.US, "%.0f%%", it) } ?: "") +
+                            (ui.scanner.journalExpectancyR?.let { " · " + String.format(Locale.US, "%+.2fR", it) } ?: ""),
+                        color = TextMuted, fontSize = 10.sp,
+                    )
                     ui.scanner.top.forEach { rank ->
                         Row(Modifier.fillMaxWidth()) {
                             Text(rank.symbol, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
