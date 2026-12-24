@@ -1220,6 +1220,8 @@ internal fun cleanBotCommandError(detail: String, command: String): String {
             "Confirm real trading for this live account first, then press START BOT again."
         raw.contains("REAUTHENTICATION_REQUIRED", true) ->
             "Sign in again to confirm this trading action."
+        raw.contains("HOST_SHUTDOWN_PENDING", true) ->
+            "Terminal is restarting. Wait a few seconds and press START BOT again."
         raw.contains("MODE_ARMING_BLOCKED", true) || raw.contains("MODE_POLICY", true) ->
             "This account is not verified for bot trading yet. Sign in again and retry."
         raw.isBlank() -> "MT5 did not accept $command. Check the account is connected and try again."

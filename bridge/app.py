@@ -111,7 +111,10 @@ HOST_GENERATION=os.getenv('HOST_GENERATION','persistent-default').strip()
 if not HOST_GENERATION or len(HOST_GENERATION)>128:
     raise ValueError('HOST_GENERATION must be a bounded non-empty identifier')
 HOST_IDLE_TIMEOUT_SECONDS=max(300,min(14400,int(os.getenv('HOST_IDLE_TIMEOUT_SECONDS','14400'))))
-HOST_STARTED_AT_EPOCH_SECONDS=max(0,int(os.getenv('HOST_STARTED_AT_EPOCH_SECONDS',str(int(time.time())))))
+# Only an explicit hard-lifetime host (Codespaces start.sh) sets this. A
+# restartable persistent terminal (InstaBox) must not self-block START
+# 12h after the Bridge process happened to start.
+HOST_STARTED_AT_EPOCH_SECONDS=max(0,int(os.getenv('HOST_STARTED_AT_EPOCH_SECONDS','0') or '0'))
 HOST_MAX_LIFETIME_SECONDS=max(300,min(43200,int(os.getenv('HOST_MAX_LIFETIME_SECONDS','43200'))))
 HOST_WARNING_SECONDS=max(60,min(HOST_MAX_LIFETIME_SECONDS,int(os.getenv('HOST_WARNING_SECONDS','3600'))))
 HOST_EMERGENCY_STOP_LEAD_SECONDS=max(60,min(1800,int(os.getenv('HOST_EMERGENCY_STOP_LEAD_SECONDS','600'))))
@@ -137,7 +140,10 @@ def log_ea_connected(source, login, server, mode, state='', broker='', force=Fal
 
 def host_lifecycle_state(now_epoch=None):
     """Describe the absolute Codespaces lifetime separately from resettable idle timeout."""
-    if HOST_PROFILE != 'EPHEMERAL' or HOST_STARTED_AT_EPOCH_SECONDS <= 0:
+    # Hard lifetime exists only on Codespaces (explicit start epoch there).
+    # InstaBox/Lightning are restartable: a stale started-at must never
+    # block START with HOST_SHUTDOWN_PENDING.
+    if HOST_PROFILE != 'EPHEMERAL' or HOST_STARTED_AT_EPOCH_SECONDS <= 0 or not os.getenv('CODESPACES'):
         return {
             'host_lifecycle_status':'PERSISTENT' if HOST_PROFILE == 'PERSISTENT' else 'UNKNOWN',
             'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS or None,

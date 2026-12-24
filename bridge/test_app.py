@@ -628,6 +628,15 @@ def test_ephemeral_linux_host_allows_live_login_enrolment_for_read_only_verifica
 def test_persistent_linux_host_allows_live_enrollment_with_two_slot_capacity(monkeypatch):
     managed_env(monkeypatch)
     monkeypatch.setattr(app, 'LINUX_HOST_MODE', True)
+    # Restartable terminal: no explicit hard-lifetime start -> never pending,
+    # however long the Bridge process has been up (InstaBox regression).
+    monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
+    monkeypatch.setattr(app, 'HOST_STARTED_AT_EPOCH_SECONDS', 0)
+    assert app.host_lifecycle_state(1000 + 43200 * 4)['host_shutdown_pending'] is False
+
+    monkeypatch.delenv('CODESPACES', raising=False)
+    monkeypatch.setattr(app, 'HOST_STARTED_AT_EPOCH_SECONDS', 1000)
+    assert app.host_lifecycle_state(1000 + 43200 * 4)['host_shutdown_pending'] is False
     monkeypatch.setattr(app, 'HOST_PROFILE', 'PERSISTENT')
     monkeypatch.setattr(app, '_isolation_evidence_verified', lambda: False)
     monkeypatch.setattr(app, 'linux_host_report', lambda: {
@@ -2884,6 +2893,7 @@ def test_live_daily_loss_breach_revokes_existing_server_lease(monkeypatch):
 
 def test_host_lifecycle_uses_absolute_maximum_not_resettable_idle_timeout(monkeypatch):
     managed_env(monkeypatch)
+    monkeypatch.setenv('CODESPACES', 'true')
     monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
     monkeypatch.setattr(app, 'HOST_STARTED_AT_EPOCH_SECONDS', 1000)
     monkeypatch.setattr(app, 'HOST_MAX_LIFETIME_SECONDS', 43200)
