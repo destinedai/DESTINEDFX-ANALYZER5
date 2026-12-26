@@ -9,12 +9,18 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.example.data.mt5.MT5AccountSlot
 import com.example.ui.bot.Mt5AccountPickerScreen
 import com.example.ui.bot.Mt5BrokerLoginScreen
+import com.example.ui.bot.mt5BrokerSupportNote
+import com.example.ui.bot.mt5ExactServerValid
+import com.example.ui.bot.mt5ServerIsCustom
 import com.example.ui.theme.DestinedFXTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -69,8 +75,44 @@ class Mt5AccountFlowTest {
         }
         listOf("FBS_DEMO", "FBS_LIVE", "EXNESS_DEMO", "EXNESS_LIVE", "HFM_DEMO", "HFM_LIVE", "DERIV_DEMO", "DERIV_LIVE")
             .forEach { id -> composeRule.onNodeWithTag("mt5_saved_$id").assertExists() }
+        // Honest support labels: proven demo brokers vs not tested / not supported.
+        composeRule.onNodeWithTag("mt5_broker_note_DERIV").assertTextContains("Demo tested", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_EXNESS").assertTextContains("Exness-MT5Trial10", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_HFM").assertTextContains("Not tested yet", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_FBS").assertTextContains("Not supported yet", substring = true)
         composeRule.onNodeWithTag("mt5_broker_EXNESS").performClick()
         assertEquals("EXNESS", selected)
+    }
+
+    @Test
+    fun supportNotesAndExactServerValidationAreHonest() {
+        assertEquals("Demo tested — sign-in proven.", mt5BrokerSupportNote("DERIV", "DEMO"))
+        assertEquals(
+            "Demo tested — Exness-MT5Trial10 sign-in proven. Use the exact server from your account.",
+            mt5BrokerSupportNote("EXNESS", "DEMO"),
+        )
+        assertEquals(
+            "Not tested yet — use the exact server from your HFM account.",
+            mt5BrokerSupportNote("HFM", "DEMO"),
+        )
+        assertEquals(
+            "Not supported yet — FBS sign-in is not available in DestinedFX yet.",
+            mt5BrokerSupportNote("FBS", "DEMO"),
+        )
+        listOf("DERIV", "EXNESS", "HFM", "FBS").forEach { brand ->
+            assertEquals(
+                "Live not enabled yet — live trading stays off until demo proof passes.",
+                mt5BrokerSupportNote(brand, "LIVE"),
+            )
+        }
+        assertEquals(true, mt5ExactServerValid("Exness-MT5Trial10"))
+        assertEquals(true, mt5ExactServerValid("  HFMarketsGlobal-Demo  "))
+        assertEquals(false, mt5ExactServerValid(""))
+        assertEquals(false, mt5ExactServerValid("Exness MT5Trial10"))
+        assertEquals(false, mt5ExactServerValid("Exness-MT5Trial10:443"))
+        assertEquals(false, mt5ServerIsCustom("EXNESS", "DEMO", "Exness-MT5Trial10"))
+        assertEquals(true, mt5ServerIsCustom("EXNESS", "DEMO", "Exness-MT5Trial99"))
+        assertEquals(false, mt5ServerIsCustom("EXNESS", "DEMO", ""))
     }
 
     @Test
@@ -82,7 +124,7 @@ class Mt5AccountFlowTest {
                         brand = "EXNESS",
                         mode = "DEMO",
                         initialLogin = "",
-                        initialServer = "Exness-Demo",
+                        initialServer = "Exness-MT5Trial10",
                         busy = false,
                         message = null,
                         onModeChange = {},
@@ -97,5 +139,66 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_password_field").performTextInput("secret")
         composeRule.onNodeWithTag("mt5_sign_in").assertIsEnabled()
         composeRule.onNodeWithTag("mt5_server_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("mt5_support_note")
+            .assertTextContains("Exness-MT5Trial10 sign-in proven", substring = true)
+    }
+
+    @Test
+    fun typedExactServerIsSubmittedTrimmed() {
+        var submittedServer = ""
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "HFM",
+                        mode = "DEMO",
+                        initialLogin = "",
+                        initialServer = "HFMarketsGlobal-Demo",
+                        busy = false,
+                        message = null,
+                        onModeChange = {},
+                        onBack = {},
+                        onSignIn = { _, _, server, _ -> submittedServer = server },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_support_note")
+            .assertTextContains("Not tested yet", substring = true)
+        composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mt5_server_custom_option").performClick()
+        composeRule.onNodeWithTag("mt5_server_custom_field").assertIsDisplayed()
+        composeRule.onNodeWithTag("mt5_server_custom_field")
+            .performTextReplacement("  HFMarketsGlobal-Demo9  ")
+        composeRule.onNodeWithTag("mt5_login_field").performTextInput("12345678")
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("secret")
+        composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().assertIsEnabled().performClick()
+        assertEquals("HFMarketsGlobal-Demo9", submittedServer)
+    }
+
+    @Test
+    fun savedCustomServerOpensEditableAndIsPreserved() {
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "EXNESS",
+                        mode = "DEMO",
+                        initialLogin = "12345678",
+                        initialServer = "Exness-MT5Trial99",
+                        busy = false,
+                        message = null,
+                        onModeChange = {},
+                        onBack = {},
+                        onSignIn = { _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+        // Not in the catalog: typed field, saved value intact, not replaced
+        // by the catalog default.
+        composeRule.onNodeWithTag("mt5_server_custom_field").assertIsDisplayed()
+            .assertTextContains("Exness-MT5Trial99", substring = true)
+        composeRule.onNodeWithTag("mt5_server_dropdown").assertDoesNotExist()
     }
 }

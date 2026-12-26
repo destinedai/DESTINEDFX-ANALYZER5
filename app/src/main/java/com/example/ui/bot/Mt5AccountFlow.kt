@@ -75,6 +75,44 @@ fun mt5BotBrokerName(brand: String): String = when (brand.uppercase()) {
     else -> brand
 }
 
+/**
+ * Honest per-broker/mode support wording shown in the picker and on the login
+ * screen. Deriv demo and Exness demo (Exness-MT5Trial10) sign-in are proven;
+ * HFM demo is not tested yet, FBS sign-in is not supported yet, and live is
+ * not enabled yet for any broker. Labels only: every broker/mode stays
+ * selectable and saved slots are untouched, so nothing here blocks a future
+ * test or the eventual live enablement.
+ */
+fun mt5BrokerSupportNote(brand: String, mode: String): String =
+    if (mode.uppercase() == "LIVE") {
+        "Live not enabled yet — live trading stays off until demo proof passes."
+    } else when (brand.uppercase()) {
+        "DERIV" -> "Demo tested — sign-in proven."
+        "EXNESS" -> "Demo tested — Exness-MT5Trial10 sign-in proven. Use the exact server from your account."
+        "HFM" -> "Not tested yet — use the exact server from your HFM account."
+        "FBS" -> "Not supported yet — FBS sign-in is not available in DestinedFX yet."
+        else -> "Not tested yet — use the exact server from your broker account."
+    }
+
+/** True when the note is a warning (not tested / not supported / live off). */
+fun mt5BrokerSupportIsWarning(brand: String, mode: String): Boolean =
+    mode.uppercase() == "LIVE" || brand.uppercase() !in setOf("DERIV", "EXNESS")
+
+/**
+ * Exact-server validation, mirroring the sign-in client: letters, digits,
+ * dot, underscore and hyphen only, no spaces and no :port suffix. The typed
+ * value is trimmed before submit.
+ */
+fun mt5ExactServerValid(server: String): Boolean =
+    Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(server.trim())
+
+/** True when [server] is not in the catalog list, i.e. a typed/saved exact server. */
+fun mt5ServerIsCustom(brand: String, mode: String, server: String): Boolean {
+    val loginMode = if (mode.uppercase() == "LIVE") LoginMode.LIVE else LoginMode.DEMO
+    return server.isNotBlank() &&
+        Mt5ServerCatalog.labelsForMode(brand, loginMode).none { it.equals(server.trim(), true) }
+}
+
 fun mt5BotBrokerColor(brand: String): Color = when (brand.uppercase()) {
     "FBS" -> Color(0xFF2F80ED)
     "EXNESS" -> Color(0xFFF2C94C)
@@ -144,7 +182,7 @@ fun Mt5AccountPickerScreen(
             }
         }
         Text(
-            if (selectedMode == "LIVE") "Live mode selected. Use the real account issued by your broker."
+            if (selectedMode == "LIVE") "Live mode selected. Live is not enabled yet — live trading stays off until demo proof passes."
             else "Demo mode selected. Use the demo account issued by your broker.",
             color = if (selectedMode == "LIVE") WarningAmber else TextSecondary,
             fontSize = 10.sp,
@@ -176,6 +214,12 @@ fun Mt5AccountPickerScreen(
                     Text(name, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("$name MT5 · ${if (selectedMode == "LIVE") "Live" else "Demo"}",
                         color = TextSecondary, fontSize = 11.sp)
+                    Text(
+                        mt5BrokerSupportNote(id, selectedMode),
+                        color = if (mt5BrokerSupportIsWarning(id, selectedMode)) WarningAmber else ProfitGreen,
+                        fontSize = 10.sp, lineHeight = 13.sp,
+                        modifier = Modifier.testTag("mt5_broker_note_$id"),
+                    )
                 }
                 Text("›", color = ElectricCyan, fontSize = 26.sp, fontWeight = FontWeight.Black)
             }
@@ -252,9 +296,14 @@ fun Mt5BrokerLoginScreen(
         mutableStateOf(initialServer.ifBlank { servers.firstOrNull().orEmpty() })
     }
     var serverMenu by remember { mutableStateOf(false) }
+    // A saved exact server that is not in the catalog opens in typed mode so
+    // the saved slot is preserved and editable, never silently replaced.
+    var customServer by remember(brand, mode, initialServer, servers) {
+        mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer))
+    }
     var savePassword by remember { mutableStateOf(false) }
     val canSubmit = login.trim().matches(Regex("[0-9]{1,20}")) &&
-        password.isNotBlank() && server.isNotBlank() && !busy
+        password.isNotBlank() && mt5ExactServerValid(server) && !busy
 
     Column(
         Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
@@ -275,6 +324,12 @@ fun Mt5BrokerLoginScreen(
                 Text("MT5 account sign-in", color = TextSecondary, fontSize = 12.sp)
             }
         }
+        Text(
+            mt5BrokerSupportNote(brand, mode),
+            color = if (mt5BrokerSupportIsWarning(brand, mode)) WarningAmber else ProfitGreen,
+            fontSize = 11.sp, lineHeight = 15.sp,
+            modifier = Modifier.testTag("mt5_support_note"),
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("DEMO" to "Demo", "LIVE" to "Live").forEach { (value, label) ->
                 val active = mode == value
@@ -319,34 +374,80 @@ fun Mt5BrokerLoginScreen(
             modifier = Modifier.fillMaxWidth().testTag("mt5_password_field"),
         )
         Text("Server", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Box(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp))
-                    .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
-                    .clickable { serverMenu = true }
-                    .padding(horizontal = 14.dp, vertical = 16.dp)
-                    .testTag("mt5_server_dropdown"),
-                verticalAlignment = Alignment.CenterVertically,
+        if (customServer) {
+            OutlinedTextField(
+                value = server,
+                onValueChange = { server = it.take(128) },
+                label = { Text("Exact server") },
+                placeholder = { Text("Type the exact server from your broker account") },
+                singleLine = true,
+                isError = server.isNotBlank() && !mt5ExactServerValid(server),
+                supportingText = {
+                    Text(
+                        if (server.isNotBlank() && !mt5ExactServerValid(server))
+                            "Letters, numbers, dot, underscore and hyphen only — no spaces."
+                        else "Copy it exactly as your broker shows it, e.g. Exness-MT5Trial10.",
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrect = false,
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("mt5_server_custom_field"),
+            )
+            TextButton(
+                onClick = {
+                    customServer = false
+                    if (mt5ServerIsCustom(brand, mode, server)) {
+                        server = servers.firstOrNull().orEmpty()
+                    }
+                },
+                modifier = Modifier.testTag("mt5_server_choose_from_list"),
             ) {
-                Text(
-                    server.ifBlank { "Select server" },
-                    color = TextPrimary, fontSize = 14.sp, fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.weight(1f),
-                )
-                Text("▼", color = ElectricCyan, fontSize = 11.sp)
+                Text("Choose from list", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
-            DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
-                servers.forEach { option ->
+        } else {
+            Box(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp))
+                        .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                        .clickable { serverMenu = true }
+                        .padding(horizontal = 14.dp, vertical = 16.dp)
+                        .testTag("mt5_server_dropdown"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        server.ifBlank { "Select server" },
+                        color = TextPrimary, fontSize = 14.sp, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("▼", color = ElectricCyan, fontSize = 11.sp)
+                }
+                DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
+                    servers.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option, fontFamily = FontFamily.Monospace) },
+                            onClick = {
+                                server = option
+                                serverMenu = false
+                            },
+                            modifier = Modifier.testTag("mt5_server_$option"),
+                        )
+                    }
                     DropdownMenuItem(
-                        text = { Text(option, fontFamily = FontFamily.Monospace) },
+                        text = { Text("Type exact server…", fontWeight = FontWeight.Bold) },
                         onClick = {
-                            server = option
+                            customServer = true
                             serverMenu = false
                         },
-                        modifier = Modifier.testTag("mt5_server_$option"),
+                        modifier = Modifier.testTag("mt5_server_custom_option"),
                     )
                 }
             }
+            Text(
+                "Server not listed? Open the list and choose “Type exact server…”.",
+                color = TextMuted, fontSize = 10.sp,
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.material3.Checkbox(
@@ -366,7 +467,7 @@ fun Mt5BrokerLoginScreen(
             )
         }
         Button(
-            onClick = { onSignIn(login.trim(), password, server, savePassword) },
+            onClick = { onSignIn(login.trim(), password, server.trim(), savePassword) },
             enabled = canSubmit,
             modifier = Modifier.fillMaxWidth().height(54.dp).testTag("mt5_sign_in"),
             colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground),

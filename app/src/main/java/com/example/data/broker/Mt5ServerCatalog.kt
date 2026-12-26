@@ -69,6 +69,11 @@ object Mt5ServerCatalog {
             demo("Exness-MT5Trial", EXNESS_HELP),
             demo("Exness-MT5Trial5", EXNESS_HELP),
             demo("Exness-MT5Trial9", EXNESS_HELP),
+            // Proven on the owner's terminal 2026-12-25 (demo sign-in, $10,000).
+            // Not verified on the Exness help page, so official=false. Trial6/7/8
+            // are pattern-consistent guesses only and are deliberately NOT listed;
+            // an unlisted exact server can be typed on the login screen instead.
+            demo("Exness-MT5Trial10", EXNESS_HELP, official = false),
             demo("Exness-MT5Trial11", EXNESS_HELP),
             demo("Exness-MT5Trial12", EXNESS_HELP),
             demo("ExnessBV-MT5Trial2", EXNESS_HELP),

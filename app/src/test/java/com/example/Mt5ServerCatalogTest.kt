@@ -25,6 +25,20 @@ class Mt5ServerCatalogTest {
     }
 
     @Test
+    fun provenExnessTrial10IsOfferedForDemoOnly() {
+        // Live-proven on the owner's terminal 2026-12-25; the phone picker
+        // must be able to select the exact proven server.
+        assertTrue(Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.DEMO).contains("Exness-MT5Trial10"))
+        assertFalse(Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.LIVE).contains("Exness-MT5Trial10"))
+        assertTrue(Mt5ServerCatalog.contains("EXNESS", "exness-mt5trial10"))
+        // Pattern-consistent but unverified neighbours stay unlisted; the
+        // login screen's typed exact-server field covers them honestly.
+        listOf("Exness-MT5Trial6", "Exness-MT5Trial7", "Exness-MT5Trial8").forEach { guess ->
+            assertFalse(guess, Mt5ServerCatalog.allLabels().contains(guess))
+        }
+    }
+
+    @Test
     fun guessedOrStubLabelsAreNotOffered() {
         val forbidden = setOf(
             "HFM-Demo", "HFM-Real", "XS-Demo", "XS-Real", "Exness-MT5Demo",
