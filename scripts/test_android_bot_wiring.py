@@ -23,8 +23,15 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
         "private fun mapConfigurationFailure", 1
     )[0]
     assert "client.registerManagedAccount(" in submit
-    login = WORKSTATION.split("LoginConnector.MT5_TERMINAL -> {", 1)[1].split("onRefreshAccount =", 1)[0]
-    assert "wakeHost = { reportStage -> wakeCodespacesHostForMt5(client, reportStage) }" in login
+    # Shipped direct sign-in (phone-proven v1.0.87): credentials go only
+    # through registerManagedAccount, whose client gates (discovery/health,
+    # service configuration, terminal isolation) run before submission.
+    login = WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->", 1)[1].split("onRefreshAccount =", 1)[0] if "onRefreshAccount =" in WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->",1)[1] else WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->", 1)[1][:4000]
+    assert "client.registerManagedAccount(" in login
+    assert "ensureReachableLightningBridge()" in BRIDGE_CLIENT
+    assert "SERVICE_CONFIGURATION_NOT_READY" in BRIDGE_CLIENT
+    assert "PER_USER_TERMINAL_ISOLATION_REQUIRED" in BRIDGE_CLIENT
+    assert BRIDGE_CLIENT.index("ensureReachableLightningBridge()") < BRIDGE_CLIENT.index("saveManagedMT5AccountProfile(profile, login.trim()")
     wake = WORKSTATION.split("suspend fun wakeCodespacesHostForMt5(", 1)[1].split(
         'if (showModernBrokerFlow && !connected)', 1
     )[0]
@@ -95,6 +102,8 @@ ANALYZER_EA = (ROOT / "mt5-ea/AnalyzerMarketFeedEA.mq5").read_text(encoding="utf
 LOGIN_MODEL = (ROOT / "app/src/main/java/com/example/ui/bot/BrokerLoginModel.kt").read_text(encoding="utf-8")
 BROKER_FLOW = (ROOT / "app/src/main/java/com/example/ui/bot/MetaTraderBrokerFlow.kt").read_text(encoding="utf-8")
 SERVER_CATALOG = (ROOT / "bridge/mt5_server_catalog.py").read_text(encoding="utf-8")
+APP_CATALOG = (ROOT / "app/src/main/java/com/example/data/broker/Mt5ServerCatalog.kt").read_text(encoding="utf-8")
+ACCOUNT_FLOW = (ROOT / "app/src/main/java/com/example/ui/bot/Mt5AccountFlow.kt").read_text(encoding="utf-8")
 LINUX_SLOT_WORKER = (ROOT / "scripts/linux-host/linux-slot-worker.py").read_text(encoding="utf-8")
 
 
@@ -107,18 +116,19 @@ def test_mt5_login_is_trade_only_and_server_must_come_from_real_terminal_catalog
     assert "server_results" in BROKER_FLOW or "serverResults" in BROKER_FLOW
     assert "OfflineMt5ServerCatalog.forBroker" in BROKER_FLOW
     assert "Type exact server name" not in BROKER_FLOW
-    assert "Can't find? Type full server from broker dashboard > MT5 > Server e.g. Deriv-Demo" in BROKER_FLOW
+    assert "Type the exact server from your broker account" in ACCOUNT_FLOW
+    assert "Server not listed? Open the list and choose" in ACCOUNT_FLOW
     assert "/v1/mt5/server-catalog" in BRIDGE_CLIENT
     assert "Config" in SERVER_CATALOG and "servers.dat" in SERVER_CATALOG
     assert 'name.lower() != "servers.dat"' in LINUX_SLOT_WORKER
 
 
 def test_mt5_login_credentials_and_mode_are_passed_through_to_the_same_terminal():
-    login = WORKSTATION.split("LoginConnector.MT5_TERMINAL -> {", 1)[1].split(
-        "onRefreshAccount =", 1
-    )[0]
-    assert 'val mode = form.mode.name' in login
-    assert 'mt5Client("${brand}_${mode}", mode, brand)' in login
+    login = WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->", 1)[1][:4000]
+    assert "val mode = mt5Mode" in login
+    assert 'val profile = "${brand}_$mode"' in login
+    assert "mt5Client(profile, mode, brand)" in login
+    assert "login = typedLogin" in login and "server = typedServer" in login
     assert "accountMode = form.mode.name" in BACKEND
     assert "login = form.login.trim()" in BACKEND
     assert "password = form.password" in BACKEND
@@ -235,17 +245,21 @@ def test_bot_prices_are_biquote_but_account_and_order_commands_remain_mt5_execut
 
 def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresholds():
     # Broker selector is locked to exactly four brokers; anything else goes through Manual / Custom Server.
+    # Catalog moved to Mt5ServerCatalog.kt; UI selector locked to 4 brokers
+    # (Mt5BotBrokerIds in Mt5AccountFlow.kt) even though catalog data also
+    # carries XS rows that the picker never offers.
+    assert 'val Mt5BotBrokerIds = listOf("FBS", "EXNESS", "HFM", "DERIV")' in ACCOUNT_FLOW
     for broker in ("DERIV", "EXNESS", "FBS", "HFM"):
-        assert f'"{broker}" to listOf(' in LOGIN_MODEL
+        assert f'"{broker}" to listOf(' in APP_CATALOG
     for removed in ("FTMO", "ICMARKETS", "PEPPERSTONE", "XM", "TICKMILL", "OCTAFX", "ROBOFOREX", "OANDA", "FOREXCOM"):
-        assert f'"{removed}" to listOf(' not in LOGIN_MODEL
+        assert f'"{removed}" to listOf(' not in APP_CATALOG
     for value in (
-        "Deriv-Demo", "Deriv-Demo-02", "Deriv-Server", "Deriv-Real",
-        "Exness-MT5Trial", "Exness-MT5Demo", "Exness-MT5Real", "Exness-Real",
+        "Deriv-Demo", "Deriv-Server",
+        "Exness-MT5Trial", "Exness-MT5Trial10", "Exness-MT5Real10",
         "FBS-Demo", "FBS-Real",
-        "HFM-Demo", "HFM-Real",
+        "HFMarketsGlobal-Demo", "HFMarketsGlobal-Live1",
     ):
-        assert value in LOGIN_MODEL
+        assert value in APP_CATALOG
     assert "form.server.trim().length >= 4" in BROKER_FLOW
     assert "needle.length < 2" in LOGIN_MODEL
     # Login must never be blocked by account-number or password length; only a blank server disables SAVE SERVER.
@@ -255,12 +269,13 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
 
 
-def test_home_removed_mt5_style_bottom_nav_has_four_tabs():
+# Locked spec: 3 tabs only (Analyzer | Bot | Trade Review) — MEMORY.md /
+# memory/topics/destinedfx.md design rule and README "Three tabs only".
+def test_home_removed_bottom_nav_has_three_locked_tabs():
     assert not HOME_PATH.exists()
     assert "object Home" not in SCREENS
-    assert "get() = listOf(Quotes, Charts, Bot, TradeReview)" in SCREENS
+    assert "get() = listOf(Analyzer, Bot, TradeReview)" in SCREENS
     assert "object Watchlist" not in SCREENS and "object Trades " not in SCREENS
-    assert "HistoryTab(" in APP_SHELL
-    assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Quotes)" in VIEWMODEL
+    assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)" in VIEWMODEL
     assert "HomeDashboardTab" not in APP_SHELL
     assert "DestinedFXScreen.Home" not in APP_SHELL
