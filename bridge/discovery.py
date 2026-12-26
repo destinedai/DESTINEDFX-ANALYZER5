@@ -104,7 +104,12 @@ def _prune(bridges: dict[str, dict], now: float | None = None) -> dict[str, dict
     return dict(sorted(kept.items(), key=lambda item: float(item[1].get("last_seen_epoch", 0) or 0), reverse=True)[:_MAX_BRIDGES])
 
 
-def _public_row(bridge_id: str, row: dict) -> dict:
+def _mask_login(value: Any) -> str:
+    text = str(value or "").strip()
+    return ("***" + text[-3:]) if len(text) > 3 else ("***" if text else "")
+
+
+def _public_row(bridge_id: str, row: dict, mask_login: bool = True) -> dict:
     current = time.time()
     last_seen = float(row.get("last_seen_epoch", 0) or 0)
     return {
@@ -112,7 +117,7 @@ def _public_row(bridge_id: str, row: dict) -> dict:
         "url": str(row.get("url") or ""),
         "broker": str(row.get("broker") or ""),
         "mode": str(row.get("mode") or ""),
-        "login": str(row.get("login") or ""),
+        "login": _mask_login(row.get("login")) if mask_login else str(row.get("login") or ""),
         "server": str(row.get("server") or ""),
         "connected": bool(row.get("connected")),
         "trade_allowed": bool(row.get("trade_allowed")),
@@ -302,7 +307,7 @@ def discovery_claim(payload: dict):
         row = bridges.get(bridge_id)
     if not row:
         raise HTTPException(404, detail={"code": "DISCOVERY_BRIDGE_NOT_FOUND"})
-    public = _public_row(bridge_id, row)
+    public = _public_row(bridge_id, row, mask_login=False)
     if public["status"] != "ONLINE" or not public["connected"]:  # trade_allowed enforced at START
         raise HTTPException(409, detail={"code": "DISCOVERY_BRIDGE_NOT_READY"})
     token_enc = str(row.get("token_enc") or "")
