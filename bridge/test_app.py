@@ -504,7 +504,7 @@ def test_heartbeat_status_identity_and_offline():
     assert client.post('/v1/terminal/heartbeat',json=heartbeat_data(),headers=th).status_code==200
     state=client.get('/v1/app/state',headers=ah).json()
     assert state['pairing_status']=='PAIRED' and state['terminal_online'] is True and state['account']['login']==ACCOUNT['login']
-    assert set(state)=={'pairing_id','management_identity_bound','host_profile','idle_timeout_seconds','host_started_at_epoch_seconds','host_lifecycle_status','max_lifetime_seconds','host_warning_seconds','host_emergency_stop_lead_seconds','host_expiry_at_epoch_seconds','host_remaining_seconds','host_shutdown_pending','pairing_status','terminal_online','heartbeat_age_seconds','heartbeat_stale_seconds','ea_state','terminal_connected','trade_allowed','account','account_identity_verified','broker_identity_verified','configuration','risk_controls','news_verdict','last_signal','last_error','open_positions','active_orders','closed_deals','last_heartbeat_at','last_command','broker_quotes','broker_candles','active_chart_symbol','active_chart_timeframe','broker_quote_stale_ms','sizing','account_balance_available','connection_error','execution_storage_durable','engine_idle_status','engine_idle_timeout_seconds','engine_idle_remaining_seconds'}
+    assert set(state)=={'pairing_id','management_identity_bound','host_profile','idle_timeout_seconds','host_started_at_epoch_seconds','host_lifecycle_status','max_lifetime_seconds','host_warning_seconds','host_emergency_stop_lead_seconds','host_expiry_at_epoch_seconds','host_remaining_seconds','host_shutdown_pending','pairing_status','terminal_online','heartbeat_age_seconds','heartbeat_stale_seconds','ea_state','terminal_connected','trade_allowed','account','account_identity_verified','broker_identity_verified','configuration','risk_controls','news_verdict','last_signal','last_error','open_positions','active_orders','closed_deals','last_heartbeat_at','last_command','broker_quotes','broker_candles','active_chart_symbol','active_chart_timeframe','broker_quote_stale_ms','sizing','account_balance_available','connection_error','execution_storage_durable','engine_idle_status','engine_idle_timeout_seconds','engine_idle_remaining_seconds','scanner','wait_reason'}
     with app.tx(True) as c: c.execute('UPDATE pairings SET heartbeat=? WHERE id=?',(app.json.dumps({**heartbeat_data(),'timestamp':'2000-01-01T00:00:00Z'}),p['pairing_id']))
     off=client.get('/v1/app/state',headers=ah).json(); assert off['terminal_online'] is False and off['ea_state']=='OFFLINE' and off['active_chart_symbol']=='' and off['active_chart_timeframe']==''
 
@@ -514,8 +514,8 @@ def test_revoke_invalidates_both_tokens_but_keeps_status_poll_read_only():
     assert revoked.status_code==200
     job_id=revoked.json()['job_id']
     status=client.get('/v1/app/pairing/revocation-status',headers=ah)
-    assert status.status_code==200 and status.json()['status']=='QUEUED'
-    assert status.json()['job_id']==job_id and status.json()['terminal_stopped'] is False
+    assert status.status_code==200 and status.json()['status']=='REVOKED'
+    assert status.json()['job_id']==job_id and status.json()['terminal_stopped'] is True
     assert client.get('/v1/app/state',headers=ah).status_code==401
     assert client.get('/v1/terminal/commands',headers=th).status_code==401
 
@@ -2596,7 +2596,8 @@ def test_host_profile_health_and_state_contract(monkeypatch):
     p=pair(); headers={'Authorization':'Bearer '+p['app_token']}
     health=client.get('/health').json()
     assert health['host_profile']=='PERSISTENT'
-    assert health['idle_timeout_seconds']>0 and health['host_started_at_epoch_seconds']>0
+    assert health['idle_timeout_seconds']>0 and health['host_started_at_epoch_seconds'] is None
+    assert health['host_lifecycle_status']=='PERSISTENT' and health['host_expiry_at_epoch_seconds'] is None and health['host_shutdown_pending'] is False
     state=client.get('/v1/app/state',headers=headers).json()
     assert state['host_profile']=='PERSISTENT'
     assert state['idle_timeout_seconds']==health['idle_timeout_seconds']
@@ -2924,6 +2925,7 @@ def test_host_lifecycle_uses_absolute_maximum_not_resettable_idle_timeout(monkey
 
 def test_host_expiry_queues_one_non_liquidating_safety_stop_per_active_pairing(monkeypatch):
     managed_env(monkeypatch)
+    monkeypatch.setenv('CODESPACES', 'true')
     monkeypatch.setattr(app, 'HOST_PROFILE', 'EPHEMERAL')
     monkeypatch.setattr(app, 'HOST_STARTED_AT_EPOCH_SECONDS', 1000)
     monkeypatch.setattr(app, 'HOST_MAX_LIFETIME_SECONDS', 43200)
@@ -4013,7 +4015,8 @@ def test_lightning_discovery_registry_claims_encrypted_token(monkeypatch,tmp_pat
     body=registry.json()
     assert body['status']=='ONLINE'
     assert body['selected']['bridge_id']==bridge_id
-    assert body['selected']['login']=='12345678'
+    assert body['selected']['login']=='***678'
+    assert '12345678' not in registry.text
     assert body['selected']['connected'] is True
     assert body['selected']['trade_allowed'] is False
     assert 'token' not in body['selected']
@@ -4026,6 +4029,7 @@ def test_lightning_discovery_registry_claims_encrypted_token(monkeypatch,tmp_pat
     })
     assert claim.status_code==200,claim.text
     assert claim.json()['token']==token
+    assert claim.json()['login']=='12345678'
     assert claim.json()['url']=='https://demo.studios.litng.ai'
     replay=client.post('/bridge/discovery/claim',json={
         'session_id':session.json()['session_id'],'nonce':session.json()['nonce'],
