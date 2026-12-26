@@ -13,34 +13,6 @@ plugins {
 fun String?.usableOrigin(): String? = this?.trim()?.takeIf {
   it.isNotBlank() && !it.contains("CONFIGURATION_REQUIRED", true) && !it.contains("placeholder", true)
 }
-val mt5ManagedServiceUrlFromGradle = providers.gradleProperty("mt5ManagedServiceUrl").orNull.orEmpty().trim()
-val mt5ManagedServiceUrlFromEnv = System.getenv("MT5_MANAGED_SERVICE_URL").orEmpty().trim()
-val mt5ManagedServiceUrlFromFile = rootProject.file(".env").takeIf { it.isFile }
-  ?.readLines()
-  ?.firstOrNull { it.trim().startsWith("MT5_MANAGED_SERVICE_URL=") }
-  ?.substringAfter("=")
-  ?.trim()
-  ?.removeSurrounding("\"")
-  ?.removeSurrounding("'")
-  .orEmpty()
-val mt5ManagedServiceUrl = mt5ManagedServiceUrlFromGradle.usableOrigin()
-  ?: mt5ManagedServiceUrlFromEnv.usableOrigin()
-  ?: mt5ManagedServiceUrlFromFile.usableOrigin()
-  ?: "https://destinedfx-managed-bridge.onrender.com"
-val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl.ifBlank { "__CONFIGURATION_REQUIRED__" }
-  .replace("\\", "\\\\")
-  .replace("\"", "\\\"")
-val managementApiOrigin = providers.gradleProperty("managementApiOrigin").orNull.usableOrigin()
-  ?: System.getenv("MANAGEMENT_API_ORIGIN").usableOrigin()
-  ?: rootProject.file(".env").takeIf { it.isFile }?.readLines()
-    ?.firstOrNull { it.trim().startsWith("MANAGEMENT_API_ORIGIN=") }
-    ?.substringAfter("=")?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
-    .usableOrigin()
-  ?: "https://destinedfx-managed-bridge.onrender.com"
-require(managementApiOrigin.isNotBlank() && !managementApiOrigin.contains("CONFIGURATION_REQUIRED", true)) {
-  "MANAGEMENT_API_ORIGIN must be configured; empty/placeholder origin fails the build."
-}
-val managementApiOriginBuildValue = managementApiOrigin.replace("\\", "\\\\").replace("\"", "\\\"")
 val endpointLockRaw = providers.gradleProperty("destinedfxEndpointsLocked").orNull?.trim()
   ?: System.getenv("DESTINEDFX_ENDPOINTS_LOCKED")?.trim().orEmpty()
 val codespacesHostDiscoveryRaw = providers.gradleProperty("destinedfxCodespacesHostDiscovery").orNull?.trim()
@@ -58,9 +30,44 @@ val destinedFxEndpointsLocked = when (endpointLockRaw.lowercase()) {
 require(!destinedFxCodespacesHostDiscovery || destinedFxEndpointsLocked) {
   "Codespaces host discovery is only permitted in an endpoint-locked APK."
 }
-val codespacesBootstrapBuild = destinedFxCodespacesHostDiscovery &&
-  (mt5ManagedServiceUrl.isBlank() || mt5ManagedServiceUrl == "__CONFIGURATION_REQUIRED__") &&
-  (managementApiOrigin.isBlank() || managementApiOrigin == "__CONFIGURATION_REQUIRED__")
+val mt5ManagedServiceUrlFromGradle = providers.gradleProperty("mt5ManagedServiceUrl").orNull.orEmpty().trim()
+val managementApiOriginFromGradle = providers.gradleProperty("managementApiOrigin").orNull.orEmpty().trim()
+// Exact locked Codespaces bootstrap case only: both flags true and both origins
+// explicitly supplied as the placeholder via Gradle properties. Every other
+// build (including real/release locked builds) keeps full origin validation.
+val codespacesBootstrapBuild = destinedFxEndpointsLocked && destinedFxCodespacesHostDiscovery &&
+  mt5ManagedServiceUrlFromGradle == "__CONFIGURATION_REQUIRED__" &&
+  managementApiOriginFromGradle == "__CONFIGURATION_REQUIRED__"
+val mt5ManagedServiceUrlFromEnv = System.getenv("MT5_MANAGED_SERVICE_URL").orEmpty().trim()
+val mt5ManagedServiceUrlFromFile = rootProject.file(".env").takeIf { it.isFile }
+  ?.readLines()
+  ?.firstOrNull { it.trim().startsWith("MT5_MANAGED_SERVICE_URL=") }
+  ?.substringAfter("=")
+  ?.trim()
+  ?.removeSurrounding("\"")
+  ?.removeSurrounding("'")
+  .orEmpty()
+val mt5ManagedServiceUrl = if (codespacesBootstrapBuild) "__CONFIGURATION_REQUIRED__" else
+  mt5ManagedServiceUrlFromGradle.usableOrigin()
+    ?: mt5ManagedServiceUrlFromEnv.usableOrigin()
+    ?: mt5ManagedServiceUrlFromFile.usableOrigin()
+    ?: "https://destinedfx-managed-bridge.onrender.com"
+val mt5ManagedServiceUrlBuildValue = mt5ManagedServiceUrl.ifBlank { "__CONFIGURATION_REQUIRED__" }
+  .replace("\\", "\\\\")
+  .replace("\"", "\\\"")
+val managementApiOrigin = if (codespacesBootstrapBuild) "__CONFIGURATION_REQUIRED__" else
+  managementApiOriginFromGradle.usableOrigin()
+    ?: System.getenv("MANAGEMENT_API_ORIGIN").usableOrigin()
+    ?: rootProject.file(".env").takeIf { it.isFile }?.readLines()
+      ?.firstOrNull { it.trim().startsWith("MANAGEMENT_API_ORIGIN=") }
+      ?.substringAfter("=")?.trim()?.removeSurrounding("\"")?.removeSurrounding("'")
+      .usableOrigin()
+    ?: "https://destinedfx-managed-bridge.onrender.com"
+require(codespacesBootstrapBuild ||
+  (managementApiOrigin.isNotBlank() && !managementApiOrigin.contains("CONFIGURATION_REQUIRED", true))) {
+  "MANAGEMENT_API_ORIGIN must be configured; empty/placeholder origin fails the build."
+}
+val managementApiOriginBuildValue = managementApiOrigin.replace("\\", "\\\\").replace("\"", "\\\"")
 val destinedFxDebugKeystorePath = System.getenv("DESTINEDFX_DEBUG_KEYSTORE_PATH")?.trim().orEmpty()
 
 if (destinedFxEndpointsLocked && !codespacesBootstrapBuild) {
