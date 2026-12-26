@@ -30,7 +30,7 @@ def validate_catalog(data):
     configured={str(item.get("spec_id","")) for item in data.get("brokers",[])}
     if actual!=EXPECTED:
         errors.append(f"Repository MT5 catalog mismatch: expected {sorted(EXPECTED)}, found {sorted(actual)}")
-    if configured!=EXPECTED or len(data.get("brokers",[]))!=4:
+    if configured!=EXPECTED or len(data.get("brokers",[]))!=len(EXPECTED):
         errors.append(f"Config must contain exactly {sorted(EXPECTED)}; found {sorted(configured)}")
     for broker in data.get("brokers",[]):
         bid=broker.get("spec_id","<missing>")

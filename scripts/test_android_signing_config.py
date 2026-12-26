@@ -36,7 +36,10 @@ def test_production_release_requires_owner_upload_key_endpoints_and_emulator_acc
         assert label in ui or label in trading_ui
     assert "selectMt5Slot" in ui
     assert 'if (mode == "LIVE" && !storedDemoPass && !canSelectMt5Mode' not in ui
-    assert "hostProfile = liveLoginHostProfile" in ui
+    assert "liveLoginHostProfile" not in ui
+    assert "onShowTradeHelp = { showTradeHelp = true }" in ui
+    assert "onShowTradeHelp: () -> Unit" in trading_ui
+    assert "onClick = onShowTradeHelp" in trading_ui
     assert "refreshManagedHostReadiness" in ui
     assert "CONFIRM REAL TRADE" in ui
     assert "liveDemoPassAccepted && snapshot?.liveAuthorized != true" not in ui

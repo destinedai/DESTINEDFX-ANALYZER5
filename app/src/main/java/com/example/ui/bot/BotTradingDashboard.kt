@@ -373,6 +373,7 @@ fun BotTradingDashboard(
     onLogout: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
     onTestNotification: () -> String = { "Notifications are unavailable." },
+    onShowTradeHelp: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -470,6 +471,10 @@ fun BotTradingDashboard(
             fontSize = 13.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.testTag("bot_status"),
         )
+        TextButton(
+            onClick = onShowTradeHelp,
+            modifier = Modifier.testTag("bot_help"),
+        ) { Text("HELP · HOW TO TRADE", fontSize = 11.sp, fontWeight = FontWeight.Black) }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

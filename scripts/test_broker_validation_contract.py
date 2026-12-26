@@ -24,6 +24,9 @@ class BrokerValidationContractTests(unittest.TestCase):
         self.assertEqual(5, len(self.data["brokers"]))
         self.assertEqual(EXPECTED, set(self.by_id))
 
+    def test_validate_catalog_accepts_the_configured_catalog(self):
+        self.assertEqual([], VALIDATOR.validate_catalog(self.data))
+
     def test_kotlin_parser_finds_the_five_actual_mt5_login_specs(self):
         self.assertEqual(EXPECTED, VALIDATOR.read_mt5_specs())
 

@@ -592,8 +592,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
     }
 
-    val liveLoginHostProfile = if (serviceReadiness?.hostProfile.equals("PERSISTENT", ignoreCase = true))
-        com.example.data.broker.HostProfile.PERSISTENT else com.example.data.broker.HostProfile.EPHEMERAL
     val githubCodespacesClient = remember(secrets) { GitHubCodespacesClient(secrets) }
     // Shares the same Keystore-backed GitHub App token pair, but performs
     // verified forwarded Bridge discovery after GitHub reports the Codespace Available.
@@ -1167,6 +1165,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         }
                     }
                 },
+                onShowTradeHelp = { showTradeHelp = true },
                 onTestNotification = {
                     if (com.example.data.trade.BridgeNotificationChannels.canPost(context)) {
                         val posted = com.example.data.trade.BridgeNotificationPoller.postTest(context)
