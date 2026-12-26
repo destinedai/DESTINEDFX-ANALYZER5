@@ -417,7 +417,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     fun defaultServer(brand: String, mode: String): String {
         val loginMode = if (mode == "LIVE") LoginMode.LIVE else LoginMode.DEMO
-        return Mt5ServerCatalog.labelsForMode(brand, loginMode).firstOrNull().orEmpty()
+        return Mt5ServerCatalog.defaultLabel(brand, loginMode)
     }
     LaunchedEffect(Unit) {
         refreshSavedAccounts()
@@ -888,13 +888,32 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             botStartConfig(bot, snapshot.brokerQuotes.orEmpty().map { it.symbol })
         } else JSONObject()
         val result = client.command(UUID.randomUUID().toString(), command, config)
-        runCatching { client.state() }.getOrNull()?.let {
-            mt5Snapshot = it
-            mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+        // Poll for the terminal ack so RUNNING shows as soon as the terminal
+        // confirms, instead of waiting for the next monitor cycle (START lag).
+        var ackedState = ""
+        if (result.queued && command in setOf("START", "RESUME")) {
+            repeat(18) {
+                if (ackedState in setOf("RUNNING", "PAUSED")) return@repeat
+                runCatching { client.state() }.getOrNull()?.let {
+                    mt5Snapshot = it
+                    mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                    ackedState = it.state.uppercase()
+                }
+                if (ackedState !in setOf("RUNNING", "PAUSED")) delay(350L)
+            }
+        } else {
+            runCatching { client.state() }.getOrNull()?.let {
+                mt5Snapshot = it
+                mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                ackedState = it.state.uppercase()
+            }
         }
         val outcome = when {
             !result.queued -> cleanBotCommandError(result.detail, command)
-            command == "START" -> "Bot started on $selectedMt5Broker $mt5Mode. It trades the selected strategy; every action is logged and notified."
+            command == "START" && ackedState in setOf("RUNNING", "PAUSED") ->
+                "Bot started on $selectedMt5Broker $mt5Mode. It trades the selected strategy; every action is logged and notified."
+            command == "START" ->
+                "START sent to the terminal — waiting for it to confirm RUNNING. Status updates automatically."
             command == "RESUME" -> "Bot continued."
             else -> "Bot stopped."
         }
@@ -981,7 +1000,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     message = null
                 },
                 onSignIn = { typedLogin, typedPassword, typedServer, save ->
-                    if (!busy) scope.launch {
+                    if (com.example.ui.bot.mt5BrokerSubmitBlocked(selectedMt5Broker)) {
+                        message = "Not supported yet — FBS sign-in is not available in DestinedFX yet."
+                    } else if (!busy) scope.launch {
                         busy = true
                         message = null
                         val startedAt = System.currentTimeMillis()
@@ -1119,6 +1140,19 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     viewModel.setBotLot(lot)
                 },
                 onStartBot = { runBotCommand("START") },
+                onAuthorizeLive = { typedConfirmation ->
+                    val client = bridge ?: error("Sign in to your MT5 account first.")
+                    val challenge = client.liveChallenge()
+                    require(challenge.typedConfirmation == typedConfirmation) {
+                        "Type the exact phrase shown to confirm real trading."
+                    }
+                    client.authorizeLiveSession(challenge.challengeId, typedConfirmation)
+                    runCatching { client.state() }.getOrNull()?.let {
+                        mt5Snapshot = it
+                        mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                    }
+                    "Live trading confirmed for this account session."
+                },
                 onStopBot = { runBotCommand("STOP") },
                 onContinueBot = { runBotCommand("CONTINUE") },
                 onLogout = {

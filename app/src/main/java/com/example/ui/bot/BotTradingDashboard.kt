@@ -1,5 +1,6 @@
 package com.example.ui.bot
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +50,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -101,6 +104,7 @@ data class BotAccountUi(
     val marginLevel: Double? = null,
     val leverage: Int? = null,
     val connected: Boolean = false,
+    val liveAuthorized: Boolean = false,
     val profitToday: Double? = null,
     val sizingSymbol: String = "",
     val riskPercent: Double? = null,
@@ -155,6 +159,50 @@ data class BotHistoryUi(
     val fees: Double? = null,
 )
 
+data class BotCandleUi(
+    val symbol: String,
+    val timeframe: String,
+    val timestampMs: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+)
+
+/** Exact typed phrase the bridge/policy require before live trading. */
+const val BOT_LIVE_CONFIRM_PHRASE = "CONFIRM REAL TRADE"
+
+/** Demo STARTs directly; live STARTs only after typed confirmation + lease. */
+internal fun botStartNeedsLiveConfirm(mode: String, liveAuthorized: Boolean): Boolean =
+    mode.equals("LIVE", ignoreCase = true) && !liveAuthorized
+
+/**
+ * Closed broker candles for the chart symbol/timeframe, oldest first,
+ * capped to the last [limit]. Falls back to any timeframe present for the
+ * symbol; never invents bars.
+ */
+internal fun selectBotChartCandles(
+    candles: List<BotCandleUi>,
+    symbol: String,
+    timeframe: String,
+    limit: Int = 60,
+): List<BotCandleUi> {
+    val forSymbol = candles.filter {
+        it.symbol.equals(symbol, ignoreCase = true) &&
+            it.open > 0.0 && it.high >= maxOf(it.open, it.close) &&
+            it.low <= minOf(it.open, it.close) && it.low > 0.0
+    }
+    if (forSymbol.isEmpty()) return emptyList()
+    val preferred = forSymbol.filter { it.timeframe.equals(timeframe, ignoreCase = true) }
+    val chosen = preferred.ifEmpty {
+        val fallbackTf = listOf("M15", "M5", "H1", "M1").firstOrNull { tf ->
+            forSymbol.any { it.timeframe.equals(tf, ignoreCase = true) }
+        } ?: forSymbol.first().timeframe
+        forSymbol.filter { it.timeframe.equals(fallbackTf, ignoreCase = true) }
+    }
+    return chosen.sortedBy { it.timestampMs }.takeLast(limit.coerceAtLeast(1))
+}
+
 data class BotScannerRankUi(val symbol: String, val score: Double, val bias: String)
 data class BotScannerUi(
     val status: String = "",
@@ -187,6 +235,9 @@ data class BotTradingUi(
     val quote: BotQuoteUi?,
     val secondarySymbols: List<String> = emptyList(),
     val quotes: List<BotQuoteUi> = emptyList(),
+    val candles: List<BotCandleUi> = emptyList(),
+    val chartSymbol: String = "",
+    val chartTimeframe: String = "M15",
     val scanner: BotScannerUi = BotScannerUi(),
 )
 
@@ -233,6 +284,7 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
             marginLevel = snapshot.marginLevel,
             leverage = snapshot.leverage,
             connected = snapshot.connected && snapshot.terminalConnected && snapshot.heartbeatFresh,
+            liveAuthorized = snapshot.liveAuthorized,
             profitToday = snapshot.profitToday,
             sizingSymbol = snapshot.raw.optJSONObject("sizing")?.optString("symbol").orEmpty(),
             riskPercent = snapshot.raw.optJSONObject("sizing")?.optDouble("risk_percent")?.takeIf { it.isFinite() },
@@ -255,6 +307,11 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
         quotes = snapshot.brokerQuotes.orEmpty().map {
             BotQuoteUi(it.symbol, it.bid, it.ask, it.digits, it.timestampMs)
         },
+        candles = snapshot.brokerCandles.orEmpty().map {
+            BotCandleUi(it.symbol, it.timeframe, it.timestampMs, it.open, it.high, it.low, it.close)
+        },
+        chartSymbol = snapshot.activeChartSymbol,
+        chartTimeframe = snapshot.activeChartTimeframe.ifBlank { "M15" },
         scanner = snapshot.raw.optJSONObject("scanner")?.let { sc ->
             val topArr = sc.optJSONArray("top")
             BotScannerUi(
@@ -368,6 +425,8 @@ fun BotTradingDashboard(
     onBotConfigChange: (strategyId: String, symbol: String, riskPercent: Double, lot: Double) -> Unit =
         { _, _, _, _ -> },
     onStartBot: suspend () -> String = { "START is unavailable." },
+    onAuthorizeLive: suspend (typedConfirmation: String) -> String =
+        { "Live confirmation is unavailable." },
     onStopBot: suspend () -> String = { "STOP is unavailable." },
     onContinueBot: suspend () -> String = { "CONTINUE is unavailable." },
     onLogout: () -> Unit = {},
@@ -392,6 +451,22 @@ fun BotTradingDashboard(
     var testNotificationMessage by remember { mutableStateOf<String?>(null) }
     var localBotState by remember { mutableStateOf(botState.uppercase()) }
     LaunchedEffect(botState) { localBotState = botState.uppercase() }
+    // Immediate tap feedback: status/buttons react on tap, not on ack (START lag).
+    var pendingAction by remember { mutableStateOf<String?>(null) }
+    var showLiveConfirm by remember { mutableStateOf(false) }
+    var liveConfirmText by remember { mutableStateOf("") }
+    fun runPending(action: String, block: suspend () -> String) {
+        if (pendingAction != null) return
+        pendingAction = action
+        scope.launch {
+            try {
+                actionMessage = runCatching { block() }
+                    .getOrElse { it.message ?: "Action failed. Try again." }
+            } finally {
+                pendingAction = null
+            }
+        }
+    }
 
     LaunchedEffect(ui.account.login, ui.account.connected) {
         if (!ui.account.connected) return@LaunchedEffect
@@ -459,12 +534,17 @@ fun BotTradingDashboard(
         }
         val botRunning = localBotState in setOf("RUNNING", "PAUSED")
         Text(
-            "BOT STATUS: " + when (localBotState) {
+            "BOT STATUS: " + when (pendingAction) {
+                "START" -> "Starting… sending START to the terminal"
+                "STOP" -> "Stopping…"
+                "CONTINUE" -> "Continuing…"
+                else -> when (localBotState) {
                 "RUNNING" -> if (ui.positions.isEmpty())
                     "Running · Scanning the market for the best pair"
                 else "Running · Position open"
                 "PAUSED" -> "Paused"
                 else -> "Stopped"
+                }
             },
             color = if (localBotState == "RUNNING") ProfitGreen
                 else if (localBotState == "PAUSED") WarningAmber else TextSecondary,
@@ -482,34 +562,40 @@ fun BotTradingDashboard(
         ) {
             Button(
                 onClick = {
-                    scope.launch {
-                        actionMessage = runCatching { onStartBot() }.getOrElse { it.message ?: "Action failed. Try again." }
+                    if (botStartNeedsLiveConfirm(ui.account.mode, ui.account.liveAuthorized)) {
+                        liveConfirmText = ""
+                        showLiveConfirm = true
+                    } else {
+                        runPending("START") { onStartBot() }
                     }
                 },
-                enabled = !busy && localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
+                enabled = !busy && pendingAction == null &&
+                    localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
                 modifier = Modifier.weight(1f).height(52.dp).testTag("bot_start"),
                 colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
                 shape = RoundedCornerShape(8.dp),
-            ) { Text("START BOT", fontSize = 15.sp, fontWeight = FontWeight.Black) }
+            ) {
+                Text(
+                    if (pendingAction == "START") "STARTING…" else "START BOT",
+                    fontSize = 15.sp, fontWeight = FontWeight.Black,
+                )
+            }
             Button(
-                onClick = {
-                    scope.launch {
-                        actionMessage = runCatching { onStopBot() }.getOrElse { it.message ?: "Action failed. Try again." }
-                    }
-                },
-                enabled = !busy && botRunning,
+                onClick = { runPending("STOP") { onStopBot() } },
+                enabled = !busy && pendingAction == null && botRunning,
                 modifier = Modifier.weight(1f).height(52.dp).testTag("bot_stop"),
                 colors = ButtonDefaults.buttonColors(containerColor = LossRed, contentColor = Color.White),
                 shape = RoundedCornerShape(8.dp),
-            ) { Text("STOP BOT", fontSize = 15.sp, fontWeight = FontWeight.Black) }
+            ) {
+                Text(
+                    if (pendingAction == "STOP") "STOPPING…" else "STOP BOT",
+                    fontSize = 15.sp, fontWeight = FontWeight.Black,
+                )
+            }
             if (localBotState == "PAUSED") {
                 OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            actionMessage = runCatching { onContinueBot() }.getOrElse { it.message ?: "Action failed. Try again." }
-                        }
-                    },
-                    enabled = !busy,
+                    onClick = { runPending("CONTINUE") { onContinueBot() } },
+                    enabled = !busy && pendingAction == null,
                     modifier = Modifier.height(52.dp).testTag("bot_continue"),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
                     shape = RoundedCornerShape(8.dp),
@@ -649,6 +735,49 @@ fun BotTradingDashboard(
                 )
             }
         }
+    }
+
+    if (showLiveConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (pendingAction == null) showLiveConfirm = false },
+            title = { Text("Confirm real trading?", fontWeight = FontWeight.Black, color = LossRed) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This is a LIVE account — real money. The Bot will trade " +
+                            "only after you type the exact phrase below.",
+                        fontSize = 12.sp,
+                    )
+                    OutlinedTextField(
+                        value = liveConfirmText,
+                        onValueChange = { liveConfirmText = it },
+                        label = { Text("Type $BOT_LIVE_CONFIRM_PHRASE") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("bot_live_confirm_field"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = pendingAction == null && liveConfirmText == BOT_LIVE_CONFIRM_PHRASE,
+                    onClick = {
+                        showLiveConfirm = false
+                        val typed = liveConfirmText
+                        runPending("START") {
+                            onAuthorizeLive(typed)
+                            onStartBot()
+                        }
+                    },
+                    modifier = Modifier.testTag("bot_live_confirm_start"),
+                ) { Text("CONFIRM + START BOT", color = LossRed, fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLiveConfirm = false },
+                    enabled = pendingAction == null,
+                ) { Text("CANCEL") }
+            },
+        )
     }
 
     if (showTicket) {
@@ -843,7 +972,98 @@ private fun ChartTab(ui: BotTradingUi) {
         } else {
             Text("No open position for this symbol. Live price is still shown.", color = TextSecondary, fontSize = 11.sp)
         }
+        BotCandleChart(ui, position)
         Text("Prices are broker MT5 ticks. No simulated chart data is used.", color = TextMuted, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun BotCandleChart(ui: BotTradingUi, position: BotPositionUi?) {
+    val symbol = listOf(ui.primarySymbol, ui.chartSymbol, position?.symbol.orEmpty())
+        .firstOrNull { candidate ->
+            candidate.isNotBlank() &&
+                selectBotChartCandles(ui.candles, candidate, ui.chartTimeframe).isNotEmpty()
+        } ?: ui.primarySymbol.ifBlank { ui.chartSymbol }
+    val candles = selectBotChartCandles(ui.candles, symbol, ui.chartTimeframe)
+    Card(colors = CardDefaults.cardColors(containerColor = DarkSurface), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "$symbol · ${candles.firstOrNull()?.timeframe ?: ui.chartTimeframe}",
+                    color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (candles.isEmpty()) "MT5 candles" else "${candles.size} closed MT5 candles",
+                    color = TextMuted, fontSize = 9.sp,
+                )
+            }
+            if (candles.isEmpty()) {
+                Text(
+                    "Waiting for closed MT5 candles for this symbol…",
+                    color = TextSecondary, fontSize = 12.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp)
+                        .testTag("bot_chart_waiting"),
+                )
+            } else {
+                val levelPrices = if (position != null && position.symbol.equals(symbol, true)) {
+                    listOf(position.openPrice, position.stopLoss, position.takeProfit)
+                        .filter { it > 0.0 }
+                } else emptyList()
+                val hi = maxOf(candles.maxOf { it.high }, levelPrices.maxOrNull() ?: Double.MIN_VALUE)
+                val lo = minOf(candles.minOf { it.low }, levelPrices.minOrNull() ?: Double.MAX_VALUE)
+                val pad = ((hi - lo) * 0.06).takeIf { it > 0.0 } ?: (hi * 0.001)
+                val top = hi + pad
+                val bottom = lo - pad
+                Row(Modifier.fillMaxWidth()) {
+                    Text(price(hi), color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f))
+                    Text(price(lo), color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                }
+                Canvas(
+                    Modifier.fillMaxWidth().height(220.dp).testTag("bot_chart_canvas")
+                ) {
+                    fun y(value: Double): Float =
+                        (size.height * (1.0 - (value - bottom) / (top - bottom))).toFloat()
+                    val slot = size.width / candles.size
+                    val bodyWidth = (slot * 0.62f).coerceAtLeast(1.5f)
+                    candles.forEachIndexed { index, candle ->
+                        val cx = slot * index + slot / 2f
+                        val up = candle.close >= candle.open
+                        val color = if (up) ProfitGreen else LossRed
+                        drawLine(color, Offset(cx, y(candle.high)), Offset(cx, y(candle.low)), strokeWidth = 1.4f)
+                        val bodyTop = y(maxOf(candle.open, candle.close))
+                        val bodyBottom = y(minOf(candle.open, candle.close))
+                        drawRect(
+                            color,
+                            topLeft = Offset(cx - bodyWidth / 2f, bodyTop),
+                            size = Size(bodyWidth, maxOf(bodyBottom - bodyTop, 1.5f)),
+                        )
+                    }
+                    ui.quote?.takeIf { it.symbol.equals(symbol, true) }?.let { quote ->
+                        drawLine(
+                            ElectricCyan, Offset(0f, y(quote.bid)), Offset(size.width, y(quote.bid)),
+                            strokeWidth = 1.2f,
+                        )
+                    }
+                    if (position != null && position.symbol.equals(symbol, true)) {
+                        listOf(
+                            position.openPrice to WarningAmber,
+                            position.stopLoss to LossRed,
+                            position.takeProfit to ProfitGreen,
+                        ).filter { it.first > 0.0 }.forEach { (level, color) ->
+                            drawLine(color, Offset(0f, y(level)), Offset(size.width, y(level)), strokeWidth = 1.1f)
+                        }
+                    }
+                }
+                Text(
+                    "Last close ${price(candles.last().close)}" +
+                        if (position != null && position.symbol.equals(symbol, true))
+                            " · amber entry · red SL · green TP · cyan live bid" else " · cyan live bid",
+                    color = TextMuted, fontSize = 9.sp,
+                )
+            }
+        }
     }
 }
 

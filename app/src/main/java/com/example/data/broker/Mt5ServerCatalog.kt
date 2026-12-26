@@ -145,6 +145,20 @@ object Mt5ServerCatalog {
     fun labelsForMode(brand: String, mode: LoginMode): List<String> =
         forBroker(brand).filter { it.mode == mode }.map { it.label }.distinct()
 
+    /**
+     * Server preselected on the login screen. Exness demo defaults to the
+     * terminal-proven Exness-MT5Trial10, not the first catalog row; every
+     * other broker/mode defaults to its first listed server. The exact
+     * account server can still be picked or typed over this default.
+     */
+    fun defaultLabel(brand: String, mode: LoginMode): String {
+        val labels = labelsForMode(brand, mode)
+        if (brand.trim().uppercase() == "EXNESS" && mode == LoginMode.DEMO &&
+            "Exness-MT5Trial10" in labels
+        ) return "Exness-MT5Trial10"
+        return labels.firstOrNull().orEmpty()
+    }
+
     fun allLabels(): List<String> = byBroker.values.flatten().map { it.label }.distinct()
 
     fun contains(brand: String, server: String): Boolean =

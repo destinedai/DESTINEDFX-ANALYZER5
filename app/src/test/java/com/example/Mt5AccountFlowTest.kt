@@ -177,6 +177,40 @@ class Mt5AccountFlowTest {
     }
 
     @Test
+    fun fbsSignInStaysBlockedAndExnessDefaultsToTrial10() {
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "FBS", mode = "DEMO", initialLogin = "12345678",
+                        initialServer = "FBS-Demo", busy = false, message = null,
+                        onModeChange = {}, onBack = {}, onSignIn = { _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("secret")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+    }
+
+    @Test
+    fun exnessBlankServerDefaultsToProvenTrial10() {
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "EXNESS", mode = "DEMO", initialLogin = "",
+                        initialServer = "", busy = false, message = null,
+                        onModeChange = {}, onBack = {}, onSignIn = { _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_server_dropdown")
+            .assertTextContains("Exness-MT5Trial10", substring = true)
+    }
+
+    @Test
     fun savedCustomServerOpensEditableAndIsPreserved() {
         composeRule.setContent {
             DestinedFXTheme {

@@ -99,6 +99,15 @@ fun mt5BrokerSupportIsWarning(brand: String, mode: String): Boolean =
     mode.uppercase() == "LIVE" || brand.uppercase() !in setOf("DERIV", "EXNESS")
 
 /**
+ * True when sign-in must not be submitted at all. FBS is not supported yet
+ * (no FBS server catalog on the terminal), so its SIGN IN stays disabled
+ * instead of sending credentials into a known dead end. Demo/live use the
+ * same path for every supported broker; live trading itself stays gated
+ * by the typed confirmation + terminal lease at START time.
+ */
+fun mt5BrokerSubmitBlocked(brand: String): Boolean = brand.uppercase() == "FBS"
+
+/**
  * Exact-server validation, mirroring the sign-in client: letters, digits,
  * dot, underscore and hyphen only, no spaces and no :port suffix. The typed
  * value is trimmed before submit.
@@ -293,7 +302,11 @@ fun Mt5BrokerLoginScreen(
     var password by remember(brand, mode) { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var server by remember(brand, mode, initialServer, servers) {
-        mutableStateOf(initialServer.ifBlank { servers.firstOrNull().orEmpty() })
+        mutableStateOf(
+            initialServer.ifBlank {
+                Mt5ServerCatalog.defaultLabel(brand, loginMode).ifBlank { servers.firstOrNull().orEmpty() }
+            }
+        )
     }
     var serverMenu by remember { mutableStateOf(false) }
     // A saved exact server that is not in the catalog opens in typed mode so
@@ -302,7 +315,8 @@ fun Mt5BrokerLoginScreen(
         mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer))
     }
     var savePassword by remember { mutableStateOf(false) }
-    val canSubmit = login.trim().matches(Regex("[0-9]{1,20}")) &&
+    val submitBlocked = mt5BrokerSubmitBlocked(brand)
+    val canSubmit = !submitBlocked && login.trim().matches(Regex("[0-9]{1,20}")) &&
         password.isNotBlank() && mt5ExactServerValid(server) && !busy
 
     Column(
@@ -399,7 +413,8 @@ fun Mt5BrokerLoginScreen(
                 onClick = {
                     customServer = false
                     if (mt5ServerIsCustom(brand, mode, server)) {
-                        server = servers.firstOrNull().orEmpty()
+                        server = Mt5ServerCatalog.defaultLabel(brand, loginMode)
+                            .ifBlank { servers.firstOrNull().orEmpty() }
                     }
                 },
                 modifier = Modifier.testTag("mt5_server_choose_from_list"),
@@ -476,6 +491,8 @@ fun Mt5BrokerLoginScreen(
                 CircularProgressIndicator(Modifier.size(18.dp), color = DarkBackground, strokeWidth = 2.dp)
                 Spacer(Modifier.size(8.dp))
                 Text("SIGNING IN...", fontWeight = FontWeight.Black)
+            } else if (submitBlocked) {
+                Text("NOT SUPPORTED YET", fontWeight = FontWeight.Black, fontSize = 15.sp)
             } else {
                 Text("SIGN IN", fontWeight = FontWeight.Black, fontSize = 15.sp)
             }
