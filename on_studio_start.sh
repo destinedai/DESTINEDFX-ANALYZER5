@@ -32,8 +32,8 @@ done
 
 if bridge_ok; then
   log "Bridge already up; making sure registrar + autowake run"
-  start_registrar_bg || true
-  start_autowake_bg || true
+  # REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
+  # REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
   if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
     log "MT5 already running; boot resume is complete"
     exit 0

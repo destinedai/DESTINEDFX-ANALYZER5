@@ -58,8 +58,8 @@ else
 fi
 
 step "6/6 Auto-wake supervisor"
-start_autowake_bg
-start_registrar_bg
+# REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
+# REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
 
 PUBLIC="$(public_url || true)"
 echo

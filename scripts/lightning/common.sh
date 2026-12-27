@@ -274,24 +274,14 @@ start_mt5_bg() {
 }
 
 start_registrar_bg() {
-  if pgrep -f 'registrar_loop.sh' >/dev/null 2>&1; then
-    log "Registrar already runs"
-    return 0
-  fi
-  log "Starting registrar loop"
-  nohup "$ROOT/scripts/lightning/registrar_loop.sh" >> "$LOGS/registrar.log" 2>&1 &
-  write_pid registrar $!
+  # REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
+  log "start_registrar_bg: disabled (Terms compliance)"
   return 0
 }
 
 start_autowake_bg() {
-  if pid_alive "$RUN/autowake.pid"; then
-    log "Auto-wake already runs"
-    return 0
-  fi
-  log "Starting auto-wake supervisor"
-  nohup "$ROOT/scripts/lightning/autowake.sh" >> "$LOGS/autowake.log" 2>&1 &
-  write_pid autowake $!
+  # REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
+  log "start_autowake_bg: disabled (Terms compliance)"
   return 0
 }
 

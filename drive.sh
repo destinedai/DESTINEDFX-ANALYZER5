@@ -952,13 +952,13 @@ if [ "${SKIP_MT5:-0}" != "1" ]; then
   fi
 fi
 
-step "6/8 Auto-pairing, auto-wake, keepalive"
-start_autowake_bg
+step "6/8 Auto-pairing (keep-alive removed for Terms compliance)"
+# REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
 if ! pid_alive "$RUN/keepalive.pid"; then
-  nohup "$ROOT/scripts/lightning/keepalive.sh" >> "$LOGS/keepalive.log" 2>&1 &
+  # REMOVED 2026-12-27: artificial-activity keep-alive/autowake/registrar loops deleted for host Terms compliance (no ping loop, no idle evasion). Boot startup of MT5/bridge is unaffected.
   write_pid keepalive $!
 fi
-ok "supervisors running"
+ok "no keep-alive supervisors (Terms compliance)"
 
 step "7/8 Public URL and works check"
 # Build the real public URL from env (VSCODE_PROXY_URI, then the Lightning
