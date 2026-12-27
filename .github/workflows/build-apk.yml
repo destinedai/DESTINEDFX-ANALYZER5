@@ -735,15 +735,7 @@ jobs:
           echo "APK_FILE_PRESENT"
           config="$(find app/build/generated/source/buildConfig/debug -type f -name BuildConfig.java -print -quit)"
           test -n "$config"
-          grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = true' "$config"
-          grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true' "$config"
-          grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"' "$config"
-          grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"' "$config"
-          grep -Fq "CODESPACES_GITHUB_CLIENT_ID" "$config"
-          if [[ -n "$CODESPACES_GITHUB_CLIENT_ID" ]]; then
-            grep -Fq "CODESPACES_GITHUB_CLIENT_ID = \"$CODESPACES_GITHUB_CLIENT_ID\"" "$config"
-          fi
-          echo "BUILD_CONFIG_FLAGS_VERIFIED"
+          python3 scripts/verify_buildconfig.py --mode bootstrap --config "$config"
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)"
           test -x "$ANDROID_HOME/build-tools/$tools/apksigner"
           test -x "$ANDROID_HOME/build-tools/$tools/aapt2"
@@ -805,10 +797,7 @@ jobs:
           grep -Fq "x86_64" <<<"$metadata"
           config="$(find app/build/generated/source/buildConfig/debug -type f -name BuildConfig.java -print -quit)"
           test -n "$config"
-          grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = false' "$config"
-          grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = false' "$config"
-          grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"' "$config"
-          grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"' "$config"
+          python3 scripts/verify_buildconfig.py --mode standard --config "$config"
           mkdir -p app/build/outputs/apk/debug/verified
           python scripts/verify_apk_artifact.py \
             --apk "$apk" --gradle app/build.gradle.kts \
