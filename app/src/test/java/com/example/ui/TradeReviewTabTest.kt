@@ -5,10 +5,15 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.MyApplication
 import com.example.data.trade.MT5RemoteBridgeClient
+import kotlinx.coroutines.delay
 import org.json.JSONObject
+import java.time.Instant
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,12 +27,17 @@ class TradeReviewTabTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun snapshot(mode: String, server: String) = MT5RemoteBridgeClient.Snapshot(
+    private fun snapshot(
+        mode: String,
+        server: String,
+        connected: Boolean = true,
+        closedDeals: List<JSONObject> = emptyList(),
+    ) = MT5RemoteBridgeClient.Snapshot(
         managedState = "READY",
         accessType = "TRADE",
         profileMode = mode,
-        connected = true,
-        terminalOnline = true,
+        connected = connected,
+        terminalOnline = connected,
         heartbeatFresh = true,
         state = "READY",
         account = "",
@@ -36,7 +46,7 @@ class TradeReviewTabTest {
         actualAccountMode = mode,
         liveAuthorized = false,
         tradeAllowed = true,
-        terminalConnected = true,
+        terminalConnected = connected,
         accountVerified = true,
         brokerIdentityVerified = true,
         currency = "USD",
@@ -48,7 +58,7 @@ class TradeReviewTabTest {
         leverage = 100,
         positions = emptyList(),
         activeOrders = emptyList(),
-        closedDeals = emptyList(),
+        closedDeals = closedDeals,
         snapshotsValid = true,
         lastSignal = null,
         newsVerdict = null,
@@ -75,5 +85,100 @@ class TradeReviewTabTest {
         composeRule.onNodeWithTag("trade_review_toggle_demo").assertIsSelected()
         composeRule.onNodeWithTag("trade_review_toggle_real").performClick()
         composeRule.onNodeWithTag("trade_review_toggle_real").assertIsSelected()
+    }
+
+    private fun closedDeal(ticket: String, symbol: String) = JSONObject()
+        .put("ticket", ticket)
+        .put("symbol", symbol)
+        .put("direction", "BUY")
+        .put("volume", 0.01)
+        .put("entry_price", 100.0)
+        .put("price", 101.0)
+        .put("profit", 5.0)
+        .put("opened_at", Instant.now().minusSeconds(3600).toString())
+        .put("closed_at", Instant.now().toString())
+
+    private fun setTab(loadSnapshot: suspend (String) -> MT5RemoteBridgeClient.Snapshot?) {
+        val context = ApplicationProvider.getApplicationContext<MyApplication>()
+        val viewModel = DestinedFXViewModel(context)
+        viewModel.adoptVerifiedMt5AccountProfile("FBS", "DEMO")
+        composeRule.setContent {
+            TradeReviewTab(viewModel = viewModel, onOpenLogin = {}, loadSnapshot = loadSnapshot)
+        }
+    }
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun assertNoTag(tag: String) {
+        composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
+            .also { org.junit.Assert.assertTrue("$tag should be absent", it.isEmpty()) }
+    }
+
+    @Test
+    fun `load failure is an error with retry, not a login prompt`() {
+        setTab { throw IllegalStateException("terminal unreachable") }
+        waitForTag("trade_review_error")
+        composeRule.onNodeWithTag("trade_review_retry").assertExists()
+        assertNoTag("trade_review_login_prompt")
+        assertNoTag("trade_review_no_trades")
+    }
+
+    @Test
+    fun `load timeout is an error, not a login prompt`() {
+        setTab { delay(60_000L); null }
+        waitForTag("trade_review_error")
+        assertNoTag("trade_review_login_prompt")
+    }
+
+    @Test
+    fun `offline account with a login is an error, not a login prompt`() {
+        setTab { mode -> snapshot(mode, "FBS-Demo", connected = false) }
+        waitForTag("trade_review_error")
+        assertNoTag("trade_review_login_prompt")
+        assertNoTag("trade_review_no_trades")
+    }
+
+    @Test
+    fun `no paired login still shows the login prompt`() {
+        setTab { null }
+        waitForTag("trade_review_login_prompt")
+        assertNoTag("trade_review_error")
+    }
+
+    @Test
+    fun `ready account with no trades is empty, not an error`() {
+        setTab { mode -> snapshot(mode, if (mode == "DEMO") "FBS-Demo" else "FBS-Real") }
+        waitForTag("trade_review_list")
+        composeRule.onNodeWithTag("trade_review_list")
+            .performScrollToNode(hasTestTag("trade_review_no_trades"))
+        composeRule.onNodeWithTag("trade_review_no_trades").assertExists()
+        assertNoTag("trade_review_error")
+        assertNoTag("trade_review_login_prompt")
+    }
+
+    @Test
+    fun `symbol filter does not leak across a mode switch`() {
+        setTab { mode ->
+            if (mode == "DEMO") {
+                snapshot(mode, "FBS-Demo", closedDeals = listOf(closedDeal("1", "BTCUSD")))
+            } else {
+                snapshot(mode, "FBS-Real", closedDeals = listOf(closedDeal("2", "XAUUSD")))
+            }
+        }
+        waitForTag("trade_review_filter_symbol_BTCUSD")
+        composeRule.onNodeWithTag("trade_review_filter_symbol_BTCUSD")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("trade_review_filter_symbol_BTCUSD").assertIsSelected()
+
+        composeRule.onNodeWithTag("trade_review_toggle_real").performClick()
+
+        // The DEMO BTCUSD filter must reset instead of hiding every REAL trade.
+        waitForTag("trade_review_filter_symbol_XAUUSD")
+        composeRule.onNodeWithTag("trade_review_filter_symbol_ALL").assertIsSelected()
+        assertNoTag("trade_review_filter_symbol_BTCUSD")
     }
 }

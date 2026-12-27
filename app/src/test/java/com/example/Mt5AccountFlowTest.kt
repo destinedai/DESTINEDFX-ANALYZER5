@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -23,6 +24,9 @@ import com.example.ui.bot.mt5ExactServerValid
 import com.example.ui.bot.mt5ServerIsCustom
 import com.example.ui.theme.DestinedFXTheme
 import org.junit.Assert.assertEquals
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -208,6 +212,85 @@ class Mt5AccountFlowTest {
         }
         composeRule.onNodeWithTag("mt5_server_dropdown")
             .assertTextContains("Exness-MT5Trial10", substring = true)
+    }
+
+    @Test
+    fun demoLoginAndPasswordNeverCarryIntoLive() {
+        var mode by mutableStateOf("DEMO")
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "EXNESS",
+                        mode = mode,
+                        initialLogin = "12345678",
+                        initialServer = "Exness-MT5Trial10",
+                        busy = false,
+                        message = null,
+                        onModeChange = { mode = it },
+                        onBack = {},
+                        onSignIn = { _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("demo-secret")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_mode_live").performClick()
+        // LIVE starts blank: neither the DEMO login nor its password carries.
+        composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_mode_demo").performClick()
+        // Back on DEMO the seeded login returns, the password does not.
+        composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "12345678")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+    }
+
+    @Test
+    fun loginControlsLockWhileSignInIsBusy() {
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "EXNESS", mode = "DEMO", initialLogin = "12345678",
+                        initialServer = "Exness-MT5Trial10", busy = true, message = null,
+                        onModeChange = {}, onBack = {}, onSignIn = { _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_mode_live").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_mode_demo").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_login_field").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_password_field").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_login_back").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+    }
+
+    @Test
+    fun addAnotherAccountClearsSearchAndShowsBrokers() {
+        var query by mutableStateOf("zzzz-no-such-broker")
+        var addTaps = 0
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5AccountPickerScreen(
+                        selectedMode = "DEMO",
+                        query = query,
+                        savedAccounts = slots(),
+                        onModeChange = {},
+                        onQueryChange = { query = it },
+                        onSelectBroker = {},
+                        onSelectSaved = {},
+                        onAddAccount = { addTaps++ },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_broker_DERIV").assertDoesNotExist()
+        composeRule.onNodeWithTag("mt5_add_account").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { query.isEmpty() && addTaps == 1 }
+        composeRule.onNodeWithTag("mt5_broker_DERIV").assertExists()
     }
 
     @Test

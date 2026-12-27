@@ -269,6 +269,55 @@ fun liveLeaseStatusLabel(serverLeaseActive: Boolean): String = if (serverLeaseAc
     "LIVE OFF"
 }
 
+/**
+ * Single gate for START/RESUME, enforced in runBotCommand itself (not only
+ * by the dashboard button) so no caller or stale UI state can bypass it:
+ *  - duplicate START: blocked while a START is in flight or the terminal
+ *    already reports RUNNING/PAUSED;
+ *  - LIVE typed confirmation: if the selected profile OR the terminal's
+ *    actual account is LIVE, START/RESUME is blocked until the typed
+ *    "CONFIRM REAL TRADE" authorization is active (liveAuthorized).
+ * Returns the user-facing block reason, or null when the command may proceed.
+ */
+internal fun botStartBlockReason(
+    command: String,
+    selectedMode: String,
+    actualMode: String?,
+    liveAuthorized: Boolean,
+    terminalState: String?,
+    startInFlight: Boolean,
+): String? {
+    val cmd = command.trim().uppercase()
+    if (cmd != "START" && cmd != "RESUME") return null
+    val state = terminalState?.trim()?.uppercase().orEmpty()
+    if (cmd == "START" && startInFlight) {
+        return "START already sent — waiting for the terminal to confirm. Duplicate START ignored."
+    }
+    if (cmd == "START" && state in setOf("RUNNING", "PAUSED")) {
+        return "Bot is already $state. Duplicate START ignored."
+    }
+    if (cmd == "RESUME" && state == "RUNNING") {
+        return "Bot is already RUNNING. Duplicate CONTINUE ignored."
+    }
+    val live = selectedMode.equals("LIVE", true) || actualMode.equals("LIVE", true)
+    if (live && !liveAuthorized) {
+        return "Confirm real trading for this live account first (type $LIVE_TYPED_CONFIRMATION_PHRASE), then press START BOT again."
+    }
+    return null
+}
+
+/** Manual (ticket) orders get the same no-bypass LIVE gate as START. */
+internal fun manualLiveOrderBlockReason(
+    selectedMode: String,
+    actualMode: String?,
+    liveAuthorized: Boolean,
+): String? {
+    val live = selectedMode.equals("LIVE", true) || actualMode.equals("LIVE", true)
+    return if (live && !liveAuthorized) {
+        "Order rejected: confirm real trading for this live account first (type $LIVE_TYPED_CONFIRMATION_PHRASE), then place the order again."
+    } else null
+}
+
 private suspend fun stopManagedMt5AndConfirm(
     client: MT5RemoteBridgeClient,
     action: String,
@@ -405,6 +454,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     var verifyMessage by remember { mutableStateOf("Tap VERIFY to retrieve the latest MT5 account and trade details.") }
     var commandPending by remember { mutableStateOf(false) }
+    var botStartInFlight by remember { mutableStateOf(false) }
     var demoPassDigests by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var pendingMt5DemoPassDigest by remember { mutableStateOf<String?>(null) }
     var pendingMt5DemoPassDocument by remember { mutableStateOf<String?>(null) }
@@ -875,6 +925,18 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             return "Reconnecting… try again in a few seconds."
         }
         val command = if (action == "CONTINUE") "RESUME" else action
+        // Duplicate-START + LIVE typed-confirmation gate, enforced here so it
+        // cannot be bypassed by a double tap, recomposition, or stale UI.
+        botStartBlockReason(
+            command = command,
+            selectedMode = mt5Mode,
+            actualMode = snapshot.actualAccountMode,
+            liveAuthorized = snapshot.liveAuthorized,
+            terminalState = snapshot.state,
+            startInFlight = botStartInFlight,
+        )?.let { return it }
+        if (command == "START") botStartInFlight = true
+        try {
         if (command == "STOP") {
             return stopManagedMt5AndConfirm(client, "STOP") { mt5Snapshot = it }
         }
@@ -928,6 +990,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             )
         }
         return outcome
+        } finally {
+            if (command == "START") botStartInFlight = false
+        }
     }
 
     if (!connected && !sessionLatched) {
@@ -1118,6 +1183,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 onClosePosition = { ticket -> viewModel.closeAnalyzerPosition(ticket) },
                 onTightenStop = { ticket, newStopLoss -> viewModel.tightenAnalyzerStop(ticket, newStopLoss) },
                 onPlaceOrder = { side, volume, sl, tp ->
+                    val liveBlock = manualLiveOrderBlockReason(
+                        selectedMode = mt5Mode,
+                        actualMode = mt5Snapshot?.actualAccountMode,
+                        liveAuthorized = mt5Snapshot?.liveAuthorized == true,
+                    )
+                    if (liveBlock != null) {
+                        liveBlock
+                    } else {
                     val symbol = tradingUi.primarySymbol.ifBlank { botSymbol }
                         .ifBlank { tradingUi.quotes.firstOrNull()?.symbol.orEmpty() }
                     if (symbol.isBlank()) {
@@ -1126,6 +1199,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         runCatching {
                             viewModel.placeAnalyzerMarketOrder(symbol, side, volume, sl, tp)
                         }.getOrElse { "Order rejected: ${it.message ?: "unknown error"}" }
+                    }
                     }
                 },
                 botState = mt5Snapshot?.state ?: "STOPPED",
@@ -1142,8 +1216,13 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 onStartBot = { runBotCommand("START") },
                 onAuthorizeLive = { typedConfirmation ->
                     val client = bridge ?: error("Sign in to your MT5 account first.")
+                    // Exact typed phrase only — no trim/case/empty bypass, and
+                    // a wrong phrase must not fetch or burn a server challenge.
+                    require(typedConfirmation == LIVE_TYPED_CONFIRMATION_PHRASE) {
+                        "Type the exact phrase shown to confirm real trading."
+                    }
                     val challenge = client.liveChallenge()
-                    require(challenge.typedConfirmation == typedConfirmation) {
+                    require(isExactLiveTypedConfirmation(typedConfirmation, challenge.typedConfirmation)) {
                         "Type the exact phrase shown to confirm real trading."
                     }
                     client.authorizeLiveSession(challenge.challengeId, typedConfirmation)

@@ -100,6 +100,10 @@ private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
 
     var showExportDialog by remember { mutableStateOf(false) }
     var showBotSettings by remember { mutableStateOf(false) }
+    // Bumped after a settings logout so the Bot screen remounts with no
+    // latched session, exactly as after ACCOUNT > LOGOUT.
+    var botSessionEpoch by remember { mutableStateOf(0) }
+    val botSnapshot by viewModel.managedMt5BridgeSnapshot.collectAsStateWithLifecycle()
     val pendingNotificationTarget by AutoBotRuntime.pendingTarget.collectAsStateWithLifecycle()
     LaunchedEffect(pendingNotificationTarget) {
         val target = pendingNotificationTarget ?: return@LaunchedEffect
@@ -226,7 +230,7 @@ private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
                     DestinedFXScreen.ImageAnalyzer -> ChartImageAnalyzerTab(viewModel)
                     DestinedFXScreen.Strategies -> StrategiesTab(viewModel)
                     DestinedFXScreen.Calendar -> CalendarTab(viewModel)
-                    DestinedFXScreen.Bot -> SimplifiedBotWorkstation(viewModel)
+                    DestinedFXScreen.Bot -> key(botSessionEpoch) { SimplifiedBotWorkstation(viewModel) }
                     DestinedFXScreen.TradeReview -> TradeReviewTab(viewModel, onOpenLogin = { viewModel.selectScreen(DestinedFXScreen.Bot) })
                     DestinedFXScreen.More -> MoreTab(viewModel)
                     DestinedFXScreen.Chat -> ChatWorkstationTab(viewModel)
@@ -242,17 +246,38 @@ private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
                 viewModel = viewModel,
                 broker = botBroker,
                 mode = botMode,
+                botRunning = botSnapshot?.state in setOf("RUNNING", "PAUSED"),
                 onDismiss = { showBotSettings = false },
                 onLogout = {
-                    viewModel.clearManagedMt5BridgeMonitor()
-                    if (!viewModel.isPreview) {
+                    // Same logout as ACCOUNT > LOGOUT: revoke the terminal
+                    // session and wait for shutdown confirmation. Local
+                    // tokens are cleared by revoke() only after the terminal
+                    // is confirmed stopped, so a failed logout never orphans
+                    // a running terminal or a running Bot.
+                    if (viewModel.isPreview) {
+                        "Preview only — no MT5 account is signed in."
+                    } else {
                         val profile = "${botBroker}_${botMode}"
-                        viewModel.app.secretsManager.clearMT5BridgeAccountAppToken(profile)
-                        viewModel.app.secretsManager.clearMT5BridgeAccountPendingCommand(profile)
-                        viewModel.app.secretsManager.clearMT5BridgeAccountSafetyStop(profile)
+                        val client = com.example.data.trade.MT5RemoteBridgeClient(
+                            viewModel.app.secretsManager, profile,
+                            { com.example.security.AppSecurityGuard.authorizeSensitiveAction() },
+                            accountMode = botMode, brokerBrand = botBroker,
+                            modeArmingPolicy = viewModel.app.modeArmingPolicy,
+                            managementIdentityAssertionProvider = { viewModel.issueBridgeIdentityAssertion() },
+                        )
+                        val error = performBotSettingsLogout(
+                            hasPairing = client.hasPairing(),
+                            clearLiveAuthorization = { client.clearLiveAuthorization() },
+                            revoke = { client.revoke() },
+                            clearMonitor = { viewModel.clearManagedMt5BridgeMonitor() },
+                        )
+                        if (error == null) {
+                            showBotSettings = false
+                            botSessionEpoch++
+                            viewModel.selectScreen(DestinedFXScreen.Bot)
+                        }
+                        error
                     }
-                    showBotSettings = false
-                    viewModel.selectScreen(DestinedFXScreen.Bot)
                 },
             )
         }
@@ -1123,40 +1148,61 @@ private fun PythonQuantitativeAnalysisPanel(result: com.example.domain.model.Pyt
 }
 
 
+/**
+ * Settings logout must be the ACCOUNT logout, not a local token wipe:
+ * disarm LIVE, revoke the terminal session (which waits for confirmed
+ * terminal shutdown and only then clears local tokens), and clear the
+ * monitor last. Returns a human error, or null on confirmed logout.
+ * On failure nothing local is cleared, so the session stays recoverable.
+ */
+internal suspend fun performBotSettingsLogout(
+    hasPairing: Boolean,
+    clearLiveAuthorization: suspend () -> Unit,
+    revoke: suspend () -> Unit,
+    clearMonitor: () -> Unit,
+): String? {
+    if (!hasPairing) return "No MT5 account is signed in on this phone."
+    return try {
+        clearLiveAuthorization()
+        revoke()
+        clearMonitor()
+        null
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        "Logout did not complete. The terminal may still be running — " +
+            "use ACCOUNT > LOGOUT and keep the app open until it confirms."
+    }
+}
+
+/** Confirmation wording shared with ACCOUNT > LOGOUT. */
+internal fun botSettingsLogoutWarning(botRunning: Boolean): String =
+    if (botRunning) {
+        "The Bot is running. Logging out shuts down the terminal and stops " +
+            "the Bot. Open broker positions remain at your broker."
+    } else {
+        "The terminal will shut down. Open broker positions remain at your broker."
+    }
+
 @Composable
 internal fun BotSettingsDialog(
     viewModel: DestinedFXViewModel,
     broker: String,
     mode: String,
+    botRunning: Boolean = false,
     onDismiss: () -> Unit,
-    onLogout: () -> Unit,
+    onLogout: suspend () -> String?,
 ) {
-    var bridgeUrl by remember {
-        mutableStateOf(if (viewModel.isPreview) "" else viewModel.app.secretsManager.getManagedMT5ServiceUrl())
-    }
     var status by remember { mutableStateOf("") }
+    var confirmLogout by remember { mutableStateOf(false) }
+    var loggingOut by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!loggingOut) onDismiss() },
         containerColor = DarkSurface,
         title = { Text("Bot settings", color = TextPrimary, fontWeight = FontWeight.Black) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = bridgeUrl,
-                    onValueChange = { bridgeUrl = it },
-                    label = { Text("Bridge URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("settings_bridge_url"),
-                )
-                Button(
-                    onClick = {
-                        status = if (viewModel.isPreview) "Preview only" else
-                            if (viewModel.app.secretsManager.saveManagedMT5ServiceUrl(bridgeUrl))
-                                "Bridge URL saved" else "Bridge URL was not saved"
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("settings_save_bridge_url"),
-                ) { Text("SAVE BRIDGE URL") }
                 OutlinedButton(
                     onClick = {
                         scope.launch {
@@ -1164,6 +1210,7 @@ internal fun BotSettingsDialog(
                             status = viewModel.sendTestNotification()
                         }
                     },
+                    enabled = !loggingOut,
                     modifier = Modifier.fillMaxWidth().testTag("settings_test_notification"),
                 ) { Text("SEND TEST NOTIFICATION") }
                 Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = TextSecondary, fontSize = 12.sp)
@@ -1171,17 +1218,61 @@ internal fun BotSettingsDialog(
                 if (status.isNotBlank()) Text(
                     status,
                     color = if (status.contains("failed", true) || status.contains("blocked", true) ||
-                        status.contains("not sent", true) || status.contains("not saved", true)) LossRed else ElectricCyan,
+                        status.contains("not sent", true) || status.contains("did not complete", true) ||
+                        status.contains("No MT5 account", true)) LossRed else ElectricCyan,
                     fontSize = 11.sp,
                     modifier = Modifier.testTag("settings_status"),
                 )
                 OutlinedButton(
-                    onClick = onLogout,
+                    onClick = { confirmLogout = true },
+                    enabled = !loggingOut,
                     modifier = Modifier.fillMaxWidth().testTag("settings_logout"),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = LossRed),
-                ) { Text("LOGOUT") }
+                ) { Text(if (loggingOut) "LOGGING OUT..." else "LOGOUT") }
+                Text(
+                    "Logout shuts down the MT5 terminal. Open positions stay at the broker.",
+                    color = TextMuted, fontSize = 9.sp, lineHeight = 13.sp,
+                )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("CLOSE") } },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = !loggingOut) { Text("CLOSE") }
+        },
     )
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { if (!loggingOut) confirmLogout = false },
+            containerColor = DarkSurface,
+            title = { Text("Log out of MT5?", color = TextPrimary, fontWeight = FontWeight.Black) },
+            text = {
+                Text(
+                    botSettingsLogoutWarning(botRunning),
+                    color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp,
+                    modifier = Modifier.testTag("settings_logout_warning"),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !loggingOut,
+                    onClick = {
+                        loggingOut = true
+                        status = "Logging out — shutting down the terminal..."
+                        scope.launch {
+                            val error = onLogout()
+                            loggingOut = false
+                            confirmLogout = false
+                            if (error != null) status = error
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_logout_confirm"),
+                ) { Text(if (loggingOut) "LOGGING OUT..." else "LOG OUT", color = LossRed) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmLogout = false },
+                    enabled = !loggingOut,
+                ) { Text("CANCEL") }
+            },
+        )
+    }
 }

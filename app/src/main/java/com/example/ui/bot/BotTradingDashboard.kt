@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -177,6 +178,15 @@ internal fun botStartNeedsLiveConfirm(mode: String, liveAuthorized: Boolean): Bo
     mode.equals("LIVE", ignoreCase = true) && !liveAuthorized
 
 /**
+ * START/CONTINUE need a live terminal: while OFFLINE the tap could only fail
+ * (or queue against a stale session), so the buttons stay disabled until
+ * reconnect. STOP is deliberately not gated this way — stopping must always
+ * be attemptable.
+ */
+internal fun botStartEnabled(connected: Boolean, busy: Boolean, pending: Boolean, state: String): Boolean =
+    connected && !busy && !pending && state in setOf("STOPPED", "READY", "CONNECTED", "ERROR")
+
+/**
  * Closed broker candles for the chart symbol/timeframe, oldest first,
  * capped to the last [limit]. Falls back to any timeframe present for the
  * symbol; never invents bars.
@@ -204,6 +214,13 @@ internal fun selectBotChartCandles(
 }
 
 data class BotScannerRankUi(val symbol: String, val score: Double, val bias: String)
+
+/** Non-finite scores (NaN/Infinity from a malformed payload) never render as "NaN". */
+internal fun botScoreText(score: Double): String =
+    if (score.isFinite()) String.format(Locale.US, "%.0f", score) else "—"
+
+private fun finiteScore(value: Double): Double = value.takeIf { it.isFinite() } ?: 0.0
+
 data class BotScannerUi(
     val status: String = "",
     val reason: String = "",
@@ -319,7 +336,7 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
                 reason = sc.optString("reason"),
                 top = (0 until (topArr?.length() ?: 0)).mapNotNull { i ->
                     topArr?.optJSONObject(i)?.let { row ->
-                        BotScannerRankUi(row.optString("symbol"), row.optDouble("score", 0.0), row.optString("bias"))
+                        BotScannerRankUi(row.optString("symbol"), finiteScore(row.optDouble("score", 0.0)), row.optString("bias"))
                     }
                 }.filter { it.symbol.isNotBlank() },
                 tradesToday = sc.optInt("trades_today", 0),
@@ -328,13 +345,13 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
                 brainState = sc.optJSONObject("brain")?.optString("state").orEmpty(),
                 focusSymbol = sc.optJSONObject("brain")?.optString("focus_symbol").orEmpty(),
                 focusTier = sc.optJSONObject("brain")?.optString("focus_tier").orEmpty(),
-                focusScore = sc.optJSONObject("brain")?.optDouble("focus_score", 0.0) ?: 0.0,
+                focusScore = finiteScore(sc.optJSONObject("brain")?.optDouble("focus_score", 0.0) ?: 0.0),
                 insight = sc.optJSONObject("brain")?.optString("insight").orEmpty(),
                 homma = sc.optJSONObject("brain")?.optString("homma").orEmpty(),
                 momentum = sc.optJSONObject("brain")?.optString("momentum").orEmpty(),
                 news = sc.optJSONObject("brain")?.optString("news").orEmpty(),
                 cancelReason = sc.optJSONObject("brain")?.optString("cancel_reason").orEmpty(),
-                closedScore = sc.optJSONObject("brain")?.optDouble("closed_score", 0.0) ?: 0.0,
+                closedScore = finiteScore(sc.optJSONObject("brain")?.optDouble("closed_score", 0.0) ?: 0.0),
                 nextCheckSec = sc.optJSONObject("brain")?.optInt("next_check_sec", 0) ?: 0,
                 journalBest = sc.optJSONObject("brain")?.optString("journal_best").orEmpty(),
                 journalWinRate = sc.optJSONObject("brain")?.optDouble("journal_win_rate", Double.NaN)
@@ -518,10 +535,12 @@ fun BotTradingDashboard(
                     "${ui.account.broker.ifBlank { "MT5" }} • ${ui.account.mode.ifBlank { "—" }} • ${ui.account.login.ifBlank { "—" }} • ${ui.account.server.ifBlank { "Not connected" }}",
                     color = if (ui.account.connected) ProfitGreen else LossRed,
                     fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     "Equity ${money(ui.account.equity, ui.account.currency)} • Balance ${money(ui.account.balance, ui.account.currency)}",
                     color = TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
@@ -530,6 +549,7 @@ fun BotTradingDashboard(
                 else "● DEMO · MT5 VERIFIED",
                 color = if (ui.account.connected) ProfitGreen else LossRed,
                 fontSize = 10.sp, fontWeight = FontWeight.Black,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         val botRunning = localBotState in setOf("RUNNING", "PAUSED")
@@ -569,8 +589,10 @@ fun BotTradingDashboard(
                         runPending("START") { onStartBot() }
                     }
                 },
-                enabled = !busy && pendingAction == null &&
-                    localBotState in setOf("STOPPED", "READY", "CONNECTED", "ERROR"),
+                enabled = botStartEnabled(
+                    connected = ui.account.connected, busy = busy,
+                    pending = pendingAction != null, state = localBotState,
+                ),
                 modifier = Modifier.weight(1f).height(52.dp).testTag("bot_start"),
                 colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
                 shape = RoundedCornerShape(8.dp),
@@ -595,8 +617,8 @@ fun BotTradingDashboard(
             if (localBotState == "PAUSED") {
                 OutlinedButton(
                     onClick = { runPending("CONTINUE") { onContinueBot() } },
-                    enabled = !busy && pendingAction == null,
-                    modifier = Modifier.height(52.dp).testTag("bot_continue"),
+                    enabled = ui.account.connected && !busy && pendingAction == null,
+                    modifier = Modifier.weight(1f).height(52.dp).testTag("bot_continue"),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
                     shape = RoundedCornerShape(8.dp),
                 ) { Text("CONTINUE", fontSize = 11.sp, fontWeight = FontWeight.Black) }
@@ -606,16 +628,19 @@ fun BotTradingDashboard(
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().testTag("bot_scanner"),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 168.dp).testTag("bot_scanner"),
             ) {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(
+                    Modifier.padding(10.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
                     Text(
                         "MARKET BRAIN · " + ui.scanner.brainState.ifBlank { ui.scanner.status.ifBlank { "Scanning" } },
                         color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black,
                     )
                     if (ui.scanner.focusSymbol.isNotBlank()) Text(
                         "Focus: ${ui.scanner.focusSymbol} · Tier ${ui.scanner.focusTier} · " +
-                            String.format(Locale.US, "%.0f", ui.scanner.focusScore),
+                            botScoreText(ui.scanner.focusScore),
                         color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     )
                     if (ui.scanner.homma.isNotBlank() || ui.scanner.news.isNotBlank()) Text(
@@ -636,13 +661,13 @@ fun BotTradingDashboard(
                             (ui.scanner.journalExpectancyR?.let { " · " + String.format(Locale.US, "%+.2fR", it) } ?: ""),
                         color = TextMuted, fontSize = 10.sp,
                     )
-                    ui.scanner.top.forEach { rank ->
+                    ui.scanner.top.take(5).forEach { rank ->
                         Row(Modifier.fillMaxWidth()) {
                             Text(rank.symbol, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             Text(
                                 (if (rank.bias == "BUY") "▲ " else if (rank.bias == "SELL") "▼ " else "") +
-                                    String.format(Locale.US, "%.0f", rank.score),
-                                color = if (rank.score >= 80) ProfitGreen else TextSecondary,
+                                    botScoreText(rank.score),
+                                color = if (rank.score.isFinite() && rank.score >= 80) ProfitGreen else TextSecondary,
                                 fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                             )
                         }
@@ -703,13 +728,17 @@ fun BotTradingDashboard(
             }
         }
         message?.takeIf { it.isNotBlank() }?.let {
-            Text(it, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
+            Text(
+                it, color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
         }
         actionMessage?.takeIf { it.isNotBlank() }?.let {
             Text(
                 it,
                 color = if (it.startsWith("Close failed") || it.contains("failed", true) || it.contains("rejected", true)) LossRed else ProfitGreen,
                 fontSize = 11.sp, lineHeight = 15.sp,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
         }
         if (busy) Text("Working…", color = WarningAmber, fontSize = 10.sp)

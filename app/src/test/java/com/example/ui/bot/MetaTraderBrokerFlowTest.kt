@@ -29,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.CompletableDeferred
 
 /** UI coverage uses local fixture callbacks only; it does not connect to a broker. */
 @RunWith(RobolectricTestRunner::class)
@@ -306,14 +307,23 @@ class MetaTraderBrokerFlowTest {
         composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Real")
         composeRule.onNodeWithTag("save_mt5_server").performScrollTo().performClick()
         composeRule.onNodeWithText("Server saved").performScrollTo().assertIsDisplayed()
+        // DEMO login/password never carry into LIVE: re-enter for this mode.
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("654321")
+        composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("real-fixture-password")
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
 
-        // Returning to DEMO restores the previously saved server.
+        // Returning to DEMO restores the previously saved server, but the
+        // LIVE credentials do not carry back either.
         composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Demo")
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("123456")
+        composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("login_mode_real").performScrollTo().performClick()
         composeRule.onNodeWithTag("server_field").assertTextEquals("Server", "FBS-Real")
-        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsNotEnabled()
     }
 
     @Test
@@ -353,6 +363,44 @@ class MetaTraderBrokerFlowTest {
 
         composeRule.onNodeWithText("Server could not be saved to encrypted storage.").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun addAccountClearsStaleBrokerSearchInsteadOfLandingOnEmptyList() {
+        openFlow()
+        composeRule.onNodeWithTag("add_account").performClick()
+        composeRule.onNodeWithTag("find_broker").performTextInput("zzzz-no-such-broker")
+        composeRule.onNodeWithTag("broker_empty").assertIsDisplayed()
+        composeRule.onNodeWithTag("broker_back").performClick()
+        composeRule.onNodeWithText("Accounts").assertIsDisplayed()
+        composeRule.onNodeWithTag("add_account").performClick()
+        composeRule.onNodeWithTag("broker_FBS_MT5").assertIsDisplayed()
+    }
+
+    @Test
+    fun loginControlsLockWhileSignInIsInFlight() {
+        val gate = CompletableDeferred<ConnectOutcome>()
+        openFlow(onConnect = { _, _, _ -> gate.await() })
+        composeRule.onNodeWithTag("add_account").performClick()
+        composeRule.onNodeWithTag("broker_FBS_MT5").performClick()
+        composeRule.onNodeWithTag("field_login").performScrollTo().performTextInput("123456")
+        composeRule.onNodeWithTag("field_password").performScrollTo().performTextInput("fixture-password")
+        composeRule.onNodeWithTag("login_mode_demo").performScrollTo().performClick()
+        composeRule.onNodeWithTag("server_field").performScrollTo().performTextReplacement("FBS-Demo")
+        composeRule.onNodeWithTag("login_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("login_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Mode, credentials and back are locked until the result lands, so a
+        // DEMO sign-in cannot race a switch to LIVE.
+        composeRule.onNodeWithTag("field_login").assertIsNotEnabled()
+        composeRule.onNodeWithTag("field_password").assertIsNotEnabled()
+        composeRule.onNodeWithTag("login_mode_real").assertIsNotEnabled()
+        gate.complete(ConnectOutcome.Failed("FIXTURE", "Fixture only"))
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("connect_error").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("field_login").assertIsEnabled()
     }
 
     @Test

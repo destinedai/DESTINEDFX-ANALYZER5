@@ -72,6 +72,53 @@ data class BotStartConfiguration(
     val lot: Double,
 )
 
+/** Exact phrase that must be typed by hand before any LIVE trading is authorized. */
+internal const val LIVE_TYPED_CONFIRMATION_PHRASE = "CONFIRM REAL TRADE"
+
+/**
+ * No-bypass check for LIVE authorization: the typed text and the server
+ * challenge phrase must both be the exact phrase — no trimming, no case
+ * folding, no empty-string match.
+ */
+internal fun isExactLiveTypedConfirmation(typed: String, challengePhrase: String): Boolean =
+    typed == LIVE_TYPED_CONFIRMATION_PHRASE && challengePhrase == LIVE_TYPED_CONFIRMATION_PHRASE
+
+/**
+ * Builds the START configuration from the user's Bot selections exactly as
+ * chosen (symbol/strategy/timeframe/risk/lot). Nothing is substituted:
+ * invalid selections fail closed instead of falling back to defaults.
+ */
+internal fun botStartConfiguration(
+    symbol: String,
+    timeframe: String,
+    strategyId: String,
+    riskPercent: Double,
+    lot: Double,
+): BotStartConfiguration {
+    val cleanSymbol = symbol.trim()
+    val cleanTimeframe = timeframe.trim().uppercase()
+    val cleanStrategyId = strategyId.trim()
+    require(cleanSymbol.isNotBlank() && !cleanSymbol.any { it.isWhitespace() }) {
+        "Trade symbol is not configured."
+    }
+    require(com.destinedfx.core.marketdata.Timeframe.parse(cleanTimeframe) != null) {
+        "Trade timeframe is not supported."
+    }
+    require(com.destinedfx.core.strategy.StrategyRegistry.managedStrategyIds.contains(cleanStrategyId) &&
+        com.destinedfx.core.strategy.StrategyRegistry.allStrategies.any {
+            it.id == cleanStrategyId && it.botExecutionEligible
+        }) {
+        "Strategy is not enabled for managed execution."
+    }
+    require(com.destinedfx.core.risk.RiskEngine.isValidRiskPercent(riskPercent)) {
+        "Risk must be greater than 0 and no more than 1 percent."
+    }
+    require(lot.isFinite() && lot >= 0.01 && lot <= 100.0) {
+        "Lot must be between 0.01 and 100.00."
+    }
+    return BotStartConfiguration(cleanSymbol, cleanTimeframe, cleanStrategyId, riskPercent, lot)
+}
+
 data class BacktestTrade(
     val dateString: String,
     val type: String, // "BUY" or "SELL"
@@ -132,6 +179,7 @@ open class DestinedFXViewModel(
     private val notificationService = NotificationService(OkHttpClient())
 
     private val _botActive = MutableStateFlow(false)
+    private val botStartInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     suspend fun resolveRealPrice(symbol: String, timeframe: String): ResolvedPrice? {
         // 1. Try tickers.value[symbol]?.price
@@ -607,6 +655,16 @@ open class DestinedFXViewModel(
             _managedMt5BridgeSnapshot.value = before
             require(before.connected && before.terminalOnline && before.heartbeatFresh) {
                 "MT5 not connected. Order not sent."
+            }
+            // Manual orders get no LIVE bypass: if either the selected profile
+            // or the terminal's actual account is LIVE, the typed-confirmation
+            // authorization must already be active. Checked here (not only in
+            // the UI) so no caller can route around the confirmation dialog.
+            require(
+                !((selectedMt5Mode.value.equals("LIVE", true) ||
+                    before.actualAccountMode.equals("LIVE", true)) && !before.liveAuthorized)
+            ) {
+                "Confirm real trading for this live account first (type $LIVE_TYPED_CONFIRMATION_PHRASE), then place the order again. Order not sent."
             }
             val eaSymbol = before.raw.optJSONObject("configuration")?.optJSONArray("symbols")
                 ?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
@@ -2266,35 +2324,24 @@ open class DestinedFXViewModel(
      * selectedStrategyId and generated Analyzer opportunities are deliberately not read here.
      */
     suspend fun findBestBotOpportunity(): BotStartConfiguration = withContext(Dispatchers.Default) {
-        // Smart AUTO only: Bot scans whole market in background, picks best
-        // pair + fitting SMC/ICT strategy, exact lot from risk/margin.
-        val symbol = "AUTO"
-        val timeframe = "M15"
-        val strategyId = "smc-confluence-1.0.0"
-        val riskPercent = 0.25
-        val lot = 5.0
-        require(symbol.isNotBlank() && !symbol.any { it.isWhitespace() }) {
-            "Trade symbol is not configured."
-        }
-        require(com.destinedfx.core.marketdata.Timeframe.parse(timeframe) != null) {
-            "Trade timeframe is not supported."
-        }
-        require(com.destinedfx.core.strategy.StrategyRegistry.managedStrategyIds.contains(strategyId) &&
-            com.destinedfx.core.strategy.StrategyRegistry.allStrategies.any {
-                it.id == strategyId && it.botExecutionEligible
-            }) {
-            "Strategy is not enabled for managed execution."
-        }
-        require(com.destinedfx.core.risk.RiskEngine.isValidRiskPercent(riskPercent)) {
-            "Risk must be greater than 0 and no more than 1 percent."
-        }
-        require(lot.isFinite() && lot >= 0.01 && lot <= 100.0) {
-            "Lot must be between 0.01 and 100.00."
-        }
-        BotStartConfiguration(symbol, timeframe, strategyId, riskPercent, lot)
+        // START trades exactly what the user selected on the Bot screen:
+        // symbol, timeframe, strategy, risk percent and lot. No hardcoded
+        // symbol/strategy/risk/lot substitution (AUTO only when the user
+        // themselves selected AUTO scan).
+        botStartConfiguration(
+            symbol = botSelectedTicker.value,
+            timeframe = botSelectedTimeframe.value,
+            strategyId = botSelectedStrategyId.value,
+            riskPercent = botRiskPercent.value,
+            lot = botLot.value,
+        )
     }
 
     fun setBotStatus(active: Boolean, onResult: ((Boolean, String?) -> Unit)? = null) {
+        if (active && (_botActive.value || !botStartInFlight.compareAndSet(false, true))) {
+            onResult?.invoke(false, "Bot is already starting or running. Duplicate START ignored.")
+            return
+        }
         viewModelScope.launch {
             try {
                 if (active) {
@@ -2321,6 +2368,8 @@ open class DestinedFXViewModel(
                 onResult?.invoke(true, null)
             } catch (e: Exception) {
                 onResult?.invoke(false, "Automation could not start. Check the selected account and try again when it is ready.")
+            } finally {
+                if (active) botStartInFlight.set(false)
             }
         }
     }

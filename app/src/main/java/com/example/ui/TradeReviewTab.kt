@@ -40,6 +40,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -328,6 +331,7 @@ private fun tradeCsv(rows: List<TradeReviewRow>, broker: String, mode: String, s
 private sealed interface ModeState {
     data object Loading : ModeState
     data object NotLoggedIn : ModeState
+    data class Error(val message: String) : ModeState
     data class Ready(
         val snapshot: MT5RemoteBridgeClient.Snapshot,
         val summary: TradeReviewSummary,
@@ -353,9 +357,33 @@ fun TradeReviewTab(
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun load(mode: String): ModeState {
-        val snapshot = withTimeoutOrNull(3_000L) { loadSnapshot(mode) }
-        return if (snapshot == null || !snapshot.isReviewReady()) ModeState.NotLoggedIn
-        else ModeState.Ready(
+        // Wrap in Result so a timeout (outer null) is distinguishable from a
+        // loader that legitimately returned "no paired login" (inner null):
+        // a slow terminal is an error to retry, not a logged-out account.
+        val loaded = try {
+            withTimeoutOrNull(3_000L) { Result.success(loadSnapshot(mode)) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            return ModeState.Error(
+                "Couldn't load Trade Review: ${e.message ?: "terminal request failed"}. Tap refresh to retry."
+            )
+        } ?: return ModeState.Error(
+            "Trade Review timed out waiting for the terminal. Tap refresh to retry."
+        )
+        val snapshot = loaded.getOrNull() ?: return ModeState.NotLoggedIn
+        if (!snapshot.isReviewReady()) {
+            // A snapshot carrying a login that is offline/invalid is a load
+            // error, not "not logged in" and not an empty trade list.
+            if (snapshot.actualLogin.isBlank()) return ModeState.NotLoggedIn
+            return ModeState.Error(
+                if (!snapshot.connected || !snapshot.terminalConnected)
+                    "MT5 terminal is offline for this account. Reconnecting automatically — tap refresh to retry."
+                else
+                    "Trade data is unavailable from the terminal right now. Tap refresh to retry."
+            )
+        }
+        return ModeState.Ready(
             snapshot,
             TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
             TradeReviewCalculator.summarizeAll(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
@@ -366,9 +394,16 @@ fun TradeReviewTab(
 
     suspend fun refreshBoth() {
         refreshing = true
-        liveState = load("LIVE")
-        demoState = load("DEMO")
-        refreshing = false
+        try {
+            coroutineScope {
+                val live = async { load("LIVE") }
+                val demo = async { load("DEMO") }
+                liveState = live.await()
+                demoState = demo.await()
+            }
+        } finally {
+            refreshing = false
+        }
     }
 
     LaunchedEffect(refreshTick) {
@@ -411,6 +446,7 @@ fun TradeReviewTab(
                 CircularProgressIndicator(color = GoldPrimary)
             }
             ModeState.NotLoggedIn -> LoginPrompt(onOpenLogin)
+            is ModeState.Error -> ErrorPrompt(state.message) { refreshTick++ }
             is ModeState.Ready -> ReadyContent(state)
         }
     }
@@ -439,6 +475,7 @@ private fun TodayPnlCard(title: String, state: ModeState, modifier: Modifier) {
         when (state) {
             ModeState.Loading -> Text("...", color = TextMuted, fontSize = 20.sp)
             ModeState.NotLoggedIn -> Text(tr("Not logged in", "Non connecté", "Sin sesión"), color = TextMuted, fontSize = 14.sp)
+            is ModeState.Error -> Text(tr("Unavailable", "Indisponible", "No disponible"), color = LossRed, fontSize = 14.sp)
             is ModeState.Ready -> Text(
                 money(state.summary.totalProfit, state.snapshot.currency),
                 color = pnlColor(state.summary.totalProfit),
@@ -467,14 +504,34 @@ private fun LoginPrompt(onOpenLogin: () -> Unit) {
 }
 
 @Composable
+private fun ErrorPrompt(message: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp)).padding(24.dp).testTag("trade_review_error"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(message, color = LossRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Button(
+            onClick = onRetry,
+            colors = ButtonDefaults.buttonColors(containerColor = ProfitGreen, contentColor = DarkBackground),
+            modifier = Modifier.testTag("trade_review_retry")
+        ) { Text(tr("Retry", "Réessayer", "Reintentar"), fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
 private fun ReadyContent(state: ModeState.Ready) {
     val cur = state.snapshot.currency
-    var symbolFilter by remember { mutableStateOf("ALL") }
-    var resultFilter by remember { mutableStateOf("ALL") }
-    var dateFilter by remember { mutableStateOf("TODAY") }
-    var selectedRow by remember { mutableStateOf<TradeReviewRow?>(null) }
+    // Filters/detail are per account: keying by mode+login+server stops a
+    // DEMO symbol filter (or open detail) leaking into REAL after a mode
+    // switch, where it would silently hide every trade.
+    val accountKey = "${state.mode}|${state.snapshot.actualLogin}|${state.snapshot.actualServer}"
+    var symbolFilter by remember(accountKey) { mutableStateOf("ALL") }
+    var resultFilter by remember(accountKey) { mutableStateOf("ALL") }
+    var dateFilter by remember(accountKey) { mutableStateOf("TODAY") }
+    var selectedRow by remember(accountKey) { mutableStateOf<TradeReviewRow?>(null) }
     val context = LocalContext.current
-    var csvToSave by remember { mutableStateOf<String?>(null) }
+    var csvToSave by remember(accountKey) { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
@@ -494,6 +551,11 @@ private fun ReadyContent(state: ModeState.Ready) {
         else -> 0L
     }
     val symbols = state.allSummary.rows.map { it.symbol }.filter { it.isNotBlank() }.distinct().sorted()
+    // Same account, refreshed data: a filter symbol that no longer exists
+    // would show an unexplained empty list with no chip selected — reset it.
+    LaunchedEffect(symbols, accountKey) {
+        if (symbolFilter != "ALL" && symbols.none { it.equals(symbolFilter, true) }) symbolFilter = "ALL"
+    }
     val rows = state.allSummary.rows.filter { row ->
         (row.open || (row.closedAtEpochSec ?: 0L) >= cutoff) &&
             (symbolFilter == "ALL" || row.symbol.equals(symbolFilter, true)) &&
@@ -505,7 +567,10 @@ private fun ReadyContent(state: ModeState.Ready) {
     }
     val s = TradeReviewCalculator.summarizeRows(rows)
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(
+        modifier = Modifier.testTag("trade_review_list"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         item {
             Column(
                 modifier = Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(12.dp)).padding(10.dp),

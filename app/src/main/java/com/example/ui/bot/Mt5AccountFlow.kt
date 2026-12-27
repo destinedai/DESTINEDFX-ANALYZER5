@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.launch
 
 /** The four MT5 brokers in the Bot. Demo and Live are separate account slots. */
 val Mt5BotBrokerIds = listOf("FBS", "EXNESS", "HFM", "DERIV")
@@ -160,13 +162,15 @@ fun Mt5AccountPickerScreen(
     onSelectSaved: (MT5AccountSlot) -> Unit,
     onAddAccount: () -> Unit,
 ) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val brokers = remember(query) {
         val q = query.trim()
         Mt5BotBrokerIds.map { id -> id to mt5BotBrokerName(id) }
             .filter { (id, name) -> q.isBlank() || name.contains(q, true) || id.contains(q, true) }
     }
     Column(
-        Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(DarkBackground).verticalScroll(scrollState)
             .padding(16.dp).testTag("mt5_account_picker"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -177,7 +181,7 @@ fun Mt5AccountPickerScreen(
             listOf("DEMO" to "Open a demo account", "LIVE" to "Open a live account").forEach { (mode, label) ->
                 val active = selectedMode == mode
                 Button(
-                    onClick = { onModeChange(mode) },
+                    onClick = { if (mode != selectedMode) onModeChange(mode) },
                     modifier = Modifier.weight(1f).height(52.dp)
                         .testTag("open_${mode.lowercase()}_account"),
                     colors = ButtonDefaults.buttonColors(
@@ -270,7 +274,14 @@ fun Mt5AccountPickerScreen(
             }
         }
         Button(
-            onClick = onAddAccount,
+            onClick = {
+                // This picker is the add-account screen: clear any search
+                // filter and return to the broker list at the top, so the
+                // button always does something visible.
+                onQueryChange("")
+                onAddAccount()
+                scope.launch { scrollState.animateScrollTo(0) }
+            },
             modifier = Modifier.fillMaxWidth().height(46.dp).testTag("mt5_add_account"),
             colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground),
         ) {
@@ -298,9 +309,17 @@ fun Mt5BrokerLoginScreen(
             if (loginMode == LoginMode.LIVE) listOf("$name-Live") else listOf("$name-Demo")
         }
     }
-    var login by remember(brand, mode) { mutableStateOf(initialLogin) }
+    // The caller seeds initialLogin for the mode the screen opened in.
+    // Toggling DEMO<->LIVE must never carry that login (or a typed
+    // password) into the other mode: the other mode starts blank and
+    // toggling back restores the seeded login for the opening mode.
+    val openingBrand = remember { brand }
+    val openingMode = remember { mode }
+    var login by remember(brand, mode) {
+        mutableStateOf(if (brand == openingBrand && mode == openingMode) initialLogin else "")
+    }
     var password by remember(brand, mode) { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
+    var passwordVisible by remember(brand, mode) { mutableStateOf(false) }
     var server by remember(brand, mode, initialServer, servers) {
         mutableStateOf(
             initialServer.ifBlank {
@@ -314,7 +333,7 @@ fun Mt5BrokerLoginScreen(
     var customServer by remember(brand, mode, initialServer, servers) {
         mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer))
     }
-    var savePassword by remember { mutableStateOf(false) }
+    var savePassword by remember(brand, mode) { mutableStateOf(false) }
     val submitBlocked = mt5BrokerSubmitBlocked(brand)
     val canSubmit = !submitBlocked && login.trim().matches(Regex("[0-9]{1,20}")) &&
         password.isNotBlank() && mt5ExactServerValid(server) && !busy
@@ -325,7 +344,11 @@ fun Mt5BrokerLoginScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.testTag("mt5_login_back")) {
+            TextButton(
+                onClick = onBack,
+                enabled = !busy,
+                modifier = Modifier.testTag("mt5_login_back"),
+            ) {
                 Text("‹ BROKERS", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
             }
             Spacer(Modifier.weight(1f))
@@ -348,7 +371,8 @@ fun Mt5BrokerLoginScreen(
             listOf("DEMO" to "Demo", "LIVE" to "Live").forEach { (value, label) ->
                 val active = mode == value
                 Button(
-                    onClick = { onModeChange(value) },
+                    onClick = { if (!busy && value != mode) onModeChange(value) },
+                    enabled = !busy,
                     modifier = Modifier.weight(1f).height(48.dp).testTag("mt5_mode_${value.lowercase()}"),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (active) (if (value == "LIVE") LossRed else MT5Blue) else DarkSurfaceVariant,
@@ -364,6 +388,7 @@ fun Mt5BrokerLoginScreen(
             label = { Text("Login ID") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("mt5_login_field"),
         )
         OutlinedTextField(
@@ -377,8 +402,9 @@ fun Mt5BrokerLoginScreen(
                 capitalization = KeyboardCapitalization.None,
                 autoCorrect = false,
             ),
+            enabled = !busy,
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
                     Icon(
                         if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                         contentDescription = if (passwordVisible) "Hide password" else "Show password",
@@ -407,9 +433,11 @@ fun Mt5BrokerLoginScreen(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrect = false,
                 ),
+                enabled = !busy,
                 modifier = Modifier.fillMaxWidth().testTag("mt5_server_custom_field"),
             )
             TextButton(
+                enabled = !busy,
                 onClick = {
                     customServer = false
                     if (mt5ServerIsCustom(brand, mode, server)) {
@@ -426,7 +454,7 @@ fun Mt5BrokerLoginScreen(
                 Row(
                     Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp))
                         .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
-                        .clickable { serverMenu = true }
+                        .clickable(enabled = !busy) { serverMenu = true }
                         .padding(horizontal = 14.dp, vertical = 16.dp)
                         .testTag("mt5_server_dropdown"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -467,6 +495,7 @@ fun Mt5BrokerLoginScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.material3.Checkbox(
                 checked = savePassword,
+                enabled = !busy,
                 onCheckedChange = { savePassword = it },
                 modifier = Modifier.testTag("mt5_save_password"),
             )

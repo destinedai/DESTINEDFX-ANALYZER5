@@ -152,7 +152,9 @@ fun MetaTraderBrokerFlow(
     val activeMt5ServerValid = normalizedServer.isNotBlank() && normalizedServer.none(Char::isISOControl)
     val activeMt5ServerSaved = activeMt5ServerValid &&
         secrets.getManagedMT5AccountServer(activeMt5ProfileKey) == normalizedServer
-    val mt5CredentialFieldsEnabled = true
+    // Every login control locks while a sign-in is in flight: changing
+    // mode, broker or credentials mid-flight must not race the result.
+    val mt5CredentialFieldsEnabled = !busy
     var endpointVerification by remember(selected?.id, form.mode, form.server) {
         mutableStateOf<BrokerEndpointVerification?>(null)
     }
@@ -222,7 +224,7 @@ fun MetaTraderBrokerFlow(
         }
     }
     val goBack = {
-        when (page) {
+        if (!busy) when (page) {
             FlowPage.ACCOUNTS -> onClose()
             FlowPage.BROKERS -> page = FlowPage.ACCOUNTS
             FlowPage.LOGIN, FlowPage.PICK_ACCOUNT -> page = FlowPage.BROKERS
@@ -381,7 +383,7 @@ fun MetaTraderBrokerFlow(
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
-                Button(onClick = { page = FlowPage.BROKERS }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_account"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) { Text("ADD ACCOUNT") }
+                Button(onClick = { query = ""; failure = null; page = FlowPage.BROKERS }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_account"), colors = ButtonDefaults.buttonColors(containerColor = LoginBlue)) { Text("ADD ACCOUNT") }
             }
             FlowPage.BROKERS -> {
                 OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().height(56.dp).testTag("find_broker"), label = { Text("Find broker") }, singleLine = true, textStyle = TextStyle(fontSize = 16.sp))
@@ -429,7 +431,7 @@ fun MetaTraderBrokerFlow(
                         }
                     }
                 }
-                TextButton(onClick = { manualDialog = true }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("cant_find_broker")) { Text(BrokerCatalog.CANT_FIND, color = ElectricCyan) }
+                TextButton(onClick = { manualDialog = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("cant_find_broker")) { Text(BrokerCatalog.CANT_FIND, color = ElectricCyan) }
             }
             FlowPage.LOGIN -> {
                 val spec = selected ?: return@Column
@@ -468,11 +470,13 @@ fun MetaTraderBrokerFlow(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = { openUrl(spec.demoSignupUrl) },
+                            enabled = !busy,
                             colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
                             modifier = Modifier.weight(1f).height(44.dp).testTag("open_demo_account")
                         ) { Text("OPEN DEMO ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
                         Button(
                             onClick = { openUrl(spec.realAccountUrl) },
+                            enabled = !busy,
                             colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
                             modifier = Modifier.weight(1f).height(44.dp).testTag("open_real_account")
                         ) { Text("OPEN REAL ACCOUNT", color = ElectricCyan, fontSize = 10.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black) }
@@ -504,19 +508,34 @@ fun MetaTraderBrokerFlow(
                                         if (selectedMode) (if (isReal) LossRed else LoginBlue) else BrokerSurfaceVariant,
                                         RoundedCornerShape(8.dp)
                                     )
-                                    .clickable {
-                                        val brand = spec.id.removeSuffix("_MT5")
-                                        val savedServer = secrets.getManagedMT5AccountServer("${brand}_${mode.name}")
-                                        // Never erase owner-entered text when this mode has no saved server.
-                                        // The active-mode saved check below still requires an explicit save.
-                                        form = LoginRules.withMode(form, mode).copy(server = savedServer)
-                                        serverSearch = savedServer
-                                        serverResults = emptyList()
-                                        serverSearchError = ""
-                                        serverSelectionVerified = savedServer.trim().length >= 4
-                                        serverSaveStatus = ""
-                                        endpointVerification = null
-                                        modeHintChosen = true
+                                    .clickable(enabled = !busy) {
+                                        if (mode == form.mode) {
+                                            // Confirming the current mode keeps typed
+                                            // credentials and server untouched.
+                                            modeHintChosen = true
+                                        } else {
+                                            val brand = spec.id.removeSuffix("_MT5")
+                                            val savedServer = secrets.getManagedMT5AccountServer("${brand}_${mode.name}")
+                                            // DEMO and LIVE are separate accounts:
+                                            // login, password and save-password
+                                            // never carry across a mode switch.
+                                            form = LoginRules.withMode(form, mode).copy(
+                                                server = savedServer,
+                                                login = "",
+                                                password = "",
+                                                token = "",
+                                                accountId = null,
+                                                savePassword = false,
+                                            )
+                                            serverSearch = savedServer
+                                            serverResults = emptyList()
+                                            serverSearchError = ""
+                                            serverSelectionVerified = savedServer.trim().length >= 4
+                                            serverSaveStatus = ""
+                                            endpointVerification = null
+                                            failure = null
+                                            modeHintChosen = true
+                                        }
                                     }
                                     .testTag("login_mode_${if (isReal) "real" else "demo"}"),
                             )
@@ -585,6 +604,7 @@ fun MetaTraderBrokerFlow(
                         ) { Text(if (serverManualMode) "CHOOSE FROM LIST" else "CAN'T FIND? ENTER EXACT SERVER", fontSize = 9.sp) }
                     }
                     LaunchedEffect(serverMenu, spec.id, form.mode, serverSearch) {
+                        val searchMode = form.mode
                         val searchText = serverSearch.trim()
                         if (!serverMenu || searchText.length < 2) {
                             serverResults = emptyList()
@@ -615,11 +635,12 @@ fun MetaTraderBrokerFlow(
                             (savedMatch || local.any { it.equals(current, ignoreCase = true) })
                         serverSearchBusy = false
                         // Background refresh from the Bridge catalogue. Never blocks typing.
-                        val stored = runCatching { onStoredServers(spec, form.mode, searchText) }
+                        val stored = runCatching { onStoredServers(spec, searchMode, searchText) }
                             .getOrDefault(emptyList())
-                        val catalogue = runCatching { onSearchServers(spec, form.mode, searchText) }
+                        val catalogue = runCatching { onSearchServers(spec, searchMode, searchText) }
                             .getOrDefault(emptyList())
-                        if (serverSearch.trim() == searchText) {
+                        if (serverSearch.trim() == searchText && selected?.id == spec.id &&
+                            form.mode == searchMode && form.server.trim() == current) {
                             val combined = (local + stored + catalogue).distinct()
                             serverResults = combined.take(8)
                             serverSelectionVerified = current.isNotBlank() &&
@@ -633,10 +654,18 @@ fun MetaTraderBrokerFlow(
                         Text(BrokerEndpointVerifier.officialServerReference(mt5Brand, form.mode.name),
                             color = TextSecondary, fontSize = 10.sp, lineHeight = 14.sp)
                         Button(onClick = {
+                            val verifyMode = form.mode
+                            val verifyServer = form.server
                             scope.launch {
                                 endpointVerificationBusy = true
-                                try { endpointVerification = BrokerEndpointVerifier.verify(mt5Brand, form.mode.name, form.server) }
-                                finally { endpointVerificationBusy = false }
+                                try {
+                                    val result = BrokerEndpointVerifier.verify(mt5Brand, verifyMode.name, verifyServer)
+                                    // Drop a late result for a mode/server the
+                                    // owner has already switched away from.
+                                    if (form.mode == verifyMode && form.server == verifyServer) {
+                                        endpointVerification = result
+                                    }
+                                } finally { endpointVerificationBusy = false }
                             }
                         }, enabled = !busy && !endpointVerificationBusy && form.server.isNotBlank(),
                             modifier = Modifier.fillMaxWidth().testTag("verify_broker_endpoint"),
@@ -671,6 +700,8 @@ fun MetaTraderBrokerFlow(
                     Button(
                         onClick = {
                             val candidate = form.server.trim()
+                            val saveMode = form.mode
+                            val saveProfileKey = activeMt5ProfileKey
                             form = form.copy(server = candidate)
                             serverSearch = candidate
                             if (candidate.isEmpty()) {
@@ -679,19 +710,23 @@ fun MetaTraderBrokerFlow(
                             } else {
                                 scope.launch {
                                     serverSaveStatus = "Saving..."
-                                    val local = secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)
-                                    val remoteError = runCatching { onSaveServer(spec, form.mode, candidate) }
+                                    val local = secrets.saveManagedMT5AccountServer(saveProfileKey, candidate)
+                                    val remoteError = runCatching { onSaveServer(spec, saveMode, candidate) }
                                         .getOrElse { it.message ?: "Server could not be saved. Try again." }
-                                    serverSelectionVerified = remoteError == null
-                                    serverSaveStatus = when {
-                                        !local -> "Server could not be saved to encrypted storage."
-                                        remoteError != null -> remoteError
-                                        else -> "Server saved"
+                                    // A late save result must not mark the other
+                                    // mode's server verified after a switch.
+                                    if (form.mode == saveMode && form.server.trim() == candidate) {
+                                        serverSelectionVerified = remoteError == null
+                                        serverSaveStatus = when {
+                                            !local -> "Server could not be saved to encrypted storage."
+                                            remoteError != null -> remoteError
+                                            else -> "Server saved"
+                                        }
                                     }
                                 }
                             }
                         },
-                        enabled = form.server.isNotBlank(),
+                        enabled = form.server.isNotBlank() && !busy,
                         modifier = Modifier.fillMaxWidth().testTag("save_mt5_server")
                     ) { Text("SAVE SERVER") }
                     Row(
@@ -726,6 +761,7 @@ fun MetaTraderBrokerFlow(
                         serverResults.forEach { serverName ->
                             AssistChip(
                                 onClick = {
+                                    if (busy) return@AssistChip
                                     form = form.copy(server = serverName, type = AccessType.TRADE)
                                     serverSearch = serverName
                                     serverManualMode = false
@@ -747,13 +783,21 @@ fun MetaTraderBrokerFlow(
                                 color = if (form.mode == mode) Color.White else TextSecondary,
                                 modifier = Modifier.weight(1f).height(48.dp)
                                     .background(if (form.mode == mode) LoginBlue else BrokerSurfaceVariant, RoundedCornerShape(4.dp))
-                                    .clickable { form = LoginRules.withMode(form, mode) }
+                                    .clickable(enabled = !busy) {
+                                        if (mode != form.mode) {
+                                            form = LoginRules.withMode(form, mode).copy(
+                                                login = "", password = "", token = "",
+                                                accountId = null, savePassword = false,
+                                            )
+                                            failure = null
+                                        }
+                                    }
                                     .testTag("login_mode_${label.lowercase()}"),
                             )
                         }
                     }
-                    LoginInput("App ID", form.appId, { form = form.copy(appId = it) }, KeyboardType.Number, true)
-                    LoginInput("Personal Access Token", form.token, { form = form.copy(token = it) }, KeyboardType.Password, true, ImeAction.Done)
+                    LoginInput("App ID", form.appId, { form = form.copy(appId = it) }, KeyboardType.Number, true, enabled = !busy)
+                    LoginInput("Personal Access Token", form.token, { form = form.copy(token = it) }, KeyboardType.Password, true, ImeAction.Done, enabled = !busy)
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         LoginMode.values().forEach { mode ->
@@ -763,16 +807,25 @@ fun MetaTraderBrokerFlow(
                                 color = if (form.mode == mode) Color.White else TextSecondary,
                                 modifier = Modifier.weight(1f).height(48.dp)
                                     .background(if (form.mode == mode) LoginBlue else BrokerSurfaceVariant, RoundedCornerShape(4.dp))
-                                    .clickable { form = LoginRules.withMode(form, mode) }
+                                    .clickable(enabled = !busy) {
+                                        if (mode != form.mode) {
+                                            form = LoginRules.withMode(form, mode).copy(
+                                                login = "", password = "", token = "",
+                                                accountId = null, savePassword = false,
+                                            )
+                                            failure = null
+                                        }
+                                    }
                                     .testTag("login_mode_${label.lowercase()}"),
                             )
                         }
                     }
-                    LoginInput("Client ID", form.appId, { form = form.copy(appId = it) }, KeyboardType.Text)
-                    LoginInput("Client Secret", form.token, { form = form.copy(token = it) }, KeyboardType.Password, true, ImeAction.Done)
+                    LoginInput("Client ID", form.appId, { form = form.copy(appId = it) }, KeyboardType.Text, enabled = !busy)
+                    LoginInput("Client Secret", form.token, { form = form.copy(token = it) }, KeyboardType.Password, true, ImeAction.Done, enabled = !busy)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         androidx.compose.material3.Checkbox(
                             checked = spotwareApprovalConfirmed,
+                            enabled = !busy,
                             onCheckedChange = { spotwareApprovalConfirmed = it },
                         )
                         Text(
@@ -787,7 +840,7 @@ fun MetaTraderBrokerFlow(
                                 "Access approval could not be verified. Check the provider approval and retry."
                             )
                         },
-                        enabled = spotwareApprovalConfirmed && form.appId.isNotBlank() &&
+                        enabled = !busy && spotwareApprovalConfirmed && form.appId.isNotBlank() &&
                             (form.token.isNotBlank() || secrets.getCTraderClientSecret().isNotBlank()),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("grant_access"),
                         colors = ButtonDefaults.buttonColors(containerColor = LoginBlue),
@@ -800,7 +853,7 @@ fun MetaTraderBrokerFlow(
                     }
                     if (!securePolicy.enabled) Text(securePolicy.reason.orEmpty(), color = WarningAmber, fontSize = 11.sp)
                 }
-                Text("Forgot password? Use your broker app", color = ElectricCyan, modifier = Modifier.fillMaxWidth().height(40.dp).clickable { openUrl(spec.passwordRecoveryUrl) }.testTag("forgot_password"))
+                Text("Forgot password? Use your broker app", color = ElectricCyan, modifier = Modifier.fillMaxWidth().height(40.dp).clickable(enabled = !busy) { openUrl(spec.passwordRecoveryUrl) }.testTag("forgot_password"))
                 stage?.let {
                     Text(
                         if (stillWaking && it == ConnectStage.WAKING_ENGINE) "Signing in..." else "${it.label}...",
@@ -833,10 +886,12 @@ fun MetaTraderBrokerFlow(
                 accountChoices.forEach { account ->
                     Button(
                         onClick = {
+                            if (busy) return@Button
                             val next = form.copy(accountId = account.id, mode = account.mode)
                             form = next
                             connect(spec, next.copy(type = AccessType.TRADE))
                         },
+                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("provider_account_${account.id}"),
                         colors = ButtonDefaults.buttonColors(containerColor = BrokerSurfaceVariant),
                     ) { Text("${account.label} · ${account.mode.name}", color = TextPrimary) }
