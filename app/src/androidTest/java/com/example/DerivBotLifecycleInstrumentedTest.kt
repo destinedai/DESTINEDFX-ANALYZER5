@@ -109,7 +109,9 @@ class DerivBotLifecycleInstrumentedTest {
             }
             if (resumed == null) SystemClock.sleep(500L)
         }
-        if (resumed == null) {
+        // resumed is captured by the runOnMainSync closure above, so Kotlin cannot
+        // smart-cast it to non-null; bind through Elvis instead (same assertion).
+        activity = resumed ?: run {
             // Self-identifying failure: name every activity stage so the next red run
             // shows whether a dialog/other activity held the foreground.
             val stages = StringBuilder()
@@ -123,7 +125,6 @@ class DerivBotLifecycleInstrumentedTest {
             }
             error("MainActivity did not reach RESUMED within 180s; stages: $stages")
         }
-        activity = resumed
 
         app = context.applicationContext as MyApplication
         secrets = app.secretsManager
