@@ -6108,6 +6108,26 @@ def issue_position_stop_command(x,p):
 
 
 
+def _require_file_live_authorization(p,m,claim,login,server):
+    """Server-side LIVE gate for the file-bridge (Wine) route.
+
+    The typed CONFIRM REAL TRADE flow (authorize_live) is the only writer of
+    pairings.live_authorized_*; require that lease here too, bound to the
+    exact MASTER LIVE login/server in the fresh claim. UI confirmation alone
+    must never be the enforcement.
+    """
+    ok=bool(
+        m and not m['revoked'] and m['access_type']=='MASTER'
+        and m['account_mode']=='LIVE' and claim and claim.get('connected')
+        and claim.get('account_mode')=='LIVE'
+        and str(claim.get('login'))==str(login) and str(claim.get('server'))==str(server)
+        and p['live_authorized_until'] is not None and p['live_authorized_until']>time.time()
+        and str(p['live_authorized_login'])==str(login)
+        and str(p['live_authorized_server'])==str(server)
+    )
+    if not ok:
+        raise HTTPException(409,detail={'code':'LIVE_AUTHORIZATION_REQUIRED','message':'Type CONFIRM REAL TRADE for this exact LIVE account before START or opening an order'})
+
 def _file_position_command(x,p):
     """File-bridge (Wine) route for close/tighten/manual-order: EA WebRequest
     is blocked, so write the command file and ack from the fresh claim."""
@@ -6121,7 +6141,9 @@ def _file_position_command(x,p):
         return None
     _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
     if not _claim: return None
-    if m['account_mode']=='LIVE': require_main_live_execution()
+    if m['account_mode']=='LIVE':
+        require_main_live_execution()
+        if x.action in OPENING_ACTIONS: _require_file_live_authorization(p,m,_claim,_login,_server)
     if not _file_trade_ready(_claim):
         raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then try again')
     _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
@@ -6188,7 +6210,9 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server) if _login else (None,None)
         if _claim:
             if x.action in ('START','RESUME'):
-                if m['account_mode']=='LIVE' and x.config.get('scan_only') is not True: require_main_live_execution()
+                if m['account_mode']=='LIVE' and x.config.get('scan_only') is not True:
+                    require_main_live_execution()
+                    _require_file_live_authorization(p,m,_claim,_login,_server)
                 if not _file_trade_ready(_claim):
                     raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then tap START again')
                 if not (_claim.get('balance') or 0)>0:
