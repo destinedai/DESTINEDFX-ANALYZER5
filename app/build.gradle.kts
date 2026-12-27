@@ -271,6 +271,13 @@ chaquopy {
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
+  // Explicit buildConfigField origins above are authoritative. Without this,
+  // the plugin re-injects MANAGEMENT_API_ORIGIN from .env/.env.example (real
+  // Render host) over the locked-bootstrap placeholder, while
+  // MT5_MANAGED_SERVICE_URL (absent from .env.example) keeps its placeholder.
+  ignoreList.add("MANAGEMENT_API_ORIGIN")
+  ignoreList.add("MT5_MANAGED_SERVICE_URL")
+  ignoreList.add("CODESPACES_GITHUB_CLIENT_ID")
 }
 
 // Dependencies

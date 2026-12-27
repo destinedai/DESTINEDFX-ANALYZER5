@@ -277,6 +277,12 @@ def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded
     assert "grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true'" in workflow
     assert """grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"'""" in workflow
     assert """grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"'""" in workflow
+    # Secrets plugin must not re-inject .env origins over explicit fields:
+    # .env.example carries a real MANAGEMENT_API_ORIGIN host, which broke the
+    # bootstrap placeholder grep while MT5_MANAGED_SERVICE_URL passed.
+    assert 'ignoreList.add("MANAGEMENT_API_ORIGIN")' in gradle
+    assert 'ignoreList.add("MT5_MANAGED_SERVICE_URL")' in gradle
+    assert 'ignoreList.add("CODESPACES_GITHUB_CLIENT_ID")' in gradle
     assert "DestinedFX-DEBUG-APK-FOR-DEMO-TEST-ONLY-Codespaces-bootstrap" in workflow
     assert "DESTINEDFX_CODESPACES_HOST_DISCOVERY" in gradle
 
