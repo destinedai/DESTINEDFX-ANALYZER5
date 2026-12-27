@@ -17,6 +17,7 @@ class BiquoteServiceTest {
     fun normalizesPrefixedSymbolsAndSupportsOnlyDocumentedCandleIntervals() {
         assertEquals("EURUSD", BiquoteService.normalizeSymbol("OANDA:EUR/USD"))
         assertEquals("XAUUSD", BiquoteService.normalizeSymbol("FX:XAUUSD"))
+        assertEquals("USTEC", BiquoteService.normalizeSymbol("US100"))
         assertEquals(
             listOf("EURUSD", "XAUUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTCUSD", "ETHUSD", "US30", "US100"),
             BiquoteService.DEFAULT_SYMBOLS

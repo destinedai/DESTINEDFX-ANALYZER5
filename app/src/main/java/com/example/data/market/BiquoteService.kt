@@ -426,6 +426,8 @@ class BiquoteService(
             if (value.startsWith("FX:")) value = value.removePrefix("FX:")
             value = value.replace("/", "").replace(" ", "")
             if (value == "US30USD") value = "US30"
+            // Biquote names the US Tech 100 index USTEC; US100 returns no quote/candles.
+            if (value == "US100") value = "USTEC"
             require(value.matches(Regex("[A-Z0-9._]{1,32}"))) { "Invalid market symbol" }
             return value
         }
