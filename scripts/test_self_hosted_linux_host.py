@@ -260,8 +260,23 @@ def test_android_jvm_is_required_apk_build_depends_on_it_and_emulator_is_blockin
 def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded_hosts():
     gradle = (ROOT / "app" / "build.gradle.kts").read_text()
     workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text()
-    assert "val codespacesBootstrapBuild = destinedFxCodespacesHostDiscovery" in gradle
+    # Locked bootstrap contract (8cefa2c): both flags true AND both origins
+    # explicitly supplied as the placeholder via Gradle properties. This is
+    # stronger than the old discovery-only definition it replaced.
+    assert "val codespacesBootstrapBuild = destinedFxEndpointsLocked && destinedFxCodespacesHostDiscovery &&" in gradle
+    assert 'mt5ManagedServiceUrlFromGradle == "__CONFIGURATION_REQUIRED__"' in gradle
+    assert 'managementApiOriginFromGradle == "__CONFIGURATION_REQUIRED__"' in gradle
+    # Placeholder preserved into BuildConfig only in that exact case; every
+    # other build keeps usable-origin fallback + full locked validation.
+    assert 'val mt5ManagedServiceUrl = if (codespacesBootstrapBuild) "__CONFIGURATION_REQUIRED__" else' in gradle
+    assert 'val managementApiOrigin = if (codespacesBootstrapBuild) "__CONFIGURATION_REQUIRED__" else' in gradle
     assert "destinedFxEndpointsLocked && !codespacesBootstrapBuild" in gradle
+    # Workflow must keep asserting locked + discovery + placeholder origins,
+    # so no real host/secret can be embedded in the bootstrap APK.
+    assert "grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = true'" in workflow
+    assert "grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true'" in workflow
+    assert """grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"'""" in workflow
+    assert """grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"'""" in workflow
     assert "DestinedFX-DEBUG-APK-FOR-DEMO-TEST-ONLY-Codespaces-bootstrap" in workflow
     assert "DESTINEDFX_CODESPACES_HOST_DISCOVERY" in gradle
 
