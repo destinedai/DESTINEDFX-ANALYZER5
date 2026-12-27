@@ -57,9 +57,13 @@ else
   step "5/6 Desktop skipped"
 fi
 
+step "5b/6 Telegram runner"
+prune_stale_pids || true
+start_telegram_bg || true
+
 step "6/6 Auto-wake supervisor"
-start_autowake_bg
-start_registrar_bg
+# DISABLED keepalive-removal 2026-12-27: start_autowake_bg
+# DISABLED keepalive-removal 2026-12-27: start_registrar_bg
 
 PUBLIC="$(public_url || true)"
 echo

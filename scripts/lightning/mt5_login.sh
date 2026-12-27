@@ -592,7 +592,7 @@ fi
 # space. MT5 then silently ignored /config: and never logged in. The path is
 # built here by hand because drive_c is always C: in the prefix; no winepath
 # run is needed and no quote can become part of the file name.
-EA_SCAN_ONLY="${MT5_SCAN_ONLY:-0}"
+EA_SCAN_ONLY="${MT5_SCAN_ONLY:-1}" # fail-safe: preset/ini scan_only=true unless MT5_SCAN_ONLY=0 explicitly
 # Always compile and attach the trading EA. In scan-only mode it carries the
 # same authenticated heartbeat and Market Watch quotes, but Place() refuses
 # every order. Falling back to AnalyzerMarketFeedEA here left the Bot profile

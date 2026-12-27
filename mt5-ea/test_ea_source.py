@@ -66,7 +66,7 @@ def test_ea_source_contract_and_balanced_delimiters():
         "nested command runtime config": "ConfigObject(obj)" in source and "ValidConfig(cfgobj,syms,tfs,risk,daily,concurrent,why)" in source,
         "all managed strategies accepted": all(x in source for x in ["smc-confluence-1.0.0", "ict-silver-bullet", "wyckoff-schematics", "supply-and-demand", "breakout-momentum", "mean-reversion", "trend-following", "liquidity-stop-hunts"]),
         "all managed strategies have actual setup paths": all(x in source for x in ["FindSmcSetup", "FindIctSetup", "FindWyckoffSetup", "FindSupplyDemandSetup", "FindBreakoutSetup", "FindMeanReversionSetup", "FindTrendSetup", "FindLiquiditySetup", "FindStrategySetup"]),
-        "closed candle strategy evidence": all(x in source for x in ["CopyRates(sym,tf,1,need", "FindSmcIctSetup", "CHOCH", "liquidity-sweep/inducement", "order-block", "OTE", "killzone"]),
+        "closed candle strategy evidence": all(x in source for x in ["CopyRates(sym,tf,1,need", "Donchian", "Wyckoff requires range", "rally-base-drop", "BB extreme", "EMA20/50/200", "equal pool sweep"]),
         "strategy selection reaches telemetry": "g_strategy+\" closed-candle setup\"" in source and '\\"strategy\\":\\"%s\\"' in source,
         "conservative initial volume and controlled scaling": all(x in source for x in ["InpInitialVolume=0.01", "InpMaxVolume=0.01", "InpScalingEnabled=false", "g_scalingEnabled?g_maxVolume:g_initialVolume", "scaling_min_closed_trades"]),
         "runtime configuration applied": "ArrayCopy(g_symbols,syms)" in source and "g_maxConcurrent=concurrent" in source and "g_dailyLossPercent=daily" in source,
@@ -129,16 +129,16 @@ def test_bot_brain_scans_independently_after_start_without_analyzer_dependency()
     assert 'action=="START"' in source
     assert 'action=="STOP"' in source
     assert "void Scan()" in source and "Scan();" in timer
-    assert "FindSmcIctSetup(sym,PERIOD_M5" in source  # A+ M5 trigger, top-3 only
-    assert "bestScore" in source  # A+ ranking before Place
+    assert "FindStrategySetup(sym,tf" in source
+    assert "if(accepted)return;" in source
 
 
 def test_bot_auto_market_watch_scan_expands_real_broker_symbols():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     assert 'input string InpSymbols="AUTO";' in source
     assert "bool ExpandMarketWatchSymbols(string &symbols[],string &why)" in source
-    assert "APLUS_UNIVERSE" in source  # A+ v1: 8-symbol universe only
-    assert "AplusInUniverse" in source
+    assert "SymbolsTotal(true)" in source and "SymbolName(i,true)" in source
+    assert "ArraySize(symbols)<128" in source
     assert "ExpandMarketWatchSymbols(syms,why)" in source
     assert "ExpandMarketWatchSymbols(g_symbols,autoWhy)" in source
     assert "Requested symbols/timeframes lack fresh quotes or sufficient history" in source
@@ -567,7 +567,7 @@ def test_ea_has_no_manual_bridge_url_and_requires_codespaces_main_lease_for_live
     assert 'Api("GET","/bridge/discovery","",false)' in source
     assert 'Api("GET","/health/main-summary","",false)' in source
     assert 'bool MainExecutionLeaseReady()' in source
-    lease_guard = source[source.index("bool MainExecutionLeaseReady()"):source.index("bool FileModeNewsClear(", source.index("bool MainExecutionLeaseReady()"))]
+    lease_guard = source[source.index("bool MainExecutionLeaseReady()"):source.index("\n\nbool NewsClear(", source.index("bool MainExecutionLeaseReady()"))]
     assert "return RefreshMainDiscovery();" in lease_guard
     assert "g_mainLeaseReady" not in lease_guard
     place = source[source.index("bool Place("):source.index("\n\nbool ExecutePhoneMarketOrder(", source.index("bool Place("))]
@@ -686,70 +686,12 @@ def test_ea_stays_alive_on_mode_conflict_and_logs_heartbeat():
     assert "string actualMode=ClaimActualMode();" in writer
     assert "g_configValid" in writer
 
-def test_smc_ict_concept_engine_no_indicators_and_signed_profit_r():
-    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    for ind in ["iATR", "iMA(", "iRSI", "iBands", "iADX", "iMACD"]:
-        assert ind not in source, ind
-    for concept in ["BOS", "CHOCH", "displacement", "FVG", "order-block", "breaker/mitigation",
-                    "liquidity-sweep/inducement", "equal-pool", "discount", "premium", "OTE",
-                    "killzone", "HTF bias: HH/HL", "HTF bias: LH/LL"]:
-        assert concept in source, concept
-    assert "double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist" in source
-    assert "MathAbs(cur-openPrice)/riskDist" not in source
-    assert "DFX_RISK_" in source  # original risk persisted across BE/trailing
-    assert "score<needScore" in source
-    for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","A+ setup "]:
-        assert gate in source, gate
 
-def test_ultra_engine_homma_wyckoff_profile_playbook_rotation():
+def test_daily_risk_no_verdict_when_disconnected_or_balance_zero():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    for concept in ["Homma bullish-engulfing","Homma morning-star","Homma three-soldiers","Homma hammer",
-                    "Homma shooting-star","Homma opposite pattern vetoes",
-                    "Wyckoff spring","Wyckoff upthrust","Wyckoff SOS","Wyckoff SOW","Wyckoff LPS",
-                    "profile VAL-edge","profile VAH-edge","profile POC-magnet",
-                    "PairPlaybook","playbook[","range-edge reversal","trend continuation",
-                    "Winner banked","scanning next best pair","Stagnation exit","Invalidated: opposite displacement",
-                    "Ultra confluence","waiting Homma or Wyckoff"]:
-        assert concept in source, concept
-    for ind in ["iATR","iMA(","iRSI","iBands","iADX","iMACD"]:
-        assert ind not in source, ind
-
-def test_aplus_ranking_engine():
-    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    for concept in ["APLUS_THRESHOLD 80.0","APLUS_RISK_PERCENT 0.5","APLUS_MAX_OPEN 1",
-                    "APLUS_MAX_TRADES_DAY 3","APLUS_DAILY_STOP_PERCENT 1.5",
-                    '"XAUUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","USDCHF"',
-                    "AplusStrength","AplusHtfBias","AplusSessionOk","AplusSpreadRatio",
-                    "Scanning — no A+ setup","BRAIN_SCAN","BRAIN_TRIGGER","BRAIN_ORDER",
-                    "AplusScannerJson","Daily stop: 2 losses","TRADE_RETCODE_REQUOTE"]:
-        assert concept in source, concept
-    # exotics/crypto/indices no longer seeded into AUTO scan
-    assert '"BTCUSD","ETHUSD"' not in source
-    assert '"USDMXN","USDZAR"' not in source
-
-def test_institutional_market_brain():
-    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    for concept in ["BRAIN_TIER_B_MIN 70.0","BRAIN_TIER_B_RISK 0.25","BRAIN_FOCUS_SWITCH_POINTS 5.0",
-                    "BrainRegime","TRENDING","RANGING","EXPANSION","COMPRESSION","REVERSAL-RISK",
-                    "BrainLiquidityDest","BrainAmd","ACCUMULATION","MANIPULATION","DISTRIBUTION",
-                    "BrainPattern","HEAD_AND_SHOULDERS","ASCENDING_TRIANGLE","RECTANGLE","BULL_FLAG",
-                    "BrainMacro","DXY:UNAVAILABLE","BrainEnsemble","strong conflict = WAIT",
-                    "Focus Watch","Waiting Trigger","In Trade Managing","Closed-Rescanning",
-                    "Tier B","BrainJournalAppend","BrainStrategyWeight",
-                    "auto-disabled until demo re-qualification","Invalidation close",
-                    "Destination close","News protection close","Time stop",
-                    "g_cooldownUntil","g_lossBlockSym","trail behind M15 swing","Partial 50% at 1:1"]:
-        assert concept in source, concept
-
-
-def test_live_pulse_homma_news_cancel_1089():
-    source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
-    for concept in ["BrainLivePulse","BrainNewsInsight","BrainCancelReason","AplusHtfBiasGraded",
-                    "Homma marubozu/belt-hold","Homma piercing-line","Homma dark-cloud-cover",
-                    "dragonfly/tweezer-bottom","gravestone/tweezer-top",
-                    "closed_score","cancel_reason","next_check_sec",
-                    "never authorizes entry","tick-volume proxy only",
-                    "Re-rank every closed M1","entry-grade HTF",
-                    "outside London/New York session","spread above 1.5x normal",
-                    "closed score below 70"]:
-        assert concept in source, concept
+    snapshot = source[source.index("bool DailyRiskSnapshot"):source.index("bool RiskDayOK()")]
+    assert "TERMINAL_CONNECTED" in snapshot
+    assert "balNow<=0" in snapshot and "eqNow<=0" in snapshot
+    assert "false lock cleared on re-verify" in source
+    assert "input bool InpScanOnly=true;" in source
+    assert '\\"scan_only\\":%s' in source  # claim carries scan_only

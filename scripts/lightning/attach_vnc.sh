@@ -24,6 +24,10 @@ if ! xdpyinfo -display "$VNC_DISPLAY" >/dev/null 2>&1; then
   exit 1
 fi
 if ! command -v x11vnc >/dev/null 2>&1; then
+  if pgrep -f "Xvnc $VNC_DISPLAY" >/dev/null 2>&1; then
+    echo "Xvnc already serves display $VNC_DISPLAY on port $VNC_PORT; x11vnc attach not needed."
+    exit 0
+  fi
   echo "ERROR: x11vnc is missing. Install once, then rerun:" >&2
   echo "  sudo apt-get update -y && sudo apt-get install -y x11vnc" >&2
   echo "Alternative: Lightning Dashboard > Desktop." >&2

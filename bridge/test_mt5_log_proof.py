@@ -40,9 +40,10 @@ def test_program_log_proof_and_health_utf16le(tmp_path, monkeypatch):
     status = client.get('/health').json()['mt5_status']['broker_login']
     assert status['broker_login'] is True
     assert status['proven'] is True
-    assert status['login'] == '202946319'
+    assert status['login'] == '***319'
     assert status['server'] == 'Deriv-Demo'
     assert status['account_mode'] == 'DEMO'
+    assert '202946319' not in client.get('/health').text
 
 
 def test_program_log_proof_utf8_fallback(tmp_path, monkeypatch):
@@ -56,3 +57,38 @@ def test_program_log_proof_utf8_fallback(tmp_path, monkeypatch):
     assert proof['proven'] is True
     assert proof['login'] == '202946319'
     assert proof['server'] == 'Deriv-Demo'
+
+
+def test_invalid_account_today_overrides_authorized_yesterday(tmp_path, monkeypatch):
+    """2026-12-27: /health must not serve yesterday's proof as current."""
+    prefix = tmp_path / 'wine'
+    logs = prefix / 'drive_c/Program/logs'
+    logs.mkdir(parents=True)
+    (logs / '20261226.log').write_bytes(LOG_TEXT.encode('utf-16le'))
+    (logs / '20261227.log').write_bytes((
+        "17:32:44.526 Network '202946319': authorization on Deriv-Demo "
+        "failed (Invalid account)\n").encode('utf-16le'))
+    monkeypatch.setenv('WINEPREFIX', str(prefix))
+    proof = app.mt5_log_proof()
+    assert proof['proven'] is False
+    assert proof['broker_login'] is False
+    assert proof['proof_status'] == 'INVALID_ACCOUNT'
+    assert proof['log_date'] == '20261227'
+    # Cached proven state must not survive a fresh failed proof.
+    monkeypatch.setattr(app, '_active_mt5_status', {
+        'broker_login': True, 'proven': True, 'login': '202946319',
+        'server': 'Deriv-Demo', 'account_mode': 'DEMO'})
+    assert app.mt5_status_for_health()['proven'] is False
+
+
+def test_connection_lost_after_authorized_is_not_proven(tmp_path, monkeypatch):
+    prefix = tmp_path / 'wine'
+    logs = prefix / 'drive_c/Program/logs'
+    logs.mkdir(parents=True)
+    (logs / '20261227.log').write_text(
+        LOG_TEXT + "12:00:00.000 Network '202946319': connection to "
+        "Deriv-Demo lost\n", encoding='utf-8')
+    monkeypatch.setenv('WINEPREFIX', str(prefix))
+    proof = app.mt5_log_proof()
+    assert proof['proven'] is False
+    assert proof['proof_status'] == 'DISCONNECTED'

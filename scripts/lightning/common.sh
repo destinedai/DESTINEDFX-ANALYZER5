@@ -251,9 +251,51 @@ start_bridge_bg() {
   return 1
 }
 
+prune_stale_pids() {
+  # Remove pidfiles whose process is gone (or pid reused by an unrelated
+  # command) so status/autostart never trust a stale pid.
+  local f pid cmd
+  for f in "$RUN"/*.pid; do
+    [ -e "$f" ] || continue
+    pid="$(cat "$f" 2>/dev/null || true)"
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$f"; log "Pruned stale pidfile $f (pid=${pid:-none})"; continue
+    fi
+    cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+    case "$(basename "$f" .pid)" in
+      vnc) case "$cmd" in *Xvnc*|*Xtigervnc*|*x11vnc*) ;; *) rm -f "$f"; log "Pruned reused vnc pidfile (pid=$pid)";; esac;;
+      telegram) case "$cmd" in *telegram_runner*) ;; *) rm -f "$f"; log "Pruned reused telegram pidfile (pid=$pid)";; esac;;
+      bridge) case "$cmd" in *uvicorn*bridge*) ;; *) rm -f "$f"; log "Pruned reused bridge pidfile (pid=$pid)";; esac;;
+    esac
+  done
+}
+
+start_telegram_bg() {
+  # Telegram checklist runner autostart (2026-12-27: runner was dead with
+  # only a stale pidfile; nothing relaunched it on studio start).
+  if pgrep -f 'telegram_runner\.py' >/dev/null 2>&1; then
+    log "Telegram runner already runs"
+    write_pid telegram "$(pgrep -f 'telegram_runner\.py' | head -1)"
+    return 0
+  fi
+  local py; py="$(bridge_python)"
+  log "Starting Telegram runner ($py bridge/telegram_runner.py)"
+  nohup "$py" "$ROOT/bridge/telegram_runner.py" >> "$LOGS/telegram-runner.log" 2>&1 &
+  write_pid telegram $!
+  mkdir -p /data/home/telegram_journal 2>/dev/null || true
+  printf '%s\n' "$!" > /data/home/telegram_journal/runner.pid 2>/dev/null || true
+  return 0
+}
+
 start_vnc_bg() {
-  if pgrep -f 'Xtigervnc.*:1' >/dev/null 2>&1; then
-    log "VNC already runs on $VNC_PORT"
+  # InstaBox desktop is Xvnc (not Xtigervnc): the old check never matched,
+  # so every autowake pass relaunched start_vnc -> attach_vnc -> x11vnc
+  # missing error loop. Any live X/VNC server on :1 means done.
+  local vnc_pid
+  vnc_pid="$(pgrep -f 'Xvnc :1|Xtigervnc.*:1|x11vnc.*:1' | head -1 || true)"
+  if [ -n "$vnc_pid" ]; then
+    log "VNC already runs on $VNC_PORT (pid=$vnc_pid)"
+    write_pid vnc "$vnc_pid"
     return 0
   fi
   log "Starting VNC and noVNC"

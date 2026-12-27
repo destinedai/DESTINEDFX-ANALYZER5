@@ -30,10 +30,12 @@ for rc in "$HOME/.bashrc" "$HOME/.studiorc"; do
   grep -qF "on_studio_start.sh" "$rc" 2>/dev/null || printf '\n# DestinedFX: resume the Bridge after a studio start\n%s\n' "$HOOK" >> "$rc"
 done
 
+prune_stale_pids || true
+start_telegram_bg || true
 if bridge_ok; then
   log "Bridge already up; making sure registrar + autowake run"
-  start_registrar_bg || true
-  start_autowake_bg || true
+  # DISABLED keepalive-removal 2026-12-27: start_registrar_bg || true
+  # DISABLED keepalive-removal 2026-12-27: start_autowake_bg || true
   if pgrep -f 'terminal64.exe' >/dev/null 2>&1; then
     log "MT5 already running; boot resume is complete"
     exit 0

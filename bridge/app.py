@@ -3311,6 +3311,44 @@ def live_health(): return {'status':'ok','bridge_role':BRIDGE_ROLE}
 _active_mt5_status = {'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': ''}
 
 
+def mask_login(value):
+    """Public-surface login mask: keep only the last 3 digits (***492)."""
+    text = str(value or '').strip()
+    if not text:
+        return ''
+    return '***' + text[-3:] if len(text) > 3 else '***'
+
+
+def _mask_login_in_text(text, login):
+    """Mask the MT5 login inside a log/proof line (it appears in quotes)."""
+    out = str(text or '')
+    login = str(login or '').strip()
+    if login:
+        out = out.replace(login, mask_login(login))
+    # Defence in depth: any remaining quoted account-number-shaped token.
+    return re.sub(r"'(\d{4,})'", lambda m: "'" + mask_login(m.group(1)) + "'", out)
+
+
+def public_mt5_status(status):
+    """Unauthenticated /health view of the MT5 login proof.
+
+    /health is reachable over the public Funnel with no auth, so the login
+    is masked everywhere it can appear: the login field and the proof/sync/
+    trade log lines, which embed it in quotes. Server/mode/proven stay.
+    Internal callers keep using mt5_status_for_health() unmasked (discovery
+    registration and identity checks need the real login); the authenticated
+    app/state surfaces are untouched.
+    """
+    out = dict(status or {})
+    login = str(out.get('login') or '')
+    out['login'] = mask_login(login)
+    for key in ('proof', 'sync', 'trade'):
+        if out.get(key):
+            out[key] = _mask_login_in_text(out[key], login)
+    out.pop('log', None)  # local filesystem path: not public information
+    return out
+
+
 def wine_status():
     """Files-only Wine prefix truth. Never runs wineboot (health must stay fast)."""
     prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
@@ -3380,64 +3418,84 @@ def _read_mt5_log(path):
 
 
 def mt5_log_proof():
-    """Prove the terminal login from the real MT5 log, not from the EA heartbeat.
+    """Prove the terminal login from the real MT5 log, not the EA heartbeat.
 
-    This Studio writes C:\\Program\\logs\\<date>.log. The old /health used only
-    _active_mt5_status, so it said false while the terminal was authorized.
+    Chronological, latest-event-wins (2026-12-27 audit): only dated
+    terminal logs (YYYYMMDD.log) count, scanned oldest to newest. An
+    'authorized' line proves login only when its sync/trade lines follow
+    it AND no later 'authorization failed' / 'connection lost' line
+    supersedes it. The old code scanned by mtime, fell back to a previous
+    day's log, and paired proof with the first sync line in the file, so
+    /health said proven while Deriv-Demo answered 'Invalid account'.
     """
     prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
     files = []
     for pattern in (
-        'drive_c/Program/logs/*.log',
-        'drive_c/Program Files/*/logs/*.log',
-        'drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log',
+        'drive_c/Program/logs/[0-9]*.log',
+        'drive_c/Program Files/*/logs/[0-9]*.log',
+        'drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/[0-9]*.log',
     ):
-        files.extend(prefix.glob(pattern))
-    def _mtime(path):
-        try:
-            return path.stat().st_mtime
-        except OSError:
-            return 0
-    for path in sorted(set(files), key=_mtime, reverse=True):
+        files.extend(p for p in prefix.glob(pattern)
+                     if re.fullmatch(r'\d{8}\.log', p.name))
+    state = {'broker_login': False, 'proven': False, 'login': '',
+             'server': '', 'account_mode': '', 'proof_status': 'NO_LOG'}
+    pending = None
+    for path in sorted(set(files), key=lambda p: p.name):
         try:
             text = _read_mt5_log(path)[-600_000:]
         except OSError:
             continue
-        lines = text.splitlines()
-        for line in reversed(lines):
-            match = re.search(r"Network\s+'(\d{4,})':\s+authorized on\s+([^\s]+)", line, re.I)
-            if not match:
+        for line in text.splitlines():
+            low = line.lower()
+            auth = re.search(
+                r"Network\s+'(\d{4,})':\s+authorized on\s+([^\s]+)", line, re.I)
+            if auth:
+                pending = {'login': auth.group(1), 'server': auth.group(2),
+                           'proof': line.strip()[:240], 'sync': '', 'trade': '',
+                           'log': str(path), 'log_date': path.stem}
                 continue
-            login, server = match.group(1), match.group(2)
-            sync = next((row.strip() for row in lines
-                         if login in row and 'terminal synchronized' in row.lower()), '')
-            trade = next((row.strip() for row in lines
-                          if login in row and 'trading has been enabled' in row.lower()), '')
-            if not sync or not trade:
+            fail = re.search(
+                r"Network\s+'(\d{4,})':\s+(authorization on\s+\S+\s+failed"
+                r"|connection to\s+\S+\s+lost)", line, re.I)
+            if fail:
+                state = {'broker_login': False, 'proven': False,
+                         'login': fail.group(1), 'server': '',
+                         'account_mode': '',
+                         'proof_status': ('INVALID_ACCOUNT'
+                                          if 'invalid account' in low
+                                          else 'DISCONNECTED'),
+                         'proof': line.strip()[:240],
+                         'log': str(path), 'log_date': path.stem}
+                pending = None
                 continue
-            low = f'{server} {trade}'.lower()
-            mode = 'DEMO' if ('demo' in low or 'trial' in low) else (
-                'LIVE' if ('live' in low or 'real' in low) else '')
-            return {
-                'broker_login': True, 'proven': True,
-                'login': login, 'server': server, 'account_mode': mode,
-                'proof': line.strip()[:240],
-                'sync': sync[:240], 'trade': trade[:240],
-                'log': str(path),
-            }
-    return {'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': ''}
+            if pending and pending['login'] in line:
+                if 'terminal synchronized' in low and not pending['sync']:
+                    pending['sync'] = line.strip()[:240]
+                elif 'trading has been enabled' in low and not pending['trade']:
+                    pending['trade'] = line.strip()[:240]
+                if pending['sync'] and pending['trade']:
+                    mode_src = f"{pending['server']} {pending['trade']}".lower()
+                    mode = 'DEMO' if ('demo' in mode_src or 'trial' in mode_src) else (
+                        'LIVE' if ('live' in mode_src or 'real' in mode_src) else '')
+                    state = {'broker_login': True, 'proven': True,
+                             'login': pending['login'],
+                             'server': pending['server'], 'account_mode': mode,
+                             'proof_status': 'AUTHORIZED',
+                             'proof': pending['proof'], 'sync': pending['sync'],
+                             'trade': pending['trade'], 'log': pending['log'],
+                             'log_date': pending['log_date']}
+    return state
 
 
 def mt5_status_for_health():
+    """Fresh log proof every call; never serve a cached 'proven'.
+
+    A terminal that was authorized yesterday and fails today must read
+    not-proven today (2026-12-27 stale /health blocker)."""
     global _active_mt5_status
-    active = dict(_active_mt5_status)
-    if active.get('proven') and active.get('login'):
-        return active
     proof = mt5_log_proof()
-    if proof.get('proven'):
-        _active_mt5_status = proof
-        return proof
-    return active
+    _active_mt5_status = proof
+    return proof
 
 
 @app.get('/health')
@@ -3445,7 +3503,7 @@ def health():
     lease=main_bridge_lease_status()
     return {
         'status':'ok','health_schema':2,'bridge_role':BRIDGE_ROLE,
-        'mt5_status': {'broker_login': mt5_status_for_health()},
+        'mt5_status': {'broker_login': public_mt5_status(mt5_status_for_health())},
         'wine_status': wine_status(),
         'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),
@@ -3922,7 +3980,7 @@ def fresh_terminal_broker_candles(beat, now_ms=None):
     accepted = []
     seen = set()
     supported = {'M1','M5','M15','M30','H1','H4','D1','W1'}
-    for row in rows[:3000]:
+    for row in rows[:8000]:
         if not isinstance(row,dict):
             continue
         symbol = row.get('symbol')
@@ -4696,12 +4754,180 @@ def verify_app_pairing(body:dict, authorization:str|None=Header(default=None)):
     }
 
 
+# --- START state-lag retention + scanner stale enrichment -------------------
+# After a START ack (EA RUNNING) the EA's first full scan can block its claim
+# writer for 30-45s. The claim file then ages past file_bridge.FRESH_SECONDS
+# (15s), claim_state() reports not-connected, and /v1/app/state used to drop
+# to OFFLINE with empty account/scanner/quotes until the next fresh claim --
+# on the phone that reads as "START broke it" seconds after a RUNNING ack.
+# Fix: retain the last identity-verified beat per pairing for a bounded
+# grace window and serve it display-only, explicitly flagged state_stale,
+# with trade_allowed forced False. Execution paths never consult this cache:
+# commands/orders still require a fresh claim via _file_claim_match().
+STATE_RETENTION_GRACE_SECONDS = 90
+_LAST_GOOD_STATE = {}
+_LAST_GOOD_STATE_LOCK = threading.Lock()
+# Mirror of aplus_scanner.UNIVERSE (the EA A+ universe). Hardcoded so the
+# Bridge never depends on the scanner mirror module being deployed.
+SCANNER_UNIVERSE = ('XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
+                    'USDCAD', 'NZDUSD', 'USDCHF', 'GBPJPY', 'EURJPY')
+
+
+def _beat_from_claim(claim):
+    """App-state beat shape from a validated fresh file claim."""
+    return {'timestamp': iso(),
+            'state': claim.get('ea_state') if claim.get('ea_state') in ('READY', 'RUNNING', 'PAUSED', 'STOPPED', 'ERROR') else 'READY',
+            'terminal_connected': True,
+            'trade_allowed': bool(claim.get('trade_allowed')),
+            'account': {'login': claim.get('login'), 'server': claim.get('server'),
+                        'company': claim.get('company') or '', 'currency': claim.get('currency') or '',
+                        'account_mode': claim.get('account_mode') or claim.get('mode'),
+                        'balance': claim.get('balance'), 'equity': claim.get('equity'),
+                        'margin': claim.get('margin') if claim.get('margin') is not None else 0,
+                        'free_margin': claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity'),
+                        'margin_level': claim.get('margin_level'), 'leverage': claim.get('leverage'),
+                        'profit_today': claim.get('profit')},
+            'sizing': claim.get('sizing') or {},
+            'configuration': {}, 'last_signal': None, 'last_error': claim.get('last_error') or '',
+            'open_positions': claim.get('positions') or [], 'active_orders': [],
+            'closed_deals': claim.get('closed_deals') or [],
+            'news_verdict': {'status': 'UNKNOWN', 'detail': 'NEWS UNKNOWN: file-claim heartbeat'},
+            'active_chart_symbol': '', 'active_chart_timeframe': 'M15',
+            'broker_quotes': claim.get('broker_quotes') or [], 'broker_candles': claim.get('broker_candles') or [],
+            'scanner': claim.get('scanner') or {}}
+
+
+def _remember_last_good_state(pairing_id, beat):
+    """Cache a fresh, identity-verified beat for display-only retention."""
+    if not pairing_id or not isinstance(beat, dict):
+        return
+    try:
+        snapshot = json.loads(json.dumps(beat, default=str))
+    except (TypeError, ValueError):
+        return
+    with _LAST_GOOD_STATE_LOCK:
+        _LAST_GOOD_STATE[str(pairing_id)] = {'at': time.time(), 'beat': snapshot}
+
+
+def _retained_last_good_state(pairing_id, now_epoch=None):
+    """(beat, age_seconds) if a retained beat is inside the grace window."""
+    now_epoch = time.time() if now_epoch is None else float(now_epoch)
+    with _LAST_GOOD_STATE_LOCK:
+        entry = _LAST_GOOD_STATE.get(str(pairing_id))
+        if not entry:
+            return None, None
+        age = now_epoch - float(entry.get('at') or 0)
+        if age < 0 or age > STATE_RETENTION_GRACE_SECONDS:
+            _LAST_GOOD_STATE.pop(str(pairing_id), None)
+            return None, None
+        return json.loads(json.dumps(entry['beat'])), int(age)
+
+
+def _quote_age_map(raw_quotes, now_ms):
+    ages = {}
+    for row in raw_quotes if isinstance(raw_quotes, list) else []:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get('symbol') or '').strip().upper()
+        try:
+            timestamp_ms = int(row.get('timestamp_ms'))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if symbol and timestamp_ms > 0:
+            ages[symbol] = max(0, now_ms - timestamp_ms)
+    return ages
+
+
+def enrich_scanner_state(scanner, raw_quotes, ea_state='', now_ms=None):
+    """Make scanner state explicit when quotes are missing/stale.
+
+    Pre-START and on a Saturday the EA reports top-3 with empty symbols,
+    score 0 and an empty brain focus, which reads as a static/broken
+    scanner on the phone. Populate symbols, per-symbol quote ages and an
+    explicit fail-closed reason instead. Scores are never invented: an
+    unscored symbol stays 0.0 with the reason it was not scored.
+    """
+    now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    out = dict(scanner) if isinstance(scanner, dict) else {}
+    ages = _quote_age_map(raw_quotes, now_ms)
+    running = str(ea_state or '').upper() == 'RUNNING'
+
+    def quote_status(symbol):
+        age = ages.get(symbol)
+        if age is None:
+            return None, 'missing'
+        return age, ('fresh' if age <= BROKER_QUOTE_MAX_AGE_MS else 'stale')
+
+    def unscored_reason(symbol):
+        _, status = quote_status(symbol)
+        if status != 'fresh':
+            return 'Market closed/stale — fail closed: no fresh quote'
+        return 'Awaiting START — not scored yet' if not running else 'Scanning — not scored yet'
+
+    top = []
+    for row in out.get('top') if isinstance(out.get('top'), list) else []:
+        if not isinstance(row, dict) or not str(row.get('symbol') or '').strip():
+            continue
+        symbol = str(row['symbol']).strip().upper()
+        age, status = quote_status(symbol)
+        entry = dict(row)
+        entry['symbol'] = symbol
+        entry['quote_age_ms'] = age
+        entry['quote_status'] = status
+        entry['stale'] = status != 'fresh'
+        if not str(entry.get('reason') or '').strip():
+            entry['reason'] = unscored_reason(symbol)
+        top.append(entry)
+    if not top:
+        top = [{'symbol': symbol, 'score': 0.0, 'bias': '—',
+                'reason': unscored_reason(symbol),
+                'quote_age_ms': quote_status(symbol)[0],
+                'quote_status': quote_status(symbol)[1],
+                'stale': quote_status(symbol)[1] != 'fresh'}
+               for symbol in SCANNER_UNIVERSE[:3]]
+    out['top'] = top
+
+    brain = dict(out.get('brain')) if isinstance(out.get('brain'), dict) else {}
+    if not str(brain.get('focus_symbol') or '').strip():
+        brain['focus_symbol'] = top[0]['symbol']
+        brain['focus_score'] = top[0].get('score', 0.0)
+        brain.setdefault('focus_tier', 'WATCH')
+        brain.setdefault('focus_bias', top[0].get('bias', '—'))
+    focus_age, focus_status = quote_status(str(brain.get('focus_symbol') or '').upper())
+    brain['focus_quote_age_ms'] = focus_age
+    brain['focus_quote_status'] = focus_status
+    brain['stale'] = focus_status != 'fresh'
+    out['brain'] = brain
+
+    symbols_status = []
+    seen = set()
+    for symbol in list(SCANNER_UNIVERSE) + sorted(ages):
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        age, status = quote_status(symbol)
+        symbols_status.append({
+            'symbol': symbol, 'quote_age_ms': age, 'quote_status': status,
+            'stale': status != 'fresh',
+            'reason': '' if status == 'fresh' else 'Market closed/stale — fail closed: no fresh quote',
+        })
+    out['symbols_status'] = symbols_status
+    fresh_universe = [s for s in SCANNER_UNIVERSE if quote_status(s)[1] == 'fresh']
+    out['stale'] = not fresh_universe
+    out['stale_reason'] = ('' if fresh_universe else
+                           'Market closed/stale — fail closed: no fresh quotes for the scanner universe')
+    if out['stale'] and not str(out.get('reason') or '').strip():
+        out['reason'] = out['stale_reason']
+    return out
+
+
 @app.get('/v1/app/state')
 def state(authorization:str|None=Header(default=None)):
     # Passive state polling must not keep an idle engine awake indefinitely.
     p=auth(authorization,'app'); beat=json.loads(p['heartbeat']) if p['heartbeat'] else None
     age=max(0,int(time.time()-datetime.fromisoformat(beat['timestamp'].replace('Z','+00:00')).timestamp())) if beat else None
     online=bool(beat and age is not None and age<=STALE)
+    state_stale=False
     if not online:
         # EA WebRequest blocked under Wine: fresh validated file claim is the
         # terminal heartbeat, same fallback discovery registration uses.
@@ -4710,22 +4936,20 @@ def state(authorization:str|None=Header(default=None)):
             for profile in file_bridge.load_profiles(profile_path):
                 claim=file_bridge.claim_state(profile)
                 if claim.get('connected') and claim.get('balance') is not None:
-                    beat={'timestamp':iso(),'state':claim.get('ea_state') if claim.get('ea_state') in ('READY','RUNNING','PAUSED','STOPPED','ERROR') else 'READY','terminal_connected':True,
-                          'trade_allowed':bool(claim.get('trade_allowed')),
-                          'account':{'login':claim.get('login'),'server':claim.get('server'),
-                                     'company':claim.get('company') or '','currency':claim.get('currency') or '',
-                                     'account_mode':claim.get('account_mode') or claim.get('mode'),
-                                     'balance':claim.get('balance'),'equity':claim.get('equity'),
-                                     'margin':claim.get('margin') if claim.get('margin') is not None else 0,'free_margin':claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity'),'margin_level':claim.get('margin_level'),'leverage':claim.get('leverage'),'profit_today':claim.get('profit')},'sizing':claim.get('sizing') or {},
-                          'configuration':{},'last_signal':None,'last_error':claim.get('last_error') or '',
-                          'open_positions':claim.get('positions') or [],'active_orders':[],'closed_deals':claim.get('closed_deals') or [],
-                          'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
-                          'active_chart_symbol':'','active_chart_timeframe':'M15',
-                          'broker_quotes':claim.get('broker_quotes') or [],'broker_candles':[],'scanner':claim.get('scanner') or {}}
+                    beat=_beat_from_claim(claim)
                     age=int(claim.get('heartbeat_age_seconds') or 0); online=True
                     break
         except Exception:
             pass
+    if not online:
+        # Transient claim gap (e.g. EA busy on its first post-START scan):
+        # serve the last identity-verified beat display-only instead of
+        # downgrading to OFFLINE/empty. Validated against the managed
+        # account below; trade_allowed is forced off while stale.
+        retained_beat, retained_age=_retained_last_good_state(p['id'])
+        if retained_beat:
+            beat=retained_beat; beat['trade_allowed']=False
+            age=retained_age; online=True; state_stale=True
     with tx() as c: cmd=c.execute('SELECT * FROM commands WHERE pairing_id=? ORDER BY id DESC LIMIT 1',(p['id'],)).fetchone()
     last_command=None
     if cmd:
@@ -4740,6 +4964,7 @@ def state(authorization:str|None=Header(default=None)):
         job=c.execute('SELECT status,error_code,error_message FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1',(p['id'],)).fetchone()
     managed=None
     identity_verified=False
+    broker_identity_verified=False
     actual=None
     if m:
         actual=fresh_heartbeat(p); worker_ready=bool(job and job['status']=='READY')
@@ -4755,9 +4980,28 @@ def state(authorization:str|None=Header(default=None)):
         app_status='READY' if identity_verified and worker_ready and execution_state_eligible(actual) else ('STALE' if worker_ready and p['heartbeat'] else ('AUTHENTICATING' if worker_ready else (job['status'] if job else 'QUEUED')))
         live_auth=live_authorization_valid(p,m,actual) if m['account_mode']=='LIVE' else False
         managed={'status':app_status,'worker_status':job['status'] if job else 'NOT_CONFIGURED','access_type':m['access_type'],'account_mode':m['account_mode'],'broker_brand':m['broker_brand'],'requested_login':expected_login,'requested_server':expected_server,'terminal_fresh':bool(actual),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified,'execution_state_eligible':execution_state_eligible(actual),'news_ready':heartbeat_news_clear(actual),'live_authorized':live_auth,'live_authorized_until':iso(datetime.fromtimestamp(p['live_authorized_until'],timezone.utc)) if p['live_authorized_until'] else None,'trade_allowed':bool(actual and actual.get('trade_allowed')),'error_code':job['error_code'] if job else None,'error_message':job['error_message'] if job else None}
-        if actual:
+        if state_stale and not identity_verified:
+            # Retained beat belongs to a different account than the managed
+            # one (e.g. broker switch): never serve it, drop to OFFLINE.
+            with _LAST_GOOD_STATE_LOCK: _LAST_GOOD_STATE.pop(str(p['id']),None)
+            online=False; state_stale=False; actual=None
+            managed.update({'terminal_fresh':False,'execution_state_eligible':False,
+                            'news_ready':False,'live_authorized':False,'trade_allowed':False})
+        elif state_stale:
+            # Display-only retention: identity/account/scanner stay visible,
+            # every execution-facing flag fails closed until a fresh claim.
+            # Managed status is STALE (not READY) so app START/order gates
+            # that key on READY stay closed; ea_state still shows RUNNING.
+            managed.update({'status':'STALE','terminal_fresh':False,'execution_state_eligible':False,
+                            'news_ready':False,'live_authorized':False,'trade_allowed':False})
+        elif online and identity_verified and broker_identity_verified:
+            _remember_last_good_state(p['id'], beat)
+        if actual and not state_stale:
             with tx(True) as c: ingest_trade_ledger(c,p['id'],m['account_mode'],actual,time.time())
-    risk_controls=live_risk_controls(actual)
+    if state_stale and not m:
+        with _LAST_GOOD_STATE_LOCK: _LAST_GOOD_STATE.pop(str(p['id']),None)
+        online=False; state_stale=False
+    risk_controls=live_risk_controls(actual if not state_stale else None)
     terminal_data_verified = bool(online and beat and beat.get('terminal_connected') is True and actual and
                                  identity_verified and broker_identity_verified)
     engine_status = read_status(HOST_CONTROL_DIR)
@@ -4786,7 +5030,9 @@ def state(authorization:str|None=Header(default=None)):
             'code':'ACCOUNT_BALANCE_UNAVAILABLE',
             'message':'The authenticated terminal did not provide a finite positive balance and equity snapshot; quote display may continue, but order execution remains blocked.'
         }
-    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS,'sizing':beat.get('sizing') or {} if online else {},'scanner':beat.get('scanner') or {} if online else {},'wait_reason':(beat.get('scanner') or {}).get('reason','') if online else ''}
+    scanner_state=enrich_scanner_state(beat.get('scanner'), beat.get('broker_quotes'),
+                                       beat.get('state')) if online and isinstance(beat,dict) else {}
+    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STATE_RETENTION_GRACE_SECONDS if state_stale else STALE,'state_stale':state_stale,'state_stale_reason':('Last known terminal state retained while the EA claim is stale (scan in progress or terminal busy); entries fail closed until a fresh claim' if state_stale else ''),'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':bool(beat['trade_allowed']) and not state_stale if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS,'sizing':beat.get('sizing') or {} if online else {},'scanner':scanner_state,'wait_reason':scanner_state.get('reason','') if online else ''}
     if managed is not None: result['managed_execution']=managed
     return result
 
@@ -6101,6 +6347,13 @@ def _file_position_command(x,p):
         c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
         _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
     if not _r['ack']:
+        # Baseline BEFORE writing the command: the claim still carries the
+        # previous command's FILECMD last_error until the EA processes this
+        # one. Acking REJECTED from that stale error was the 2026-12-25
+        # ack-80 bug: BTC SELL ticket 9941984487 actually filled while the
+        # Bridge reported ack 79's "10016 invalid stops".
+        _base_tick=int(_claim.get('tick_count') or 0)
+        _base_tickets={str(q.get('ticket')) for q in (_claim.get('positions') or [])}
         file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':x.config,'issued_at':int(time.time())})
         _tickets=[str(t) for t in (x.config.get('tickets') or ([x.config.get('ticket')] if x.config.get('ticket') else []))]
         _ack=None
@@ -6108,6 +6361,12 @@ def _file_position_command(x,p):
             time.sleep(0.25)
             _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
             if not _c2: continue
+            # EA deletes the command file at the start of PollFileCommand
+            # and writes the claim in the same OnTimer tick after executing,
+            # so a claim is only post-command once the file is gone and the
+            # claim tick has advanced past the pre-command baseline.
+            _consumed=not os.path.exists(_prof['command_path'])
+            _fresh=_consumed and int(_c2.get('tick_count') or 0)>_base_tick
             _pos=_c2.get('positions') or []
             _open={str(q.get('ticket')) for q in _pos}|{str(q.get('position_id')) for q in _pos}
             if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL') and _tickets and not (_open & set(_tickets)):
@@ -6116,9 +6375,13 @@ def _file_position_command(x,p):
                 _hit=[q for q in _pos if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
                 if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(x.config.get('new_stop_loss') or 0))<1e-9:
                     _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
-            if x.action=='PLACE_MARKET_ORDER' and _pos:
-                _ack={'outcome':'APPLIED','message':f"Order placed via file bridge; open_positions={len(_pos)}"}; break
-            if _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
+            if x.action=='PLACE_MARKET_ORDER':
+                _new=[q for q in _pos if str(q.get('ticket')) not in _base_tickets
+                      and q.get('symbol')==x.config.get('symbol')
+                      and str(q.get('direction') or '').upper()==str(x.config.get('side') or '').upper()]
+                if _new:
+                    _ack={'outcome':'APPLIED','message':f"Order FILLED via file bridge; ticket={_new[0].get('ticket')} open_positions={len(_pos)}"}; break
+            if _fresh and _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
                 _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
         if _ack:
             with tx(True) as c:
@@ -6137,7 +6400,7 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     # A non-durable diagnostic deployment may still deliver a narrowly scoped
     # safety stop to a terminal already paired in the current process. It must
     # never create a new START/RESUME or a destructive trading command.
-    safety_actions = {'STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'}
+    safety_actions = {'STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'}
     if not execution_storage_available() and x.action not in safety_actions:
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only STOP, PAUSE and EMERGENCY_STOP are available on non-durable storage'})
     try: uuid.UUID(x.request_id)
@@ -6148,10 +6411,10 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     if x.action in DESTRUCTIVE_ACTIONS: return issue_destructive_command(x,p)
     if x.action in OPENING_ACTIONS: return issue_market_order_command(x,p)
     if x.action in POSITION_MANAGEMENT_ACTIONS: return issue_position_stop_command(x,p)
-    if x.action not in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP','SET_ANALYZER_CHART'): raise HTTPException(422,'Invalid action')
+    if x.action not in ('START','STOP','STOP_NO_FLATTEN','PAUSE','RESUME','EMERGENCY_STOP','SET_ANALYZER_CHART'): raise HTTPException(422,'Invalid action')
     with tx() as c:
         m=c.execute('SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
-    if x.action in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP') and m and not m['revoked']:
+    if x.action in ('START','STOP','STOP_NO_FLATTEN','PAUSE','RESUME','EMERGENCY_STOP') and m and not m['revoked']:
         try:
             _fernet,_=managed_config()
             _login=_fernet.decrypt(m['login_enc']).decode(); _server=_fernet.decrypt(m['server_enc']).decode()
@@ -6171,14 +6434,19 @@ def command(x:Command,authorization:str|None=Header(default=None)):
                 _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
             if not _r['ack']:
                 file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':x.action in ('START','RESUME'),'config':x.config,'issued_at':int(time.time())})
-                _want={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','EMERGENCY_STOP':'STOPPED'}[x.action]
+                _want={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','STOP_NO_FLATTEN':'STOPPED','EMERGENCY_STOP':'STOPPED'}[x.action]
                 _ack=None
                 for _ in range(40):
                     time.sleep(0.25)
                     _claim2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
                     if _claim2 and _claim2.get('ea_state')==_want:
                         if x.action in ('STOP','EMERGENCY_STOP') and len(_claim2.get('positions') or [])>0: continue
-                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge; open_positions={len(_claim2.get('positions') or [])} balance={_claim2.get('balance')}"}
+                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge"+(' (no flatten; open positions untouched)' if x.action=='STOP_NO_FLATTEN' else '')+f"; open_positions={len(_claim2.get('positions') or [])} balance={_claim2.get('balance')}"}
+                        # Seed display retention from the ack claim itself: the
+                        # EA's first post-START scan can stale the claim file
+                        # for 30-45s, and app/state must keep showing RUNNING
+                        # (flagged stale) instead of dropping to OFFLINE.
+                        _remember_last_good_state(p['id'], _beat_from_claim(_claim2))
                         break
                     if _claim2 and x.action in ('START','RESUME') and _claim2.get('ea_state')=='STOPPED' and _claim2.get('last_error'):
                         _ack={'outcome':'REJECTED','state':'STOPPED','message':str(_claim2.get('last_error'))[:240]}; break
@@ -6228,7 +6496,7 @@ def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=
         else:
             # Never deliver a previously queued START/RESUME from an ephemeral
             # database. Keep emergency stop controls available as a safe fallback.
-            rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
+            rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
         if HOST_PROFILE=='EPHEMERAL':
             rows=[r for r in rows if r['action'] not in ('START','RESUME') or
                   (r['host_generation']==HOST_GENERATION and mode in ('DEMO','LIVE'))]
@@ -6241,7 +6509,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
     with tx(True) as c:
         r=c.execute('SELECT * FROM commands WHERE id=? AND pairing_id=?',(command_id,p['id'])).fetchone()
         if not r: raise HTTPException(404,'Command not found')
-        if not execution_storage_available() and r['action'] not in ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'):
+        if not execution_storage_available() and r['action'] not in ('STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'):
             raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only safety-stop acknowledgements are accepted on non-durable storage'})
         if r['expires_at'] is not None and r['expires_at']<=time.time() and not r['ack']: raise HTTPException(410,'Command expired')
         if r['action'] in DESTRUCTIVE_ACTIONS:
@@ -6282,7 +6550,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
                               (result['status'],result['message'],current_seq,'REJECTED' if result['status']=='REJECTED' else 'PENDING',command_id,ticket))
             c.execute('UPDATE commands SET ack=? WHERE id=?',(ack,command_id))
             return {'id':command_id,'acknowledged':True}
-        expected_state={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','EMERGENCY_STOP':'STOPPED'}.get(r['action'])
+        expected_state={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','STOP_NO_FLATTEN':'STOPPED','EMERGENCY_STOP':'STOPPED'}.get(r['action'])
         if x.outcome=='APPLIED' and expected_state is not None and x.state!=expected_state:
             raise HTTPException(422,'Applied acknowledgement state does not match command action')
         prior_ack=json.loads(r['ack']) if r['ack'] else None
@@ -6301,7 +6569,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
                 raise HTTPException(409,'Stored command acknowledgement is invalid; manual reconciliation is required')
         ack=json.dumps({'outcome':x.outcome,'state':x.state,'message':x.message},separators=(',',':'))
         c.execute('UPDATE commands SET ack=? WHERE id=?',(ack,command_id))
-        if notifications is not None and x.outcome=='APPLIED' and r['action'] in ('START','RESUME','STOP','PAUSE','EMERGENCY_STOP'):
+        if notifications is not None and x.outcome=='APPLIED' and r['action'] in ('START','RESUME','STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP'):
             try:
                 account=json.loads(p['account'] or '{}')
             except (TypeError,ValueError):

@@ -95,7 +95,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "scanner": {},
         "broker_quotes": [],
         "scan_symbols": 0,
-        "scan_only": False,
+        "scan_only": True,  # fail-safe until claim proves otherwise
         "last_error": "",
         "wait_reason": "",
         "sig_state": "",
@@ -190,12 +190,16 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "sizing": claim.get("sizing") if isinstance(claim.get("sizing"), dict) else {},
         "scanner": claim.get("scanner") if isinstance(claim.get("scanner"), dict) else {},
         "broker_quotes": claim.get("broker_quotes")[:64] if isinstance(claim.get("broker_quotes"), list) else [],
+        "broker_candles": claim.get("broker_candles")[:8000] if isinstance(claim.get("broker_candles"), list) else [],
         "last_error": _text(claim.get("last_error"))[:240],
         "wait_reason": _text(claim.get("last_reason"))[:240],
         "sig_state": _text(claim.get("sig_state"))[:40],
         "scan_cursor": int(claim.get("scan_cursor", 0) or 0) if str(claim.get("scan_cursor", 0)).lstrip("-").isdigit() else 0,
         "symbols_total": int(claim.get("symbols_total", 0) or 0) if str(claim.get("symbols_total", 0)).lstrip("-").isdigit() else 0,
         "strategy": _text(claim.get("strategy"))[:60],
+        # EA claim is authoritative; missing field (old EA) stays scan-only.
+        "scan_only": claim.get("scan_only") is not False,
+        "daily_risk_status": _text(claim.get("daily_risk_status"))[:40],
     })
     return base
 

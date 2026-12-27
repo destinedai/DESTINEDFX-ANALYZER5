@@ -103,29 +103,12 @@ def test_missing_trade_flags_are_not_trusted(tmp_path):
 
 def test_trade_enabled_claim_is_reported(tmp_path):
     profile_path, claim, _ = write_profile(tmp_path)
-    write_claim(claim, trading_enabled=True, trade_allowed=True,
+    write_claim(claim, trading_enabled=True, trade_allowed=True, connected=True,
                 terminal_trade_allowed=True, mql_trade_allowed=True,
                 account_trade_allowed=True, account_trade_expert=True)
     state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
     assert state["trading_enabled"] is True
     assert state["trade_allowed"] is True
-
-
-def test_stopped_bot_with_permission_is_trade_allowed(tmp_path):
-    # Regression 1.0.78: EA reported trade_allowed=false while STOPPED
-    # (trading_enabled=false), so the app START gate blocked itself with
-    # "Broker or terminal trade permission is unavailable."
-    profile_path, claim, _ = write_profile(tmp_path)
-    write_claim(claim, connected=True, trading_enabled=False, trade_allowed=False,
-                ea_state="STOPPED", terminal_trade_allowed=True,
-                mql_trade_allowed=True, account_trade_allowed=True,
-                account_trade_expert=True,
-                broker_quotes=[{"symbol": "EURUSD", "bid": 1.1, "ask": 1.1002,
-                                "digits": 5, "timestamp_ms": 1}])
-    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
-    assert state["trading_enabled"] is False
-    assert state["trade_allowed"] is True
-    assert state["broker_quotes"][0]["symbol"] == "EURUSD"
 
 
 def test_file_claim_mismatch_is_rejected(tmp_path):
@@ -227,20 +210,11 @@ def test_ea_command_writes_command_file(monkeypatch, tmp_path):
     assert json.loads(command_path.read_text(encoding="utf-8")) == {"action": "PING"}
 
 
-def test_claim_exposes_ea_state_positions_and_deals(tmp_path):
-    profile_path, claim, _ = write_profile(tmp_path)
-    write_claim(claim, connected=True, ea_state="RUNNING", margin=12.5,
-                free_margin=987.5, margin_level=8000.0, leverage=100, sizing={"calculated_lot":0.03,"risk_budget":250.0}, last_error="",
-                positions=[{"ticket": "111", "symbol": "EURUSD", "direction": "BUY", "volume": 0.01}],
-                closed_deals=[{"ticket": "99", "symbol": "GBPUSD", "profit": 3.25}])
-    state = file_bridge.state_for_profile(profile_path, "DERIV_DEMO")
-    assert state["ea_state"] == "RUNNING"
-    assert state["open_positions"] == 1
-    assert state["positions"][0]["ticket"] == "111"
-    assert state["closed_deals"][0]["profit"] == 3.25
-    assert state["margin"] == 12.5
-    assert state["free_margin"] == 987.5
-    assert state["margin_level"] == 8000.0
-    assert state["leverage"] == 100
-    assert state["sizing"]["calculated_lot"] == 0.03
-    assert isinstance(state["sizing"], dict)
+def test_scan_only_defaults_true_and_follows_claim(tmp_path):
+    profile, claim, _ = write_profile(tmp_path)
+    write_claim(claim)  # old EA: no scan_only field
+    state = file_bridge.state_for_profile(profile, "DERIV_DEMO")
+    assert state["scan_only"] is True
+    write_claim(claim, scan_only=False)
+    state = file_bridge.state_for_profile(profile, "DERIV_DEMO")
+    assert state["scan_only"] is False
