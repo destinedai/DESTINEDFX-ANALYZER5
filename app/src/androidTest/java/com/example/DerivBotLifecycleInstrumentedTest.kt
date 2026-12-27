@@ -86,6 +86,13 @@ class DerivBotLifecycleInstrumentedTest {
     fun setUp() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         context = instrumentation.targetContext
+        // Grant POST_NOTIFICATIONS before launching: MainActivity.onCreate requests it
+        // when not granted, and the system permission dialog pauses MainActivity, so it
+        // can never reach RESUMED while the dialog waits for a tap nobody makes in CI.
+        val permission = instrumentation.uiAutomation.executeShellCommand(
+            "pm grant " + context.packageName + " android.permission.POST_NOTIFICATIONS"
+        )
+        ParcelFileDescriptor.AutoCloseInputStream(permission).bufferedReader().use { it.readText() }
         // startActivitySync waits for a fully idle main looper, which the TCG emulator never
         // reaches while Compose animates the live connection dot. The foreground service only
         // needs the activity RESUMED, so wait for that lifecycle stage instead.
@@ -102,11 +109,21 @@ class DerivBotLifecycleInstrumentedTest {
             }
             if (resumed == null) SystemClock.sleep(500L)
         }
-        activity = checkNotNull(resumed) { "MainActivity did not reach RESUMED within 180s" }
-        val permission = instrumentation.uiAutomation.executeShellCommand(
-            "pm grant " + context.packageName + " android.permission.POST_NOTIFICATIONS"
-        )
-        ParcelFileDescriptor.AutoCloseInputStream(permission).bufferedReader().use { it.readText() }
+        if (resumed == null) {
+            // Self-identifying failure: name every activity stage so the next red run
+            // shows whether a dialog/other activity held the foreground.
+            val stages = StringBuilder()
+            instrumentation.runOnMainSync {
+                val monitor = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                for (stage in androidx.test.runner.lifecycle.Stage.values()) {
+                    monitor.getActivitiesInStage(stage).forEach {
+                        stages.append(it.javaClass.simpleName).append('=').append(stage).append(' ')
+                    }
+                }
+            }
+            error("MainActivity did not reach RESUMED within 180s; stages: $stages")
+        }
+        activity = resumed
 
         app = context.applicationContext as MyApplication
         secrets = app.secretsManager
