@@ -272,11 +272,17 @@ def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded
     assert 'val managementApiOrigin = if (codespacesBootstrapBuild) "__CONFIGURATION_REQUIRED__" else' in gradle
     assert "destinedFxEndpointsLocked && !codespacesBootstrapBuild" in gradle
     # Workflow must keep asserting locked + discovery + placeholder origins,
-    # so no real host/secret can be embedded in the bootstrap APK.
-    assert "grep -Fq 'DESTINEDFX_ENDPOINTS_LOCKED = true'" in workflow
-    assert "grep -Fq 'DESTINEDFX_CODESPACES_HOST_DISCOVERY = true'" in workflow
-    assert """grep -Fq 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"'""" in workflow
-    assert """grep -Fq 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"'""" in workflow
+    # so no real host/secret can be embedded in the bootstrap APK. The checks
+    # run through scripts/verify_buildconfig.py, which echoes every check
+    # PASS/FAIL and redacts host/secret values.
+    verifier = (ROOT / "scripts" / "verify_buildconfig.py").read_text()
+    assert "python3 scripts/verify_buildconfig.py --mode bootstrap" in workflow
+    assert 'PLACEHOLDER = "__CONFIGURATION_REQUIRED__"' in verifier
+    assert 'fields.get("DESTINEDFX_ENDPOINTS_LOCKED") == "true"' in verifier
+    assert 'fields.get("DESTINEDFX_CODESPACES_HOST_DISCOVERY") == "true"' in verifier
+    assert 'fields.get("MT5_MANAGED_SERVICE_URL") == PLACEHOLDER' in verifier
+    assert 'fields.get("MANAGEMENT_API_ORIGIN") == PLACEHOLDER' in verifier
+    assert "CHECK {name}" in verifier and '"<redacted>"' in verifier
     # Secrets plugin must not re-inject .env origins over explicit fields:
     # .env.example carries a real MANAGEMENT_API_ORIGIN host, which broke the
     # bootstrap placeholder grep while MT5_MANAGED_SERVICE_URL passed.
@@ -285,6 +291,33 @@ def test_codespaces_bootstrap_apk_has_explicit_locked_discovery_without_embedded
     assert 'ignoreList.add("CODESPACES_GITHUB_CLIENT_ID")' in gradle
     assert "DestinedFX-DEBUG-APK-FOR-DEMO-TEST-ONLY-Codespaces-bootstrap" in workflow
     assert "DESTINEDFX_CODESPACES_HOST_DISCOVERY" in gradle
+
+
+def test_standard_debug_apk_asserts_render_fallback_not_bootstrap_placeholder():
+    gradle = (ROOT / "app" / "build.gradle.kts").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "build-apk.yml").read_text()
+    verifier = (ROOT / "scripts" / "verify_buildconfig.py").read_text()
+    # Standard debug (no locked props) deliberately falls back to the public
+    # Render origin in Gradle; asserting the bootstrap placeholder there
+    # contradicted the login contract and failed step 13 in run #3066.
+    assert gradle.count('"https://destinedfx-managed-bridge.onrender.com"') >= 2
+    assert "python3 scripts/verify_buildconfig.py --mode standard" in workflow
+    assert (
+        'STANDARD_FALLBACK_ORIGIN = "https://destinedfx-managed-bridge.onrender.com"'
+        in verifier
+    )
+    assert 'fields.get("DESTINEDFX_ENDPOINTS_LOCKED") == "false"' in verifier
+    assert 'fields.get("DESTINEDFX_CODESPACES_HOST_DISCOVERY") == "false"' in verifier
+    assert (
+        'fields.get("MT5_MANAGED_SERVICE_URL") == STANDARD_FALLBACK_ORIGIN' in verifier
+    )
+    assert (
+        'fields.get("MANAGEMENT_API_ORIGIN") == STANDARD_FALLBACK_ORIGIN' in verifier
+    )
+    # No workflow step may expect placeholder origins outside the locked
+    # bootstrap contract enforced by the verifier's bootstrap mode.
+    assert 'MT5_MANAGED_SERVICE_URL = "__CONFIGURATION_REQUIRED__"' not in workflow
+    assert 'MANAGEMENT_API_ORIGIN = "__CONFIGURATION_REQUIRED__"' not in workflow
 
 
 def test_codespaces_starts_existing_management_api_and_forwards_port_8010():
