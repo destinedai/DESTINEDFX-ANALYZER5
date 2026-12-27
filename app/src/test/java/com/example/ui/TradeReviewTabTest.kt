@@ -107,8 +107,8 @@ class TradeReviewTabTest {
         }
     }
 
-    private fun waitForTag(tag: String) {
-        composeRule.waitUntil(10_000) {
+    private fun waitForTag(tag: String, timeoutMs: Long = 10_000) {
+        composeRule.waitUntil(timeoutMs) {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -130,7 +130,9 @@ class TradeReviewTabTest {
     @Test
     fun `load timeout is an error, not a login prompt`() {
         setTab { delay(60_000L); null }
-        waitForTag("trade_review_error")
+        // Production load timeout is 10s; wait strictly longer so the
+        // assertion cannot race the timeout it is proving.
+        waitForTag("trade_review_error", timeoutMs = 20_000)
         assertNoTag("trade_review_login_prompt")
     }
 

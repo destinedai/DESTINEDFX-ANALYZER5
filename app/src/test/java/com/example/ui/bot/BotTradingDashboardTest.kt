@@ -156,7 +156,8 @@ class BotTradingDashboardTest {
         composeRule.onNodeWithTag("bot_tab_quotes").assertIsDisplayed()
         val scannerHeightPx = composeRule.onNodeWithTag("bot_scanner")
             .fetchSemanticsNode().boundsInRoot.height
-        // Capped at 168dp (mdpi in this config) however long the ranking is.
-        assertTrue("scanner height $scannerHeightPx exceeds cap", scannerHeightPx <= 175f)
+        val scannerHeightDp = scannerHeightPx / composeRule.density.density
+        // Capped at 168dp however long the ranking is, at any density.
+        assertTrue("scanner height ${scannerHeightDp}dp exceeds cap", scannerHeightDp <= 175f)
     }
 }

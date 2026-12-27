@@ -265,8 +265,9 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     # Login must never be blocked by account-number or password length; only a blank server disables SAVE SERVER.
     assert "form.login.length >= 5" not in BROKER_FLOW
     assert "form.password.length >= 4" not in BROKER_FLOW
-    assert "enabled = form.server.isNotBlank()," in BROKER_FLOW
-    assert "secrets.saveManagedMT5AccountServer(activeMt5ProfileKey, candidate)" in BROKER_FLOW
+    assert "enabled = form.server.isNotBlank() && !busy," in BROKER_FLOW
+    assert "secrets.saveManagedMT5AccountServer(saveProfileKey, candidate)" in BROKER_FLOW
+    assert "val saveProfileKey = activeMt5ProfileKey" in BROKER_FLOW
 
 
 # Locked spec: 3 tabs only (Analyzer | Bot | Trade Review) — MEMORY.md /
