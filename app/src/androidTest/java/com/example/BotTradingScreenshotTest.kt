@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.ui.bot.BotTab
@@ -57,7 +58,7 @@ class BotTradingScreenshotTest {
             capture(instrumentation, resolver, relativePath, outputDirectory, "bot_ticket_390dp.png")
 
             composeRule.activity.showTab(BotTab.ACCOUNT)
-            waitForTag("bot_logout")
+            waitForTag("bot_logout", scrollTo = true)
             capture(instrumentation, resolver, relativePath, outputDirectory, "bot_account_390dp.png")
 
             assertEquals("Expected four Bot screenshots", 4, outputDirectory.listFiles()?.size)
@@ -68,9 +69,16 @@ class BotTradingScreenshotTest {
         }
     }
 
-    private fun waitForTag(tag: String) {
+    private fun waitForTag(tag: String, scrollTo: Boolean = false) {
+        // AccountTab is a verticalScroll Column and bot_logout sits below the
+        // fold at 390x844: the node exists but assertIsDisplayed never passes
+        // until it is scrolled into view.
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            runCatching { composeRule.onNodeWithTag(tag).assertIsDisplayed() }.isSuccess
+            runCatching {
+                val node = composeRule.onNodeWithTag(tag)
+                if (scrollTo) node.performScrollTo()
+                node.assertIsDisplayed()
+            }.isSuccess
         }
         composeRule.waitForIdle()
         SystemClock.sleep(200)

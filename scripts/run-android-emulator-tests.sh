@@ -7,8 +7,11 @@ collect_ui_screenshots() {
   local valid=0
   mkdir -p "$destination"
   rm -f "$destination"/*.png
-  for width in 320 430; do
-    for screen in quotes charts trade history; do
+  # DestinedFXScreen.allScreens = primaryScreens (Analyzer, Bot, Trade Review)
+  # since the three-tab UI (258177f); CoreWorkspaceScreenshotTest captures
+  # analyzer/bot/trade_review at 320/360/390/430dp = 12 files.
+  for width in 320 360 390 430; do
+    for screen in analyzer bot trade_review; do
       local name="${screen}_${width}dp.png"
       local output="$destination/$name"
       local magic
@@ -25,8 +28,8 @@ collect_ui_screenshots() {
     done
   done
   find "$destination" -type f -name '*.png' -printf '%f %s bytes\n' || true
-  if [ "$valid" -ne 8 ]; then
-    echo "Expected 8 valid PNG screenshots from the emulator, found $valid." >&2
+  if [ "$valid" -ne 12 ]; then
+    echo "Expected 12 valid PNG screenshots from the emulator, found $valid." >&2
     return 1
   fi
 }
