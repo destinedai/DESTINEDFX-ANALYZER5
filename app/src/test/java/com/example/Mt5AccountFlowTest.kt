@@ -76,10 +76,10 @@ class Mt5AccountFlowTest {
         listOf("FBS_DEMO", "FBS_LIVE", "EXNESS_DEMO", "EXNESS_LIVE", "HFM_DEMO", "HFM_LIVE", "DERIV_DEMO", "DERIV_LIVE")
             .forEach { id -> composeRule.onNodeWithTag("mt5_saved_$id").assertExists() }
         // Honest support labels: proven demo brokers vs not tested / not supported.
-        composeRule.onNodeWithTag("mt5_broker_note_DERIV").assertTextContains("Demo tested", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_EXNESS").assertTextContains("Exness-MT5Trial10", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_HFM").assertTextContains("Not tested yet", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_FBS").assertTextContains("Not supported yet", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_DERIV", useUnmergedTree = true).assertTextContains("Demo tested", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_EXNESS", useUnmergedTree = true).assertTextContains("Exness-MT5Trial10", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_HFM", useUnmergedTree = true).assertTextContains("Not tested yet", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_FBS", useUnmergedTree = true).assertTextContains("Not supported yet", substring = true)
         composeRule.onNodeWithTag("mt5_broker_EXNESS").performClick()
         assertEquals("EXNESS", selected)
     }

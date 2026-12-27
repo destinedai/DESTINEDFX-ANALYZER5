@@ -555,13 +555,15 @@ class MT5RemoteBridgeClientTest {
     }
 
     @Test fun buildsRequireExplicitBridgeConfigurationAndSavedUrlOverridesIt() {
-        assertEquals("__CONFIGURATION_REQUIRED__", BuildConfig.MT5_MANAGED_SERVICE_URL)
-        assertEquals("", MT5RemoteBridgeClient.initialServiceUrl("", BuildConfig.MT5_MANAGED_SERVICE_URL))
+        // Standard (non-bootstrap) builds embed the public Render fallback;
+        // only the locked Codespaces bootstrap APK carries the placeholder.
+        assertEquals("https://destinedfx-managed-bridge.onrender.com", BuildConfig.MT5_MANAGED_SERVICE_URL)
+        assertEquals(BuildConfig.MT5_MANAGED_SERVICE_URL, MT5RemoteBridgeClient.initialServiceUrl("", BuildConfig.MT5_MANAGED_SERVICE_URL))
         assertEquals("https://saved.example.org", MT5RemoteBridgeClient.initialServiceUrl(
             "https://saved.example.org", BuildConfig.MT5_MANAGED_SERVICE_URL
         ))
         assertEquals("", MT5RemoteBridgeClient.initialServiceUrl("", "__CONFIGURATION_REQUIRED__"))
-        assertEquals("", MT5RemoteBridgeClient.resolveServiceOrigin("", BuildConfig.MT5_MANAGED_SERVICE_URL))
+        assertEquals(BuildConfig.MT5_MANAGED_SERVICE_URL, MT5RemoteBridgeClient.resolveServiceOrigin("", BuildConfig.MT5_MANAGED_SERVICE_URL))
         assertEquals("https://new-tunnel.trycloudflare.com", MT5RemoteBridgeClient.resolveServiceOrigin(
             "https://new-tunnel.trycloudflare.com", BuildConfig.MT5_MANAGED_SERVICE_URL
         ))

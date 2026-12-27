@@ -119,14 +119,14 @@ class ThreeTabUiTest {
             }
         }
 
-        composeRule.onNodeWithTag("bot_status").assertTextContains("BOT STATUS: STOPPED")
+        composeRule.onNodeWithTag("bot_status").assertTextContains("BOT STATUS: Stopped")
         composeRule.onNodeWithTag("bot_start").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bot_status").assertTextContains("BOT STATUS: RUNNING")
+        composeRule.onNodeWithTag("bot_status").assertTextContains("BOT STATUS: Running · Scanning the market for the best pair")
         composeRule.onNodeWithTag("bot_stop").assertIsDisplayed()
         composeRule.onNodeWithTag("bot_stop").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bot_status").assertTextContains("BOT STATUS: STOPPED")
+        composeRule.onNodeWithTag("bot_status").assertTextContains("BOT STATUS: Stopped")
         composeRule.onNodeWithTag("bot_start").assertIsDisplayed()
     }
 }

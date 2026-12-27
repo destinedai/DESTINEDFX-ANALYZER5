@@ -21,14 +21,17 @@ def test_every_automatic_ea_entry_is_gated_by_closed_higher_timeframe_structure(
     scan_start = EA.index("void Scan()")
     scan_end = EA.index("bool Ack(", scan_start)
     scan = EA[scan_start:scan_end]
-    assert scan.index("FindStrategySetup(") < scan.index("ConfirmHigherTimeframeDirection(")
-    assert scan.index("ConfirmHigherTimeframeDirection(") < scan.index("Place(sym,tf,bull")
-    assert 'SetWait(sym,g_tfs[t],why);continue;' in scan
+    # Brain Scan: graded HTF bias gates entry before any Place() call.
+    assert "AplusHtfBiasGraded(sym,htfQ)" in scan
+    assert "bool htfOk=(bias!=0&&htfQ>=0.75)" in scan
+    assert "if(rankHtfQ[i]<0.75)" in scan
+    assert scan.index("FindSmcIctSetup(") < scan.index("Place(bestSym,PERIOD_M5,bestBull")
+    assert scan.index("if(rankHtfQ[i]<0.75)") < scan.index("Place(bestSym,PERIOD_M5,bestBull")
 
 
 def test_bot_start_keeps_market_watch_auto_scan_and_never_replaces_it_with_phone_symbol():
-    assert 'requested=="AUTO"' in EA
-    assert "SymbolsTotal(true)" in EA
-    assert "ArraySize(symbols)<128" in EA
+    assert 'StringCompare(symbols[0],"AUTO",false)==0' in EA
+    assert "ExpandMarketWatchSymbols" in EA
+    assert "APLUS_UNIVERSE[i]" in EA
     assert 'g_state="RUNNING"' in EA
     assert "Scan();" in EA

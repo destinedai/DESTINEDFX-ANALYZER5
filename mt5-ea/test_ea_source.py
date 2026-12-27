@@ -67,12 +67,12 @@ def test_ea_source_contract_and_balanced_delimiters():
         "all managed strategies accepted": all(x in source for x in ["smc-confluence-1.0.0", "ict-silver-bullet", "wyckoff-schematics", "supply-and-demand", "breakout-momentum", "mean-reversion", "trend-following", "liquidity-stop-hunts"]),
         "all managed strategies have actual setup paths": all(x in source for x in ["FindSmcSetup", "FindIctSetup", "FindWyckoffSetup", "FindSupplyDemandSetup", "FindBreakoutSetup", "FindMeanReversionSetup", "FindTrendSetup", "FindLiquiditySetup", "FindStrategySetup"]),
         "closed candle strategy evidence": all(x in source for x in ["CopyRates(sym,tf,1,need", "FindSmcIctSetup", "CHOCH", "liquidity-sweep/inducement", "order-block", "OTE", "killzone"]),
-        "strategy selection reaches telemetry": "g_strategy+\" closed-candle setup\"" in source and '\\"strategy\\":\\"%s\\"' in source,
+        "strategy selection reaches telemetry": "Esc(g_strategy)" in source and '\\"strategy\\":\\"%s\\"' in source,
         "conservative initial volume and controlled scaling": all(x in source for x in ["InpInitialVolume=0.01", "InpMaxVolume=0.01", "InpScalingEnabled=false", "g_scalingEnabled?g_maxVolume:g_initialVolume", "scaling_min_closed_trades"]),
         "runtime configuration applied": "ArrayCopy(g_symbols,syms)" in source and "g_maxConcurrent=concurrent" in source and "g_dailyLossPercent=daily" in source,
         "risk validated without clamping": "risk<=0||risk>1" in source and "g_riskPercent=risk" in source,
         "processed command retains original ack": "Ack(id,g_ackOutcomes[ai],g_ackMessages[ai])" in source and "g_ackOutcomes[intent]=outcome" in source and "g_ackOutcomes[intent]=\"IN_PROGRESS\"" in source,
-        "persistent daily equity": "GlobalVariableSet(equityKey,equity)" in source and "AccountInfoDouble(ACCOUNT_EQUITY)" in source,
+        "persistent daily equity": "GlobalVariableSet(equityKey,baseline)" in source and "AccountInfoDouble(ACCOUNT_EQUITY)" in source,
         "rates readiness": "CopyRates(syms[si],mtf,0,80,hr)<50" in source and "MarketReady(syms[si],mtf)" in source,
         "trade permission readiness": "!MQLInfoInteger(MQL_TRADE_ALLOWED)||!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)" in source and "!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)" in source,
         "structured signal object": "LastSignalJson()" in source and '"last_signal\\":%s' in source and "ORDER_ACCEPTED" in source and "REJECTED" in source,
@@ -98,7 +98,7 @@ def test_ea_source_contract_and_balanced_delimiters():
         "news verdict is timestamped and fail closed": all(x in source for x in ["retrieved_at_ms", "coverage_from_ms", "coverage_to_ms", "g_newsStatus=\"UNKNOWN\"", "NEWS UNKNOWN"]),
         "pending news cancellation is EA-owned only": "CancelNewsBlockedPendingOrders" in source and "ORDER_MAGIC" in source and "trade.OrderDelete" in source and "HistoryOrderSelect" in source,
         "signal dedupe persisted before submission": "if(!Remember(key))" in source and "PersistSeen()" in source and "ReadJournalRecovered" in source and "AtomicWrite" in source,
-        "signal identity excludes direction": 'string SignalKey(string sym,ENUM_TIMEFRAMES tf,datetime bar){return g_strategy+"|"+sym+"|"+TFLabel(tf)+"|"+IntegerToString((int)bar);}' in source and "SignalKey(sym,tf,bt);" in source,
+        "signal identity excludes direction": 'string SignalKey(string sym,ENUM_TIMEFRAMES tf,datetime bar){return g_strategy+"|"+sym+"|"+TFLabel(tf)+"|"+IntegerToString((int)bar);}' in source and "SignalKey(sym,PERIOD_M5,bt);" in source,
         "source persists signal dedupe": "PersistSeen()" in source and "SeenFile()" in source and "AtomicWrite" in source,
     }
 
@@ -376,7 +376,10 @@ def test_daily_risk_guard_is_account_equity_wide_persistent_and_closes_only_mana
     assert "DailyRiskBaselineKey" in snapshot and "(nowServer-dayStart)>120" in snapshot
     assert "AccountInfoDouble(ACCOUNT_EQUITY)" in snapshot
     assert "netPnl=currentEquity-g_dayStartEquity" in snapshot
-    assert "HistorySelect" not in snapshot
+    # Missed-midnight baseline is reconstructed from today's closed deals + floating P/L.
+    assert "HistorySelect(dayStart,nowServer)" in snapshot
+    assert "baseline=equity-closedToday-floating" in snapshot
+    assert "GlobalVariableSet(equityKey,baseline)" in snapshot
     assert "DEAL_MAGIC" not in snapshot and "POSITION_MAGIC" not in snapshot
     assert "DailyRiskWarningKey" in source and 'NotifyDailyRisk("80% WARNING"' in source
     assert 'NotifyDailyRisk("90% CRITICAL WARNING"' in source
@@ -607,7 +610,11 @@ def test_ea_requires_internal_enable_and_real_terminal_flags():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     claim = source[source.index("bool WriteClaimFile(){") : source.index("void PollFileCommand(){")]
     assert "bool g_tradingEnabled=false;" in source
-    assert "g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert" in claim
+    # Claim trade_allowed is terminal permission (START must be allowed while
+    # STOPPED); internal enable still gates START/RESUME in the command path.
+    assert "bool eaTradeAllowed=terminalTradeAllowed&&mqlTradeAllowed;" in claim
+    assert "bool tradeAllowed=connected&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&modeMatch&&g_configValid;" in claim
+    assert "g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&(action==\"START\"||action==\"RESUME\")" in source
     assert '\\"trading_enabled\\":%s' in claim
     assert '\\"terminal_trade_allowed\\":%s' in claim
     assert '\\"mql_trade_allowed\\":%s' in claim
@@ -698,7 +705,7 @@ def test_smc_ict_concept_engine_no_indicators_and_signed_profit_r():
     assert "MathAbs(cur-openPrice)/riskDist" not in source
     assert "DFX_RISK_" in source  # original risk persisted across BE/trailing
     assert "score<needScore" in source
-    for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","A+ setup "]:
+    for gate in ["wick-rejection","HH/HL","LH/LL","waiting POI retest","liquidity draw only","no A+ setup","DFX A+ "]:
         assert gate in source, gate
 
 def test_ultra_engine_homma_wyckoff_profile_playbook_rotation():
