@@ -426,7 +426,11 @@ class MT5RemoteBridgeClient(
         try {
             val discoveryRequest = Request.Builder().url("$support/bridge/discovery")
                 .header("Accept", "application/json").get().build()
-            val discoveryBody = http.newCall(discoveryRequest).execute().use { response ->
+            // Render free tier cold start measured 18.1 s on 2026-12-27, far
+            // beyond the normal 5 s call timeout: discovery is the first
+            // hop of sign-in, so it gets the same 45 s wake budget as
+            // wakeRenderSupport() instead of failing BRIDGE_UNREACHABLE.
+            val discoveryBody = wakeClient().newCall(discoveryRequest).execute().use { response ->
                 JSONObject(response.body?.string().orEmpty()).also {
                     if (!response.isSuccessful) throw IllegalStateException("Render Support discovery returned HTTP ${response.code}.")
                 }
@@ -590,14 +594,17 @@ class MT5RemoteBridgeClient(
      * Wakes a sleeping Render free-tier instance. A cold start measured 17.1 s on 2026-12-06,
      * far beyond the normal 5 s call timeout, so this probe alone uses a 45 s budget.
      */
+    /** Cold-start budget for Render Support requests (see wakeRenderSupport). */
+    private fun wakeClient(): OkHttpClient = http.newBuilder()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS).build()
+
     suspend fun wakeRenderSupport(): HostHealth = withContext(Dispatchers.IO) {
         val url = renderSupportOrigin() + "/health"
         val started = System.currentTimeMillis()
-        val wakeClient = http.newBuilder()
-            .connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS).build()
+        val client = wakeClient()
         try {
-            wakeClient.newCall(Request.Builder().url(url).header("Accept", "application/json").get().build())
+            client.newCall(Request.Builder().url(url).header("Accept", "application/json").get().build())
                 .execute().use { response ->
                     HostHealth(url, response.code, System.currentTimeMillis() - started,
                         if (response.isSuccessful) "" else "HTTP ${response.code}")

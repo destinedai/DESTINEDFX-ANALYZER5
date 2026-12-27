@@ -3440,12 +3440,28 @@ def mt5_status_for_health():
     return active
 
 
+def _public_mt5_status():
+    # /health is unauthenticated on the public Funnel route: prove the
+    # terminal is authorized without publishing the full MT5 login or the
+    # raw log lines / filesystem path that contain it. The exact login stays
+    # on authenticated surfaces (/mt5/status, /v1/app/state) and in the
+    # internal discovery-registration payload.
+    status=mt5_status_for_health()
+    login=str(status.get('login') or '')
+    return {
+        'broker_login': bool(status.get('broker_login')),
+        'proven': bool(status.get('proven')),
+        'login': ('***'+login[-3:]) if len(login)>3 else ('***' if login else ''),
+        'server': str(status.get('server') or ''),
+        'account_mode': str(status.get('account_mode') or ''),
+    }
+
 @app.get('/health')
 def health():
     lease=main_bridge_lease_status()
     return {
         'status':'ok','health_schema':2,'bridge_role':BRIDGE_ROLE,
-        'mt5_status': {'broker_login': mt5_status_for_health()},
+        'mt5_status': {'broker_login': _public_mt5_status()},
         'wine_status': wine_status(),
         'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),

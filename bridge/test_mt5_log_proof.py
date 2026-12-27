@@ -37,10 +37,15 @@ def test_program_log_proof_and_health_utf16le(tmp_path, monkeypatch):
     assert 'authorized on Deriv-Demo' in proof['proof']
 
     client = TestClient(app.app, base_url='https://testserver')
-    status = client.get('/health').json()['mt5_status']['broker_login']
+    health = client.get('/health')
+    status = health.json()['mt5_status']['broker_login']
     assert status['broker_login'] is True
     assert status['proven'] is True
-    assert status['login'] == '202946319'
+    # /health is unauthenticated: login is masked and the raw log proof
+    # lines / path (which embed the full login) are never published.
+    assert status['login'] == '***319'
+    assert '202946319' not in health.text
+    assert 'proof' not in status and 'sync' not in status and 'log' not in status
     assert status['server'] == 'Deriv-Demo'
     assert status['account_mode'] == 'DEMO'
 

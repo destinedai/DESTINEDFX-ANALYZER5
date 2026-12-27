@@ -93,7 +93,8 @@ def test_save_two_accounts_and_switch_without_password(monkeypatch):
     assert health.status_code == 200
     status = health.json()['mt5_status']['broker_login']
     assert status['broker_login'] is True
-    assert status['login'] == '999888'
+    assert status['login'] == '***888'
+    assert '999888' not in health.text
     assert status['server'] == 'Exness-MT5Real'
     assert status['account_mode'] == 'LIVE'
     assert 'live-secret-2' not in health.text
