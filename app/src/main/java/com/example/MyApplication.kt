@@ -1,3 +1,4 @@
+
 package com.example
 
 import android.app.Application
@@ -233,11 +234,10 @@ class MyApplication : Application() {
                     val mode = pieces.lastOrNull().orEmpty()
                     val brand = pieces.dropLast(1).joinToString("_")
                     if (brand !in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) continue
-                    if (mode == "LIVE") {
-                        results += "$brand LIVE: startup pairing is disabled by policy."
-                        continue
-                    }
-                    if (mode != "DEMO") continue
+                    // DEMO and LIVE profiles both restore pairing/session on
+                    // startup; live trading still requires the typed
+                    // CONFIRM REAL TRADE authorization before START.
+                    if (mode !in setOf("DEMO", "LIVE")) continue
                     val client = runCatching {
                         com.example.data.trade.MT5RemoteBridgeClient(
                             secrets, profile, accountMode = mode, brokerBrand = brand,

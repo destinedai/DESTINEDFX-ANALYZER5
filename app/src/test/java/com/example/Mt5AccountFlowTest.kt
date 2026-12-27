@@ -1,3 +1,4 @@
+
 package com.example
 
 import androidx.compose.foundation.layout.Box
@@ -103,12 +104,16 @@ class Mt5AccountFlowTest {
             "Not supported yet — FBS sign-in is not available in DestinedFX yet.",
             mt5BrokerSupportNote("FBS", "DEMO"),
         )
-        listOf("DERIV", "EXNESS", "HFM", "FBS").forEach { brand ->
+        listOf("DERIV", "EXNESS", "HFM").forEach { brand ->
             assertEquals(
-                "Live not enabled yet — live trading stays off until demo proof passes.",
+                "Live account — real money. Use the exact server from your account; START requires typing CONFIRM REAL TRADE.",
                 mt5BrokerSupportNote(brand, "LIVE"),
             )
         }
+        assertEquals(
+            "Not supported yet — FBS sign-in is not available in DestinedFX yet.",
+            mt5BrokerSupportNote("FBS", "LIVE"),
+        )
         assertEquals(true, mt5ExactServerValid("Exness-MT5Trial10"))
         assertEquals(true, mt5ExactServerValid("  HFMarketsGlobal-Demo  "))
         assertEquals(false, mt5ExactServerValid(""))

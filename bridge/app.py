@@ -1,3 +1,4 @@
+
 import asyncio, signal, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
 import httpx
 import re
@@ -299,7 +300,13 @@ app.include_router(discovery_router)
 BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','SUPPORT' if os.getenv('RENDER_SERVICE_ID','').strip() else 'MAIN').strip().upper()
 if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
     raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')
-LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','false').strip().lower()=='true'
+# Live is enabled by default on the MAIN bridge (owner correction: live is
+# the main course, not blanket-disabled). Set LIVE_EXECUTION_ENABLED=false
+# only as an explicit operator kill switch. SUPPORT/Render stays off via
+# BRIDGE_ROLE=SUPPORT + its explicit false in render.yaml (discovery only).
+# Safety is per-session: exact live sign-in + typed CONFIRM REAL TRADE +
+# mode-mismatch refusal, enforced before any live START/order.
+LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','true').strip().lower()=='true'
 MAIN_BRIDGE_LEASE_FILE=os.getenv('MAIN_BRIDGE_LEASE_FILE','').strip()
 MAIN_BRIDGE_LEASE_TTL_SECONDS=75
 MAIN_REGISTRATION_TTL_SECONDS=75
@@ -344,17 +351,22 @@ def main_bridge_lease_status(now_epoch=None):
 
 
 def live_execution_enabled():
-    return bool(BRIDGE_ROLE=='MAIN' and LIVE_EXECUTION_CONFIGURED and main_bridge_lease_status().get('active'))
+    # The exclusive-host lease is only required when a lease file is
+    # configured (Codespaces Main). The destiny/InstaBox MAIN bridge has no
+    # lease file; requiring one there would blanket-block live.
+    return bool(BRIDGE_ROLE=='MAIN' and LIVE_EXECUTION_CONFIGURED and
+                (not MAIN_BRIDGE_LEASE_FILE or main_bridge_lease_status().get('active')))
 
 
 def require_main_live_execution():
-    # Unit/dev instances which are not configured for LIVE retain the existing
-    # DEMO compatibility path. A production Codespaces Main explicitly sets
-    # LIVE_EXECUTION_ENABLED=true and must hold the live registration lease.
-    if LIVE_EXECUTION_CONFIGURED and not live_execution_enabled():
+    # Live capability gate only: MAIN role + not explicitly disabled +
+    # lease (when configured). Per-session typed CONFIRM REAL TRADE and
+    # account-mode matching are enforced separately before START/orders.
+    if not live_execution_enabled():
+        code='LIVE_EXECUTION_DISABLED' if not LIVE_EXECUTION_CONFIGURED else 'MAIN_BRIDGE_LEASE_REQUIRED'
         raise HTTPException(503,detail={
-            'code':'MAIN_BRIDGE_LEASE_REQUIRED',
-            'message':'Codespaces Main Bridge is not registered as the active execution host; new LIVE entries are blocked',
+            'code':code,
+            'message':'Live execution is not available on this bridge host; new LIVE entries are blocked',
         })
 
 

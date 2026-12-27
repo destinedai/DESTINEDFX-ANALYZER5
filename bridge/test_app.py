@@ -1,3 +1,4 @@
+
 import io, os, time, uuid
 import jwt
 from concurrent.futures import ThreadPoolExecutor
@@ -3909,6 +3910,28 @@ def test_main_live_execution_requires_fresh_exclusive_local_lease(monkeypatch,tm
     assert app.live_execution_enabled() is True
     lease.write_text(app.json.dumps({'expires_at':time.time()-1,'last_heartbeat':'2026-12-04T12:00:00Z'}))
     assert app.live_execution_enabled() is False
+
+
+def test_live_enabled_on_main_without_lease_but_explicit_disable_and_support_block(monkeypatch):
+    # Destiny/InstaBox MAIN has no lease file: live capability is on by
+    # default there; typed CONFIRM REAL TRADE still gates each session
+    # (covered by live-challenge/authorization tests above).
+    monkeypatch.setattr(app,'BRIDGE_ROLE','MAIN')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',True)
+    monkeypatch.setattr(app,'MAIN_BRIDGE_LEASE_FILE','')
+    assert app.live_execution_enabled() is True
+    app.require_main_live_execution()  # must not raise
+    # Explicit operator kill switch blocks live entries.
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',False)
+    assert app.live_execution_enabled() is False
+    with pytest.raises(app.HTTPException):
+        app.require_main_live_execution()
+    # SUPPORT/Render (discovery only) can never execute live.
+    monkeypatch.setattr(app,'BRIDGE_ROLE','SUPPORT')
+    monkeypatch.setattr(app,'LIVE_EXECUTION_CONFIGURED',True)
+    assert app.live_execution_enabled() is False
+    with pytest.raises(app.HTTPException):
+        app.require_main_live_execution()
 
 
 def test_codespaces_discovery_url_is_bound_to_codespace_and_forwarded_port():

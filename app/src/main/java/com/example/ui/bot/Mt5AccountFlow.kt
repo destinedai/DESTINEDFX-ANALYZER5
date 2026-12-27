@@ -1,3 +1,4 @@
+
 package com.example.ui.bot
 
 import androidx.compose.foundation.background
@@ -80,14 +81,15 @@ fun mt5BotBrokerName(brand: String): String = when (brand.uppercase()) {
 /**
  * Honest per-broker/mode support wording shown in the picker and on the login
  * screen. Deriv demo and Exness demo (Exness-MT5Trial10) sign-in are proven;
- * HFM demo is not tested yet, FBS sign-in is not supported yet, and live is
- * not enabled yet for any broker. Labels only: every broker/mode stays
- * selectable and saved slots are untouched, so nothing here blocks a future
- * test or the eventual live enablement.
+ * HFM demo is not tested yet and FBS sign-in is not supported yet. Live is
+ * enabled: live sign-in uses the same path as demo, and START on a live
+ * account requires typing CONFIRM REAL TRADE for that exact account.
  */
 fun mt5BrokerSupportNote(brand: String, mode: String): String =
-    if (mode.uppercase() == "LIVE") {
-        "Live not enabled yet — live trading stays off until demo proof passes."
+    if (mode.uppercase() == "LIVE" && brand.uppercase() == "FBS") {
+        "Not supported yet — FBS sign-in is not available in DestinedFX yet."
+    } else if (mode.uppercase() == "LIVE") {
+        "Live account — real money. Use the exact server from your account; START requires typing CONFIRM REAL TRADE."
     } else when (brand.uppercase()) {
         "DERIV" -> "Demo tested — sign-in proven."
         "EXNESS" -> "Demo tested — Exness-MT5Trial10 sign-in proven. Use the exact server from your account."
@@ -195,7 +197,7 @@ fun Mt5AccountPickerScreen(
             }
         }
         Text(
-            if (selectedMode == "LIVE") "Live mode selected. Live is not enabled yet — live trading stays off until demo proof passes."
+            if (selectedMode == "LIVE") "Live mode selected — real money. Sign in with your live account, then START requires typing CONFIRM REAL TRADE."
             else "Demo mode selected. Use the demo account issued by your broker.",
             color = if (selectedMode == "LIVE") WarningAmber else TextSecondary,
             fontSize = 10.sp,

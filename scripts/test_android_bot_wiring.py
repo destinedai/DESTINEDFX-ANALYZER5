@@ -1,3 +1,4 @@
+
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,16 +59,15 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
 
 
 
-def test_startup_pairing_never_creates_or_recovers_live_pairings():
+def test_startup_pairing_restores_demo_and_live_pairings():
+    # Live is enabled: startup pairing/session restore applies to LIVE
+    # profiles too. Typed CONFIRM REAL TRADE still gates live START.
     startup = APPLICATION.split("private fun validateSavedBridgePairingsOnStartup", 1)[1].split(
         "suspend fun pingManagedMt5HostActivity", 1
     )[0]
-    live_guard_start = startup.index('if (mode == "LIVE")')
-    client_construction = startup.index("val client = runCatching", live_guard_start)
-    live_guard = startup[live_guard_start:client_construction]
-    assert 'results += "$brand LIVE: startup pairing is disabled by policy."' in live_guard
-    assert "continue" in live_guard
-    assert live_guard_start < startup.index("client.autoPair(deviceId)")
+    assert "startup pairing is disabled by policy" not in startup
+    assert 'if (mode !in setOf("DEMO", "LIVE")) continue' in startup
+    assert startup.index('setOf("DEMO", "LIVE")') < startup.index("client.autoPair(deviceId)")
 
 
 def test_mt5_dashboard_start_sends_auto_market_watch_scan_not_a_phone_selected_symbol():
