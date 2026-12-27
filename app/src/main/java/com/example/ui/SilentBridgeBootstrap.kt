@@ -36,7 +36,9 @@ fun SilentBridgeBootstrap(viewModel: DestinedFXViewModel, content: @Composable (
                 mode !in setOf("DEMO", "LIVE")) return "unsupported profile"
             val profile = "${brand}_${mode}"
             if (!secrets.saveManagedMT5ServiceUrl(link.origin)) return "url save failed"
-            if (!viewModel.adoptVerifiedMt5AccountProfile(brand, mode)) return "profile select failed"
+            // Adopt the profile only after the terminal verifies connected
+            // below: a failed restore/discovery must not move the selected
+            // account away from the session actually signed in.
             if (link.login.isNotBlank() && link.server.isNotBlank()) {
                 secrets.saveManagedMT5Profile(profile, link.login, link.server, "MASTER", "", false)
             }
@@ -64,6 +66,9 @@ fun SilentBridgeBootstrap(viewModel: DestinedFXViewModel, content: @Composable (
                     snapshot = client.state()
                 }
                 if (!snapshot.connected) return snapshot.connectionWarning
+                if (!viewModel.adoptVerifiedMt5AccountProfile(brand, mode)) {
+                    return "profile select failed"
+                }
                 runCatching { client.rotateLightningPairingToken() }
                 viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
                 null
@@ -75,14 +80,28 @@ fun SilentBridgeBootstrap(viewModel: DestinedFXViewModel, content: @Composable (
         }
 
         suspend fun savedLinkOrNull(): LightningPairingLink? {
-            val profile = "${secrets.getSelectedMT5BrokerBrand()}_${secrets.getSelectedMT5Mode()}"
             val savedUrl = secrets.getManagedMT5ServiceUrl()
-            val savedToken = secrets.getMT5BridgeAccountAppToken(profile)
-            if (savedToken.isBlank() || !MT5RemoteBridgeClient.isLightningBridgeOrigin(savedUrl)) return null
-            return LightningPairingLink(savedUrl, savedToken,
-                secrets.getSelectedMT5BrokerBrand(), secrets.getSelectedMT5Mode(),
-                secrets.getManagedMT5AccountLogin(profile),
-                secrets.getManagedMT5AccountServer(profile), savedUrl)
+            if (!MT5RemoteBridgeClient.isLightningBridgeOrigin(savedUrl)) return null
+            // Restart restore must find the paired session even when the
+            // persisted selected brand/mode drifted from it.
+            val paired = MT5_SESSION_BRANDS.flatMap { brand ->
+                listOf("DEMO", "LIVE").map { mode -> brand to mode }
+            }.sortedWith(
+                compareByDescending<Pair<String, String>> {
+                    it.first == secrets.getSelectedMT5BrokerBrand() &&
+                        it.second == secrets.getSelectedMT5Mode()
+                }
+            )
+            for ((brand, mode) in paired) {
+                val profile = "${brand}_$mode"
+                val savedToken = secrets.getMT5BridgeAccountAppToken(profile)
+                if (savedToken.isBlank()) continue
+                return LightningPairingLink(savedUrl, savedToken,
+                    brand, mode,
+                    secrets.getManagedMT5AccountLogin(profile),
+                    secrets.getManagedMT5AccountServer(profile), savedUrl)
+            }
+            return null
         }
 
         suspend fun discoverOnce(): String? {

@@ -273,12 +273,15 @@ private fun MT5RemoteBridgeClient.Snapshot.isReviewReady(): Boolean =
         positions != null && closedDeals != null
 
 private fun money(value: Double, currency: String): String {
+    // A malformed payload must never render "NaN" as money.
+    if (!value.isFinite()) return "-"
     val sign = if (value > 0) "+" else if (value < 0) "-" else ""
     return "$sign${String.format(Locale.US, "%,.2f", kotlin.math.abs(value))} $currency".trim()
 }
 
 private fun price(value: Double?): String =
-    value?.let { String.format(Locale.US, if (it >= 100) "%.2f" else "%.5f", it) } ?: "-"
+    value?.takeIf { it.isFinite() }
+        ?.let { String.format(Locale.US, if (it >= 100) "%.2f" else "%.5f", it) } ?: "-"
 
 private fun pnlColor(value: Double): Color = when {
     value > 0 -> ProfitGreen
@@ -350,9 +353,30 @@ fun TradeReviewTab(
     },
 ) {
     val selectedBotMode = viewModel.selectedMt5Mode.value.uppercase()
-    var selectedMode by remember(selectedBotMode) { mutableStateOf(selectedBotMode) }
-    var liveState by remember { mutableStateOf<ModeState>(ModeState.Loading) }
-    var demoState by remember { mutableStateOf<ModeState>(ModeState.Loading) }
+    // Open on the mode that is actually signed in: after a DEMO login the
+    // Review must not open on an empty REAL "login to see" prompt (or the
+    // reverse), even if the persisted Bot selection drifted.
+    var selectedMode by remember(selectedBotMode) {
+        mutableStateOf(tradeReviewInitialMode(selectedBotMode, viewModel.pairedMt5Modes()))
+    }
+    // Seed from the live Bot monitor snapshot (the session login just
+    // verified) so Review recognises the login immediately instead of
+    // waiting on a fresh terminal round trip.
+    fun cachedState(mode: String): ModeState {
+        val snapshot = viewModel.managedMt5BridgeSnapshot.value ?: return ModeState.Loading
+        if (snapshot.actualAccountMode.uppercase() != mode || !snapshot.isReviewReady()) {
+            return ModeState.Loading
+        }
+        return ModeState.Ready(
+            snapshot,
+            TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
+            TradeReviewCalculator.summarizeAll(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
+            viewModel.selectedMt5BrokerBrand.value.ifBlank { "MT5" },
+            mode,
+        )
+    }
+    var liveState by remember { mutableStateOf<ModeState>(cachedState("LIVE")) }
+    var demoState by remember { mutableStateOf<ModeState>(cachedState("DEMO")) }
     var refreshTick by remember { mutableStateOf(0L) }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -360,22 +384,35 @@ fun TradeReviewTab(
         // Wrap in Result so a timeout (outer null) is distinguishable from a
         // loader that legitimately returned "no paired login" (inner null):
         // a slow terminal is an error to retry, not a logged-out account.
+        // 10s budget: a Funnel round trip plus a possible pairing refresh
+        // routinely exceeds 3s, and a short budget turned a signed-in
+        // account into a permanent error. The refresh loop keeps retrying.
         val loaded = try {
-            withTimeoutOrNull(3_000L) { Result.success(loadSnapshot(mode)) }
+            withTimeoutOrNull(10_000L) { Result.success(loadSnapshot(mode)) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
+            // Keep showing the verified session's trades while reconnecting
+            // instead of replacing them with an error or a login prompt.
+            cachedState(mode).takeIf { it is ModeState.Ready }?.let { return it }
             return ModeState.Error(
                 "Couldn't load Trade Review: ${e.message ?: "terminal request failed"}. Tap refresh to retry."
             )
-        } ?: return ModeState.Error(
-            "Trade Review timed out waiting for the terminal. Tap refresh to retry."
-        )
+        } ?: run {
+            cachedState(mode).takeIf { it is ModeState.Ready }?.let { return it }
+            return ModeState.Error(
+                "Trade Review timed out waiting for the terminal. Tap refresh to retry."
+            )
+        }
         val snapshot = loaded.getOrNull() ?: return ModeState.NotLoggedIn
         if (!snapshot.isReviewReady()) {
             // A snapshot carrying a login that is offline/invalid is a load
-            // error, not "not logged in" and not an empty trade list.
-            if (snapshot.actualLogin.isBlank()) return ModeState.NotLoggedIn
+            // error, not "not logged in" and not an empty trade list. The
+            // same holds when this phone holds a paired session for the
+            // mode but the terminal has not reported its account yet.
+            if (snapshot.actualLogin.isBlank() && mode !in viewModel.pairedMt5Modes()) {
+                return ModeState.NotLoggedIn
+            }
             return ModeState.Error(
                 if (!snapshot.connected || !snapshot.terminalConnected)
                     "MT5 terminal is offline for this account. Reconnecting automatically — tap refresh to retry."

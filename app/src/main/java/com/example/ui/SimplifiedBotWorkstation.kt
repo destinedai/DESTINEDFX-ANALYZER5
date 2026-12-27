@@ -1075,7 +1075,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         val mode = mt5Mode
                         val profile = "${brand}_$mode"
                         try {
-                            viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
+                            // Do NOT adopt the profile before verification: a
+                            // wrong password must not move the selected
+                            // account away from the session that is actually
+                            // signed in (Trade Review then said "login to
+                            // see" for a logged-in user).
                             viewModel.selectBroker(BrokerType.forBrand(brand))
                             broker = BrokerType.forBrand(brand)
                             val client = mt5Client(profile, mode, brand)
@@ -1116,6 +1120,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                             }
                             mt5Snapshot = snapshot
                             mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                            if (snapshot.actualLogin == typedLogin) {
+                                // Terminal verified this exact login: now the
+                                // selected profile follows it everywhere.
+                                viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
+                            }
                             viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
                             val deadline = System.currentTimeMillis() + 10_000L
                             while (System.currentTimeMillis() < deadline) {
@@ -1124,6 +1133,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 snapshot = runCatching { client.state() }.getOrElse { snapshot }
                                 mt5Snapshot = snapshot
                                 mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                            }
+                            if (snapshot.actualLogin == typedLogin) {
+                                viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                             }
                             if (snapshot.connected && snapshot.terminalOnline) {
                                 login = typedLogin
@@ -1170,6 +1182,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 ui = tradingUi,
                 busy = busy,
                 message = message,
+                selectedMode = mt5Mode,
                 onPoll = {
                     val client = bridge
                     if (client != null) {

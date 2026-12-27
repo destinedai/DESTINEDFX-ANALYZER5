@@ -83,6 +83,41 @@ internal const val LIVE_TYPED_CONFIRMATION_PHRASE = "CONFIRM REAL TRADE"
 internal fun isExactLiveTypedConfirmation(typed: String, challengePhrase: String): Boolean =
     typed == LIVE_TYPED_CONFIRMATION_PHRASE && challengePhrase == LIVE_TYPED_CONFIRMATION_PHRASE
 
+/** Brands that can hold a paired MT5 session slot, in picker order. */
+internal val MT5_SESSION_BRANDS = listOf("DERIV", "EXNESS", "HFM", "FBS", "XS")
+
+/**
+ * Paired session profiles for [mode], selected brand first. Trade Review
+ * must recognise the session the user actually logged into even when the
+ * persisted selected brand/mode drifted (failed login attempt, picker
+ * browsing, restart): a paired token under another brand of the same mode
+ * is still that mode's signed-in account, never "login to see".
+ */
+internal fun mt5PairedProfileCandidates(
+    selectedBrand: String,
+    mode: String,
+    pairedProfiles: Set<String>,
+): List<Pair<String, String>> {
+    val normalizedMode = if (mode.uppercase() == "DEMO") "DEMO" else "LIVE"
+    val brands = (listOf(selectedBrand.trim().uppercase()) + MT5_SESSION_BRANDS).distinct()
+    return brands
+        .map { brand -> brand to "${brand}_$normalizedMode" }
+        .filter { (_, profile) -> profile in pairedProfiles }
+}
+
+/**
+ * Mode Trade Review opens on: the Bot-selected mode when it has a paired
+ * session, otherwise the other mode when only it is signed in (login in
+ * DEMO must not open Review on an empty REAL prompt, and vice versa).
+ * With no session at all the selected mode stands, so the login prompt
+ * matches the Bot tab.
+ */
+internal fun tradeReviewInitialMode(selectedMode: String, pairedModes: Set<String>): String {
+    val selected = if (selectedMode.uppercase() == "DEMO") "DEMO" else "LIVE"
+    if (selected in pairedModes || pairedModes.isEmpty()) return selected
+    return if (selected == "DEMO") "LIVE" else "DEMO"
+}
+
 /**
  * Builds the START configuration from the user's Bot selections exactly as
  * chosen (symbol/strategy/timeframe/risk/lot). Nothing is substituted:
@@ -588,32 +623,86 @@ open class DestinedFXViewModel(
         startManagedMt5BridgeMonitor(client, profile, mode)
     }
 
+    /** Modes ("DEMO"/"LIVE") that currently hold a paired MT5 session on this phone. */
+    fun pairedMt5Modes(): Set<String> {
+        if (isPreview) return emptySet()
+        val secrets = app.secretsManager
+        if (!secrets.isSecureStorageAvailable) return emptySet()
+        return setOf("DEMO", "LIVE").filter { mode ->
+            MT5_SESSION_BRANDS.any { brand ->
+                secrets.getMT5BridgeAccountAppToken("${brand}_$mode").isNotBlank()
+            }
+        }.toSet()
+    }
+
     /**
-     * Reads the verified MT5 state for one account mode using that mode's own paired profile.
-     * Returns null when the mode has no paired login, so Real and Demo data are never mixed.
+     * Reads the verified MT5 state for one account mode using that mode's own
+     * paired profile, so Real and Demo data are never mixed. Returns null
+     * ONLY when the mode has no paired login at all. A paired session that
+     * cannot be read (terminal unreachable, not configured, mode mismatch)
+     * throws, so Trade Review shows a reconnecting error with retry instead
+     * of telling a signed-in user to log in. The paired profile is found
+     * across brands, so a drifted selected brand/mode after login, logout
+     * browsing or restart still recognises the signed-in session.
      */
     suspend fun fetchMt5SnapshotForMode(mode: String): MT5RemoteBridgeClient.Snapshot? {
         if (isPreview) return null
         val normalized = if (mode.uppercase() == "DEMO") "DEMO" else "LIVE"
-        val brand = selectedMt5BrokerBrand.value
-        val profile = "${brand}_${normalized}"
         val secrets = app.secretsManager
-        if (!secrets.isSecureStorageAvailable || secrets.getMT5BridgeAccountAppToken(profile).isBlank()) return null
-        val client = MT5RemoteBridgeClient(
-            secrets, profile, { AppSecurityGuard.authorizeSensitiveAction() },
-            accountMode = normalized, brokerBrand = brand, modeArmingPolicy = app.modeArmingPolicy,
-            managementIdentityAssertionProvider = { issueBridgeIdentityAssertion() }
-        )
-        if (!client.managedConfigured() || !client.hasPairing()) return null
-        val snapshot = try {
-            withContext(Dispatchers.IO) { client.state() }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return null
+        if (!secrets.isSecureStorageAvailable) {
+            throw IllegalStateException("Secure storage is unavailable on this phone. Restart the app and try again.")
         }
-        if (normalized == selectedMt5Mode.value.uppercase()) _managedMt5BridgeSnapshot.value = snapshot
-        return snapshot.takeIf { it.actualAccountMode.uppercase() == normalized }
+        val pairedProfiles = MT5_SESSION_BRANDS
+            .map { brand -> "${brand}_$normalized" }
+            .filter { profile -> secrets.getMT5BridgeAccountAppToken(profile).isNotBlank() }
+            .toSet()
+        val candidates = mt5PairedProfileCandidates(
+            selectedMt5BrokerBrand.value, normalized, pairedProfiles,
+        )
+        if (candidates.isEmpty()) return null
+        var lastError: Exception? = null
+        for ((brand, profile) in candidates) {
+            val client = MT5RemoteBridgeClient(
+                secrets, profile, { AppSecurityGuard.authorizeSensitiveAction() },
+                accountMode = normalized, brokerBrand = brand, modeArmingPolicy = app.modeArmingPolicy,
+                managementIdentityAssertionProvider = { issueBridgeIdentityAssertion() }
+            )
+            if (!client.managedConfigured() || !client.hasPairing()) {
+                lastError = IllegalStateException(
+                    "MT5 terminal is reconnecting for this account. Tap refresh to retry."
+                )
+                continue
+            }
+            val snapshot = try {
+                withContext(Dispatchers.IO) { client.state() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+            if (snapshot.actualAccountMode.uppercase() != normalized) {
+                lastError = IllegalStateException(
+                    "Terminal account mode does not match the selected $normalized account. " +
+                        "Open the Bot tab and check the signed-in account."
+                )
+                continue
+            }
+            if (snapshot.actualLogin.isNotBlank() &&
+                (brand != selectedMt5BrokerBrand.value || normalized != selectedMt5Mode.value.uppercase())
+            ) {
+                // The signed-in session is the truth: align the selected
+                // profile to it so Bot, Analyzer and Review agree.
+                adoptVerifiedMt5AccountProfile(brand, normalized)
+            }
+            if (normalized == selectedMt5Mode.value.uppercase()) {
+                _managedMt5BridgeSnapshot.value = snapshot
+            }
+            return snapshot
+        }
+        throw lastError ?: IllegalStateException(
+            "Couldn't load Trade Review from the terminal. Tap refresh to retry."
+        )
     }
 
     private fun selectedModeBridgeClientOrNull(): Pair<MT5RemoteBridgeClient, String>? {

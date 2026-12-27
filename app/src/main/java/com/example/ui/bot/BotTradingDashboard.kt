@@ -178,6 +178,20 @@ internal fun botStartNeedsLiveConfirm(mode: String, liveAuthorized: Boolean): Bo
     mode.equals("LIVE", ignoreCase = true) && !liveAuthorized
 
 /**
+ * Either signal being LIVE requires the typed confirmation: a snapshot
+ * whose account mode is momentarily blank must not let a selected-LIVE
+ * profile START without the confirm dialog (the command gate would block
+ * it with no way to confirm from that tap).
+ */
+internal fun botStartNeedsLiveConfirm(
+    selectedMode: String,
+    actualMode: String,
+    liveAuthorized: Boolean,
+): Boolean =
+    (selectedMode.equals("LIVE", ignoreCase = true) ||
+        actualMode.equals("LIVE", ignoreCase = true)) && !liveAuthorized
+
+/**
  * START/CONTINUE need a live terminal: while OFFLINE the tap could only fail
  * (or queue against a stale session), so the buttons stay disabled until
  * reconnect. STOP is deliberately not gated this way — stopping must always
@@ -424,6 +438,7 @@ fun BotTradingDashboard(
     ui: BotTradingUi,
     busy: Boolean = false,
     message: String? = null,
+    selectedMode: String = "",
     initialTab: BotTab = BotTab.QUOTES,
     initialShowTicket: Boolean = false,
     previewBanner: String? = null,
@@ -454,7 +469,11 @@ fun BotTradingDashboard(
     val scope = rememberCoroutineScope()
     var tab by remember(initialTab) { mutableStateOf(initialTab) }
     var showTicket by remember(initialShowTicket) { mutableStateOf(initialShowTicket) }
-    var historyRows by remember(ui.account.login) { mutableStateOf(ui.history) }
+    // History is per account: mode+login+server, so switching DEMO<->REAL
+    // (or broker) never leaks the previous account's rows into HISTORY.
+    var historyRows by remember(ui.account.mode, ui.account.login, ui.account.server) {
+        mutableStateOf(ui.history)
+    }
     var historyLoading by remember { mutableStateOf(false) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var closingTicket by remember { mutableStateOf<String?>(null) }
@@ -582,7 +601,7 @@ fun BotTradingDashboard(
         ) {
             Button(
                 onClick = {
-                    if (botStartNeedsLiveConfirm(ui.account.mode, ui.account.liveAuthorized)) {
+                    if (botStartNeedsLiveConfirm(selectedMode, ui.account.mode, ui.account.liveAuthorized)) {
                         liveConfirmText = ""
                         showLiveConfirm = true
                     } else {

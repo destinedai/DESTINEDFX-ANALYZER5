@@ -259,7 +259,7 @@ fun Mt5AccountPickerScreen(
                     Text("${mt5BotBrokerName(slot.broker)} ${slot.accountMode}",
                         color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (saved) "Login ${slot.login} · ${slot.server.ifBlank { "server not saved" }}"
+                        if (saved) "Login ••••${slot.login.takeLast(4)} · ${slot.server.ifBlank { "server not saved" }}"
                         else "Not signed in",
                         color = if (saved) TextSecondary else TextMuted,
                         fontSize = 10.sp,
@@ -504,7 +504,10 @@ fun Mt5BrokerLoginScreen(
         message?.let {
             Text(
                 it,
-                color = if (it.contains("Wrong", true) || it.contains("failed", true)) LossRed else WarningAmber,
+                color = if (it.contains("Wrong", true) || it.contains("failed", true) ||
+                    it.contains("not matched", true) || it.contains("does not match", true) ||
+                    it.contains("not supported", true) || it.contains("different account", true)
+                ) LossRed else WarningAmber,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.testTag("mt5_login_message"),
