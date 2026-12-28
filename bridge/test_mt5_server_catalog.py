@@ -80,3 +80,26 @@ def test_readable_legacy_catalogue_labels_still_searchable_by_mode(tmp_path):
     assert search_mt5_servers("FBS", "PAPER", "FBS", terminal_root=tmp_path) == []
     assert search_mt5_servers("FBS", "DEMO", "x" * 97, terminal_root=tmp_path) == []
     assert search_mt5_servers("x" * 65, "DEMO", "x" * 65, terminal_root=tmp_path) == []
+
+
+def test_fbs_numbered_real_servers_are_mt4_only():
+    from mt5_server_catalog import is_mt4_only_server
+
+    for n in range(1, 11):
+        assert is_mt4_only_server("FBS", f"FBS-Real-{n}")
+        assert is_mt4_only_server("FBS", f"FBSTradingSeychelles-Real-{n}")
+    assert is_mt4_only_server("FBS", "FBS-Real-5")
+    assert is_mt4_only_server("fbs", "fbs-real-5")
+    assert is_mt4_only_server("FBS", "FBSOceania-Real-19")
+    assert is_mt4_only_server("FBS", "FBSTradestone-Real-1")
+    assert is_mt4_only_server("FBS", "FBSInc2-Real-19")
+    assert is_mt4_only_server("FBS", "FBSInc2-Demo2")
+    # Typed number beyond measured catalogue: same MT4 naming pattern.
+    assert is_mt4_only_server("FBS", "FBS-Real-11")
+    # MT5 / both-platform labels and other brokers never match.
+    for label in ("FBS-Real", "FBS-Demo", "FBSTradingSeychelles-Real",
+                  "FBSTradingSeychelles-Demo", "FBSOceania-Real",
+                  "FBSTradestone-Real", "FBSTradestone-Demo"):
+        assert not is_mt4_only_server("FBS", label), label
+    assert not is_mt4_only_server("DERIV", "FBS-Real-5")
+    assert not is_mt4_only_server("FBS", "")

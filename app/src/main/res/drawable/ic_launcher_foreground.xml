@@ -2,7 +2,7 @@
 <!-- DestinedFX robot icon. 17% inset keeps the full artwork (robot, candles,
      arrow, DestinedFX/Bot text) inside the adaptive-icon safe zone so circle,
      squircle and rounded masks never crop it. The bitmap is the robot artwork
-     in golden_d_emblem.png (kept name so this builds before/after binary swap). -->
+     in destinedfx_robot_icon.png (kept name so this builds before/after binary swap). -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/golden_d_emblem"
+    android:drawable="@drawable/destinedfx_robot_icon"
     android:inset="17%" />

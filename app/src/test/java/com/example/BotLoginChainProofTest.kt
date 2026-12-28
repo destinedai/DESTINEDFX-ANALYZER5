@@ -72,14 +72,18 @@ class BotLoginChainProofTest {
             friendlyMt5LoginError(MT5RemoteBridgeClient.BridgeHttpException(401, "WRONG_CREDENTIALS")),
         )
         assertEquals(
-            "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in.",
+            "Terminal account or server did not match this MT5 sign-in. Open ACCOUNT > SWITCH ACCOUNT, then sign in.",
             friendlyMt5LoginError(
                 IllegalStateException("MT5_ACCOUNT_PROFILE_MISMATCH: selected login/server differs"),
             ),
         )
-        val reconnect = friendlyMt5LoginError(IllegalStateException("BRIDGE_UNREACHABLE: host down"))
-        assertTrue(reconnect.startsWith("Reconnecting"))
-        assertFalse(reconnect.contains("BRIDGE", true))
+        val unreachable = friendlyMt5LoginError(
+            IllegalStateException("BRIDGE_UNREACHABLE: host down"),
+            brand = "DERIV", server = "Deriv-Demo", mode = "DEMO",
+        )
+        assertTrue(unreachable.startsWith("Sign-in service unreachable for Deriv Demo"))
+        assertTrue(unreachable.contains("BRIDGE_UNREACHABLE"))
+        assertFalse(unreachable.contains("Reconnecting"))
     }
 
     private fun snapshot(broker: String, mode: String, server: String): MT5RemoteBridgeClient.Snapshot {

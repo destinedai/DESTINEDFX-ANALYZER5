@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.broker.LoginMode
 import com.example.data.broker.Mt5ServerCatalog
+import com.example.data.broker.TradingPlatform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,5 +65,52 @@ class Mt5ServerCatalogTest {
         assertTrue(Mt5ServerCatalog.contains("HFM", "hfmARketsGlobal-Live1"))
         assertFalse(Mt5ServerCatalog.contains("FBS", "HFMarketsGlobal-Live1"))
         assertEquals("XSFintech-DEMO", Mt5ServerCatalog.sourceFor("XS", "xsfintech-demo")?.label)
+    }
+
+    @Test
+    fun fbsNumberedRealServersAreCataloguedMt4Only() {
+        val mt4Live = Mt5ServerCatalog.labelsForMode("FBS", LoginMode.LIVE, TradingPlatform.MT4)
+        (1..10).forEach { n ->
+            assertTrue("FBS-Real-$n", mt4Live.contains("FBS-Real-$n"))
+            assertTrue("FBSTradingSeychelles-Real-$n",
+                mt4Live.contains("FBSTradingSeychelles-Real-$n"))
+            assertTrue(Mt5ServerCatalog.isMt4OnlyServer("FBS", "FBS-Real-$n"))
+        }
+        assertTrue(mt4Live.contains("FBS-Real-5"))
+        assertTrue(mt4Live.contains("FBSOceania-Real-19"))
+        assertTrue(mt4Live.contains("FBSTradestone-Real-1"))
+        assertTrue(mt4Live.contains("FBSInc2-Real-19"))
+        assertTrue(
+            Mt5ServerCatalog.labelsForMode("FBS", LoginMode.DEMO, TradingPlatform.MT4)
+                .contains("FBSInc2-Demo2")
+        )
+        // MT5 picker (default) never offers an MT4-only server.
+        val mt5Live = Mt5ServerCatalog.labelsForMode("FBS", LoginMode.LIVE)
+        assertTrue(mt5Live.contains("FBS-Real"))
+        assertFalse(mt5Live.any { Mt5ServerCatalog.isMt4OnlyServer("FBS", it) })
+        // Unnumbered / both-platform demo labels are not MT4-only.
+        assertFalse(Mt5ServerCatalog.isMt4OnlyServer("FBS", "FBS-Real"))
+        assertFalse(Mt5ServerCatalog.isMt4OnlyServer("FBS", "FBS-Demo"))
+        assertFalse(Mt5ServerCatalog.isMt4OnlyServer("FBS", "FBSTradingSeychelles-Demo"))
+        // Typed numbered label beyond the measured catalogue still gets
+        // the exact MT4 platform block, without being catalogued as valid.
+        assertTrue(Mt5ServerCatalog.isMt4OnlyServer("FBS", "FBS-Real-11"))
+        assertFalse(Mt5ServerCatalog.allLabels().contains("FBS-Real-11"))
+        // Brand-scoped: another broker's label is not FBS-classified.
+        assertFalse(Mt5ServerCatalog.isMt4OnlyServer("DERIV", "FBS-Real-5"))
+    }
+
+    @Test
+    fun everyBrokerModeHasMt5ServersAndNoMt4OnlyInMt5List() {
+        listOf("FBS", "EXNESS", "HFM", "DERIV", "XS").forEach { brand ->
+            listOf(LoginMode.DEMO, LoginMode.LIVE).forEach { mode ->
+                val mt5 = Mt5ServerCatalog.labelsForMode(brand, mode, TradingPlatform.MT5)
+                assertTrue("$brand $mode MT5 servers", mt5.isNotEmpty())
+                assertFalse("$brand $mode MT4 leak",
+                    mt5.any { Mt5ServerCatalog.isMt4OnlyServer(brand, it) })
+                // Default labelsForMode is the MT5 list.
+                assertEquals(mt5, Mt5ServerCatalog.labelsForMode(brand, mode))
+            }
+        }
     }
 }

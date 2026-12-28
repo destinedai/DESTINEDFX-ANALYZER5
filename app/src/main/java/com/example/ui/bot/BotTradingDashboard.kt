@@ -119,6 +119,7 @@ data class BotAccountUi(
     val tickValue: Double? = null,
     val requiredMargin: Double? = null,
     val sizingReason: String = "",
+    val connectionReason: String = "",
 )
 
 data class BotQuoteUi(
@@ -329,6 +330,9 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
             tickValue = snapshot.raw.optJSONObject("sizing")?.optDouble("tick_value")?.takeIf { it.isFinite() && it > 0.0 },
             requiredMargin = snapshot.raw.optJSONObject("sizing")?.optDouble("required_margin")?.takeIf { it.isFinite() && it > 0.0 },
             sizingReason = snapshot.raw.optJSONObject("sizing")?.optString("reason").orEmpty(),
+            connectionReason = com.example.data.trade.maskedMt5ErrorDetail(
+                snapshot.connectionErrorCode.ifBlank { snapshot.connectionWarning }
+            ),
         ),
         positions = positions,
         history = botHistoryFromSnapshot(snapshot),
@@ -537,8 +541,10 @@ fun BotTradingDashboard(
         }
         if (!ui.account.connected) {
             Text(
-                "Reconnecting… MT5 reconnects automatically when the terminal is back. " +
-                    "Your account, positions and settings are safe.",
+                "Not connected" +
+                    ui.account.connectionReason.takeIf { it.isNotBlank() }
+                        ?.let { ": $it" }.orEmpty() +
+                    ". Your account, positions and settings are safe.",
                 color = WarningAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.testTag("bot_reconnecting"),
             )

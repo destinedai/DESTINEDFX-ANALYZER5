@@ -306,7 +306,13 @@ def test_login_persists_profile_only_after_bridge_verifies_and_fbs_signs_in():
     # custom exact server, save, SIGN IN), locked only while busy.
     assert ACCOUNT_FLOW.count("enabled = !busy") >= 5
     assert "PasswordVisualTransformation()" in ACCOUNT_FLOW
-    assert '"FBS" -> "Demo tested' in ACCOUNT_FLOW
+    # No tested/not-tested labels in the login UI; exact-server guidance only.
+    assert "Demo tested" not in ACCOUNT_FLOW
+    assert "Not tested yet" not in ACCOUNT_FLOW
+    assert "mt5_platform_${value.name.lowercase()}" in ACCOUNT_FLOW
+    assert "mt5PlatformBlockMessage" in ACCOUNT_FLOW
+    assert "PLATFORM_MT4_UNSUPPORTED" in BRIDGE_CLIENT
+    assert "Reconnecting…" not in WORKSTATION.split("internal fun friendlyMt5LoginError", 1)[1].split("private fun LoginField", 1)[0].replace('generic "Reconnecting…"', "")
     # Exact masked connect error: managed job error (SERVER_NOT_FOUND /
     # servers.dat) surfaces first in state() and maps to the exact human
     # message, with login IDs masked; definitive errors are not retried.

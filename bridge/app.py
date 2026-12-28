@@ -35,7 +35,7 @@ except Exception:
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
-from mt5_server_catalog import catalogue_status, search_mt5_servers
+from mt5_server_catalog import catalogue_status, is_mt4_only_server, search_mt5_servers
 from servers_dat_import import (
     MAX_SERVERS_DAT_BYTES, MIN_SERVERS_DAT_BYTES, ServersDatImportError,
     catalogue_paths, install_servers_dat, validate_servers_dat,
@@ -2952,6 +2952,10 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
     if not x.consent or x.access_type not in ('MASTER','INVESTOR') or x.account_mode not in (None,'DEMO','LIVE') or not x.login.isdigit() or not 1 <= len(x.login) <= 20 or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',x.server) or any(ord(ch)<32 or ord(ch)==127 for ch in x.password): raise HTTPException(422,'Consent, account number, exact server name, account mode, and valid access_type are required')
     brand=x.broker_brand.strip().upper()
     if brand not in ('FBS','EXNESS','ICMARKETS','HFM','DERIV','XS'): raise HTTPException(422,'A verified supported broker brand is required; UNKNOWN profiles must be revoked and re-enrolled')
+    # Platform gate before catalogue seeding, credential checks or storage:
+    # terminal is MT5 (Wine); an MT4-only server (e.g. FBS-Real-5) can never
+    # sign in to it. Exact error, password neither stored nor sent onward.
+    if is_mt4_only_server(brand,x.server): raise HTTPException(422,detail={'code':'PLATFORM_MT4_UNSUPPORTED','message':f'{x.server} is an MT4 server and the DestinedFX terminal is MT5; an MT4 account cannot sign in here. Use an MT5 account and its exact server. Password was not stored or sent.'})
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -3281,7 +3285,7 @@ def worker_update(job_id:str,x:WorkerUpdate,authorization:str|None=Header(defaul
     require_worker_identity(worker,x.worker_id)
     if x.status not in ('PROVISIONING','AUTHENTICATING','READY','FAILED','REVOKED'): raise HTTPException(422,'Invalid provisioning status')
     code=(x.error_code or '')[:64]
-    safe_messages={'terminal_auth_failed':'Terminal authentication failed','bridge_unavailable':'Bridge unavailable','terminal_launch_failed':'Terminal launch failed','WRONG_CREDENTIALS':'Terminal rejected the supplied credentials','INVALID_ACCOUNT':'The broker rejected the account number','ACCOUNT_OR_SERVER_MISMATCH':'Terminal account or server did not match the requested identity','NO_CONNECTION':'Terminal could not connect to the broker','SERVER_NOT_FOUND':'Terminal could not find the requested server','ACCOUNT_DISABLED':'Broker reported the account as disabled','TERMINAL_VERSION_UNSUPPORTED':'The terminal or broker version is unsupported','LOGIN_FAILED_UNCLASSIFIED':'Terminal login failed for an unclassified reason; review current terminal logs','TERMINAL_LAUNCH_FAILED':'Terminal launch or service control failed','TERMINAL_OWNERSHIP_UNVERIFIED':'Terminal could not be stopped; operator review is required','REVOKE_PROCESS_NOT_TERMINATED':'Terminal could not be stopped during account revocation','TERMINAL_BUSY':'The terminal already has an active account job','TERMINAL_OFFLINE':'Terminal is offline','EA_OFFLINE':'DestinedFX EA is offline','ALGO_TRADING_DISABLED':'Algorithmic trading is disabled in the terminal','WEBREQUEST_NOT_ALLOWED':'Terminal WebRequest allowlist is not configured','REVOKE_PROCESS_ID_MISMATCH':'Terminal process identity could not be verified','REVOKE_PROCESS_ID_MISSING':'Terminal process identity is missing','REVOKE_MARKER_NOT_FOUND':'Terminal ownership marker was not found; operator review is required','REVOKE_CLEANUP_FAILED':'Terminal cleanup could not be verified','ACCOUNT_REVOKED':'Account was revoked before provisioning','ACCOUNT_MODE_UNVERIFIED':'The terminal could not verify whether this account is DEMO or LIVE'}
+    safe_messages={'terminal_auth_failed':'Terminal authentication failed','bridge_unavailable':'Bridge unavailable','terminal_launch_failed':'Terminal launch failed','WRONG_CREDENTIALS':'Terminal rejected the supplied credentials','INVALID_ACCOUNT':'The broker rejected the account number','ACCOUNT_OR_SERVER_MISMATCH':'Terminal account or server did not match the requested identity','NO_CONNECTION':'Terminal could not connect to the broker','SERVER_NOT_FOUND':'Terminal could not find the requested server','ACCOUNT_DISABLED':'Broker reported the account as disabled','TERMINAL_VERSION_UNSUPPORTED':'The terminal or broker version is unsupported','LOGIN_FAILED_UNCLASSIFIED':'Terminal login failed for an unclassified reason; review current terminal logs','TERMINAL_LAUNCH_FAILED':'Terminal launch or service control failed','TERMINAL_OWNERSHIP_UNVERIFIED':'Terminal could not be stopped; operator review is required','REVOKE_PROCESS_NOT_TERMINATED':'Terminal could not be stopped during account revocation','TERMINAL_BUSY':'The terminal already has an active account job','TERMINAL_OFFLINE':'Terminal is offline','EA_OFFLINE':'DestinedFX EA is offline','ALGO_TRADING_DISABLED':'Algorithmic trading is disabled in the terminal','WEBREQUEST_NOT_ALLOWED':'Terminal WebRequest allowlist is not configured','REVOKE_PROCESS_ID_MISMATCH':'Terminal process identity could not be verified','REVOKE_PROCESS_ID_MISSING':'Terminal process identity is missing','REVOKE_MARKER_NOT_FOUND':'Terminal ownership marker was not found; operator review is required','REVOKE_CLEANUP_FAILED':'Terminal cleanup could not be verified','ACCOUNT_REVOKED':'Account was revoked before provisioning','ACCOUNT_MODE_UNVERIFIED':'The terminal could not verify whether this account is DEMO or LIVE','PLATFORM_MT4_UNSUPPORTED':'MT4 account cannot sign in to the MT5 terminal; use an MT5 account and its exact server'}
     journal_codes={'WRONG_CREDENTIALS','INVALID_ACCOUNT','NO_CONNECTION','SERVER_NOT_FOUND','ACCOUNT_DISABLED','TERMINAL_VERSION_UNSUPPORTED','LOGIN_FAILED_UNCLASSIFIED'}
     supplied_reason=re.sub(r'\\s+',' ',''.join(ch if ch.isprintable() else ' ' for ch in (x.error_message or ''))).strip()
     message=supplied_reason[:160] if code in journal_codes and supplied_reason else safe_messages.get(code,'')
@@ -4550,6 +4554,9 @@ def create_saved_account(x: SavedAccountCreate, p: dict = Depends(require_app_to
         raise HTTPException(422, detail={'code': 'BROKER_BRAND_INVALID',
                                          'message': 'Enter a real broker name'})
     mode = _broker_server_mode(x.account_mode)
+    if is_mt4_only_server(brand, x.server):
+        raise HTTPException(422, detail={'code': 'PLATFORM_MT4_UNSUPPORTED',
+            'message': f'{x.server} is an MT4 server and the DestinedFX terminal is MT5; an MT4 account cannot sign in here. Use an MT5 account and its exact server. Password was not stored.'})
     fernet = _account_fernet()
     account_id = str(uuid.uuid4())
     now = time.time()

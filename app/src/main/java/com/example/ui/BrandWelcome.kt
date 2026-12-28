@@ -191,7 +191,7 @@ fun BrandWelcome(onFinished: () -> Unit) {
                             .background(GoldPrimary.copy(alpha = 0.08f + glow * 0.10f))
                     )
                     Image(
-                        painter = painterResource(R.drawable.golden_d_emblem),
+                        painter = painterResource(R.drawable.destinedfx_robot_icon),
                         contentDescription = "DestinedFX Bot icon",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))

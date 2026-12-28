@@ -203,3 +203,22 @@ def search_mt5_servers(
                 continue
             labels.setdefault(label.casefold(), label)
     return sorted(labels.values(), key=str.casefold)
+
+
+# FBS numbered-Real servers are MT4-only (measured directory: FBS-Real-1..10
+# and FBSTradingSeychelles-Real-1..10 are MT4; unnumbered FBS-Real/FBS-Demo
+# are MT5, FBS-Demo also exists on MT4). The DestinedFX terminal is MT5
+# (Wine), so an MT4-only server can never sign in to it: reject exactly,
+# before the password is stored or a terminal job is queued. Typed numbers
+# beyond the measured range match the same MT4 naming pattern.
+_MT4_ONLY_FBS = re.compile(
+    r"(?i)(?:FBS|FBSTradingSeychelles|FBSOceania|FBSTradestone|FBSInc2?)-Real-[0-9]{1,2}"
+)
+
+
+def is_mt4_only_server(broker: str, server: str) -> bool:
+    """True for a known/pattern MT4-only server label (FBS family)."""
+    if str(broker or "").strip().upper() != "FBS":
+        return False
+    label = str(server or "").strip()
+    return bool(_MT4_ONLY_FBS.fullmatch(label)) or label.casefold() == "fbsinc2-demo2"

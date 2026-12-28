@@ -239,6 +239,7 @@ android {
   // The auto-bot acceptance suite is pure Kotlin + JUnit, so one copy runs on the JVM (fast check)
   // and on the API 34 emulator (connectedDebugAndroidTest) with identical assertions.
   sourceSets {
+    getByName("main").res.srcDir(layout.buildDirectory.dir("generated/robotIconRes"))
     getByName("test").java.srcDir("src/sharedTest/java")
     getByName("androidTest").java.srcDir("src/sharedTest/java")
   }
@@ -251,6 +252,28 @@ android {
     includeInBundle = true
   }
 }
+
+// DestinedFX Bot robot icon: exact owner artwork stored as text (base64) in
+// icon-assets/ and decoded into generated resources at build time, so the
+// launcher/adaptive/splash/in-app icon is the robot with no golden emblem.
+val decodeRobotIcon by tasks.registering {
+  val inputDir = layout.projectDirectory.dir("icon-assets")
+  val outputDir = layout.buildDirectory.dir("generated/robotIconRes")
+  inputs.dir(inputDir)
+  outputs.dir(outputDir)
+  doLast {
+    val outRoot = outputDir.get().asFile
+    outRoot.deleteRecursively()
+    inputDir.asFile.listFiles { f -> f.name.endsWith(".b64") }?.sortedBy { it.name }?.forEach { file ->
+      val targetName = file.name.removeSuffix(".b64")
+      val (resDir, fileName) = targetName.split("__", limit = 2)
+      val target = outRoot.resolve(resDir).resolve(fileName)
+      target.parentFile.mkdirs()
+      target.writeBytes(java.util.Base64.getMimeDecoder().decode(file.readText()))
+    }
+  }
+}
+tasks.named("preBuild") { dependsOn(decodeRobotIcon) }
 
 chaquopy {
   defaultConfig {
