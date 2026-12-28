@@ -101,6 +101,37 @@ class Mt5ServerCatalogTest {
     }
 
     @Test
+    fun serverSearchFindsExactServerInLongLists() {
+        val exnessLive = Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.LIVE)
+        assertTrue("Exness Live list is long", exnessLive.size >= 30)
+        assertEquals(
+            listOf("Exness-MT5Real15"),
+            Mt5ServerCatalog.searchLabels("EXNESS", LoginMode.LIVE, TradingPlatform.MT5, "real15")
+                .filter { it == "Exness-MT5Real15" },
+        )
+        assertTrue(
+            Mt5ServerCatalog.searchLabels("EXNESS", LoginMode.LIVE, TradingPlatform.MT5, "BV-MT5Real")
+                .all { it.contains("BV-MT5Real") },
+        )
+        // FBS MT4 list: separator-insensitive search finds the exact row.
+        val fbsMt4 = Mt5ServerCatalog.searchLabels("FBS", LoginMode.LIVE, TradingPlatform.MT4, "real-5")
+        assertTrue(fbsMt4.contains("FBS-Real-5"))
+        assertTrue(fbsMt4.all { Mt5ServerCatalog.isMt4OnlyServer("FBS", it) })
+        // Blank query = full list; no match = empty, never an invented label.
+        assertEquals(exnessLive,
+            Mt5ServerCatalog.searchLabels("EXNESS", LoginMode.LIVE, TradingPlatform.MT5, "  "))
+        assertTrue(
+            Mt5ServerCatalog.searchLabels("EXNESS", LoginMode.LIVE, TradingPlatform.MT5, "no-such-server")
+                .isEmpty(),
+        )
+        // Search never crosses mode/platform: demo search has no Live rows.
+        assertTrue(
+            Mt5ServerCatalog.searchLabels("EXNESS", LoginMode.DEMO, TradingPlatform.MT5, "real")
+                .isEmpty(),
+        )
+    }
+
+    @Test
     fun everyBrokerModeHasMt5ServersAndNoMt4OnlyInMt5List() {
         listOf("FBS", "EXNESS", "HFM", "DERIV", "XS").forEach { brand ->
             listOf(LoginMode.DEMO, LoginMode.LIVE).forEach { mode ->

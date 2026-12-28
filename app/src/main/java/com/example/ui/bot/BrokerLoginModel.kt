@@ -174,7 +174,9 @@ object OfflineMt5ServerCatalog {
     fun search(mode: LoginMode, query: String): List<String> {
         val needle = query.trim().lowercase()
         if (needle.length < 2) return emptyList()
-        val source = com.example.data.broker.Mt5ServerCatalog.allLabels()
+        val source = listOf("DERIV", "EXNESS", "FBS", "HFM", "XS")
+            .flatMap { com.example.data.broker.Mt5ServerCatalog.labelsForMode(it, mode) }
+            .distinct()
         val prefixMatches = source.filter { it.startsWith(needle, ignoreCase = true) }
         val matches = prefixMatches.ifEmpty { source.filter { it.contains(needle, ignoreCase = true) } }
         return matches.sortedWith(
@@ -202,11 +204,20 @@ object ServerOptions {
             "Use the list first; enter a custom label only when your entity is not listed."
 
     /** Owner history and host-reported server entries only; never guess a provider server name. */
-    fun build(spec: BrokerLoginSpec, ownerHistory: List<String>, hostReported: List<String>): List<ServerOption> {
+    fun build(
+        spec: BrokerLoginSpec,
+        ownerHistory: List<String>,
+        hostReported: List<String>,
+        mode: LoginMode? = null,
+    ): List<ServerOption> {
         val suggestions = LinkedHashMap<String, String>()
         ownerHistory.filter { it.isNotBlank() }.forEach { suggestions.putIfAbsent(it.trim(), "Your history") }
         hostReported.filter { it.isNotBlank() }.forEach { suggestions.putIfAbsent(it.trim(), "Reported by host") }
-        spec.serverSuggestions.filter { it.value.isNotBlank() }.forEach { suggestion ->
+        spec.serverSuggestions.filter { suggestion ->
+            suggestion.value.isNotBlank() &&
+                com.example.data.broker.TradingPlatform.MT5 in suggestion.platforms &&
+                (mode == null || suggestion.mode == null || suggestion.mode == mode)
+        }.forEach { suggestion ->
             val origin = when (suggestion.source) {
                 ServerSuggestionSource.OWNER_HISTORY -> "Your history"
                 ServerSuggestionSource.HOST_REPORTED -> "Reported by host"

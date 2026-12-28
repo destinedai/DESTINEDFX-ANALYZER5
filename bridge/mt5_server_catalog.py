@@ -31,6 +31,7 @@ import re
 import stat
 from pathlib import Path
 
+from catalogue_seed import default_terminal_root
 from servers_dat_import import (
     MAX_SERVERS_DAT_BYTES,
     ServersDatImportError,
@@ -69,8 +70,7 @@ def _read_catalogue(path: Path) -> bytes | None:
 def _resolve_root(terminal_root: str | Path | None) -> Path | None:
     if terminal_root is not None:
         return Path(terminal_root)
-    configured_root = os.environ.get("DESTINEDFX_MT5_TERMINAL_TEMPLATE", "").strip()
-    return Path(configured_root) if configured_root else None
+    return default_terminal_root()
 
 
 def catalogue_status(terminal_root: str | Path | None = None) -> dict:

@@ -13,6 +13,9 @@ data class ServerSuggestion(
     val value: String,
     val source: ServerSuggestionSource,
     val sourceUrl: String? = null,
+    /** Catalogue mode/platform for hint filtering; null = unscoped. */
+    val mode: LoginMode? = null,
+    val platforms: Set<TradingPlatform> = setOf(TradingPlatform.MT5),
 )
 
 data class BrokerLoginSpec(
@@ -95,14 +98,21 @@ const val XS_HOME = "https://www.xs.com/"
         "XS" to listOf("XS", "XS.com", "XS Markets"),
     )
     private fun mt5Servers(brand: String): List<ServerSuggestion> =
-        Mt5ServerCatalog.forBroker(brand).map { entry ->
-            ServerSuggestion(
-                value = entry.label,
-                source = if (entry.official) ServerSuggestionSource.OFFICIAL_PAGE
-                else ServerSuggestionSource.USER_SUPPLIED_REFERENCE,
-                sourceUrl = entry.sourceUrl,
-            )
-        }
+        // Hint list is MT5-only: an MT4-only server (e.g. FBS-Real-5)
+        // must never be offered as a sign-in hint for the MT5 terminal.
+        // Mode is carried per suggestion so consumers filter DEMO/LIVE.
+        Mt5ServerCatalog.forBroker(brand)
+            .filter { TradingPlatform.MT5 in it.platforms }
+            .map { entry ->
+                ServerSuggestion(
+                    value = entry.label,
+                    source = if (entry.official) ServerSuggestionSource.OFFICIAL_PAGE
+                    else ServerSuggestionSource.USER_SUPPLIED_REFERENCE,
+                    sourceUrl = entry.sourceUrl,
+                    mode = entry.mode,
+                    platforms = entry.platforms,
+                )
+            }
     private fun mt5Aliases(brand: String): List<String> = mt5Aliases[brand].orEmpty()
     private val noServers = emptyList<ServerSuggestion>()
     private val noAliases = listOf("Deriv", "cTrader", "Spotware")

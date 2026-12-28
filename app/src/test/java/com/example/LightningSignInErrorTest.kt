@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.trade.MT5RemoteBridgeClient
 import com.example.ui.friendlyMt5LoginError
+import com.example.ui.bot.mt5PlatformBlockMessage
 import com.example.ui.mt5LoginRetryable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,5 +162,26 @@ class LightningSignInErrorTest {
         )
         assertFalse(message.contains("12345678"))
         assertTrue(message.contains("••••"))
+    }
+
+    @Test fun fbsDemoMt4BlockDirectsToDemoMt5NeverLive() {
+        val demo = mt5PlatformBlockMessage("FBS", "FBSInc2-Demo2", "DEMO")
+        assertTrue(demo.contains("FBS Demo MT5"))
+        assertTrue(demo.contains("FBS-Demo"))
+        assertFalse(demo.contains("FBS Live"))
+        assertTrue(demo.contains("password was not sent"))
+        // Mode inferred from the catalogued server when caller omits it.
+        assertTrue(mt5PlatformBlockMessage("FBS", "FBSInc2-Demo2").contains("FBS Demo MT5"))
+        val live = mt5PlatformBlockMessage("FBS", "FBS-Real-5", "LIVE")
+        assertTrue(live.contains("FBS Live MT5"))
+        assertTrue(live.contains("server FBS-Real)"))
+        assertTrue(mt5PlatformBlockMessage("FBS", "FBS-Real-5").contains("FBS Live MT5"))
+        // Friendly-error path carries the mode through too.
+        val viaError = friendlyMt5LoginError(
+            IllegalStateException("PLATFORM_MT4_UNSUPPORTED: FBSInc2-Demo2"),
+            brand = "FBS", server = "FBSInc2-Demo2", mode = "DEMO",
+        )
+        assertTrue(viaError.contains("FBS Demo MT5"))
+        assertFalse(viaError.contains("FBS Live"))
     }
 }

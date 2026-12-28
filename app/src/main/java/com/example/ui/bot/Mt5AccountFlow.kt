@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The four MT5 brokers in the Bot. Demo and Live are separate account slots. */
@@ -102,14 +104,27 @@ fun mt5BrokerSupportIsWarning(brand: String, mode: String): Boolean =
  * Exact platform error: the DestinedFX terminal is MT5, so an MT4 account
  * cannot sign in to it. Shown before any password is collected or sent.
  */
-fun mt5PlatformBlockMessage(brand: String, server: String): String {
+fun mt5PlatformBlockMessage(brand: String, server: String, mode: String = ""): String {
     val name = mt5BotBrokerName(brand)
     val exact = server.trim().takeIf { mt5ExactServerValid(it) }
-    val mt5Direction = if (brand.uppercase() == "FBS") {
-        "Open or select an FBS Live MT5 account (server FBS-Real) in your " +
-            "FBS Trader Area, then sign in here with that MT5 account."
-    } else {
-        "Use an MT5 account and its exact server from your $name account."
+    // Mode-aware direction: an FBS Demo MT4 account must be sent to an FBS
+    // Demo MT5 account, never to FBS Live. When the caller does not pass
+    // the mode, infer it from the catalogued server / FBS naming.
+    val effectiveMode = mode.trim().uppercase().takeIf { it == "DEMO" || it == "LIVE" }
+        ?: Mt5ServerCatalog.sourceFor(brand, server)?.mode?.name
+        ?: if (server.contains("demo", ignoreCase = true) ||
+            server.contains("trial", ignoreCase = true)) "DEMO" else "LIVE"
+    val mt5Direction = when {
+        brand.uppercase() == "FBS" && effectiveMode == "DEMO" ->
+            "Open or select an FBS Demo MT5 account (server FBS-Demo) in your " +
+                "FBS Trader Area, then sign in here with that MT5 demo account."
+        brand.uppercase() == "FBS" ->
+            "Open or select an FBS Live MT5 account (server FBS-Real) in your " +
+                "FBS Trader Area, then sign in here with that MT5 account."
+        effectiveMode == "DEMO" ->
+            "Use an MT5 demo account and its exact server from your $name account."
+        else ->
+            "Use an MT5 live account and its exact server from your $name account."
     }
     return "MT4 account${exact?.let { " ($it)" }.orEmpty()}: DestinedFX terminal is MT5, " +
         "so an MT4 account cannot sign in here. $mt5Direction " +
@@ -331,15 +346,12 @@ fun Mt5BrokerLoginScreen(
             else TradingPlatform.MT5
         )
     }
+    // Catalogue rows for this broker/mode/platform only. When the
+    // catalogue is empty the typed exact-server field is the only
+    // route: never invent a broker-name Demo/Live label, which
+    // looks selectable but is not a real broker server.
     val servers = remember(brand, mode, platform) {
-        Mt5ServerCatalog.labelsForMode(brand, loginMode, platform).ifEmpty {
-            // No catalogued server for this broker/mode/platform: typed
-            // exact server only, never an invented label. MT5 keeps the
-            // historic fallback only when the MT5 catalogue is empty.
-            if (platform == TradingPlatform.MT5) {
-                if (loginMode == LoginMode.LIVE) listOf("$name-Live") else listOf("$name-Demo")
-            } else emptyList()
-        }
+        Mt5ServerCatalog.labelsForMode(brand, loginMode, platform)
     }
     // The caller seeds initialLogin for the mode the screen opened in.
     // Toggling DEMO<->LIVE must never carry that login (or a typed
@@ -360,16 +372,30 @@ fun Mt5BrokerLoginScreen(
         )
     }
     var serverMenu by remember { mutableStateOf(false) }
+    // Search inside long server lists (Exness Live, FBS MT4): filters the
+    // catalogue rows only; typed exact server stays available below.
+    var serverQuery by remember(brand, mode, platform) { mutableStateOf("") }
+    val visibleServers = Mt5ServerCatalog.searchLabels(brand, loginMode, platform, serverQuery)
     // A saved exact server that is not in the catalog opens in typed mode so
     // the saved slot is preserved and editable, never silently replaced.
     var customServer by remember(brand, mode, initialServer) {
-        mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer))
+        mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer) || servers.isEmpty())
     }
     var savePassword by remember(brand, mode) { mutableStateOf(false) }
     val platformBlocked = platform == TradingPlatform.MT4 ||
         Mt5ServerCatalog.isMt4OnlyServer(brand, server)
     val canSubmit = !platformBlocked && login.trim().matches(Regex("[0-9]{1,20}")) &&
         password.isNotBlank() && mt5ExactServerValid(server) && !busy
+    // Stage text: after ~3 s of busy, say the connection is waking so a
+    // slow terminal does not look frozen (no internal wording).
+    var slowSignIn by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        slowSignIn = false
+        if (busy) {
+            delay(3_000L)
+            slowSignIn = true
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
@@ -447,7 +473,7 @@ fun Mt5BrokerLoginScreen(
         }
         if (platformBlocked) {
             Text(
-                mt5PlatformBlockMessage(brand, server),
+                mt5PlatformBlockMessage(brand, server, mode),
                 color = LossRed, fontSize = 12.sp, lineHeight = 16.sp,
                 modifier = Modifier.testTag("mt5_platform_block"),
             )
@@ -525,6 +551,21 @@ fun Mt5BrokerLoginScreen(
                 Text("Choose from list", color = ElectricCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         } else {
+            if (servers.size > 8) {
+                OutlinedTextField(
+                    value = serverQuery,
+                    onValueChange = { serverQuery = it.take(64) },
+                    label = { Text("Search ${servers.size} servers") },
+                    placeholder = { Text("e.g. Trial10, Real15, Real-5") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrect = false,
+                    ),
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("mt5_server_search"),
+                )
+            }
             Box(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp))
@@ -542,7 +583,15 @@ fun Mt5BrokerLoginScreen(
                     Text("▼", color = ElectricCyan, fontSize = 11.sp)
                 }
                 DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
-                    servers.forEach { option ->
+                    if (visibleServers.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("No server matches this search") },
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.testTag("mt5_server_search_empty"),
+                        )
+                    }
+                    visibleServers.forEach { option ->
                         DropdownMenuItem(
                             text = {
                                 Text("$option · ${platform.name}", fontFamily = FontFamily.Monospace)
@@ -601,7 +650,11 @@ fun Mt5BrokerLoginScreen(
             if (busy) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = DarkBackground, strokeWidth = 2.dp)
                 Spacer(Modifier.size(8.dp))
-                Text("SIGNING IN...", fontWeight = FontWeight.Black)
+                Text(
+                    if (slowSignIn) "WAKING CONNECTION..." else "SIGNING IN...",
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.testTag("mt5_sign_in_stage"),
+                )
             } else {
                 Text("SIGN IN", fontWeight = FontWeight.Black, fontSize = 15.sp)
             }

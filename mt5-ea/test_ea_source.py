@@ -413,13 +413,16 @@ def test_daily_risk_guard_is_account_equity_wide_persistent_and_closes_only_mana
     assert "g_dailyRiskStatus=\"EXIT_PENDING\"" in source
     assert "DAILY RISK DATA UNAVAILABLE" in source
     assert "daily_loss_used_percent" in source and "g_dailyRiskUsedPct" in source
-    assert "RiskDayOK()&&AccountIdentityMatches()" in source
+    # Execution RESUME keeps lease+risk+trade gates; scan-only RESUME
+    # (no orders possible) is exempt, identity+connection still required.
+    assert "g_scanOnly||((g_expectedAccountMode!=\"LIVE\"||MainExecutionLeaseReady())&&RiskDayOK()" in source
+    assert ")&&AccountIdentityMatches()&&TerminalInfoInteger(TERMINAL_CONNECTED))" in source
 
 
 def test_daily_limit_blocks_start_resume_and_timer_keeps_exit_retrying():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     assert 'if(!g_scanOnly&&!RiskDayOK()){g_state="STOPPED";outcome="REJECTED";msg="DAILY RISK GUARD' in source
-    assert 'else if((g_expectedAccountMode!="LIVE"||MainExecutionLeaseReady())&&RiskDayOK()&&AccountIdentityMatches()' in source
+    assert 'else if((g_scanOnly||((g_expectedAccountMode!="LIVE"||MainExecutionLeaseReady())&&RiskDayOK()' in source
     timer = source[source.index("void OnTimer()") : source.index("void OnTick()")]
     assert 'if(!RiskDayOK()){' in timer
     assert 'if(DailyRiskLocked())DailyEmergencyExit();' in timer
@@ -782,3 +785,23 @@ def test_live_pulse_homma_news_cancel_1089():
                     "outside London/New York session","spread above 1.5x normal",
                     "closed score below 70"]:
         assert concept in source, concept
+
+
+def test_ea_demo_test_narrow_gate():
+    source = (Path(__file__).resolve().parent
+              / "DestinedFXTraderEA.mq5").read_text()
+    branch = source.split('JStr(ConfigObject(body),"demo_test","")=="true"', 1)[1]
+    branch = branch.split('}else if(action=="PLACE_MARKET_ORDER"){', 1)[0]
+    # Label + DEMO + exactly 0.01 + identity + permissions, fixed 0.01 lot.
+    assert '"test_label","")=="DEMO_TEST"' in source
+    assert 'g_expectedAccountMode!="DEMO"' in branch
+    assert "MathAbs(vol-0.01)>0.0000001" in branch
+    assert "AccountIdentityMatches()" in branch
+    assert "ACCOUNT_TRADE_EXPERT" in branch
+    assert 'trade.Buy(0.01,sym,0,sl,tp,"DFX DEMO TEST")' in branch
+    assert 'trade.Sell(0.01,sym,0,sl,tp,"DFX DEMO TEST")' in branch
+    # The exception never flips scan-only and grants no LIVE path.
+    assert "g_scanOnly=false" not in branch
+    assert '"LIVE"' not in branch
+    # Generic orders still go through the gated phone path.
+    assert "ExecutePhoneMarketOrder(cfg,requestId,outcome,msg)" in source

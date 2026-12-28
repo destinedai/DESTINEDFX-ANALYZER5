@@ -18,6 +18,7 @@ from catalogue_seed import (  # noqa: E402
     SEED_SHA256,
     SEED_SIZE,
     CatalogueSeedError,
+    default_terminal_root,
     ensure_catalogue_seed,
     load_seed,
 )
@@ -103,7 +104,26 @@ def test_tampered_seed_refused_by_pin(tmp_path):
 
 def test_missing_template_is_noop_not_error(tmp_path, monkeypatch):
     monkeypatch.delenv("DESTINEDFX_MT5_TERMINAL_TEMPLATE", raising=False)
+    monkeypatch.setenv("WINEPREFIX", str(tmp_path / "empty-prefix"))
     result = ensure_catalogue_seed()
     assert result["installed"] is False
     assert result["reason"] == "TERMINAL_TEMPLATE_NOT_CONFIGURED"
     assert os.environ.get("DESTINEDFX_MT5_TERMINAL_TEMPLATE") is None
+
+
+def test_seed_installs_with_no_env_via_wine_layout_discovery(tmp_path, monkeypatch):
+    # No-env automatic login: with no template env var at all, the seed
+    # finds the standard Wine terminal root itself (terminal64.exe must
+    # exist, so a stray folder is never seeded).
+    monkeypatch.delenv("DESTINEDFX_MT5_TERMINAL_TEMPLATE", raising=False)
+    root = tmp_path / "drive_c" / "Program"
+    root.mkdir(parents=True)
+    monkeypatch.setenv("WINEPREFIX", str(tmp_path))
+    assert default_terminal_root() is None  # no terminal yet: no seed target
+    (root / "terminal64.exe").write_bytes(b"MZ")
+    assert default_terminal_root() == root
+    result = ensure_catalogue_seed()
+    assert result["installed"] is True
+    for dirname in ("Config", "config"):
+        raw = (root / dirname / "servers.dat").read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == SEED_SHA256

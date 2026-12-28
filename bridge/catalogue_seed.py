@@ -106,6 +106,30 @@ def _genuine_size(path: Path) -> int:
         return 0
 
 
+def default_terminal_root() -> Path | None:
+    """Terminal root with no operator env step.
+
+    Explicit DESTINEDFX_MT5_TERMINAL_TEMPLATE wins when set; otherwise
+    discover the standard Wine layouts (the owner's terminal is
+    ~/.wine/drive_c/Program) and accept a candidate only when a real
+    terminal64.exe sits in it, so a stray folder is never seeded.
+    """
+    configured = os.getenv("DESTINEDFX_MT5_TERMINAL_TEMPLATE", "").strip()
+    if configured:
+        return Path(configured)
+    prefix_value = os.getenv("WINEPREFIX", "").strip()
+    prefixes = [Path(prefix_value)] if prefix_value else [Path.home() / ".wine"]
+    for prefix in prefixes:
+        for relative in (
+            Path("drive_c") / "Program",
+            Path("drive_c") / "Program Files" / "MetaTrader 5",
+        ):
+            candidate = prefix / relative
+            if (candidate / "terminal64.exe").is_file():
+                return candidate
+    return None
+
+
 def ensure_catalogue_seed(
     terminal_root: str | Path | None = None,
     *,
@@ -121,7 +145,7 @@ def ensure_catalogue_seed(
     root_value = (
         str(terminal_root).strip()
         if terminal_root is not None
-        else os.getenv("DESTINEDFX_MT5_TERMINAL_TEMPLATE", "").strip()
+        else str(default_terminal_root() or "")
     )
     base = {
         "installed": False,

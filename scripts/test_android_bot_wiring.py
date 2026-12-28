@@ -29,10 +29,10 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
     # service configuration, terminal isolation) run before submission.
     login = WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->", 1)[1].split("onRefreshAccount =", 1)[0] if "onRefreshAccount =" in WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->",1)[1] else WORKSTATION.split("onSignIn = { typedLogin, typedPassword, typedServer, save ->", 1)[1][:4000]
     assert "client.registerManagedAccount(" in login
-    assert "ensureReachableLightningBridge()" in BRIDGE_CLIENT
+    assert "ensureReachableLightningBridge(forceBridgeRediscovery)" in BRIDGE_CLIENT
     assert "SERVICE_CONFIGURATION_NOT_READY" in BRIDGE_CLIENT
     assert "PER_USER_TERMINAL_ISOLATION_REQUIRED" in BRIDGE_CLIENT
-    assert BRIDGE_CLIENT.index("ensureReachableLightningBridge()") < BRIDGE_CLIENT.index("pendingVerifiedProfile = pendingProfile")
+    assert BRIDGE_CLIENT.index("ensureReachableLightningBridge(forceBridgeRediscovery)") < BRIDGE_CLIENT.index("pendingVerifiedProfile = pendingProfile")
     wake = WORKSTATION.split("suspend fun wakeCodespacesHostForMt5(", 1)[1].split(
         'if (showModernBrokerFlow && !connected)', 1
     )[0]
@@ -321,8 +321,10 @@ def test_login_persists_profile_only_after_bridge_verifies_and_fbs_signs_in():
     assert "SERVER_NOT_FOUND" in WORKSTATION
     assert "Server not found:" in WORKSTATION
     assert "You are not signed in" in WORKSTATION
-    # No fake success: profile adoption requires verified connected state.
-    assert "snapshot.connected && snapshot.terminalOnline &&" in WORKSTATION
+    # No fake success: profile adoption requires verified connected state
+    # (identity-connected includes zero-balance Live; execution gates stay).
+    assert "(snapshot.connected || snapshot.identityConnected) &&" in WORKSTATION
+    assert "snapshot.terminalOnline &&" in WORKSTATION
 
 def test_session_restore_tries_all_paired_slots_and_timeout_is_not_success():
     bootstrap = (

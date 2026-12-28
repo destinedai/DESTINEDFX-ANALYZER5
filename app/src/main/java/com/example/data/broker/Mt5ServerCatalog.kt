@@ -93,6 +93,7 @@ object Mt5ServerCatalog {
             live("HFMarketsGlobal-Live18", HFM_CONNECT),
             live("HFMarketsGlobal-Live19", HFM_CONNECT),
             live("HFMarketsGlobal-Live20", HFM_CONNECT),
+            live("HFMarketsGlobal-Live21", HFM_CONNECT),
             live("HFMarkets-Live1", HFM_CONNECT),
             live("HFMarketsSC-Live1", HFM_CONNECT),
             live("HFMarketsSA-Live1", HFM_CONNECT),
@@ -245,6 +246,27 @@ object Mt5ServerCatalog {
             "Exness-MT5Trial10" in labels
         ) return "Exness-MT5Trial10"
         return labels.firstOrNull().orEmpty()
+    }
+
+    /**
+     * Search the picker list for [brand]/[mode]/[platform]: blank query
+     * returns the full list; otherwise case-insensitive substring match,
+     * ignoring separators so "trial10", "MT5Real15" and "real-5" all find
+     * their exact server in long lists (Exness Live, FBS MT4) without
+     * scrolling. Never invents a label: results are catalogue rows only.
+     */
+    fun searchLabels(
+        brand: String,
+        mode: LoginMode,
+        platform: TradingPlatform = TradingPlatform.MT5,
+        query: String,
+    ): List<String> {
+        val labels = labelsForMode(brand, mode, platform)
+        val needle = query.trim().lowercase().filter { it.isLetterOrDigit() }
+        if (needle.isEmpty()) return labels
+        return labels.filter { label ->
+            label.lowercase().filter { it.isLetterOrDigit() }.contains(needle)
+        }
     }
 
     fun allLabels(): List<String> = byBroker.values.flatten().map { it.label }.distinct()

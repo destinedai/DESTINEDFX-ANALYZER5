@@ -520,7 +520,12 @@ async def render_support_execution_guard(request:Request,call_next):
                 'message':'Render is discovery only. Account login, pairing, saved sessions, balances and trading are handled by Codespaces Main.',
             }})
     try:
-        return await asyncio.wait_for(call_next(request), timeout=5.0)
+        # EA file-bridge commands ack from the claim file (up to ~10s);
+        # the generic 5s route timeout turned a filled DEMO TEST order
+        # into a 504 with no ack (2026-12-28). Only that route gets 15s.
+        _timeout=15.0 if (request.method.upper()=='POST'
+                          and request.url.path=='/v1/app/commands') else 5.0
+        return await asyncio.wait_for(call_next(request), timeout=_timeout)
     except asyncio.TimeoutError:
         return JSONResponse(status_code=504,content={'ok':False,'error':'ROUTE_TIMEOUT'})
 
@@ -2955,7 +2960,9 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
     # Platform gate before catalogue seeding, credential checks or storage:
     # terminal is MT5 (Wine); an MT4-only server (e.g. FBS-Real-5) can never
     # sign in to it. Exact error, password neither stored nor sent onward.
-    if is_mt4_only_server(brand,x.server): raise HTTPException(422,detail={'code':'PLATFORM_MT4_UNSUPPORTED','message':f'{x.server} is an MT4 server and the DestinedFX terminal is MT5; an MT4 account cannot sign in here. Use an MT5 account and its exact server. Password was not stored or sent.'})
+    if is_mt4_only_server(brand,x.server):
+        _mt5_kind='demo' if (x.account_mode or '').upper()=='DEMO' else 'live'
+        raise HTTPException(422,detail={'code':'PLATFORM_MT4_UNSUPPORTED','message':f'{x.server} is an MT4 server and the DestinedFX terminal is MT5; an MT4 account cannot sign in here. Use an MT5 {_mt5_kind} account and its exact server. Password was not stored or sent.'})
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -4915,7 +4922,7 @@ def state(authorization:str|None=Header(default=None)):
                                      'account_mode':claim.get('account_mode') or claim.get('mode'),
                                      'balance':claim.get('balance'),'equity':claim.get('equity'),
                                      'margin':claim.get('margin') if claim.get('margin') is not None else 0,'free_margin':claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity'),'margin_level':claim.get('margin_level'),'leverage':claim.get('leverage'),'profit_today':claim.get('profit')},'sizing':claim.get('sizing') or {},
-                          'configuration':{'symbols':claim.get('symbols') or [],'risk_percent':claim.get('risk_percent'),'max_concurrent_positions':claim.get('max_concurrent_positions') or 0},'last_signal':None,'last_error':claim.get('last_error') or '',
+                          'configuration':{'symbols':claim.get('symbols') or [],'risk_percent':claim.get('risk_percent'),'max_concurrent_positions':claim.get('max_concurrent_positions') or 0,'scan_only':claim.get('scan_only') is True},'last_signal':None,'last_error':claim.get('last_error') or '',
                           'open_positions':claim.get('positions') or [],'active_orders':claim.get('orders') or [],'closed_deals':claim.get('closed_deals') or [],'history_scope':claim.get('history_scope') or 'BOT_MANAGED_MAGIC_90D_MAX100','managed_positions':claim.get('managed_positions') or 0,'live_lease_valid':bool(claim.get('live_lease_valid')),
                           'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
                           'active_chart_symbol':'','active_chart_timeframe':'M15',
@@ -6374,10 +6381,27 @@ def _validate_file_position_command(x,claim,login,server,mode):
         max_concurrent=claim.get('max_concurrent_positions') or 0
         if max_concurrent and len(managed)>=int(max_concurrent):
             raise HTTPException(409,'Bot concurrent-position limit already reached')
-        return {**base,'symbol':symbol,'side':side,'risk_percent':float(cfg['risk_percent']),
+        out={**base,'symbol':symbol,'side':side,'risk_percent':float(cfg['risk_percent']),
                 'requested_volume':float(cfg['requested_volume']),
                 'stop_loss':float(cfg['stop_loss']),'take_profit':float(cfg['take_profit']),
                 'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp}
+        if cfg.get('manual_journal') is True:
+            # Carrier flag only (Telegram journal sender): it grants no
+            # risk-cap or symbol relaxation on this branch.
+            out['manual_journal']=True
+        if cfg.get('demo_test') is True:
+            # Narrow labelled DEMO TEST exception (2026-12-28): a test
+            # order may pass while autonomous entries stay
+            # scan-only/paused. DEMO only, exactly the 0.01 minimum
+            # lot, explicit label required by the EA. It never flips
+            # scan_only and stays outside manual/forward samples.
+            if mode!='DEMO' or abs(float(cfg['requested_volume'])-0.01)>1e-9:
+                raise HTTPException(422,'DEMO TEST requires DEMO mode and exactly 0.01 lot')
+            if cfg.get('test_label') not in (None,'DEMO_TEST'):
+                raise HTTPException(422,'DEMO TEST requires test_label DEMO_TEST')
+            out['demo_test']=True
+            out['test_label']='DEMO_TEST'
+        return out
     if x.action=='TIGHTEN_POSITION_SL':
         ticket=snapshot_ticket(cfg.get('ticket')); position_id=snapshot_ticket(cfg.get('position_id'))
         if not ticket or not position_id:
@@ -6495,6 +6519,9 @@ def _file_position_command(x,p):
         c.execute('INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)',
                   (p['id'],x.request_id,x.action,_serialized,time.time()+30,raw_config,HOST_GENERATION))
         _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+    _base_tick=int(_claim.get('tick_count') or 0)
+    _base_tickets={str(q.get('ticket')) for q in (_claim.get('positions') or []) if isinstance(q,dict) and q.get('managed_by_ea') is True}
+    _base_deals={str(q.get('position_id')) for q in (_claim.get('closed_deals') or []) if isinstance(q,dict)}
     # Write exactly once, only for the newly inserted command.
     file_bridge.write_command(_prof['command_path'],
         {'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':_config,
@@ -6505,6 +6532,8 @@ def _file_position_command(x,p):
         time.sleep(0.25)
         _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
         if not _c2: continue
+        _consumed=not os.path.exists(_prof['command_path'])
+        _fresh=_consumed and int(_c2.get('tick_count') or 0)>_base_tick
         _pos=_c2.get('positions') or []
         _managed=[q for q in _pos if isinstance(q,dict) and q.get('managed_by_ea') is True]
         _open={str(q.get('ticket')) for q in _managed}|{str(q.get('position_id')) for q in _managed}
@@ -6518,9 +6547,22 @@ def _file_position_command(x,p):
             _hit=[q for q in _managed if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
             if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(_config.get('new_stop_loss') or 0))<1e-9:
                 _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
-        if x.action=='PLACE_MARKET_ORDER' and _managed:
-            _ack={'outcome':'APPLIED','message':f"Order placed via file bridge; managed_open={len(_managed)}"}; break
-        if _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
+        if x.action=='PLACE_MARKET_ORDER':
+            _new=[q for q in _managed if str(q.get('ticket')) not in _base_tickets
+                  and q.get('symbol')==_config.get('symbol')
+                  and str(q.get('direction') or '').upper()==str(_config.get('side') or '').upper()]
+            if _new:
+                _ack={'outcome':'APPLIED','message':f"Order FILLED via file bridge; ticket={_new[0].get('ticket')} open_positions={len(_pos)}"}; break
+            # Filled and already closed before the ack poll (EA
+            # session-end management, 2026-12-28 DEMO TEST): a new
+            # closed deal for this symbol/side is fill proof too.
+            _deals=[q for q in (_c2.get('closed_deals') or []) if isinstance(q,dict)
+                    and str(q.get('position_id')) not in _base_deals
+                    and q.get('symbol')==_config.get('symbol')
+                    and str(q.get('direction') or '').upper()==str(_config.get('side') or '').upper()]
+            if _deals:
+                _ack={'outcome':'APPLIED','message':f"Order FILLED and CLOSED via file bridge; ticket={_deals[0].get('position_id')} profit={_deals[0].get('profit')} open_positions={len(_pos)}"}; break
+        if _fresh and _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
             _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
     if _ack:
         with tx(True) as c:
@@ -6562,15 +6604,25 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server) if _login else (None,None)
         if _claim:
             if x.action in ('START','RESUME'):
-                if x.config.get('scan_only') is not True:
+                # START scan_only is authoritative (EA sets it from this
+                # config); RESUME exemption requires the EA claim itself
+                # to report scan_only, never the app's word alone.
+                _scan_only=(x.config.get('scan_only') is True and
+                            (x.action=='START' or _claim.get('scan_only') is True))
+                if not _scan_only:
                     _require_broker_proven(m['broker_brand'],m['account_mode'],_login,_server,claim=_claim)
-                if m['account_mode']=='LIVE' and x.config.get('scan_only') is not True:
+                if m['account_mode']=='LIVE' and not _scan_only:
                     require_main_live_execution()
                     _require_file_live_authorization(p,m,_claim,_login,_server)
-                if not _file_trade_ready(_claim):
-                    raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then tap START again')
-                if not (_claim.get('balance') or 0)>0:
-                    raise HTTPException(409,'Account balance is not available from the terminal yet')
+                # Scan-only places no order (EA-enforced): zero-balance
+                # Live and unproven brokers must still scan/prove 17/17,
+                # so balance + trade-permission gates apply to execution
+                # START/RESUME only, matching the non-file path.
+                if not _scan_only:
+                    if not _file_trade_ready(_claim):
+                        raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then tap START again')
+                    if not (_claim.get('balance') or 0)>0:
+                        raise HTTPException(409,'Account balance is not available from the terminal yet')
             _raw=json.dumps(x.config,sort_keys=True,separators=(',',':'),allow_nan=False)
             _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
             with tx(True) as c:
@@ -6607,8 +6659,10 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         # Scan-only is the zero-balance LIVE mode: the EA may scan every
         # Market Watch symbol but Place() refuses every order. It needs no
         # LIVE confirmation and no worker job because no execution is allowed.
-        scan_only = x.config.get('scan_only') is True
         beat=fresh_heartbeat(p)
+        _beat_scan_only=bool(beat and isinstance(beat.get('configuration'),dict)
+                             and beat['configuration'].get('scan_only') is True)
+        scan_only = x.config.get('scan_only') is True and (x.action=='START' or _beat_scan_only)
         if not scan_only:
             try:
                 _fernet2,_=managed_config()
@@ -6625,7 +6679,7 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         job_ok = bool(job and job['status']=='READY')
         if (m['revoked'] or m['access_type']!='MASTER' or m['account_mode'] not in ('DEMO','LIVE') or
                 not execution_state_eligible(beat) or symbols is None or not beat.get('terminal_connected') or
-                not beat.get('trade_allowed') or not terminal_identity_matches(p,m['account_mode'],beat) or
+                (not scan_only and not beat.get('trade_allowed')) or not terminal_identity_matches(p,m['account_mode'],beat) or
                 (not scan_only and (not job_ok or not live_ok))):
             raise HTTPException(409,'Managed execution is not authorized to start or resume: account profile, MASTER access, eligible EA state, verified identity/mode, fresh heartbeat, worker readiness, trade permission and explicit LIVE confirmation are required')
     serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)

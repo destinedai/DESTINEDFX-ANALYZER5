@@ -442,7 +442,15 @@ class MT5RemoteBridgeClient(
         val connectionErrorCode: String = "",
         val profitToday: Double? = null,
         val activeChartSymbol: String = "",
-        val activeChartTimeframe: String = "M15"
+        val activeChartTimeframe: String = "M15",
+        /** Terminal-reported scan-only state (EA configuration/claim). */
+        val scanOnly: Boolean = false,
+        /**
+         * Identity-verified terminal connection without the positive-
+         * balance requirement: a zero-balance Live account is connected
+         * for scan-only proof even though execution stays blocked.
+         */
+        val identityConnected: Boolean = false
     )
 
     // Saved origin is always the automatically discovered Codespaces Main URL.
@@ -468,8 +476,18 @@ class MT5RemoteBridgeClient(
      * Keeps a saved Lightning URL only when it still answers /health. A moved
      * studio is silently resolved through the Render directory and saved again.
      */
-    private suspend fun ensureReachableLightningBridge(): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun ensureReachableLightningBridge(
+        forceRediscovery: Boolean = false,
+    ): Boolean = withContext(Dispatchers.IO) {
         val current = validServiceOrigin(secrets.getManagedMT5ServiceUrl())
+        // Fast path: a saved Tailscale Funnel origin with a pairing token
+        // is trusted without a /health probe round trip on every sign-in.
+        // If that origin is stale the sign-in fails transiently and the
+        // existing one-retry path re-enters with forceRediscovery=true,
+        // which probes and rediscovers through Render as before.
+        if (!forceRediscovery && current != null && isSavedFunnelOrigin(current) && hasPairing()) {
+            return@withContext true
+        }
         if (current != null && isLightningBridgeOrigin(current) &&
             probeHealth(current)?.optString("status") == "ok") return@withContext true
         repeat(2) { attempt ->
@@ -763,7 +781,8 @@ class MT5RemoteBridgeClient(
         costModel: String = "OBSERVED_ROUND_TURN",
         commissionPerLot: Double = 0.0,
         costEvidence: String = "",
-        ownerBootstrapCode: String = ""
+        ownerBootstrapCode: String = "",
+        forceBridgeRediscovery: Boolean = false
     ): Snapshot {
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
         require(accessType == "MASTER" || accessType == "INVESTOR")
@@ -785,7 +804,11 @@ class MT5RemoteBridgeClient(
         require(!Mt5ServerCatalog.isMt4OnlyServer(brokerBrand, exactServer)) {
             "PLATFORM_MT4_UNSUPPORTED: $exactServer is an MT4 server and the " +
                 "DestinedFX terminal is MT5; an MT4 account cannot sign in here. " +
-                "Use an MT5 account and its exact server. Password was not sent."
+                if (accountMode == "DEMO") {
+                    "Use an MT5 demo account and its exact server. Password was not sent."
+                } else {
+                    "Use an MT5 live account and its exact server. Password was not sent."
+                }
         }
 
         // Never bypass the Bridge login POST just because the terminal is
@@ -799,7 +822,7 @@ class MT5RemoteBridgeClient(
         val configuredOrigin = baseUrl()
         val lightningCandidate = configuredOrigin.isBlank() || isLightningBridgeOrigin(configuredOrigin) || configuredOrigin.equals(RENDER_SUPPORT_DEFAULT_ORIGIN, true)
         val lightningHost = if (lightningCandidate) {
-            ensureReachableLightningBridge().also {
+            ensureReachableLightningBridge(forceBridgeRediscovery).also {
                 if (!it) throw IllegalStateException(
                     "BRIDGE_UNREACHABLE: ${configuredOrigin.ifBlank { "no saved Lightning URL" }} health/discovery failed"
                 )
@@ -1096,7 +1119,9 @@ class MT5RemoteBridgeClient(
         ) == true
         // Persist-before-proof fix: a submitted sign-in writes the saved
         // slot only now, on a connected identity-matched snapshot for
-        // the exact pending login/server/mode with a positive balance.
+        // the exact pending login/server/mode. Balance may be zero (an
+        // unfunded Live account is still terminal-proven identity; its
+        // execution gates stay closed separately).
         val pending = pendingVerifiedProfile
         if (pending != null && online && freshness && terminalConnected &&
             actualLogin == pending.login && actualServer == pending.server &&
@@ -1104,7 +1129,7 @@ class MT5RemoteBridgeClient(
             obj.optBoolean("account_identity_verified", false) &&
             managedLogin == pending.login && managedServer == pending.server &&
             managedBrand == brokerBrand && managedMode == accountMode &&
-            balance != null && balance > 0.0
+            balance != null && balance >= 0.0 && equity != null && equity >= 0.0
         ) {
             persistPendingProfile(pending)
             pendingVerifiedProfile = null
@@ -1202,7 +1227,10 @@ class MT5RemoteBridgeClient(
             obj.optJSONObject("last_signal"), obj.optJSONObject("news_verdict"), obj, brokerQuotes, brokerCandles,
             actualCompany, connectionWarning, connectionErrorCode, profitToday,
             activeChartSymbol = chartSelection.symbol,
-            activeChartTimeframe = chartSelection.timeframe.ifBlank { "M15" }
+            activeChartTimeframe = chartSelection.timeframe.ifBlank { "M15" },
+            scanOnly = obj.optJSONObject("configuration")?.optBoolean("scan_only", false) == true,
+            identityConnected = online && freshness && terminalConnected && verified &&
+                brokerIdentityVerified && localIdentityMatches && actualMode == accountMode
         )
     }
 
@@ -1432,7 +1460,8 @@ class MT5RemoteBridgeClient(
             val scanOnly = config.optBoolean("scan_only", false)
             var reason = gateFailure(
                 fresh,
-                requireLiveAuthorization = action != "PAUSE" && !(accountMode == "LIVE" && startOrResume)
+                requireLiveAuthorization = action != "PAUSE" && !(accountMode == "LIVE" && startOrResume),
+                scanOnly = scanOnly && startOrResume
             )
             if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
             if (startOrResume) {
@@ -1444,10 +1473,10 @@ class MT5RemoteBridgeClient(
                         rejected = true
                     )
                 }
-                val latest = try { state() } catch (e: Exception) {
-                    return CommandResult(requestId, false, safeMessage(e), rejected = true)
-                }
-                reason = gateFailure(latest, requireLiveAuthorization = !scanOnly)
+                // Reuse the fresh snapshot above: a second state() round
+                // trip only added latency before the POST. Both gates
+                // still run, now against the same fresh evidence.
+                reason = gateFailure(fresh, requireLiveAuthorization = !scanOnly, scanOnly = scanOnly)
                 if (reason != null) return CommandResult(requestId, false, reason, rejected = true)
                 val identity = modeIdentity(fresh)
                 if (!identity.isValid() || identity.mode.name != accountMode || identity.broker != brokerBrand ||
@@ -1467,9 +1496,11 @@ class MT5RemoteBridgeClient(
                         fresh.actualServer == secrets.getManagedMT5AccountServer(profile) &&
                         fresh.actualAccountMode == accountMode
                 )
-                if (accountMode == "DEMO") {
+                if (accountMode == "DEMO" && !scanOnly) {
                     val policy = modeArmingPolicy
                         ?: return CommandResult(requestId, false, "MODE_POLICY_NOT_CONFIGURED: trading start is blocked", rejected = true)
+                    // Scan-only START is exempt above: it places no order
+                    // (EA-enforced), so unproven DEMO brokers can scan/prove.
                     // Pressing START on a signed-in, fresh, identity-verified DEMO
                     // dashboard is the owner acceptance. Record it against this
                     // exact account/generation; it was previously never saved
@@ -1491,7 +1522,7 @@ class MT5RemoteBridgeClient(
                     if (!decision.allowed) {
                         return CommandResult(requestId, false, "MODE_ARMING_BLOCKED: " + decision.reason, rejected = true)
                     }
-                } else if (!latest.liveAuthorized && !scanOnly) {
+                } else if (!fresh.liveAuthorized && !scanOnly) {
                     return CommandResult(requestId, false, "LIVE_CONFIRMATION_REQUIRED", rejected = true)
                 }
             }
@@ -1943,7 +1974,7 @@ class MT5RemoteBridgeClient(
         )
     }
 
-    private fun gateFailure(snapshot: Snapshot, requireLiveAuthorization: Boolean): String? {
+    private fun gateFailure(snapshot: Snapshot, requireLiveAuthorization: Boolean, scanOnly: Boolean = false): String? {
         val expectedLogin = secrets.getManagedMT5AccountLogin(profile)
         val expectedServer = secrets.getManagedMT5AccountServer(profile)
         return when {
@@ -1957,7 +1988,9 @@ class MT5RemoteBridgeClient(
             expectedServer.isBlank() || snapshot.actualServer != expectedServer -> "Connected terminal server does not exactly match the selected $brokerBrand $accountMode account."
             !snapshot.heartbeatFresh -> "Authenticated terminal heartbeat is missing or stale."
             !snapshot.terminalConnected -> "MT5 terminal is not connected."
-            !snapshot.tradeAllowed -> "Broker or terminal trade permission is unavailable."
+            // Scan-only places no order: trade permission / positive
+            // balance (folded into tradeAllowed) must not block proof.
+            !scanOnly && !snapshot.tradeAllowed -> "Broker or terminal trade permission is unavailable."
             snapshot.managedState != "READY" -> "Managed service and terminal are not READY."
             snapshot.state !in setOf("READY", "RUNNING", "PAUSED", "STOPPED") -> "EA reports ${snapshot.state}; execution is blocked until it is reconciled."
             accountMode == "LIVE" && requireLiveAuthorization && !snapshot.liveAuthorized -> "Current explicit LIVE authorization is missing or expired."
@@ -1979,7 +2012,11 @@ class MT5RemoteBridgeClient(
                 .takeIf(String::isNotBlank)?.let { builder.header("Authorization", "Bearer $it") }
         }
         when (method) { "GET" -> builder.get(); "DELETE" -> builder.delete(); else -> builder.method(method, (body ?: JSONObject()).toString().toRequestBody(jsonType)) }
-        http.newCall(builder.build()).execute().use { response ->
+        val callTimeout = callTimeoutSecondsFor(method, path)
+        val callClient = if (callTimeout == 5L) http else http.newBuilder()
+            .readTimeout(callTimeout, TimeUnit.SECONDS)
+            .callTimeout(callTimeout, TimeUnit.SECONDS).build()
+        callClient.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty().take(256 * 1024)
             if (!response.isSuccessful) {
                 if (response.code == 401 && includeAppAuthorization && appTokenOverride == null &&
@@ -2047,6 +2084,27 @@ class MT5RemoteBridgeClient(
 
         fun renderSupportOrigin(configured: String = com.example.BuildConfig.MT5_MANAGED_SERVICE_URL): String =
             validServiceOrigin(configured) ?: RENDER_SUPPORT_DEFAULT_ORIGIN
+
+        /**
+         * Per-request call budget. POST /v1/app/commands waits on the
+         * bridge for the EA file-bridge ack (up to ~10 s) inside the
+         * bridge's 15 s route timeout, so the app must allow 20 s for
+         * that route only; every other route keeps the fast 5 s budget
+         * so a dead host still fails quickly.
+         */
+        internal fun callTimeoutSecondsFor(method: String, path: String): Long =
+            if (method.equals("POST", ignoreCase = true) &&
+                path.substringBefore('?') == "/v1/app/commands") 20L else 5L
+
+        /** Saved Tailscale Funnel origin (stable *.ts.net HTTPS host). */
+        internal fun isSavedFunnelOrigin(raw: String): Boolean = try {
+            val uri = URI(raw.trim()).normalize()
+            val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
+            uri.scheme.equals("https", ignoreCase = true) && host.endsWith(".ts.net") &&
+                isLightningBridgeOrigin(raw)
+        } catch (_: Exception) {
+            false
+        }
 
         /** Public helper for the Bot screen: is this a Lightning Bridge URL? */
         fun isLightningBridgeOrigin(raw: String): Boolean =

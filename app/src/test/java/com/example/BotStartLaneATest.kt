@@ -122,6 +122,27 @@ class BotStartLaneATest {
     }
 
     @Test
+    fun scanOnlyStartIsReachableAndNeedsNoLiveConfirmation() {
+        // Unproven brokers / zero-balance Live prove via scan-only: config
+        // carries scan_only=true and the whole AUTO universe (17/17 proof),
+        // not the single selected symbol.
+        val bot = botStartConfiguration("BTCUSD", "H1", "ict-silver-bullet", 0.5, 0.03)
+        val scan = botStartConfig(bot, listOf("BTCUSD"), scanOnly = true)
+        assertTrue(scan.getBoolean("scan_only"))
+        assertEquals("AUTO", scan.getJSONArray("symbols").getString(0))
+        // Normal START still trades with the selected symbol.
+        val normal = botStartConfig(bot, listOf("BTCUSD"))
+        assertFalse(normal.getBoolean("scan_only"))
+        assertEquals("BTCUSD", normal.getJSONArray("symbols").getString(0))
+        // LIVE scan-only needs no typed confirmation; LIVE execution does.
+        assertNull(botStartBlockReason("START", "LIVE", "LIVE", false, "STOPPED", false, scanOnly = true))
+        assertNotNull(botStartBlockReason("START", "LIVE", "LIVE", false, "STOPPED", false))
+        // Duplicate protection still applies to scan-only.
+        assertNotNull(botStartBlockReason("START", "LIVE", "LIVE", false, "RUNNING", false, scanOnly = true))
+        assertNotNull(botStartBlockReason("START", "DEMO", "DEMO", false, "STOPPED", true, scanOnly = true))
+    }
+
+    @Test
     fun duplicateStartIsPrevented() {
         // Second START while the first is still in flight (double tap).
         val inFlight = botStartBlockReason("START", "DEMO", "DEMO", false, "STOPPED", true)

@@ -24,7 +24,13 @@ def test_scanner_depth_and_arrays_17():
 def test_file_bridge_place_goes_through_gates_no_direct_buy_sell():
     assert "ExecutePhoneMarketOrder(cfg,requestId,outcome,msg)" in POLL
     assert "ExecutePhonePositionStopTighten(cfg,requestId,requestId,outcome,msg)" in POLL
-    assert "trade.Buy(" not in POLL and "trade.Sell(" not in POLL
+    # Direct Buy/Sell exists ONLY in the narrow DEMO_TEST branch
+    # (DEMO + exactly 0.01 + label); every other file order is gated.
+    demo = POLL.split('JStr(ConfigObject(body),"demo_test","")=="true"', 1)[1]
+    demo, rest = demo.split('}else if(action=="PLACE_MARKET_ORDER"){', 1)
+    assert demo.count("trade.Buy(") == 1 and demo.count("trade.Sell(") == 1
+    assert 'trade.Buy(0.01,sym,0,sl,tp,"DFX DEMO TEST")' in demo
+    assert "trade.Buy(" not in rest and "trade.Sell(" not in rest
     assert "FILECMD duplicate request_id" in POLL
     assert "FILECMD stale/future command" in POLL
 

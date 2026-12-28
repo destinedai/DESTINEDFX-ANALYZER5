@@ -221,13 +221,23 @@ fun canSelectMt5Mode(mode: String, broker: String, acceptedDemoPassDigests: Map<
  * Market Watch AUTO scan.
  */
 /**
- * Exact START config sent to Bridge/EA. scan_only is false: START trades.
+ * Exact START config sent to Bridge/EA. Normal START trades
+ * (scan_only=false). Scan-only START (scan_only=true) is the reachable
+ * in-app proof path for unproven brokers / zero-balance Live: the EA
+ * scans and ranks every symbol but Place() refuses every order, and the
+ * bridge exempts it from the broker-proof and LIVE-confirmation gates.
  * Daily-loss cap is 2% (client and EA both reject anything higher).
  */
-internal fun botStartConfig(bot: BotStartConfiguration, brokerSymbols: List<String>): JSONObject =
+internal fun botStartConfig(
+    bot: BotStartConfiguration,
+    brokerSymbols: List<String>,
+    scanOnly: Boolean = false,
+): JSONObject =
     JSONObject()
         .put("strategy", bot.strategyId)
-        .put("symbols", botStartSymbols(bot.symbol, brokerSymbols))
+        // Scan-only proves the whole 17-symbol universe, not one symbol.
+        .put("symbols", if (scanOnly) JSONArray().put("AUTO")
+            else botStartSymbols(bot.symbol, brokerSymbols))
         .put("timeframes", botStartTimeframes(bot.timeframe))
         .put("risk_percent", bot.riskPercent)
         .put("initial_volume", bot.lot)
@@ -235,7 +245,7 @@ internal fun botStartConfig(bot: BotStartConfiguration, brokerSymbols: List<Stri
         .put("scaling_enabled", false)
         .put("max_daily_loss_percent", 2.0)
         .put("max_concurrent_positions", 1)
-        .put("scan_only", false)
+        .put("scan_only", scanOnly)
 
 internal fun botStartSymbols(selected: String, brokerSymbols: List<String>): JSONArray {
     // The symbol picked on the Bot screen is the symbol the Bot trades.
@@ -286,6 +296,7 @@ internal fun botStartBlockReason(
     liveAuthorized: Boolean,
     terminalState: String?,
     startInFlight: Boolean,
+    scanOnly: Boolean = false,
 ): String? {
     val cmd = command.trim().uppercase()
     if (cmd != "START" && cmd != "RESUME") return null
@@ -299,8 +310,11 @@ internal fun botStartBlockReason(
     if (cmd == "RESUME" && state == "RUNNING") {
         return "Bot is already RUNNING. Duplicate CONTINUE ignored."
     }
+    // Scan-only START places no order (EA-enforced), so it needs no typed
+    // LIVE confirmation — that is what makes Live/unproven-broker proof
+    // reachable in-app. Duplicate-START above still applies.
     val live = selectedMode.equals("LIVE", true) || actualMode.equals("LIVE", true)
-    if (live && !liveAuthorized) {
+    if (live && !liveAuthorized && !scanOnly) {
         return "Confirm real trading for this live account first (type $LIVE_TYPED_CONFIRMATION_PHRASE), then press START BOT again."
     }
     return null
@@ -883,8 +897,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 (selectedDerivAccountId.isBlank() || selectedDerivAccountId == it.loginId) } == true)
         else -> connectionStatus == com.example.data.broker.BrokerConnectionStatus.CONNECTED
     }
-    LaunchedEffect(connected, mt5Snapshot?.actualLogin, mt5Snapshot?.actualServer) {
-        if (connected) sessionLatched = true
+    val identityConnected = mt5Snapshot?.let {
+        it.identityConnected && it.terminalOnline && it.heartbeatFresh &&
+            it.actualAccountMode == mt5Mode &&
+            it.actualLogin == secrets.getManagedMT5AccountLogin(mt5Profile) &&
+            it.actualServer == secrets.getManagedMT5AccountServer(mt5Profile)
+    } == true
+    LaunchedEffect(connected, identityConnected, mt5Snapshot?.actualLogin, mt5Snapshot?.actualServer) {
+        if (connected || identityConnected) sessionLatched = true
         val snap = mt5Snapshot
         if (snap != null && snap.actualLogin.isNotBlank() &&
             snap.actualLogin != secrets.getManagedMT5AccountLogin(mt5Profile)) sessionLatched = false
@@ -958,11 +978,16 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             "Connection ready. Continue with your MT5 login."
     }
 
-    suspend fun runBotCommand(action: String): String {
+    suspend fun runBotCommand(action: String, scanOnly: Boolean = false): String {
         val client = bridge ?: return "Select a broker account and sign in first."
         if (!client.hasPairing()) return "Sign in to your MT5 account first."
         val snapshot = mt5Snapshot
-        if (snapshot == null || !snapshot.connected || !snapshot.terminalOnline) {
+        // Scan-only START/RESUME may run on an identity-verified zero-
+        // balance account whose execution snapshot is not "connected".
+        val scanPath = (scanOnly && action == "START") ||
+            (action == "CONTINUE" && snapshot?.scanOnly == true)
+        if (snapshot == null || !snapshot.terminalOnline ||
+            (!snapshot.connected && !(scanPath && snapshot.identityConnected))) {
             return "Not connected: " + com.example.data.trade.maskedMt5ErrorDetail(
                 snapshot?.connectionErrorCode?.ifBlank { snapshot.connectionWarning }
                     ?: snapshot?.connectionWarning.orEmpty()
@@ -978,6 +1003,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             liveAuthorized = snapshot.liveAuthorized,
             terminalState = snapshot.state,
             startInFlight = botStartInFlight,
+            scanOnly = (scanOnly && command == "START") ||
+                (command == "RESUME" && snapshot.scanOnly),
         )?.let { return it }
         if (command == "START") botStartInFlight = true
         try {
@@ -991,7 +1018,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             val bot = runCatching { viewModel.findBestBotOpportunity() }.getOrElse {
                 return it.message ?: "Bot configuration is not ready. Check strategy, symbol, risk and lot."
             }
-            botStartConfig(bot, snapshot.brokerQuotes.orEmpty().map { it.symbol })
+            botStartConfig(bot, snapshot.brokerQuotes.orEmpty().map { it.symbol }, scanOnly = scanOnly)
+        } else if (command == "RESUME" && snapshot.scanOnly) {
+            JSONObject().put("scan_only", true)
         } else JSONObject()
         val result = client.command(UUID.randomUUID().toString(), command, config)
         // Poll for the terminal ack so RUNNING shows as soon as the terminal
@@ -1016,6 +1045,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
         val outcome = when {
             !result.queued -> cleanBotCommandError(result.detail, command)
+            command == "START" && scanOnly && ackedState in setOf("RUNNING", "PAUSED") ->
+                "Scan-only started on $selectedMt5Broker $mt5Mode. It scans and ranks symbols; no order will be placed."
             command == "START" && ackedState in setOf("RUNNING", "PAUSED") ->
                 "Bot started on $selectedMt5Broker $mt5Mode. It trades the selected strategy; every action is logged and notified."
             command == "START" ->
@@ -1028,7 +1059,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 com.destinedfx.core.autobot.NotificationCategory.BOT_TRADES,
                 if (command == "STOP") com.destinedfx.core.autobot.NotificationTone.WARNING
                 else com.destinedfx.core.autobot.NotificationTone.PROFIT,
-                if (command == "STOP") "Bot stopped" else "Bot started",
+                if (command == "STOP") "Bot stopped"
+                else if (scanOnly) "Scan-only started (no trades)" else "Bot started",
                 outcome,
                 com.destinedfx.core.autobot.NotificationTarget.BOT,
             )
@@ -1039,7 +1071,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
     }
 
-    if (!connected && !sessionLatched) {
+    if (!connected && !identityConnected && !sessionLatched) {
         if (showAccountPicker) {
             Mt5AccountPickerScreen(
                 selectedMode = mt5Mode,
@@ -1158,7 +1190,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         com.example.data.trade.maskedMt5ErrorDetail(raw).take(80) +
                                         "). Retrying once automatically…"
                                     delay(2_000L)
-                                    // Fresh client forces rediscovery: a stale/blocked
+                                    // Fresh client + forced rediscovery: the first
+                                    // attempt may have skipped the health probe on
+                                    // a saved Funnel origin, so a stale/blocked
                                     // tunnel URL must not strand sign-in on retry.
                                     mt5Client(profile, mode, brand).registerManagedAccount(
                                         login = typedLogin,
@@ -1167,6 +1201,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                         accessType = "MASTER",
                                         consent = true,
                                         savePasswordLocally = save,
+                                        forceBridgeRediscovery = true,
                                     )
                                 }
                                 mt5Snapshot = snapshot
@@ -1174,13 +1209,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
                                 val deadline = System.currentTimeMillis() + 10_000L
                                 while (System.currentTimeMillis() < deadline) {
-                                    if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
+                                    if ((snapshot.connected || snapshot.identityConnected) && snapshot.terminalOnline && snapshot.heartbeatFresh) break
                                     delay(350L)
                                     snapshot = runCatching { client.state() }.getOrElse { snapshot }
                                     mt5Snapshot = snapshot
                                     mt5SnapshotReceivedAtMs = System.currentTimeMillis()
                                 }
-                                if (snapshot.connected && snapshot.terminalOnline &&
+                                if ((snapshot.connected || snapshot.identityConnected) &&
+                                    snapshot.terminalOnline &&
                                     snapshot.actualLogin == typedLogin) {
                                     // Terminal verified this exact login connected:
                                     // only now does the selected profile follow it
@@ -1188,7 +1224,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     // failed attempt, FBS included).
                                     viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                                 }
-                                if (snapshot.connected && snapshot.terminalOnline) {
+                                if ((snapshot.connected || snapshot.identityConnected) && snapshot.terminalOnline) {
                                                 login = typedLogin
                                     server = typedServer
                                     val elapsed = System.currentTimeMillis() - startedAt
@@ -1288,6 +1324,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     viewModel.setBotLot(lot)
                 },
                 onStartBot = { runBotCommand("START") },
+                onStartScanOnly = { runBotCommand("START", scanOnly = true) },
                 onAuthorizeLive = { typedConfirmation ->
                     val client = bridge ?: error("Sign in to your MT5 account first.")
                     // Exact typed phrase only — no trim/case/empty bypass, and
@@ -1436,6 +1473,8 @@ internal fun mt5LoginRetryable(failure: Throwable): Boolean {
     return listOf("BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE")
         .any { raw.contains(it, true) } ||
         failure is java.net.SocketTimeoutException ||
+        failure is java.net.UnknownHostException ||
+        failure is java.net.ConnectException ||
         failure is java.io.InterruptedIOException
 }
 
@@ -1463,7 +1502,7 @@ internal fun friendlyMt5LoginError(
     fun code(name: String) = raw.contains(name, true)
     return when {
         code("PLATFORM_MT4_UNSUPPORTED") ->
-            com.example.ui.bot.mt5PlatformBlockMessage(brand, server)
+            com.example.ui.bot.mt5PlatformBlockMessage(brand, server, mode)
         code("SERVER_NOT_FOUND") || code("could not find the requested server") ->
             "Server not found:$onServer is not the exact server for this " +
                 "$broker $modeName account. " +

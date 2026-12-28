@@ -59,7 +59,8 @@ object BrokerEndpointVerifier {
         OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live17", "LIVE", "mt5-ga-8.dcglobalfarm.com", 21701, HFM_SOURCE),
         OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live18", "LIVE", "mt5-ga-9.dcglobalfarm.com", 21801, HFM_SOURCE),
         OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live19", "LIVE", "mt5-ga-9.dcglobalfarm.com", 21901, HFM_SOURCE),
-        OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live20", "LIVE", "mt5-ga-10.dcglobalfarm.com", 22001, HFM_SOURCE)
+        OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live20", "LIVE", "mt5-ga-10.dcglobalfarm.com", 22001, HFM_SOURCE),
+        OfficialMt5Endpoint("HFM", "HFMarketsGlobal-Live21", "LIVE", "beeksfx-sgp-ga-1.dcglobalfarm.com", 22101, HFM_SOURCE)
     )
 
     private fun normalizeServerLabel(value: String): String =
@@ -73,7 +74,7 @@ object BrokerEndpointVerifier {
 
     fun officialServerReference(broker: String, mode: String): String = when (broker.trim().uppercase()) {
         "HFM" -> if (mode.equals("LIVE", true)) {
-            "Official labels include HFMarketsGlobal-Live1/3/4/5 and Live7-Live20; their published dcglobalfarm.com host/ports vary by server."
+            "Official labels include HFMarketsGlobal-Live1/3/4/5 and Live7-Live21; their published dcglobalfarm.com host/ports vary by server."
         } else {
             "HFMarketsGlobal-Demo/ Demo3/Demo4 use separate published dcglobalfarm.com hosts and ports."
         }

@@ -31,5 +31,7 @@ def test_live_confirm_reachable_with_bridge_phrase_demo_unaffected():
 def test_broker_nits_exness_default_and_fbs_blocked():
     assert 'return "Exness-MT5Trial10"' in CATALOG
     assert "Mt5ServerCatalog.defaultLabel(brand, loginMode)" in FLOW
-    assert "mt5BrokerSubmitBlocked" in FLOW and "mt5BrokerSubmitBlocked" in WORK
-    assert '"NOT SUPPORTED YET"' in FLOW
+    # No broker is submit-blocked (FBS included): every picker broker gets
+    # the same in-app sign-in form; the old NOT SUPPORTED block is gone.
+    assert "mt5BrokerSubmitBlocked" not in FLOW
+    assert '"NOT SUPPORTED YET"' not in FLOW

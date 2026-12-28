@@ -83,11 +83,16 @@ fun SavedAccountsPanel(
 
     LaunchedEffect(profileKey) { refresh() }
 
-    // Instant server hints while typing. The Bridge search button stays for the full list.
+    // Instant server hints while typing, filtered to the selected
+    // DEMO/LIVE mode and MT5 platform only (an MT4-only server such as
+    // FBS-Real-5 is never a LIVE hint). Unknown brokers get no hints:
+    // the typed exact-server field stays the route. The Bridge search
+    // button stays for the full list.
     LaunchedEffect(broker, mode) {
         val b = broker.trim()
-        serverResults = com.example.ui.bot.OfflineMt5ServerCatalog.forBroker(b)
-            .filter { mode == "DEMO" || !it.contains("demo", true) }
+        val loginMode = if (mode == "LIVE") com.example.data.broker.LoginMode.LIVE
+            else com.example.data.broker.LoginMode.DEMO
+        serverResults = com.example.ui.bot.OfflineMt5ServerCatalog.forBroker(b, loginMode)
             .take(20)
     }
 

@@ -105,6 +105,9 @@ data class BotAccountUi(
     val marginLevel: Double? = null,
     val leverage: Int? = null,
     val connected: Boolean = false,
+    /** Identity-verified terminal link (zero-balance Live scan path). */
+    val identityConnected: Boolean = false,
+    val scanOnly: Boolean = false,
     val liveAuthorized: Boolean = false,
     val profitToday: Double? = null,
     val sizingSymbol: String = "",
@@ -188,8 +191,10 @@ internal fun botStartNeedsLiveConfirm(
     selectedMode: String,
     actualMode: String,
     liveAuthorized: Boolean,
+    scanOnly: Boolean = false,
 ): Boolean =
-    (selectedMode.equals("LIVE", ignoreCase = true) ||
+    // Scan-only places no order, so no typed LIVE confirmation for it.
+    !scanOnly && (selectedMode.equals("LIVE", ignoreCase = true) ||
         actualMode.equals("LIVE", ignoreCase = true)) && !liveAuthorized
 
 /**
@@ -316,6 +321,9 @@ internal fun botTradingUi(snapshot: MT5RemoteBridgeClient.Snapshot?): BotTrading
             marginLevel = snapshot.marginLevel,
             leverage = snapshot.leverage,
             connected = snapshot.connected && snapshot.terminalConnected && snapshot.heartbeatFresh,
+            identityConnected = snapshot.identityConnected && snapshot.terminalConnected &&
+                snapshot.heartbeatFresh,
+            scanOnly = snapshot.scanOnly,
             liveAuthorized = snapshot.liveAuthorized,
             profitToday = snapshot.profitToday,
             sizingSymbol = snapshot.raw.optJSONObject("sizing")?.optString("symbol").orEmpty(),
@@ -461,6 +469,7 @@ fun BotTradingDashboard(
     onBotConfigChange: (strategyId: String, symbol: String, riskPercent: Double, lot: Double) -> Unit =
         { _, _, _, _ -> },
     onStartBot: suspend () -> String = { "START is unavailable." },
+    onStartScanOnly: suspend () -> String = { "Scan-only START is unavailable." },
     onAuthorizeLive: suspend (typedConfirmation: String) -> String =
         { "Live confirmation is unavailable." },
     onStopBot: suspend () -> String = { "STOP is unavailable." },
@@ -539,7 +548,13 @@ fun BotTradingDashboard(
         previewBanner?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = WarningAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
-        if (!ui.account.connected) {
+        if (!ui.account.connected && ui.account.identityConnected) {
+            Text(
+                "Signed in · Scan only is available. Execution needs a funded, proven account.",
+                color = WarningAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.testTag("bot_scan_only_available"),
+            )
+        } else if (!ui.account.connected) {
             Text(
                 "Not connected" +
                     ui.account.connectionReason.takeIf { it.isNotBlank() }
@@ -581,10 +596,13 @@ fun BotTradingDashboard(
         Text(
             "BOT STATUS: " + when (pendingAction) {
                 "START" -> "Starting… sending START to the terminal"
+                "SCAN" -> "Starting scan-only… no trades will be placed"
                 "STOP" -> "Stopping…"
                 "CONTINUE" -> "Continuing…"
                 else -> when (localBotState) {
-                "RUNNING" -> if (ui.positions.isEmpty())
+                "RUNNING" -> if (ui.account.scanOnly)
+                    "Running · Scan only — no trades will be placed"
+                else if (ui.positions.isEmpty())
                     "Running · Scanning the market for the best pair"
                 else "Running · Position open"
                 "PAUSED" -> "Paused"
@@ -649,6 +667,27 @@ fun BotTradingDashboard(
                 ) { Text("CONTINUE", fontSize = 11.sp, fontWeight = FontWeight.Black) }
             }
         }
+        OutlinedButton(
+            onClick = { runPending("SCAN") { onStartScanOnly() } },
+            enabled = botStartEnabled(
+                connected = ui.account.connected || ui.account.identityConnected,
+                busy = busy,
+                pending = pendingAction != null, state = localBotState,
+            ),
+            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("bot_start_scan_only"),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Text(
+                if (pendingAction == "SCAN") "STARTING SCAN…" else "SCAN ONLY — NO TRADES",
+                fontSize = 12.sp, fontWeight = FontWeight.Black,
+            )
+        }
+        Text(
+            "Scan only ranks the market and proves this account's symbols. " +
+                "It never places an order and needs no live confirmation.",
+            color = TextMuted, fontSize = 10.sp,
+        )
         if (ui.scanner.status.isNotBlank() || ui.scanner.top.isNotEmpty()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),

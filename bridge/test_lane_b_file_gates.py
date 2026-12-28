@@ -96,3 +96,132 @@ def test_conveyed_lease_bound_or_zero():
          "live_authorized_login": "999", "live_authorized_server": "FBS-Real"}
     assert app._conveyed_live_lease(p, "999", "FBS-Real")["live_authorized_until"] > 0
     assert app._conveyed_live_lease(p, "999", "Other")["live_authorized_until"] == 0
+
+
+def test_demo_test_labelled_exception_gates():
+    good = {"symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
+            "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.12,
+            "expected_bid": 1.10, "expected_ask": 1.1002,
+            "quote_timestamp_ms": 123456, "manual_journal": True,
+            "demo_test": True}
+    out = validate("PLACE_MARKET_ORDER", good)
+    assert out["demo_test"] is True and out["test_label"] == "DEMO_TEST"
+    # manual_journal is a carrier flag only: no risk/symbol relaxation.
+    with pytest.raises(HTTPException):  # above EA cap despite manual flag
+        validate("PLACE_MARKET_ORDER", {**good, "risk_percent": 0.9})
+    with pytest.raises(HTTPException):  # not minimum lot
+        validate("PLACE_MARKET_ORDER", {**good, "requested_volume": 0.02})
+    with pytest.raises(HTTPException):  # wrong label
+        validate("PLACE_MARKET_ORDER", {**good, "test_label": "OTHER"})
+    with pytest.raises(HTTPException):  # LIVE never
+        app._validate_file_position_command(
+            Cmd("PLACE_MARKET_ORDER",
+                {**IDENT, **good, "account_mode": "LIVE"}),
+            claim(), "999", "FBS-Demo", "LIVE")
+    # Without the manual carrier the narrow exception still applies.
+    out2 = validate("PLACE_MARKET_ORDER",
+                    {k: v for k, v in good.items() if k != "manual_journal"})
+    assert out2["test_label"] == "DEMO_TEST" and "manual_journal" not in out2
+
+
+def test_route_timeout_15s_only_post_app_commands(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    seen = []
+
+    async def fake_wait_for(coro, timeout=None):
+        seen.append(timeout)
+        return await coro
+
+    monkeypatch.setattr(app.asyncio, "wait_for", fake_wait_for)
+
+    async def call_next(_request):
+        return "ok"
+
+    for method, path in [("POST", "/v1/app/commands"),
+                         ("GET", "/v1/app/commands"),
+                         ("POST", "/v1/app/other")]:
+        req = SimpleNamespace(method=method, url=SimpleNamespace(path=path))
+        assert asyncio.run(
+            app.render_support_execution_guard(req, call_next)) == "ok"
+    assert seen == [15.0, 5.0, 5.0]
+
+
+def test_closed_deal_is_fill_ack_proof(monkeypatch, tmp_path):
+    """Filled-then-closed before the ack poll still acks APPLIED, and a
+    pre-existing managed position alone never acks a new order."""
+    import contextlib
+    import json as _json
+
+    state = {"ack": None, "config": None}
+    managed = {"access_type": "MASTER", "revoked": 0, "account_mode": "DEMO",
+               "broker_brand": "FBS", "login_enc": b"999", "server_enc": b"FBS-Demo"}
+
+    class Cursor:
+        def execute(self, sql, params=()):
+            self.sql = sql
+            if sql.startswith("INSERT INTO commands"):
+                state["config"] = params[3]
+            if sql.startswith("UPDATE commands SET ack"):
+                state["ack"] = params[0]
+            return self
+
+        def fetchone(self):
+            if "FROM managed_accounts" in self.sql:
+                return managed
+            if "request_id=?" in self.sql and state["config"] is None:
+                return None
+            return {"id": 7, "request_id": Cmd("x", {}).request_id,
+                    "action": "PLACE_MARKET_ORDER", "config": state["config"],
+                    "ack": state["ack"]}
+
+    @contextlib.contextmanager
+    def fake_tx(immediate=False):
+        yield Cursor()
+
+    class FakeFernet:
+        def decrypt(self, value):
+            return value
+
+    base_claim = {**claim(), "tick_count": 10, "closed_deals": [
+        {"position_id": "555", "symbol": "EURUSDm", "direction": "BUY",
+         "profit": 1.0}]}
+    # Poll 1: only the pre-existing managed position + old deal (no ack).
+    # Poll 2: a NEW closed deal for the symbol/side (fill+close proof).
+    polls = [
+        {**base_claim, "tick_count": 11},
+        {**base_claim, "tick_count": 12, "closed_deals": [
+            *base_claim["closed_deals"],
+            {"position_id": "777", "symbol": "EURUSDm", "direction": "BUY",
+             "profit": -0.41}]},
+    ]
+    calls = {"n": 0}
+
+    def fake_match(_broker, _mode, _login, _server):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return base_claim, {"command_path": str(tmp_path / "cmd.json")}
+        return polls.pop(0), {"command_path": str(tmp_path / "cmd.json")}
+
+    monkeypatch.setattr(app, "tx", fake_tx)
+    monkeypatch.setattr(app, "managed_config", lambda: (FakeFernet(), ""))
+    monkeypatch.setattr(app, "_file_claim_match", fake_match)
+    monkeypatch.setattr(app, "_require_broker_proven", lambda *a, **k: {})
+    monkeypatch.setattr(app, "_file_trade_ready", lambda _claim: True)
+    monkeypatch.setattr(app.file_bridge, "write_command",
+                        lambda _path, _payload: None)
+    monkeypatch.setattr(app.time, "sleep", lambda _s: None)
+
+    cmd = Cmd("PLACE_MARKET_ORDER", {**IDENT,
+              "symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
+              "requested_volume": 0.01, "stop_loss": 1.09,
+              "take_profit": 1.12, "expected_bid": 1.10,
+              "expected_ask": 1.1002, "quote_timestamp_ms": 123456,
+              "demo_test": True, "test_label": "DEMO_TEST"})
+    result = app._file_position_command(cmd, {"id": 1, "live_authorized_until": None,
+              "live_authorized_login": None, "live_authorized_server": None})
+    assert result["status"] == "acknowledged"
+    ack = _json.loads(state["ack"])
+    assert ack["outcome"] == "APPLIED"
+    assert "FILLED and CLOSED" in ack["message"] and "777" in ack["message"]
+    assert _json.loads(state["config"])["test_label"] == "DEMO_TEST"

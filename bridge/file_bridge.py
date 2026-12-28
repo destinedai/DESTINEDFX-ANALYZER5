@@ -208,6 +208,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "history_scope": _text(claim.get("history_scope"))[:64],
         "managed_positions": sum(1 for q in positions if isinstance(q, dict) and q.get("managed_by_ea") is True),
         "live_lease_valid": claim.get("live_lease_valid") is True,
+        "scan_only": claim.get("scan_only") is True,
         "max_concurrent_positions": claim.get("max_concurrent_positions") if isinstance(claim.get("max_concurrent_positions"), int) else 0,
         "risk_percent": claim.get("risk_percent") if isinstance(claim.get("risk_percent"), (int, float)) else None,
     })
