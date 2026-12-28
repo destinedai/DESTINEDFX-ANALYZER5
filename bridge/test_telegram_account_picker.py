@@ -236,6 +236,19 @@ def test_check_connection_masked_balance_and_verdict():
     assert_no_raw(bot2, journal2)
 
 
+def test_repick_same_account_keeps_confirmation():
+    # Live runner env BROKER=DERIV (id form) vs picker label Deriv:
+    # re-picking the same account must not clear the confirmation.
+    bot, journal = make(deriv_demo_terminal())
+    bot.broker = "DERIV"
+    bot.handle_callback("1", "ctl_confirm:account")
+    assert bot.account_snapshot()["confirmed"]
+    bot.handle_callback("1", "acct:server:DERIV:DEMO:0")
+    assert bot.account_snapshot()["confirmed"]
+    assert bot.selected_login_masked == "***789"
+    assert_no_raw(bot, journal)
+
+
 def test_password_text_still_rejected_and_help_updated():
     bot, journal = make(deriv_demo_terminal())
     out = bot.handle_text("1", "password: mysecretpw")

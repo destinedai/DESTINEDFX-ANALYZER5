@@ -366,8 +366,10 @@ class ChecklistBot:
                 server = str(r.get("server") or "")
                 if broker and mode in ("DEMO", "LIVE") and server in \
                         account_servers(broker["id"], mode):
-                    if (broker["label"], mode, server) != \
-                            (self.broker, self.account_mode, self.server):
+                    cur = account_broker(self.broker)
+                    if not (cur and cur["id"] == broker["id"]
+                            and mode == self.account_mode
+                            and server == self.server):
                         self.selected_login_masked = ""
                         self._confirmed_account_key = ""
                     self.broker, self.account_mode, self.server = \
@@ -657,8 +659,10 @@ class ChecklistBot:
                     + self._account_lines()
                     + f"\nEntries: {self._entries_state()}.")
             return self._say(chat_id, text, self._acct_rows())
-        changed = (b["label"], mode, server) != \
-            (self.broker, self.account_mode, self.server)
+        cur = account_broker(self.broker)
+        changed = not (cur and cur["id"] == b["id"]
+                       and mode == self.account_mode
+                       and server == self.server)
         self.broker, self.account_mode, self.server = b["label"], mode, server
         if changed:
             self.selected_login_masked = ""
