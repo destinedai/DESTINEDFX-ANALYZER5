@@ -158,7 +158,12 @@ def main() -> None:
                 "h4": sorted(bars.get((symbol, "H4"), []),
                              key=lambda b: b["time"]),
                 "quote": quotes.get(symbol),
-                "spec": spec_for(symbol, quotes)}
+                # Deriv-Demo specs only; any other selected account
+                # (e.g. FBS Live) fails closed until its terminal
+                # specs are resolved. Never size from Deriv specs.
+                "spec": spec_for(symbol, quotes,
+                                 broker=os.environ.get("BROKER", "Deriv"),
+                                 mode=account_mode)}
         return market
 
     load_env()

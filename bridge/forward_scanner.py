@@ -100,10 +100,20 @@ DERIV_SPECS = {
 _JPY_PROFIT = {"USDJPY", "GBPJPY", "EURJPY"}
 
 
-def spec_for(symbol: str, quotes: dict) -> SymbolSpec | None:
+def spec_for(symbol: str, quotes: dict, broker: str = "DERIV",
+             mode: str = "DEMO") -> SymbolSpec | None:
     """SymbolSpec with live spread + live tick_value where the
     profit currency is not USD. quotes: symbol -> {bid, ask}.
-    Returns None if the symbol has no verified spec."""
+    Returns None if the symbol has no verified spec.
+
+    DERIV_SPECS are Deriv-Demo terminal-verified only (contract,
+    tick, volume limits and index names differ per broker). For any
+    other selected account (e.g. FBS Live) return None so the scan
+    fails closed per symbol instead of sizing from Deriv specs;
+    specs must be resolved from that account's terminal first."""
+    if str(broker or "").strip().upper() != "DERIV" \
+            or str(mode or "").strip().upper() != "DEMO":
+        return None
     row = DERIV_SPECS.get(symbol)
     if row is None:
         return None

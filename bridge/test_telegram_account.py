@@ -171,6 +171,40 @@ def test_close_alert_carries_account_and_live_confirm_enables_nothing():
     assert_no_raw(bot3, journal3)
 
 
+def test_fbs_live_match_broker_connected_and_spec_guards():
+    # FBS Live selected; terminal on same server/mode/login but a
+    # different company must MISMATCH, never MATCH.
+    bot, journal = make(match_terminal())
+    bot.broker, bot.account_mode, bot.server = "FBS", "LIVE", "FBS-Real"
+    term = {"connected": True, "terminal_connected": True,
+            "account": {"login": RAW, "server": "FBS-Real",
+                        "account_mode": "LIVE", "company": "Other Broker Ltd"}}
+    snap = bot.account_snapshot(term)
+    assert snap["verdict"] == "MISMATCH" and "broker" in snap["detail"], snap
+    # Unknown company is unverified, not a MATCH.
+    term["account"] = {**term["account"], "company": ""}
+    assert bot.account_snapshot(term)["verdict"] == "MISMATCH"
+    # Genuine FBS company matches the FBS selection.
+    term["account"] = {**term["account"], "company": "FBS Markets Inc."}
+    assert bot.account_snapshot(term)["verdict"] == "MATCH"
+    # No explicit connected flag: stale claim must not MATCH.
+    stale = {"account": dict(term["account"])}
+    assert bot.account_snapshot(stale)["verdict"] == "DISCONNECTED"
+    # Deriv-Demo specs must never size an FBS Live account.
+    from forward_scanner import spec_for
+    q = {"XAUUSD": {"bid": 2600.0, "ask": 2600.3}}
+    assert spec_for("XAUUSD", q) is not None
+    assert spec_for("XAUUSD", q, broker="FBS", mode="LIVE") is None
+    assert spec_for("XAUUSD", q, broker="Deriv", mode="LIVE") is None
+    # Manual risk sizing blocks on the FBS Live selection.
+    class S:
+        answers = {"symbol": "XAUUSD", "direction": "BUY",
+                   "entry": 2600.0, "sl": 2590.0, "tp": 2620.0}
+    risk = bot._risk(S())
+    assert not risk.ok and "not verified for selected account" in risk.reason
+    assert_no_raw(bot, journal)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(dict(globals()).items()):
         if name.startswith("test_"):

@@ -33,11 +33,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 try:  # package or flat import (tests run flat)
-    from .manual_risk import (SymbolSpec, assess, daily_locked,
+    from .manual_risk import (RiskResult, SymbolSpec, assess, daily_locked,
                               session_state, sl_widening_blocked)
     from . import forward_scanner as fwd
 except ImportError:  # pragma: no cover
-    from manual_risk import (SymbolSpec, assess, daily_locked,
+    from manual_risk import (RiskResult, SymbolSpec, assess, daily_locked,
                              session_state, sl_widening_blocked)
     import forward_scanner as fwd
 
@@ -416,7 +416,9 @@ class ChecklistBot:
                         "detail": f"terminal account check failed: {type(e).__name__}"}
         acct = raw.get("account") if isinstance(raw.get("account"), dict) else raw
         acct = acct or {}
-        connected = bool(raw.get("connected", raw.get("terminal_connected", True))
+        # Fail closed: a stale claim carrying login/server but no explicit
+        # connected flag must never MATCH (2026-12-28 FBS audit).
+        connected = bool(raw.get("connected", raw.get("terminal_connected", False))
                          and acct.get("login") and acct.get("server"))
         terminal = None
         if acct.get("login") or acct.get("server"):
@@ -444,6 +446,16 @@ class ChecklistBot:
                     "verdict": "DISCONNECTED", "confirmed": False,
                     "detail": "terminal not connected to the selected account"}
         problems = []
+        # Broker/company must agree too: mode+server+masked-login alone
+        # would MATCH a different broker reusing a server name, and an
+        # unknown company is unverified, never a MATCH.
+        def _brand(v):
+            return "".join(c for c in str(v or "").upper() if c.isalnum())
+        sel_brand, term_brand = _brand(self.broker), _brand(terminal["broker"])
+        if (not term_brand or term_brand == "UNKNOWN" or not sel_brand
+                or (sel_brand not in term_brand and term_brand not in sel_brand)):
+            problems.append(
+                f"broker terminal {terminal['broker']} != selected {self.broker}")
         if terminal["mode"] != self.account_mode:
             problems.append(f"mode terminal {terminal['mode'] or '?'} != selected {self.account_mode}")
         if terminal["server"].lower() != str(self.server).lower():
@@ -1943,6 +1955,24 @@ class ChecklistBot:
         return self._prompt(s)
 
     def _risk(self, s):
+        # Manual BTC/XAU specs are Deriv-Demo terminal-verified only.
+        # On any other selected account (e.g. FBS Live) sizing from
+        # those specs would be wrong; block until specs are resolved
+        # from that terminal. Never substitute another broker's specs.
+        if not (str(self.broker).strip().upper() == "DERIV"
+                and self.account_mode == "DEMO"):
+            entry = float(s.answers.get("entry") or 0)
+            sl = float(s.answers.get("sl") or 0)
+            tp = float(s.answers.get("tp") or 0)
+            dist = abs(entry - sl)
+            return RiskResult(
+                False,
+                f"symbol specs not verified for selected account "
+                f"{self.broker} {self.account_mode}; manual sizing "
+                f"blocked until terminal specs are resolved",
+                s.answers.get("symbol") or "", self.virtual_balance, 0.0,
+                dist, abs(tp - entry) / dist if dist else 0.0, 0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         spec = self.spec_provider(s.answers["symbol"])
         return assess(spec, s.answers["direction"], s.answers["entry"],
                       s.answers["sl"], s.answers["tp"],
