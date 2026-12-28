@@ -253,9 +253,16 @@ bool FileModeNewsClear(string sym){
    string base=SymbolInfoString(sym,SYMBOL_CURRENCY_BASE);
    string profit=SymbolInfoString(sym,SYMBOL_CURRENCY_PROFIT);
    MqlCalendarValue values[];
-   datetime from=TimeGMT()-APLUS_NEWS_BLACKOUT_SEC,to=TimeGMT()+APLUS_NEWS_BLACKOUT_SEC;
-   int count=CalendarValueHistory(values,from,to,NULL,NULL);
-   if(count<=0){
+   // Calendar event times are trade-server time, not GMT: querying
+   // with TimeGMT() shifts the blackout window by the broker offset
+   // (e.g. FBS GMT+2/+3). Use TimeTradeServer() for both bounds.
+   datetime serverNow=TimeTradeServer();
+   datetime from=serverNow-APLUS_NEWS_BLACKOUT_SEC,to=serverNow+APLUS_NEWS_BLACKOUT_SEC;
+   int count=(serverNow>0)?CalendarValueHistory(values,from,to,NULL,NULL):-1;
+   // count==0 is a legitimately empty window (no events), NOT an
+   // unavailable calendar; only count<0 is unavailable. Treating 0
+   // as unavailable blocked every LIVE entry outside news windows.
+   if(count<0){
       if(g_expectedAccountMode=="LIVE"){g_newsStatus="UNKNOWN";g_newsDetail="NEWS UNKNOWN: MT5 calendar unavailable in file mode; LIVE entry blocked";return false;}
       g_newsStatus="CLEAR";g_newsDetail="MT5 calendar unavailable; DEMO entry allowed";g_newsSource="MT5_CALENDAR_FILE_MODE";
       return true;
@@ -1795,9 +1802,11 @@ string BrainNewsInsight(string sym){
    string base=SymbolInfoString(sym,SYMBOL_CURRENCY_BASE);
    string profit=SymbolInfoString(sym,SYMBOL_CURRENCY_PROFIT);
    MqlCalendarValue values[];
-   datetime now=TimeGMT();
-   int count=CalendarValueHistory(values,now-APLUS_NEWS_BLACKOUT_SEC,now+4*3600,NULL,NULL);
-   if(count<=0)return g_expectedAccountMode=="LIVE"?"news calendar unavailable — LIVE entries blocked":"news calendar unavailable on terminal (demo guard only)";
+   // Calendar times are trade-server time (see FileModeNewsClear).
+   datetime now=TimeTradeServer();
+   int count=(now>0)?CalendarValueHistory(values,now-APLUS_NEWS_BLACKOUT_SEC,now+4*3600,NULL,NULL):-1;
+   if(count<0)return g_expectedAccountMode=="LIVE"?"news calendar unavailable — LIVE entries blocked":"news calendar unavailable on terminal (demo guard only)";
+   if(count==0)return "no high-impact "+base+"/"+profit+" news in next 4h";
    datetime best=0;string bestName="",bestCcy="";
    for(int i=0;i<count;i++){
       MqlCalendarEvent event;if(!CalendarEventById(values[i].event_id,event))continue;

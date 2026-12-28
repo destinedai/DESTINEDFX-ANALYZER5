@@ -183,6 +183,21 @@ def test_quote_freshness_is_conservative_and_instrument_aware():
     assert "InpQuoteFreshnessSeconds<=120" in source
 
 
+def test_file_mode_news_calendar_server_time_and_empty_window():
+    # 2026-12-28 FBS audit: calendar times are trade-server time, and
+    # an empty window (count==0) is clear, not unavailable. The old
+    # TimeGMT()+count<=0 form shifted the window by the broker offset
+    # and blocked every LIVE entry outside news windows.
+    source = (Path(__file__).resolve().parent / "DestinedFXTraderEA.mq5").read_text()
+    fn = source[source.index("bool FileModeNewsClear("):source.index("bool NewsClear(")]
+    assert "TimeTradeServer()" in fn
+    assert "from=serverNow-" in fn and "from=TimeGMT()" not in fn
+    assert "if(count<0)" in fn and "count<=0" not in fn
+    insight = source[source.index("string BrainNewsInsight("):source.index("double BrainLivePulse(")]
+    assert "TimeTradeServer()" in insight and "count<0" in insight
+    assert "count<=0" not in insight
+
+
 def test_news_block_is_checked_before_signal_is_consumed():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     news = source.index("if(!NewsClear(sym))")
