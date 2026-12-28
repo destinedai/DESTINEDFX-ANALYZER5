@@ -89,7 +89,7 @@ class LightningSignInErrorTest {
 
     @Test fun rawDetailMasksLoginId() {
         val message = friendlyMt5LoginError(
-            IllegalStateException("odd terminal detail for 12345678")
+            IllegalStateException("odd detail for 12345678")
         )
         assertFalse(message.contains("12345678"))
         assertTrue(message.contains("••••"))
