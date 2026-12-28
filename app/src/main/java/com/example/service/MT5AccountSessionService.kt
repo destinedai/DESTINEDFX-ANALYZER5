@@ -303,7 +303,7 @@ class MT5AccountSessionService : Service() {
             }
             val detail = "$profile: ${"%.1f".format(Locale.US, used)}% of the configured daily loss limit used."
             manager.notify((profile.hashCode() xor threshold) and 0x7fffffff, NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_destinedfx)
                 .setContentTitle(title)
                 .setContentText(detail)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
@@ -327,7 +327,7 @@ class MT5AccountSessionService : Service() {
 
     private fun serviceNotification(message: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_destinedfx)
             .setContentTitle("DestinedFX · MT5 account monitor")
             .setContentText(message)
             .setOngoing(true)

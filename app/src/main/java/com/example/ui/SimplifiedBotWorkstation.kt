@@ -591,7 +591,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     )
                     val minutes = ((lease.expiresAtMs - now + 59_999L) / 60_000L).coerceAtLeast(1L)
                     manager?.notify(reminderKey.hashCode(), androidx.core.app.NotificationCompat.Builder(context, channelId)
-                        .setSmallIcon(com.example.R.drawable.ic_launcher_foreground)
+                        .setSmallIcon(com.example.R.drawable.ic_stat_destinedfx)
                         .setContentTitle("DestinedFX · LIVE renewal")
                         .setContentText("${lease.identity.broker}: $minutes min left. Tap to renew.")
                         .setContentIntent(openApp).setAutoCancel(true)

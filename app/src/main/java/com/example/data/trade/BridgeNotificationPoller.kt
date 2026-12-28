@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.R
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -163,7 +164,7 @@ class BridgeNotificationPoller(
             intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setSmallIcon(R.drawable.ic_stat_destinedfx)
             .setContentTitle(BridgeNotificationChannels.titleFor(name))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -221,7 +222,7 @@ class BridgeNotificationPoller(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val builder = NotificationCompat.Builder(context, BridgeNotificationChannels.ACCOUNT)
-                .setSmallIcon(android.R.drawable.stat_notify_more)
+                .setSmallIcon(R.drawable.ic_stat_destinedfx)
                 .setContentTitle("DestinedFX notifications working")
                 .setContentText("Trade, bot, TP/SL and MT5 alerts will appear here.")
                 .setStyle(NotificationCompat.BigTextStyle().bigText(

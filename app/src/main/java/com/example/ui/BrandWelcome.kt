@@ -192,9 +192,9 @@ fun BrandWelcome(onFinished: () -> Unit) {
                     )
                     Image(
                         painter = painterResource(R.drawable.golden_d_emblem),
-                        contentDescription = "DestinedFX emblem",
+                        contentDescription = "DestinedFX Bot icon",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(42.dp)
+                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
                     )
                 }
                 Column {

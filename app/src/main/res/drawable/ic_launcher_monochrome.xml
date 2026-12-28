@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon silhouette: ascending candles + rising arrow (robot icon motif). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#FF000000" android:pathData="M34,56h2v24h-2zM30,60h10v16h-10zM53,42h2v30h-2zM49,46h10v20h-10zM72,26h2v36h-2zM68,30h10v26h-10zM28,82h52v3h-52z" />
+    <path android:fillColor="#FF000000" android:pathData="M34,58h3v22h-3zM30,62h11v14h-11zM52,46h3v30h-3zM48,50h11v20h-11zM70,34h3v36h-3zM66,38h11v26h-11z" />
+    <path android:fillColor="#FF000000" android:pathData="M26,84 L74,36 L74,50 L88,50 L88,22 L60,22 L60,36 L74,36 L26,84z" />
 </vector>

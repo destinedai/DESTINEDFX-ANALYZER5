@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon: white alpha silhouette (candles + rising arrow).
+     Android tints small icons, so the full-colour robot artwork must not be used here. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M5,13h1v6H5zM3.5,14.5h4v4h-4zM11,10h1v8h-1zM9.5,11.5h4v5h-4zM17,7h1v10h-1zM15.5,8.5h4v7h-4z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M3,21 L16,8 L16,11 L19,11 L19,5 L13,5 L13,8 L16,8 L3,21z" />
+</vector>

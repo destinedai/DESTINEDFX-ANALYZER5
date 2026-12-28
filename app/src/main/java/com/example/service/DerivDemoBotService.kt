@@ -940,7 +940,7 @@ class DerivDemoBotService : Service() {
     }
 
     private fun notification(text: String): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setSmallIcon(R.drawable.ic_stat_destinedfx)
         .setContentTitle("DestinedFX · Deriv DEMO · ${_state.value}")
         .setContentText(text)
         .setOngoing(true)

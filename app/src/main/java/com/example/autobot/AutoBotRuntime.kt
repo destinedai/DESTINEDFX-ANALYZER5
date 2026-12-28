@@ -192,7 +192,7 @@ object AutoBotRuntime {
             NotificationTone.INFO -> 0xFF2962FF.toInt()
         }
         val builder = NotificationCompat.Builder(ctx, EVENTS_CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_stat_destinedfx)
             .setContentTitle(n.title)
             .setContentText(n.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(n.body))
