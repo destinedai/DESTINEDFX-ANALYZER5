@@ -1,8 +1,9 @@
 """Telegram MT5 account picker tests (2026-12-28): Account ->
 Choose broker / account -> Deriv/Exness/HFM/FBS (honest status) ->
 Demo/Live -> exact server (paginated, acct:... callbacks <=64B) ->
-summary card + destinedfx:// deep link to app sign-in. FBS blocked
-(servers.dat), no sign-in link. Selection journalled broker/mode/
+summary card + destinedfx:// deep link to app sign-in. FBS demo/live
+enabled (not tested yet; app shows exact servers.dat/server-not-found
+error, no fake success) with sign-in button. Selection journalled broker/mode/
 server only, NO login/password. Check connection masked + balance.
 Commands gated until terminal MATCH + CONFIRM SELECTED ACCOUNT;
 Stop/Pause/Kill ungated. Password text still rejected.
@@ -83,7 +84,7 @@ def test_account_home_and_broker_list_all_four_honest_status():
     assert "acct:check" in callbacks(msg)
     brokers = tap(bot, msg, "Choose broker / account")
     for frag in ("Deriv — demo tested", "Exness — demo tested",
-                 "HFM — not tested yet", "FBS — not supported yet"):
+                 "HFM — not tested yet", "FBS — not tested yet"):
         assert frag in brokers["text"], brokers["text"]
     cbs = callbacks(brokers)
     for bid in ("DERIV", "EXNESS", "HFM", "FBS"):
@@ -156,28 +157,50 @@ def test_deep_link_encoding():
     assert link == "destinedfx://account?broker=DERIV&mode=DEMO&server=A%20B%26C%3DD"
 
 
-def test_fbs_live_blocker_no_sign_in_selection_not_applied():
+def test_fbs_demo_and_live_sign_in_button_selection_applied_gated():
     bot, journal = make(deriv_demo_terminal())
     modes = bot.handle_callback("1", "acct:broker:FBS")
-    assert "Not supported yet" in modes["text"] and "servers.dat" in modes["text"]
+    assert "Not tested yet" in modes["text"] and "servers.dat" in modes["text"]
+    assert "Not supported" not in modes["text"]
+    # Demo: exact servers, card carries sign-in button + deep link.
+    servers = bot.handle_callback("1", "acct:mode:FBS:DEMO")
+    assert "FBS-Demo" in [b["text"] for b in buttons(servers)]
+    card = tap(bot, servers, "FBS-Demo")
+    for frag in ("Selected account", "Broker: FBS", "Mode: DEMO",
+                 "Server: FBS-Demo", "Not tested yet", "servers.dat",
+                 "destinedfx://account?broker=FBS&mode=DEMO&server=FBS-Demo",
+                 "ONLY in the DestinedFX app masked fields",
+                 "never in Telegram", "Check connection"):
+        assert frag in card["text"], card["text"]
+    url_btns = [b for b in buttons(card) if "url" in b]
+    assert url_btns == [{"text": "Open DestinedFX app to sign in",
+                         "url": "destinedfx://account?broker=FBS"
+                                "&mode=DEMO&server=FBS-Demo"}]
+    # Selection applied, but terminal still Deriv Demo -> commands gated
+    # until app sign-in MATCHes + CONFIRM (no fake success).
+    assert (bot.broker, bot.account_mode, bot.server) == \
+        ("FBS", "DEMO", "FBS-Demo")
+    out = bot.handle_callback("1", "ctl:start_bot")
+    assert "blocked" in out["text"] and "MISMATCH" in out["text"], out
+    # Live: same form/button, typed-confirm note, exact FBS-Real link.
     servers = bot.handle_callback("1", "acct:mode:FBS:LIVE")
     assert "FBS-Real" in [b["text"] for b in buttons(servers)]
-    assert "servers.dat" in servers["text"]
+    assert "CONFIRM REAL TRADE" in servers["text"]
     card = tap(bot, servers, "FBS-Real")
-    for frag in ("Not supported yet", "Broker: FBS", "Server: FBS-Real",
-                 "servers.dat", "Windows desktop MT5",
-                 "No sign-in button for FBS",
-                 "Selection NOT applied"):
+    for frag in ("Broker: FBS", "Mode: 🔴 LIVE", "Server: FBS-Real",
+                 "CONFIRM REAL TRADE",
+                 "destinedfx://account?broker=FBS&mode=LIVE&server=FBS-Real"):
         assert frag in card["text"], card["text"]
-    assert not [b for b in buttons(card) if "url" in b], card
-    assert "destinedfx://" not in card["text"]
-    # Current selected account unchanged; attempt journalled unsupported.
+    assert [b for b in buttons(card) if "url" in b]
     assert (bot.broker, bot.account_mode, bot.server) == \
-        ("Deriv", "DEMO", "Deriv-Demo")
+        ("FBS", "LIVE", "FBS-Real")
     sel = [r for r in journal.read() if r["kind"] == "account_selection"]
-    assert sel[-1]["broker_id"] == "FBS" and sel[-1]["supported"] is False
+    assert sel[-1]["broker_id"] == "FBS" and sel[-1]["supported"] is True
+    for banned in ("login", "password", "login_masked", "credentials"):
+        assert banned not in sel[-1], sel[-1]
+    assert account_deep_link("FBS", "LIVE", "FBS-Real") == \
+        "destinedfx://account?broker=FBS&mode=LIVE&server=FBS-Real"
     assert_no_raw(bot, journal)
-
 
 def test_pick_live_gates_commands_until_match_confirm_safety_ungated():
     ea = []
@@ -258,7 +281,7 @@ def test_password_text_still_rejected_and_help_updated():
     help_text = bot.handle_text("1", "/help")["text"]
     assert "Choose broker / account" in help_text
     assert "Check connection" in help_text
-    assert "FBS is not supported yet" in help_text
+    assert "FBS is enabled but not" in help_text
     assert_no_raw(bot, journal)
 
 

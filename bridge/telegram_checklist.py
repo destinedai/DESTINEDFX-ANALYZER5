@@ -79,11 +79,13 @@ CONTROL_BUTTONS = [
 # four app brokers. Telegram only PICKS broker/mode/server and hands
 # off to the app via deep link: Login ID + password are entered ONLY
 # in the app masked fields, never in Telegram. Honest status:
-# Deriv demo tested, Exness demo tested (Exness-MT5Trial10), HFM not
-# tested, FBS NOT SUPPORTED (terminal servers.dat lacks FBS; route is
-# a Windows desktop MT5 config\\servers.dat placed on the terminal).
-# Live is enabled in the app but unproven; typed CONFIRM REAL TRADE
-# server lease still governs any live START/order.
+# Deriv demo tested, Exness demo tested (Exness-MT5Trial10), HFM and
+# FBS enabled but not tested yet. FBS demo/live get the same app
+# sign-in button/deep link; if the terminal server list (servers.dat)
+# lacks the exact FBS server, the app shows that exact masked error
+# and nobody is signed in — never a fake success. Live is enabled in
+# the app but unproven; typed CONFIRM REAL TRADE server lease still
+# governs any live START/order.
 ACCOUNT_BROKERS = [
     {"id": "DERIV", "label": "Deriv",
      "short": "demo tested ✓",
@@ -98,17 +100,17 @@ ACCOUNT_BROKERS = [
      "status": {"DEMO": "Not tested yet (sign-in unproven)",
                 "LIVE": "Not tested yet (live enabled, unproven)"}},
     {"id": "FBS", "label": "FBS",
-     "short": "not supported yet ⛔",
-     "status": {"DEMO": "Not supported yet ⛔",
-                "LIVE": "Not supported yet ⛔"}},
+     "short": "not tested yet",
+     "status": {"DEMO": "Not tested yet (sign-in unproven)",
+                "LIVE": "Not tested yet (live enabled, unproven)"}},
 ]
-FBS_BLOCKER = ("FBS is not supported yet: the terminal servers.dat "
-               "lacks FBS, so the terminal cannot reach any FBS "
-               "server. Fix route: copy config\\servers.dat from a "
-               "Windows desktop MT5 (after signing in to FBS there) "
-               "onto the terminal, then re-test. Until that is "
-               "proven there is no FBS sign-in — do not enter FBS "
-               "credentials anywhere for this bot.")
+FBS_SERVER_NOTE = ("FBS sign-in is enabled in the app but not tested "
+                   "yet. Use the exact server from your FBS account; "
+                   "if the terminal server list (servers.dat) does "
+                   "not contain it yet, the app will show that exact "
+                   "error and you will not be signed in. Enter Login "
+                   "ID + password ONLY in the app masked fields — "
+                   "never in Telegram.")
 ACCOUNT_SERVERS = {
     ("DERIV", "DEMO"): ["Deriv-Demo", "DerivBVI-Demo"],
     ("DERIV", "LIVE"): ["Deriv-Server", "Deriv-Server-02",
@@ -169,7 +171,8 @@ def account_servers(broker_id: str, mode: str) -> list:
 
 def account_deep_link(broker_id: str, mode: str, server: str) -> str:
     """App sign-in handoff. Broker/mode/server only — never a login
-    or password. FBS gets no deep link (not supported yet)."""
+    or password. Every picker broker (FBS demo/live included) gets
+    the same deep link to the app secure sign-in form."""
     q = urllib.parse.urlencode(
         {"broker": str(broker_id).upper(), "mode": str(mode).upper(),
          "server": str(server)}, quote_via=urllib.parse.quote)
@@ -205,8 +208,10 @@ COMMANDS_TEXT = ("Buttons: Start bot = EA scan-only RUNNING (entries "
                  "Never send a password in Telegram. The picker only "
                  "chooses broker/mode/server and opens the DestinedFX "
                  "app to sign in — enter Login ID + password ONLY in "
-                 "the app masked fields. FBS is not supported yet "
-                 "(servers.dat blocker). After app sign-in, tap Check "
+                 "the app masked fields. FBS is enabled but not "
+                 "tested yet; the app shows the exact error if the "
+                 "terminal cannot find the FBS server. After app "
+                 "sign-in, tap Check "
                  "connection, then CONFIRM SELECTED ACCOUNT on MATCH.")
 SKIP_REASONS = ["CONSOLIDATION", "NO_REVERSAL", "OUTSIDE_PLAN", "OTHER"]
 PROMPTS = {
@@ -579,7 +584,7 @@ class ChecklistBot:
                 f"Demo: {b['status']['DEMO']}\n"
                 f"🔴 Live: {b['status']['LIVE']}")
         if b["id"] == "FBS":
-            text += f"\n⛔ {FBS_BLOCKER}"
+            text += f"\n⚠️ {FBS_SERVER_NOTE}"
         rows = [[{"text": f"Demo — {b['status']['DEMO']}",
                   "callback_data": f"acct:mode:{b['id']}:DEMO"}],
                 [{"text": f"🔴 Live — {b['status']['LIVE']}",
@@ -606,8 +611,8 @@ class ChecklistBot:
                 f"(page {page + 1}/{pages}):\n"
                 f"Status: {b['status'][mode]}")
         if b["id"] == "FBS":
-            text += f"\n⛔ {FBS_BLOCKER}"
-        elif mode == "LIVE":
+            text += f"\n⚠️ {FBS_SERVER_NOTE}"
+        if mode == "LIVE":
             text += ("\nLive is enabled but not yet proven. Typed "
                      "CONFIRM REAL TRADE lease still required before "
                      "any live START/order; picking here enables "
@@ -638,7 +643,11 @@ class ChecklistBot:
             server = servers[int(index)]
         except (ValueError, IndexError):
             return self.acct_brokers(chat_id)
-        supported = b["id"] != "FBS"
+        # Every picker broker is sign-in enabled in the app (FBS
+        # demo/live included); "supported" here only records that the
+        # selection may be applied + deep-linked. Commands still stay
+        # gated until the terminal MATCHes and the user confirms.
+        supported = True
         # Selection journal: broker/mode/server ONLY — no login, no
         # password, nothing credential-shaped ever written here.
         self.journal.append("account_selection", {
@@ -647,18 +656,6 @@ class ChecklistBot:
         live = "🔴 LIVE" if mode == "LIVE" else "DEMO"
         head = (f"Broker: {b['label']}\nMode: {live}\nServer: {server}\n"
                 f"Status: {b['status'][mode]}")
-        if not supported:
-            # FBS: info only. Selection NOT applied, no sign-in deep
-            # link offered, current selected account unchanged.
-            text = ("⛔ Not supported yet — FBS\n" + head
-                    + f"\nBlocker: {FBS_BLOCKER}\n"
-                    + "No sign-in button for FBS until the servers.dat "
-                      "route is proven. Selection NOT applied — "
-                      f"current selected account unchanged: "
-                      f"{self.account_label}.\n"
-                    + self._account_lines()
-                    + f"\nEntries: {self._entries_state()}.")
-            return self._say(chat_id, text, self._acct_rows())
         cur = account_broker(self.broker)
         changed = not (cur and cur["id"] == b["id"]
                        and mode == self.account_mode
@@ -670,7 +667,8 @@ class ChecklistBot:
         link = account_deep_link(b["id"], mode, server)
         snap = self.account_snapshot()
         text = ("Selected account\n" + head
-                + "\nBlocker: none known for sign-in"
+                + (f"\n⚠️ {FBS_SERVER_NOTE}" if b["id"] == "FBS"
+                   else "\nBlocker: none known for sign-in")
                 + ("\nLive enabled but not yet proven — typed CONFIRM "
                    "REAL TRADE lease still required before any live "
                    "START/order. Selecting here enables no live "
