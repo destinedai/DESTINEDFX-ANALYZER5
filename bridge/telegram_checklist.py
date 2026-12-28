@@ -24,6 +24,7 @@ import os
 import re
 import time
 import threading
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
@@ -72,6 +73,109 @@ CONTROL_BUTTONS = [
 ]
 
 
+# -- MT5 account picker (2026-12-28) -------------------------------------
+# Exact server labels mirrored from the app catalog
+# (Mt5ServerCatalog.kt, origin/isolated-mask-broker c2b49d0) for the
+# four app brokers. Telegram only PICKS broker/mode/server and hands
+# off to the app via deep link: Login ID + password are entered ONLY
+# in the app masked fields, never in Telegram. Honest status:
+# Deriv demo tested, Exness demo tested (Exness-MT5Trial10), HFM not
+# tested, FBS NOT SUPPORTED (terminal servers.dat lacks FBS; route is
+# a Windows desktop MT5 config\\servers.dat placed on the terminal).
+# Live is enabled in the app but unproven; typed CONFIRM REAL TRADE
+# server lease still governs any live START/order.
+ACCOUNT_BROKERS = [
+    {"id": "DERIV", "label": "Deriv",
+     "short": "demo tested ✓",
+     "status": {"DEMO": "Demo tested ✓ (terminal sign-in proven)",
+                "LIVE": "Live enabled, not yet proven"}},
+    {"id": "EXNESS", "label": "Exness",
+     "short": "demo tested ✓",
+     "status": {"DEMO": "Demo tested ✓ (Exness-MT5Trial10 proven)",
+                "LIVE": "Live enabled, not yet proven"}},
+    {"id": "HFM", "label": "HFM",
+     "short": "not tested yet",
+     "status": {"DEMO": "Not tested yet (sign-in unproven)",
+                "LIVE": "Not tested yet (live enabled, unproven)"}},
+    {"id": "FBS", "label": "FBS",
+     "short": "not supported yet ⛔",
+     "status": {"DEMO": "Not supported yet ⛔",
+                "LIVE": "Not supported yet ⛔"}},
+]
+FBS_BLOCKER = ("FBS is not supported yet: the terminal servers.dat "
+               "lacks FBS, so the terminal cannot reach any FBS "
+               "server. Fix route: copy config\\servers.dat from a "
+               "Windows desktop MT5 (after signing in to FBS there) "
+               "onto the terminal, then re-test. Until that is "
+               "proven there is no FBS sign-in — do not enter FBS "
+               "credentials anywhere for this bot.")
+ACCOUNT_SERVERS = {
+    ("DERIV", "DEMO"): ["Deriv-Demo", "DerivBVI-Demo"],
+    ("DERIV", "LIVE"): ["Deriv-Server", "Deriv-Server-02",
+                        "DerivBVI-Server", "DerivBVI-Server-02",
+                        "DerivBVI-Server-03"],
+    ("EXNESS", "DEMO"): [
+        "Exness-MT5Trial", "Exness-MT5Trial5", "Exness-MT5Trial9",
+        "Exness-MT5Trial10", "Exness-MT5Trial11", "Exness-MT5Trial12",
+        "ExnessBV-MT5Trial2", "ExnessBV-MT5Trial5",
+        "ExnessSC-MT5Trial2", "ExnessSC-MT5Trial5",
+        "ExnessUK-Demo", "ExnessCY-Demo"],
+    ("EXNESS", "LIVE"): [
+        "Exness-MT5Real3", "Exness-MT5Real7", "Exness-MT5Real8",
+        "Exness-MT5Real10", "Exness-MT5Real11", "Exness-MT5Real12",
+        "Exness-MT5Real14", "Exness-MT5Real15",
+        "ExnessBV-MT5Real4", "ExnessBV-MT5Real7", "ExnessBV-MT5Real10",
+        "ExnessBV-MT5Real11", "ExnessBV-MT5Real12", "ExnessBV-MT5Real14",
+        "ExnessBV-MT5Real15",
+        "ExnessSC-MT5Real4", "ExnessSC-MT5Real7", "ExnessSC-MT5Real9",
+        "ExnessSC-MT5Real10", "ExnessSC-MT5Real11", "ExnessSC-MT5Real12",
+        "ExnessSC-MT5Real14", "ExnessSC-MT5Real15",
+        "ExnessMU-MT5Real2", "ExnessMU-MT5Real3", "ExnessMU-MT5Real4",
+        "ExnessMU-MT5Real5", "ExnessMU-MT5Real10", "ExnessMU-MT5Real11",
+        "ExnessMU-MT5Real12", "ExnessMU-MT5Real14", "ExnessMU-MT5Real15",
+        "ExnessUK-LP_Real1", "ExnessCY-LP_Real1"],
+    ("HFM", "DEMO"): ["HFMarketsGlobal-Demo", "HFMarketsGlobal-Demo3",
+                      "HFMarketsGlobal-Demo4"],
+    ("HFM", "LIVE"): [
+        "HFMarketsGlobal-Live1", "HFMarketsGlobal-Live3",
+        "HFMarketsGlobal-Live4", "HFMarketsGlobal-Live5",
+        "HFMarketsGlobal-Live7", "HFMarketsGlobal-Live8",
+        "HFMarketsGlobal-Live9", "HFMarketsGlobal-Live10",
+        "HFMarketsGlobal-Live11", "HFMarketsGlobal-Live12",
+        "HFMarketsGlobal-Live13", "HFMarketsGlobal-Live14",
+        "HFMarketsGlobal-Live15", "HFMarketsGlobal-Live16",
+        "HFMarketsGlobal-Live17", "HFMarketsGlobal-Live18",
+        "HFMarketsGlobal-Live19", "HFMarketsGlobal-Live20",
+        "HFMarkets-Live1", "HFMarketsSC-Live1", "HFMarketsSA-Live1"],
+    ("FBS", "DEMO"): ["FBS-Demo", "FBSTradestone-Demo",
+                      "FBSTradestone-Demo-01",
+                      "FBSTradingSeychelles-Demo", "FBSOceania-Demo"],
+    ("FBS", "LIVE"): ["FBS-Real", "FBSTradestone-Real",
+                      "FBSTradestone-EU", "FBSTradingSeychelles-Real",
+                      "FBSOceania-Real"],
+}
+ACCOUNT_PAGE_SIZE = 8
+
+
+def account_broker(broker_id: str):
+    bid = str(broker_id or "").strip().upper()
+    return next((b for b in ACCOUNT_BROKERS if b["id"] == bid), None)
+
+
+def account_servers(broker_id: str, mode: str) -> list:
+    return list(ACCOUNT_SERVERS.get(
+        (str(broker_id).upper(), str(mode).upper()), []))
+
+
+def account_deep_link(broker_id: str, mode: str, server: str) -> str:
+    """App sign-in handoff. Broker/mode/server only — never a login
+    or password. FBS gets no deep link (not supported yet)."""
+    q = urllib.parse.urlencode(
+        {"broker": str(broker_id).upper(), "mode": str(mode).upper(),
+         "server": str(server)}, quote_via=urllib.parse.quote)
+    return f"destinedfx://account?{q}"
+
+
 def main_menu_keyboard() -> dict:
     rows, row = [], []
     for text, data in CONTROL_BUTTONS:
@@ -93,12 +197,17 @@ COMMANDS_TEXT = ("Buttons: Start bot = EA scan-only RUNNING (entries "
                  "/close — close an open trade (confirm button)\n"
                  "/report — daily report\n"
                  "/cancel — cancel checklist midway\n"
-                 "/account — selected vs terminal account (masked login; "
-                 "confirm before commands)\n"
+                 "/account — selected vs terminal account (masked login) "
+                 "+ Choose broker / account picker (Deriv/Exness/HFM/FBS "
+                 "→ Demo/Live → exact server) + Check connection; "
+                 "confirm before commands\n"
                  "/help — this command list\n"
-                 "Never send a password in Telegram. Account sign-in/"
-                 "switch is app/phone only; Telegram only confirms the "
-                 "account already selected on the terminal.")
+                 "Never send a password in Telegram. The picker only "
+                 "chooses broker/mode/server and opens the DestinedFX "
+                 "app to sign in — enter Login ID + password ONLY in "
+                 "the app masked fields. FBS is not supported yet "
+                 "(servers.dat blocker). After app sign-in, tap Check "
+                 "connection, then CONFIRM SELECTED ACCOUNT on MATCH.")
 SKIP_REASONS = ["CONSOLIDATION", "NO_REVERSAL", "OUTSIDE_PLAN", "OTHER"]
 PROMPTS = {
     "symbol": "Checklist started. Symbol?", "direction": "Direction?",
@@ -247,8 +356,26 @@ class ChecklistBot:
         self.paused = self.killed = False
         self.running = True
         for r in journal.read():
+            if r.get("kind") == "account_selection" and r.get("supported"):
+                # Picker selection (broker/mode/server only, never
+                # credentials) becomes the selected account; a changed
+                # selection clears any earlier confirmation + masked
+                # login until the terminal MATCHes and is re-confirmed.
+                broker = account_broker(r.get("broker_id") or r.get("broker"))
+                mode = str(r.get("mode") or r.get("account_mode") or "").upper()
+                server = str(r.get("server") or "")
+                if broker and mode in ("DEMO", "LIVE") and server in \
+                        account_servers(broker["id"], mode):
+                    if (broker["label"], mode, server) != \
+                            (self.broker, self.account_mode, self.server):
+                        self.selected_login_masked = ""
+                        self._confirmed_account_key = ""
+                    self.broker, self.account_mode, self.server = \
+                        broker["label"], mode, server
             if r.get("kind") == "account_confirm":
                 self._confirmed_account_key = str(r.get("account_key") or "")
+                if str(r.get("login_masked") or "").startswith("***"):
+                    self.selected_login_masked = str(r["login_masked"])
             if r.get("kind") == "control_state":
                 self.paused = bool(r.get("paused"))
                 self.killed = bool(r.get("killed"))
@@ -286,12 +413,25 @@ class ChecklistBot:
                          and acct.get("login") and acct.get("server"))
         terminal = None
         if acct.get("login") or acct.get("server"):
+            def _num(*keys):
+                for src in (acct, raw):
+                    for k in keys:
+                        try:
+                            if src.get(k) is not None:
+                                return float(src[k])
+                        except (TypeError, ValueError):
+                            pass
+                return None
             terminal = {
                 "broker": str(acct.get("broker_brand") or acct.get("broker")
                               or acct.get("company") or "unknown"),
                 "mode": str(acct.get("account_mode") or acct.get("mode") or "").upper(),
                 "server": str(acct.get("server") or ""),
-                "login_masked": mask_login(acct.get("login"))}
+                "login_masked": mask_login(acct.get("login")),
+                "balance": _num("balance"),
+                "equity": _num("equity"),
+                "currency": str(acct.get("currency")
+                                or raw.get("currency") or "")}
         if not connected:
             return {"selected": selected, "terminal": terminal,
                     "verdict": "DISCONNECTED", "confirmed": False,
@@ -348,10 +488,11 @@ class ChecklistBot:
             why = f"terminal account is {snap['verdict']}" + (f" ({snap['detail']})" if snap.get("detail") else "")
         return (f"⛔ {action} blocked — {why}. Nothing sent, nothing placed.\n"
                 + self._account_lines(snap)
-                + f"\nEntries: {self._entries_state()}. Tap Account, verify "
-                  "broker/mode/server/masked login, then CONFIRM SELECTED "
-                  "ACCOUNT. Never send a password in Telegram; sign-in/"
-                  "switch is app/phone only.")
+                + f"\nEntries: {self._entries_state()}. Tap Account → "
+                  "Choose broker / account, sign in ONLY in the app, "
+                  "then Check connection and CONFIRM SELECTED ACCOUNT "
+                  "on MATCH. Stop/Pause/Kill stay available. Never "
+                  "send a password in Telegram.")
 
     def ctl_account(self, chat_id, confirm=False):
         chat_id = str(chat_id)
@@ -368,6 +509,7 @@ class ChecklistBot:
                                    "password in Telegram.",
                                  main_menu_keyboard())
             self._confirmed_account_key = snap["account_key"]
+            self.selected_login_masked = snap["terminal"]["login_masked"]
             self.journal.append("account_confirm", {
                 "chat_id": chat_id, "broker": self.broker,
                 "account_mode": self.account_mode, "server": self.server,
@@ -384,17 +526,212 @@ class ChecklistBot:
         text = ("Account — selected vs terminal\n" + self._account_lines(snap)
                 + f"\nBot: {'RUNNING' if self.running else 'STOPPED'} · "
                   f"Entries: {self._entries_state()}\n"
-                  "Telegram cannot log in or switch accounts and never "
-                  "takes a password. To select/sign in, use the app "
-                  "(phone only); then confirm here before commands/alerts.")
+                  "Telegram never takes a password. Choose broker / "
+                  "account picks broker → Demo/Live → exact server, "
+                  "then opens the DestinedFX app to sign in (Login ID "
+                  "+ password ONLY in the app masked fields). After "
+                  "app sign-in, tap Check connection, then CONFIRM "
+                  "SELECTED ACCOUNT when it shows MATCH.")
+        rows = [[{"text": "Choose broker / account",
+                  "callback_data": "acct:brokers"}],
+                [{"text": "Check connection",
+                  "callback_data": "acct:check"}]]
         if snap["verdict"] == "MATCH" and not snap["confirmed"]:
-            markup = {"inline_keyboard": [
-                [{"text": "CONFIRM SELECTED ACCOUNT",
-                  "callback_data": "ctl_confirm:account"}],
-                [{"text": "Cancel", "callback_data": "ctl:status"}]]}
-        else:
-            markup = main_menu_keyboard()
-        return self._say(chat_id, text, markup)
+            rows.append([{"text": "CONFIRM SELECTED ACCOUNT",
+                          "callback_data": "ctl_confirm:account"}])
+        rows += main_menu_keyboard()["inline_keyboard"]
+        return self._say(chat_id, text, {"inline_keyboard": rows})
+
+    # -- account picker: acct:* callbacks (all <=64 bytes) --------------
+    def _acct_rows(self, snap=None, extra=()):
+        rows = [list(r) for r in extra]
+        snap = snap if snap is not None else self.account_snapshot()
+        if snap["verdict"] == "MATCH" and not snap["confirmed"]:
+            rows.append([{"text": "CONFIRM SELECTED ACCOUNT",
+                          "callback_data": "ctl_confirm:account"}])
+        rows.append([{"text": "Choose broker / account",
+                      "callback_data": "acct:brokers"},
+                     {"text": "Check connection",
+                      "callback_data": "acct:check"}])
+        rows += main_menu_keyboard()["inline_keyboard"]
+        return {"inline_keyboard": rows}
+
+    def acct_brokers(self, chat_id):
+        lines = ["Choose broker / account — pick a broker:",
+                 "Telegram never takes a password; sign-in is in the "
+                 "DestinedFX app only."]
+        rows = []
+        for b in ACCOUNT_BROKERS:
+            lines.append(f"• {b['label']} — {b['short']}")
+            rows.append([{"text": f"{b['label']} — {b['short']}",
+                          "callback_data": f"acct:broker:{b['id']}"}])
+        rows.append([{"text": "⬅ Account", "callback_data": "ctl:account"}])
+        return self._say(str(chat_id), "\n".join(lines),
+                         {"inline_keyboard": rows})
+
+    def acct_modes(self, chat_id, broker_id):
+        b = account_broker(broker_id)
+        if b is None:
+            return self.acct_brokers(chat_id)
+        text = (f"{b['label']} — Demo or Live?\n"
+                f"Demo: {b['status']['DEMO']}\n"
+                f"🔴 Live: {b['status']['LIVE']}")
+        if b["id"] == "FBS":
+            text += f"\n⛔ {FBS_BLOCKER}"
+        rows = [[{"text": f"Demo — {b['status']['DEMO']}",
+                  "callback_data": f"acct:mode:{b['id']}:DEMO"}],
+                [{"text": f"🔴 Live — {b['status']['LIVE']}",
+                  "callback_data": f"acct:mode:{b['id']}:LIVE"}],
+                [{"text": "⬅ Brokers", "callback_data": "acct:brokers"}]]
+        return self._say(str(chat_id), text, {"inline_keyboard": rows})
+
+    def acct_servers(self, chat_id, broker_id, mode, page=0):
+        b = account_broker(broker_id)
+        mode = str(mode or "").upper()
+        if b is None or mode not in ("DEMO", "LIVE"):
+            return self.acct_brokers(chat_id)
+        servers = account_servers(b["id"], mode)
+        pages = max(1, -(-len(servers) // ACCOUNT_PAGE_SIZE))
+        try:
+            page = int(page)
+        except (TypeError, ValueError):
+            page = 0
+        page = min(max(page, 0), pages - 1)
+        chunk = servers[page * ACCOUNT_PAGE_SIZE:
+                        (page + 1) * ACCOUNT_PAGE_SIZE]
+        live = "🔴 LIVE" if mode == "LIVE" else "DEMO"
+        text = (f"{b['label']} {live} — pick the exact MT5 server "
+                f"(page {page + 1}/{pages}):\n"
+                f"Status: {b['status'][mode]}")
+        if b["id"] == "FBS":
+            text += f"\n⛔ {FBS_BLOCKER}"
+        elif mode == "LIVE":
+            text += ("\nLive is enabled but not yet proven. Typed "
+                     "CONFIRM REAL TRADE lease still required before "
+                     "any live START/order; picking here enables "
+                     "nothing by itself.")
+        rows = [[{"text": s,
+                  "callback_data": "acct:server:%s:%s:%d" % (
+                      b["id"], mode, page * ACCOUNT_PAGE_SIZE + i)}]
+                for i, s in enumerate(chunk)]
+        nav = []
+        if page > 0:
+            nav.append({"text": "⬅ Prev",
+                        "callback_data": f"acct:servers:{b['id']}:{mode}:{page - 1}"})
+        if page < pages - 1:
+            nav.append({"text": "Next ➡",
+                        "callback_data": f"acct:servers:{b['id']}:{mode}:{page + 1}"})
+        if nav:
+            rows.append(nav)
+        rows.append([{"text": "⬅ Demo/Live",
+                      "callback_data": f"acct:broker:{b['id']}"}])
+        return self._say(str(chat_id), text, {"inline_keyboard": rows})
+
+    def acct_pick_server(self, chat_id, broker_id, mode, index):
+        chat_id = str(chat_id)
+        b = account_broker(broker_id)
+        mode = str(mode or "").upper()
+        servers = account_servers(b["id"], mode) if b else []
+        try:
+            server = servers[int(index)]
+        except (ValueError, IndexError):
+            return self.acct_brokers(chat_id)
+        supported = b["id"] != "FBS"
+        # Selection journal: broker/mode/server ONLY — no login, no
+        # password, nothing credential-shaped ever written here.
+        self.journal.append("account_selection", {
+            "chat_id": chat_id, "broker_id": b["id"], "broker": b["label"],
+            "mode": mode, "server": server, "supported": supported})
+        live = "🔴 LIVE" if mode == "LIVE" else "DEMO"
+        head = (f"Broker: {b['label']}\nMode: {live}\nServer: {server}\n"
+                f"Status: {b['status'][mode]}")
+        if not supported:
+            # FBS: info only. Selection NOT applied, no sign-in deep
+            # link offered, current selected account unchanged.
+            text = ("⛔ Not supported yet — FBS\n" + head
+                    + f"\nBlocker: {FBS_BLOCKER}\n"
+                    + "No sign-in button for FBS until the servers.dat "
+                      "route is proven. Selection NOT applied — "
+                      f"current selected account unchanged: "
+                      f"{self.account_label}.\n"
+                    + self._account_lines()
+                    + f"\nEntries: {self._entries_state()}.")
+            return self._say(chat_id, text, self._acct_rows())
+        changed = (b["label"], mode, server) != \
+            (self.broker, self.account_mode, self.server)
+        self.broker, self.account_mode, self.server = b["label"], mode, server
+        if changed:
+            self.selected_login_masked = ""
+            self._confirmed_account_key = ""
+        link = account_deep_link(b["id"], mode, server)
+        snap = self.account_snapshot()
+        text = ("Selected account\n" + head
+                + "\nBlocker: none known for sign-in"
+                + ("\nLive enabled but not yet proven — typed CONFIRM "
+                   "REAL TRADE lease still required before any live "
+                   "START/order. Selecting here enables no live "
+                   "trading." if mode == "LIVE" else "")
+                + f"\nSign-in link: {link}\n"
+                + "Enter your Login ID + password ONLY in the "
+                  "DestinedFX app masked fields — never in Telegram.\n"
+                + self._account_lines(snap)
+                + f"\nEntries: {self._entries_state()}. Commands stay "
+                  "gated until the terminal MATCHes this selection "
+                  "and you tap CONFIRM SELECTED ACCOUNT. After app "
+                  "sign-in, return here and tap Check connection.")
+        extra = [[{"text": "Open DestinedFX app to sign in", "url": link}]]
+        return self._say(chat_id, text, self._acct_rows(snap, extra))
+
+    def acct_check(self, chat_id):
+        """Check connection: re-read the terminal account fresh."""
+        chat_id = str(chat_id)
+        self._log_button(chat_id, "account_check_connection")
+        snap = self.account_snapshot()
+        term = snap["terminal"]
+        lines = ["Check connection — fresh terminal read",
+                 self._account_lines(snap)]
+        if term:
+            lines.append(f"Terminal login (masked): {term['login_masked']} "
+                         f"· server: {term['server'] or '?'}")
+            if term.get("balance") is not None:
+                cur = f" {term['currency']}" if term.get("currency") else ""
+                bal = f"Balance: {term['balance']:,.2f}{cur}"
+                if term.get("equity") is not None:
+                    bal += f" · Equity: {term['equity']:,.2f}{cur}"
+                lines.append(bal)
+            else:
+                lines.append("Balance: not provided by terminal snapshot")
+        verdict = ("CONFIRMED ✅ — commands may proceed (entries still "
+                   "follow the pause/kill state below)."
+                   if snap["confirmed"] else
+                   "MATCH — tap CONFIRM SELECTED ACCOUNT to unlock "
+                   "commands." if snap["verdict"] == "MATCH" else
+                   f"{snap['verdict']} — commands stay gated. Sign in "
+                   "to the selected account in the app, then Check "
+                   "connection again. Stop/Pause/Kill stay available.")
+        lines.append(f"Verdict: {verdict}")
+        lines.append(f"Entries: {self._entries_state()} · Bot: "
+                     f"{'RUNNING' if self.running else 'STOPPED'}")
+        lines.append("Never send a password in Telegram; Login ID + "
+                     "password go ONLY in the app masked fields.")
+        return self._say(chat_id, "\n".join(lines), self._acct_rows(snap))
+
+    def handle_account_picker(self, chat_id: str, data: str):
+        parts = data.split(":")
+        self._log_button(chat_id, "account_picker", picker=data[:48])
+        if parts == ["acct", "brokers"]:
+            return self.acct_brokers(chat_id)
+        if parts == ["acct", "check"]:
+            return self.acct_check(chat_id)
+        if len(parts) == 3 and parts[1] == "broker":
+            return self.acct_modes(chat_id, parts[2])
+        if len(parts) == 4 and parts[1] == "mode":
+            return self.acct_servers(chat_id, parts[2], parts[3], 0)
+        if len(parts) == 5 and parts[1] == "servers":
+            return self.acct_servers(chat_id, parts[2], parts[3], parts[4])
+        if len(parts) == 5 and parts[1] == "server":
+            return self.acct_pick_server(chat_id, parts[2], parts[3], parts[4])
+        return self.acct_brokers(chat_id)
 
     def _pre_start(self) -> bool:
         return (self.forward_start is not None
@@ -1480,6 +1817,8 @@ class ChecklistBot:
 
     def handle_callback(self, chat_id: str, data: str):
         chat_id = str(chat_id)
+        if data.startswith("acct:"):
+            return self.handle_account_picker(chat_id, data)
         if data.startswith("ctl:") or data.startswith("ctl_confirm:"):
             return self.handle_control(chat_id, data)
         if data.startswith("auto_exec:"):
@@ -1987,7 +2326,22 @@ class TelegramAdapter:
         payload = {"chat_id": msg["chat_id"], "text": msg["text"]}
         if msg.get("reply_markup"):
             payload["reply_markup"] = msg["reply_markup"]
-        return self._api("sendMessage", payload)
+        try:
+            return self._api("sendMessage", payload)
+        except Exception:
+            # Telegram may reject a custom-scheme (destinedfx://) URL
+            # button. Never lose the message: resend without URL
+            # buttons — the deep link is also in the message text.
+            markup = msg.get("reply_markup") or {}
+            rows = [[b for b in row if "url" not in b]
+                    for row in markup.get("inline_keyboard", [])]
+            rows = [r for r in rows if r]
+            if not any("url" in b for row in markup.get("inline_keyboard", [])
+                       for b in row):
+                raise
+            retry = dict(payload)
+            retry["reply_markup"] = {"inline_keyboard": rows}
+            return self._api("sendMessage", retry)
 
     def dispatch(self, upd: dict):
         """One Telegram update -> reply message or None (non-whitelisted).
