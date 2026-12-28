@@ -318,9 +318,44 @@ def test_session_restore_tries_all_paired_slots_and_timeout_is_not_success():
 
 
 def test_demo_live_toggle_seeds_saved_slot_under_keyed_login_screen():
-    assert "androidx.compose.runtime.key(selectedMt5Broker, mt5Mode)" in WORKSTATION
+    assert "androidx.compose.runtime.key(selectedMt5Broker, mt5Mode, accountDeepLinkEpoch)" in WORKSTATION
     toggle = WORKSTATION.split("onModeChange = { mode ->", 1)[1].split(
         "onBack = {", 1
     )[0]
     assert "login = secrets.getManagedMT5AccountLogin(profile)" in toggle
     assert "server = secrets.getManagedMT5AccountServer(profile)" in toggle
+
+
+def test_telegram_account_deep_link_prefills_login_without_credentials():
+    manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+    assert 'android:host="account"' in manifest
+    assert 'android:launchMode="singleTop"' in manifest
+    main = (ROOT / "app/src/main/java/com/example/MainActivity.kt").read_text(encoding="utf-8")
+    # Cold start and warm onNewIntent both accept the link.
+    assert main.count("acceptAccountDeepLink") == 2
+    assert "pendingAccountSelection" in APPLICATION
+    assert "AccountDeepLinkParser.parse" in APPLICATION
+    # Pending selection is memory-only: accepting a link never persists the
+    # selected profile (Trade Review follows only after verified sign-in).
+    accept = APPLICATION.split("fun acceptAccountDeepLink", 1)[1].split(
+        "fun clearPendingAccountSelection", 1
+    )[0]
+    assert "saveSelectedMT5" not in accept
+    assert "saveManagedMT5Profile" not in accept
+    parser = (
+        ROOT / "app/src/main/java/com/example/data/broker/AccountDeepLink.kt"
+    ).read_text(encoding="utf-8")
+    assert 'setOf("FBS", "EXNESS", "HFM", "DERIV")' in parser
+    assert 'setOf("broker", "mode", "server")' in parser
+    # Bot consumes once: saved-slot login, link server, blank password,
+    # picker skipped; a connected/latched session is never switched.
+    consume = WORKSTATION.split("LaunchedEffect(pendingAccountSelection", 1)[1].split(
+        "val running = when (broker)", 1
+    )[0]
+    assert "viewModel.clearPendingAccountSelection()" in consume
+    assert "login = secrets.getManagedMT5AccountLogin(selection.profile)" in consume
+    assert "server = selection.server" in consume
+    assert 'password = ""' in consume
+    assert "showAccountPicker = false" in consume
+    assert "if (connected || sessionLatched)" in consume
+    assert "registerManagedAccount" not in consume

@@ -249,6 +249,14 @@ open class DestinedFXViewModel(
     val bridgePairingStartupStatus: StateFlow<String> =
         if (isPreview) MutableStateFlow("Pairing checks are disabled in preview mode.")
         else app.bridgePairingStartupStatus
+    /** Telegram account-picker deep link awaiting the Bot login screen. */
+    val pendingAccountSelection:
+        StateFlow<com.example.data.broker.PendingAccountSelection?> =
+        if (isPreview) MutableStateFlow(null) else app.pendingAccountSelection
+
+    fun clearPendingAccountSelection() {
+        if (!isPreview) app.clearPendingAccountSelection()
+    }
     private val db by lazy { app.db }
     private val repository by lazy { TradeRepository(db.tradeDao()) }
     private val analysisRepository by lazy { com.example.data.AnalysisRepository(db.analysisDao()) }

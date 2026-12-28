@@ -84,6 +84,13 @@ private fun DestinedFXAppContent(viewModel: DestinedFXViewModel) {
     val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
 
     val selectedScreen by viewModel.selectedScreen.collectAsStateWithLifecycle()
+    // Telegram account-picker link: route to the Bot tab; the Bot login
+    // screen consumes the pending selection and prefills broker/mode/server.
+    // Not cleared here, so a locked app still applies it after unlock.
+    val pendingAccountSelection by viewModel.pendingAccountSelection.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingAccountSelection) {
+        if (pendingAccountSelection != null) viewModel.selectScreen(DestinedFXScreen.Bot)
+    }
     val activeSymbol by viewModel.selectedTicker.collectAsStateWithLifecycle()
     val selectedTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
 

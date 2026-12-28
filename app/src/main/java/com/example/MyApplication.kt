@@ -84,7 +84,27 @@ class MyApplication : Application() {
         }
         bridgePairingLink.value = link
     }
-    
+
+    /**
+     * Pending Telegram account-picker selection:
+     * destinedfx://account?broker=DERIV&mode=LIVE&server=Deriv-Server
+     * Held in memory only and consumed once by the Bot login screen, which
+     * prefills broker/mode/server (saved-slot login, blank password). It is
+     * deliberately not persisted as the selected profile here: the selected
+     * account (and Trade Review with it) follows only after verified
+     * sign-in, and a link carrying a login/password is rejected outright.
+     */
+    val pendingAccountSelection =
+        MutableStateFlow<com.example.data.broker.PendingAccountSelection?>(null)
+
+    fun acceptAccountDeepLink(uri: android.net.Uri) {
+        val selection = com.example.data.broker.AccountDeepLinkParser.parse(uri.toString())
+            ?: return
+        pendingAccountSelection.value = selection
+    }
+
+    fun clearPendingAccountSelection() { pendingAccountSelection.value = null }
+
     private var _secretsManager: SecretsManager? = null
     val secretsManager: SecretsManager get() = _secretsManager ?: throw IllegalStateException("SecretsManager not initialized")
     private var _modeArmingPolicy: ModeArmingPolicy? = null

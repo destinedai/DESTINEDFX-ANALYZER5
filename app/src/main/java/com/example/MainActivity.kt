@@ -108,6 +108,7 @@ class MainActivity : FragmentActivity() {
         (application as MyApplication).let { app ->
             intent?.data?.let(app::acceptCTraderCallback)
             intent?.data?.let(app::acceptBridgeLink)
+            intent?.data?.let(app::acceptAccountDeepLink)
         }
         com.example.autobot.AutoBotRuntime.init(this)
         com.example.autobot.AutoBotRuntime.routeTo(intent?.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
@@ -252,6 +253,7 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         intent.data?.let { (application as MyApplication).acceptCTraderCallback(it) }
         intent.data?.let { (application as MyApplication).acceptBridgeLink(it) }
+        intent.data?.let { (application as MyApplication).acceptAccountDeepLink(it) }
         com.example.autobot.AutoBotRuntime.routeTo(intent.getStringExtra(com.example.autobot.AutoBotRuntime.EXTRA_TARGET))
     }
 

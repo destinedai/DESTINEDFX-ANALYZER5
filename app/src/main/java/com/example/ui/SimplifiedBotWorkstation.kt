@@ -404,6 +404,14 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var showAccountPicker by remember { mutableStateOf(true) }
     var brokerQuery by remember { mutableStateOf("") }
     var savedAccounts by remember { mutableStateOf<List<MT5AccountSlot>>(emptyList()) }
+    // Telegram account-picker deep link (destinedfx://account?...): the
+    // pending selection is consumed once below. deepLinkServer keeps the
+    // link's exact server winning over the saved-slot reseed for that
+    // profile; the epoch remounts the login screen so its password field
+    // always starts blank even if the same broker/mode was already open.
+    var deepLinkServer by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var accountDeepLinkEpoch by remember { mutableStateOf(0) }
+    val pendingAccountSelection by viewModel.pendingAccountSelection.collectAsStateWithLifecycle()
     LaunchedEffect(selectedMt5ModeFromViewModel) { mt5Mode = selectedMt5ModeFromViewModel }
     LaunchedEffect(selectedMt5BrokerFromViewModel) { selectedMt5Broker = selectedMt5BrokerFromViewModel }
     val mt5Profile = "${selectedMt5Broker}_${mt5Mode}"
@@ -820,7 +828,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     LaunchedEffect(broker, mt5Profile, mt5Mode, autoPairStartupStatus) {
         if (selectedMt5Broker in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) {
             login = secrets.getManagedMT5AccountLogin(mt5Profile)
-            server = secrets.getManagedMT5AccountServer(mt5Profile)
+            server = deepLinkServer?.takeIf { it.first == mt5Profile }?.second
+                ?: secrets.getManagedMT5AccountServer(mt5Profile)
             accessType = "MASTER"
             savePassword = secrets.isManagedMT5AccountPasswordSaveEnabled(mt5Profile)
             password = if (savePassword) secrets.getManagedMT5AccountPassword(mt5Profile) else ""
@@ -880,6 +889,38 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         if (snap != null && snap.actualLogin.isNotBlank() &&
             snap.actualLogin != secrets.getManagedMT5AccountLogin(mt5Profile)) sessionLatched = false
         refreshSavedAccounts()
+    }
+    // Consume a Telegram account-picker selection once: prefill the login
+    // screen exactly like a picker tap (saved-slot login, blank password,
+    // link server). FBS stays submit-blocked on that screen. The selected
+    // profile is adopted for real only after verified sign-in (existing
+    // adoptVerifiedMt5AccountProfile), so Trade Review never moves early.
+    // A live/latched session is never switched or stopped by a link.
+    LaunchedEffect(pendingAccountSelection, busy, connected, sessionLatched) {
+        val selection = pendingAccountSelection ?: return@LaunchedEffect
+        // Wait out an in-flight sign-in; this effect reruns when busy clears.
+        if (busy) return@LaunchedEffect
+        viewModel.clearPendingAccountSelection()
+        if (connected || sessionLatched) {
+            if (selection.broker != selectedMt5Broker || selection.mode != mt5Mode) {
+                message = "Telegram selected ${mt5BotBrokerName(selection.broker)} " +
+                    "${if (selection.mode == "LIVE") "Live" else "Demo"} (${selection.server}). " +
+                    "Sign out of the current account first to switch \u2014 nothing was changed."
+            }
+            return@LaunchedEffect
+        }
+        deepLinkServer = selection.profile to selection.server
+        accountDeepLinkEpoch++
+        selectedMt5Broker = selection.broker
+        mt5Mode = selection.mode
+        broker = BrokerType.forBrand(selection.broker)
+        viewModel.selectBroker(BrokerType.forBrand(selection.broker))
+        viewModel.selectMt5AccountProfile(selection.broker, selection.mode)
+        login = secrets.getManagedMT5AccountLogin(selection.profile)
+        server = selection.server
+        password = ""
+        message = null
+        showAccountPicker = false
     }
     val running = when (broker) {
         in setOf(BrokerType.MT5, BrokerType.FBS, BrokerType.EXNESS, BrokerType.HFM, BrokerType.XS) -> mt5Snapshot?.state in setOf("RUNNING", "PAUSED")
@@ -1050,7 +1091,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
             // Keyed by broker+mode: toggling DEMO<->LIVE reseeds that
             // slot's saved login/server and always starts password blank,
             // so demo credentials never carry into live (or back).
-            androidx.compose.runtime.key(selectedMt5Broker, mt5Mode) {
+            androidx.compose.runtime.key(selectedMt5Broker, mt5Mode, accountDeepLinkEpoch) {
                 Mt5BrokerLoginScreen(
                     brand = selectedMt5Broker,
                     mode = mt5Mode,
