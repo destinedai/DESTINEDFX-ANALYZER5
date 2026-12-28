@@ -9,6 +9,8 @@ COPY biquote_client.py .
 COPY pairing_client.py .
 COPY mt5_server_catalog.py .
 COPY servers_dat_import.py .
+COPY catalogue_seed.py broker_proof.py .
+COPY catalogue_seeds ./catalogue_seeds
 COPY quantitative.py .
 COPY host_lifecycle.py .
 COPY notifications.py .

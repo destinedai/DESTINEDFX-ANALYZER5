@@ -565,6 +565,64 @@ class MT5RemoteBridgeClientTest {
         }
     }
 
+    @Test fun phoneMarketOrderUsesRequestedSymbolNotFirstConfigured() {
+        // Gap: manual order ignored the requested symbol and always used
+        // the first configured one. Requested resolves uniquely or fails.
+        assertEquals(
+            "XAUUSDm",
+            MT5RemoteBridgeClient.resolveRequestedOrderSymbol(
+                "XAUUSD", listOf("EURUSD", "XAUUSDm", "GBPUSD")
+            )
+        )
+        assertEquals(
+            "EURUSD",
+            MT5RemoteBridgeClient.resolveRequestedOrderSymbol(
+                "EURUSD", listOf("EURUSD", "XAUUSDm")
+            )
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            MT5RemoteBridgeClient.resolveRequestedOrderSymbol(
+                "BTCUSD", listOf("EURUSD", "XAUUSDm")
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            MT5RemoteBridgeClient.resolveRequestedOrderSymbol(
+                "XAUUSD", listOf("XAUUSDm", "XAUUSD.a")
+            )
+        }
+        val base = phoneMarketOrderSnapshot()
+        val now = System.currentTimeMillis()
+        val raw = JSONObject()
+            .put("configuration", JSONObject()
+                .put("symbols", JSONArray().put("EURUSD").put("XAUUSDm"))
+                .put("effective_max_volume", 0.02))
+            .put("risk_controls", JSONObject()
+                .put("risk_percent", 0.25)
+                .put("max_concurrent_positions", 2)
+                .put("authorized", true)
+                .put("daily_loss_clear", true)
+                .put("risk_caps_clear", true))
+        val snapshot = base.copy(
+            raw = raw,
+            brokerQuotes = listOf(
+                com.example.data.trade.VerifiedBrokerQuote(
+                    symbol = "EURUSD", bid = 1.10000, ask = 1.10020, digits = 5,
+                    timestampMs = now, ageMs = 0L
+                ),
+                com.example.data.trade.VerifiedBrokerQuote(
+                    symbol = "XAUUSDm", bid = 2400.00, ask = 2400.20, digits = 2,
+                    timestampMs = now, ageMs = 0L
+                )
+            )
+        )
+        val config = MT5RemoteBridgeClient.marketOrderConfig(
+            snapshot, side = "BUY", stopLoss = 2390.0, takeProfit = 2420.0,
+            riskPercent = 0.25, requestedVolume = 0.01, requestedSymbol = "XAUUSD"
+        )
+        assertEquals("XAUUSDm", config.getString("symbol"))
+        assertEquals(2400.00, config.getDouble("expected_bid"), 0.0000001)
+    }
+
     private fun phoneMarketOrderSnapshot(): MT5RemoteBridgeClient.Snapshot {
         val base = snapshot(emptyList())
         val now = System.currentTimeMillis()

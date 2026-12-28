@@ -55,22 +55,23 @@ class LightningSignInErrorTest {
             MT5RemoteBridgeClient.BridgeHttpException(404, "SERVER_NOT_FOUND"),
             brand = "FBS", server = "FBS-Demo",
         )
-        assertTrue(message.startsWith("Server not found on the terminal: FBS-Demo"))
-        assertTrue(message.contains("FBS sign-in could not connect"))
+        assertTrue(message.startsWith("Server not found: FBS-Demo is not the exact server"))
+        assertTrue(message.contains("Check the exact server and Demo/Live mode"))
         assertTrue(message.contains("You are not signed in"))
         assertFalse(message.contains("Reconnecting"))
         assertFalse(message.contains("Wrong server"))
     }
 
-    @Test fun serversDatMissingDetailMapsToExactServerMessage() {
+    @Test fun serverNotFoundDetailMapsToExactServerModeMessage() {
         val message = friendlyMt5LoginError(
             IllegalStateException(
-                "SERVER_NOT_FOUND: servers.dat lacks FBS-Real for login 12345678"
+                "SERVER_NOT_FOUND: terminal could not find the requested server for login 12345678"
             ),
-            brand = "FBS", server = "FBS-Real",
+            brand = "FBS", server = "FBS-Real", mode = "LIVE",
         )
-        assertTrue(message.contains("FBS-Real is not in the terminal server list"))
+        assertTrue(message.contains("FBS-Real is not the exact server for this FBS Live account"))
         assertFalse(message.contains("12345678"))
+        assertFalse(message.contains("upload", ignoreCase = true))
     }
 
     @Test fun noConnectionAndDisabledAreExactNotReconnecting() {
@@ -92,16 +93,5 @@ class LightningSignInErrorTest {
         )
         assertFalse(message.contains("12345678"))
         assertTrue(message.contains("••••"))
-    }
-    @Test fun serversDatUploadErrorIsExactMaskedAndNotSignedIn() {
-        val message = friendlyMt5LoginError(
-            IllegalStateException(
-                "SERVERS_DAT_WOULD_REMOVE_EXISTING: would remove Deriv-Demo for 12345678"
-            ),
-            brand = "FBS", server = "FBS-Real",
-        )
-        assertTrue(message.startsWith("Server list not updated:"))
-        assertTrue(message.contains("You are not signed in"))
-        assertFalse(message.contains("12345678"))
     }
 }

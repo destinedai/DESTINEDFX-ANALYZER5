@@ -1,0 +1,16 @@
+Source: merged MT5 server catalogue captured from the DestinedFX terminal
+template root on destiny (InstaBox), Program/config/servers.dat, after
+FBS-Demo was authorized on the terminal (2026-12-28, $3,000 demo,
+0 positions / 0 orders, 603 symbols, FBS Markets Inc) and Deriv-Demo was
+restored flat ($100,000, 0 positions) with the same catalogue installed.
+Captured: 2026-12-28
+Size: 86968 bytes
+SHA-256: a76991894fb08ee8832668b32734a5453511d7d66571a5dd512c13d5a118a40c
+Format: base64 text (merged-servers.dat.b64) so the seed travels in a
+normal text-only commit; bridge/catalogue_seed.py decodes it, verifies
+the pinned SHA-256/size and the genuine MT5 header/entropy, and installs
+it monotonically (never downgrading a larger genuine catalogue) with a
+backup first in both Config/ and config/.
+This is the real merged server list written by the MT5 terminal itself;
+no server names are readable in it (genuine catalogues are obfuscated),
+and sign-in is the proof that an exact server is present.

@@ -53,8 +53,10 @@ The safe replacement is size + preservation, not label theatre:
 * Identical bytes already installed are a no-op, not a rewrite.
 
 Importing a catalogue only makes sign-in possible; it never
-authorizes trading. EA entries stay fail-closed for an unproven
-broker account.
+authorizes trading. Entries stay fail-closed behind the bridge broker
+proof gate until the exact broker/mode is proven. The app itself never
+uploads: the bridge seeds the bundled merged catalogue in-app
+(catalogue_seed); this import path is operator recovery only.
 """
 from __future__ import annotations
 

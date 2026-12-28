@@ -346,7 +346,7 @@ private suspend fun runQuickDemoOrder(
     val tp = round((quote.ask + distance * 2.0) * factor) / factor
     val config = MT5RemoteBridgeClient.marketOrderConfig(
         before, side = "BUY", stopLoss = sl, takeProfit = tp,
-        riskPercent = risk, requestedVolume = 0.01
+        riskPercent = risk, requestedVolume = 0.01, requestedSymbol = symbol
     )
 
     val orderRequestId = UUID.randomUUID().toString()

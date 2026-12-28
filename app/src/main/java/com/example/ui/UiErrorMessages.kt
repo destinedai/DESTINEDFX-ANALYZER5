@@ -26,7 +26,7 @@ object UiErrorMessages {
         "WRONG_CREDENTIALS", "INVALID_LOGIN", "LOGIN_FAILED", "LOGIN_FAILED_UNCLASSIFIED" ->
             "The broker could not verify this login. Check the account login and password."
         "SERVER_NOT_FOUND", "INVALID_SERVER" ->
-            "The broker server name was not found. Check the exact DEMO or REAL server name."
+            "Server not found: that is not the exact server for this account. Check the exact server and Demo/Live mode from your broker account, then tap SIGN IN again."
         "NO_CONNECTION", "MT5_CONNECTION_FAILED" ->
             "No internet or broker connection. Check your connection; DestinedFX will try again automatically."
         "HOST_WAKE_FAILED", "HOST_NOT_READY" ->

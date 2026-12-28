@@ -431,7 +431,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var consent by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var serverNotFound by remember { mutableStateOf(false) }
     var serviceUrl by remember { mutableStateOf("") }
     var cloudflareClientId by remember { mutableStateOf("") }
     var cloudflareClientSecret by remember { mutableStateOf("") }
@@ -1111,51 +1110,16 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         server = secrets.getManagedMT5AccountServer(profile)
                             .ifBlank { defaultServer(selectedMt5Broker, mode) }
                         message = null
-                        serverNotFound = false
                     },
                     onBack = {
                         showAccountPicker = true
                         message = null
-                        serverNotFound = false
-                    },
-                    serverNotFound = serverNotFound,
-                    onUploadServersDat = { filename, bytes, exactServer ->
-                        if (!busy) scope.launch {
-                            busy = true
-                            try {
-                                val brand = selectedMt5Broker
-                                val mode = mt5Mode
-                                val result = mt5Client("${brand}_$mode", mode, brand)
-                                    .uploadServersDat(filename, bytes, exactServer)
-                                serverNotFound = false
-                                message = if (result.serverPresenceVerified) {
-                                    "Server list updated for ${result.server}. " +
-                                        "Check your password is still entered, then tap SIGN IN again."
-                                } else {
-                                    // Genuine catalogues are obfuscated: structure
-                                    // checked only, sign-in proves the server.
-                                    "Server list file installed. It was checked by " +
-                                        "structure only, so tap SIGN IN again to prove " +
-                                        "${result.server} is in it."
-                                }
-                                // Deliberately NO automatic retry: resending the
-                                // password without a fresh tap is forbidden by
-                                // the credential no-auto-retry rule.
-                            } catch (failure: Exception) {
-                                message = friendlyMt5LoginError(
-                                    failure, brand = selectedMt5Broker, server = exactServer,
-                                )
-                            } finally {
-                                busy = false
-                            }
-                        }
                     },
                     onSignIn = { typedLogin, typedPassword, typedServer, save ->
                         if (!busy) scope.launch {
                             busy = true
                             message = null
-                            serverNotFound = false
-                            val startedAt = System.currentTimeMillis()
+                                val startedAt = System.currentTimeMillis()
                             val brand = selectedMt5Broker
                             val mode = mt5Mode
                             val profile = "${brand}_$mode"
@@ -1184,11 +1148,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     // Definitive terminal answers are never auto-retried
                                     // (that would just resend the password): wrong
                                     // credentials, a server missing from the terminal
-                                    // server list (servers.dat), disabled account.
+                                    // server list, disabled account.
                                     val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
                                         raw.contains("INVALID_ACCOUNT", true) ||
                                         raw.contains("SERVER_NOT_FOUND", true) ||
-                                        raw.contains("servers.dat", true) ||
                                         raw.contains("ACCOUNT_DISABLED", true) ||
                                         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
                                         (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
@@ -1230,8 +1193,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                                 }
                                 if (snapshot.connected && snapshot.terminalOnline) {
-                                    serverNotFound = false
-                                    login = typedLogin
+                                                login = typedLogin
                                     server = typedServer
                                     val elapsed = System.currentTimeMillis() - startedAt
                                     message = "Signed in in ${String.format(Locale.US, "%.1f", elapsed / 1000.0)}s"
@@ -1243,16 +1205,13 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     refreshSavedAccounts()
                                     showAccountPicker = false
                                 } else {
-                                    serverNotFound =
-                                        snapshot.connectionErrorCode.contains("SERVER_NOT_FOUND", true) ||
-                                            snapshot.connectionWarning.contains("servers.dat", true)
                                     message = friendlyMt5LoginError(
                                         IllegalStateException(
                                             snapshot.connectionErrorCode.ifBlank {
                                                 snapshot.connectionWarning
                                             } + " " + snapshot.connectionWarning
                                         ),
-                                        brand = brand, server = typedServer,
+                                        brand = brand, server = typedServer, mode = mode,
                                     )
                                     com.example.autobot.AutoBotRuntime.loginAudit(
                                         broker = brand, server = typedServer, login = typedLogin,
@@ -1261,12 +1220,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     )
                                 }
                             } catch (failure: Exception) {
-                                val rawFailure = failure.message.orEmpty()
-                                serverNotFound = rawFailure.contains("SERVER_NOT_FOUND", true) ||
-                                    rawFailure.contains("servers.dat", true) ||
-                                    rawFailure.contains("could not find the requested server", true)
                                 message = friendlyMt5LoginError(
-                                    failure, brand = brand, server = typedServer,
+                                    failure, brand = brand, server = typedServer, mode = mode,
                                 )
                                 com.example.autobot.AutoBotRuntime.loginAudit(
                                     broker = brand, server = typedServer, login = typedLogin,
@@ -1455,6 +1410,8 @@ internal fun cleanBotCommandError(detail: String, command: String): String {
             "Sign in again to confirm this trading action."
         raw.contains("HOST_SHUTDOWN_PENDING", true) ->
             "Terminal is restarting. Wait a few seconds and press START BOT again."
+        raw.contains("BROKER_NOT_PROVEN", true) ->
+            "Entries are blocked until this exact account is proven connected with balance and all 17 symbols resolved. Scan-only START is allowed; no order was sent."
         raw.contains("MODE_ARMING_BLOCKED", true) || raw.contains("MODE_POLICY", true) ->
             "This account is not verified for bot trading yet. Sign in again and retry."
         raw.isBlank() -> "MT5 did not accept $command. Check the account is connected and try again."
@@ -1464,15 +1421,17 @@ internal fun cleanBotCommandError(detail: String, command: String): String {
 
 /**
  * Exact, human, masked sign-in error. Definitive terminal answers keep
- * their exact meaning (a server missing from the terminal server list /
- * servers.dat is said plainly, with the exact server name — never dressed
- * up as "wrong server", "reconnecting" or success); login IDs and other
- * credential-shaped detail are masked out of any raw detail.
+ * their exact meaning (SERVER_NOT_FOUND is the wrong exact server or
+ * Demo/Live mode for this account, said plainly with the exact server
+ * name — never dressed up as "reconnecting" or success, and never an
+ * external file/upload step: everything happens inside this app);
+ * login IDs and other credential-shaped detail are masked out.
  */
 internal fun friendlyMt5LoginError(
     failure: Throwable,
     brand: String = "",
     server: String = "",
+    mode: String = "",
 ): String {
     val raw = failure.message.orEmpty()
     val broker = com.example.ui.bot.mt5BotBrokerName(brand.ifBlank { "MT5" })
@@ -1481,16 +1440,12 @@ internal fun friendlyMt5LoginError(
     }
     val onServer = exactServer?.let { " $it" }.orEmpty()
     return when {
-        raw.contains("SERVERS_DAT_", true) ->
-            "Server list not updated: " + com.example.data.trade.maskedMt5ErrorDetail(
-                raw.substringAfter(": ", raw)
-            ) + " You are not signed in."
-        raw.contains("SERVER_NOT_FOUND", true) || raw.contains("servers.dat", true) ||
+        raw.contains("SERVER_NOT_FOUND", true) ||
             raw.contains("could not find the requested server", true) ->
-            "Server not found on the terminal:$onServer is not in the terminal " +
-                "server list yet, so $broker sign-in could not connect. Check the " +
-                "exact server from your $broker account, or try again after the " +
-                "terminal server list is updated. You are not signed in."
+            "Server not found:$onServer is not the exact server for this " +
+                "$broker ${if (mode.uppercase() == "LIVE") "Live" else "Demo"} account. " +
+                "Check the exact server and Demo/Live mode from your $broker " +
+                "account, then tap SIGN IN again. You are not signed in."
         raw.contains("WRONG_CREDENTIALS", true) || raw.contains("INVALID_ACCOUNT", true) ||
             raw.contains("INVALID_LOGIN", true) || raw.contains("AUTH_FAILED", true) ->
             "Password not matched. Check your login ID, password and server, then try again."

@@ -84,7 +84,7 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_broker_note_DERIV", useUnmergedTree = true).assertTextContains("Demo tested", substring = true)
         composeRule.onNodeWithTag("mt5_broker_note_EXNESS", useUnmergedTree = true).assertTextContains("Exness-MT5Trial10", substring = true)
         composeRule.onNodeWithTag("mt5_broker_note_HFM", useUnmergedTree = true).assertTextContains("Not tested yet", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_FBS", useUnmergedTree = true).assertTextContains("Not tested yet", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_FBS", useUnmergedTree = true).assertTextContains("Demo tested", substring = true)
         composeRule.onNodeWithTag("mt5_broker_EXNESS").performClick()
         assertEquals("EXNESS", selected)
     }
@@ -101,10 +101,14 @@ class Mt5AccountFlowTest {
             mt5BrokerSupportNote("HFM", "DEMO"),
         )
         assertEquals(
-            "Not tested yet — use the exact server from your FBS account. If the terminal cannot find that server, the exact error will show here.",
+            "Demo tested — FBS-Demo sign-in proven. Use the exact server from your account.",
             mt5BrokerSupportNote("FBS", "DEMO"),
         )
-        listOf("DERIV", "EXNESS", "HFM", "FBS").forEach { brand ->
+        assertEquals(
+            "Live sign-in ready — real money. Use the exact server from your FBS account; START requires typing CONFIRM REAL TRADE.",
+            mt5BrokerSupportNote("FBS", "LIVE"),
+        )
+        listOf("DERIV", "EXNESS", "HFM").forEach { brand ->
             assertEquals(
                 "Live account — real money. Use the exact server from your account; START requires typing CONFIRM REAL TRADE.",
                 mt5BrokerSupportNote(brand, "LIVE"),
@@ -399,8 +403,9 @@ class Mt5AccountFlowTest {
     }
 
     @Test
-    fun serversDatUploadShowsOnlyAfterServerNotFound() {
-        var serverNotFound by mutableStateOf(false)
+    fun serverNotFoundShowsExactErrorAndNoUploadUi() {
+        // Everything is inside the app: SERVER_NOT_FOUND shows the exact
+        // wrong-server/mode message and never an external file/upload step.
         composeRule.setContent {
             DestinedFXTheme {
                 Box(Modifier.width(360.dp).height(800.dp)) {
@@ -410,22 +415,19 @@ class Mt5AccountFlowTest {
                         initialLogin = "",
                         initialServer = "FBS-Real",
                         busy = false,
-                        message = if (serverNotFound) {
-                            "Server not found on the terminal: FBS-Real is not in the terminal server list yet. You are not signed in."
-                        } else {
-                            "Password not matched. Check your login ID, password and server, then try again."
-                        },
+                        message = "Server not found: FBS-Real is not the exact server for this " +
+                            "FBS Live account. Check the exact server and Demo/Live mode from your " +
+                            "FBS account, then tap SIGN IN again. You are not signed in.",
                         onModeChange = {},
                         onBack = {},
                         onSignIn = { _, _, _, _ -> },
-                        serverNotFound = serverNotFound,
-                        onUploadServersDat = { _, _, _ -> },
                     )
                 }
             }
         }
         composeRule.onNodeWithTag("upload_servers_dat").assertDoesNotExist()
-        composeRule.runOnIdle { serverNotFound = true }
-        composeRule.onNodeWithTag("upload_servers_dat").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mt5_login_message", useUnmergedTree = true)
+            .assertTextContains("Server not found", substring = true)
+        composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().assertIsDisplayed()
     }
 }

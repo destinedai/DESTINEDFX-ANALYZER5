@@ -225,7 +225,7 @@ object ConnectFailures {
         "INVALID_ACCOUNT" to "Broker says: Invalid login - Use the MT5 ACCOUNT NUMBER (digits only), not your email.",
         "ACCOUNT_OR_SERVER_MISMATCH" to "Broker says: Account is on a different server than the one picked - Switch DEMO/REAL or pick the other server and tap Login again.",
         "NO_CONNECTION" to "No internet. Check connection and DestinedFX will retry automatically.",
-        "SERVER_NOT_FOUND" to "Broker says: Server not found - This account may be on the other server (Demo vs Real, e.g. Deriv-Demo vs Deriv-Server). Pick the server shown in your broker email/MT5 app and tap Login again.",
+        "SERVER_NOT_FOUND" to "Server not found: that is not the exact server for this account. Check the exact server and Demo/Live mode from your broker account, then tap SIGN IN again.",
         "TERMINAL_OFFLINE" to "The MetaTrader terminal on the test host is offline.",
         "MT5_NOT_CONNECTED" to "MT5 NOT CONNECTED. The real broker terminal has no fresh authenticated connection; account figures are unavailable.",
         "EA_OFFLINE" to "The EA on the test host is not sending heartbeats.",

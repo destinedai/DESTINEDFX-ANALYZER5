@@ -224,8 +224,8 @@ internal fun maskedMt5ErrorDetail(raw: String): String =
 
 /**
  * Exact connect-attempt error from the managed worker job (e.g.
- * SERVER_NOT_FOUND when the terminal server list / servers.dat lacks the
- * requested FBS server), as "CODE: masked detail". Null when the bridge
+ * SERVER_NOT_FOUND when the exact server/mode is wrong for the
+ * account), as "CODE: masked detail". Null when the bridge
  * reported no job error. This is what stops a failed attempt being
  * dressed up as a generic reconnect or a fake success.
  */
@@ -310,6 +310,58 @@ class MT5RemoteBridgeClient(
         .addInterceptor(BridgeGateway.interceptor).build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     @Volatile private var mainDiscoveryOnline: Boolean = false
+
+    /**
+     * Sign-in submitted but not yet proven connected. Held in memory
+     * only: the saved slot (login/server/password/generation) is
+     * persisted only when state() observes a connected, identity-
+     * matched snapshot for this exact login/server/mode. A queued or
+     * failed first sign-in therefore never overwrites the saved slot.
+     */
+    private class PendingVerifiedProfile(
+        val login: String,
+        val server: String,
+        val accessType: String,
+        val password: String,
+        val savePasswordLocally: Boolean,
+        val previousLogin: String,
+        val previousServer: String,
+        val previousGeneration: String,
+        val nextGeneration: String,
+        val modePath: ModePath,
+    )
+    @Volatile private var pendingVerifiedProfile: PendingVerifiedProfile? = null
+
+    private fun persistPendingProfile(pending: PendingVerifiedProfile) {
+        check(secrets.saveManagedMT5AccountProfile(
+            profile, pending.login, pending.server, pending.accessType,
+            pending.password, pending.savePasswordLocally,
+        )) {
+            "MT5 verified this login, but the account could not be saved on this phone. Tap SIGN IN again."
+        }
+        if (pending.previousGeneration.isNotBlank() &&
+            pending.previousGeneration != pending.nextGeneration
+        ) {
+            if (accountMode == "DEMO" && pending.previousLogin.isNotBlank() &&
+                pending.previousServer.isNotBlank()
+            ) {
+                secrets.clearPathDemoAcceptance(
+                    ModeAccountIdentity(
+                        pending.modePath, brokerBrand, pending.previousLogin,
+                        pending.previousServer, AccountMode.DEMO,
+                        pending.previousGeneration,
+                    )
+                )
+            }
+            modeArmingPolicy?.onCredentialChanged(
+                pending.modePath, brokerBrand,
+                pending.previousLogin.ifBlank { pending.login },
+            )
+        }
+        if (pending.previousLogin.isNotBlank() && pending.previousLogin != pending.login) {
+            modeArmingPolicy?.onAccountSwitch(pending.modePath, brokerBrand, pending.login)
+        }
+    }
 
     data class BridgeDiscovery(
         val status: String,
@@ -716,9 +768,10 @@ class MT5RemoteBridgeClient(
         require(accessType == "MASTER" || accessType == "INVESTOR")
         require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
         // FBS demo/live sign in through this same path as every other
-        // broker: the attempt is real, and if the terminal cannot find
-        // the exact server (servers.dat lacks it) the bridge job error
-        // is surfaced exactly instead of a fake success.
+        // broker, entirely inside the app: the bridge seeds its merged
+        // server list itself before the attempt, and if the exact
+        // server/mode is wrong the bridge job error is surfaced exactly
+        // instead of a fake success. No external file or upload step.
         require(consent) { "Explicit consent is required before sending broker credentials." }
         require(login.trim().matches(Regex("[0-9]{1,20}"))) { "Account login must contain digits only." }
         val exactServer = server.trim()
@@ -793,22 +846,16 @@ class MT5RemoteBridgeClient(
             "XS" -> ModePath.XS_MT5
             else -> throw IllegalStateException("Unsupported MT5 broker brand")
         }
-        fun persistVerifiedProfile() {
-            check(secrets.saveManagedMT5AccountProfile(profile, login.trim(), exactServer, accessType, password, savePasswordLocally)) {
-                "MT5 verified this login, but the account could not be saved on this phone. Tap SIGN IN again."
-            }
-            if (previousGeneration.isNotBlank() && previousGeneration != nextGeneration) {
-                if (accountMode == "DEMO" && previousLogin.isNotBlank() && previousServer.isNotBlank()) {
-                    secrets.clearPathDemoAcceptance(
-                        ModeAccountIdentity(modePath, brokerBrand, previousLogin, previousServer, AccountMode.DEMO, previousGeneration)
-                    )
-                }
-                modeArmingPolicy?.onCredentialChanged(modePath, brokerBrand, previousLogin.ifBlank { login.trim() })
-            }
-            if (previousLogin.isNotBlank() && previousLogin != login.trim()) {
-                modeArmingPolicy?.onAccountSwitch(modePath, brokerBrand, login.trim())
-            }
-        }
+        // A fresh attempt supersedes any unproven pending profile from
+        // an earlier attempt on this client.
+        pendingVerifiedProfile = null
+        val pendingProfile = PendingVerifiedProfile(
+            login = login.trim(), server = exactServer, accessType = accessType,
+            password = password, savePasswordLocally = savePasswordLocally,
+            previousLogin = previousLogin, previousServer = previousServer,
+            previousGeneration = previousGeneration, nextGeneration = nextGeneration,
+            modePath = modePath,
+        )
         if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank() &&
             !secrets.isMT5BridgeAutoPaired(profile) &&
             !isLightningBridgeOrigin(baseUrl())) {
@@ -874,10 +921,14 @@ class MT5RemoteBridgeClient(
         } catch (failure: BridgeHttpException) {
             if (failure.status == 409 && failure.safeDescription == "PAIRING_TERMINAL_ALREADY_ACTIVE") {
                 val active = runCatching { state() }.getOrNull()
-                if (active != null && active.actualLogin == login.trim() && active.actualServer == exactServer) {
-                    // Bridge verified the password for the already-active
-                    // account: persist, then re-read so identity matches.
-                    persistVerifiedProfile()
+                if (active != null && active.actualLogin == login.trim() && active.actualServer == exactServer &&
+                    active.terminalOnline && active.heartbeatFresh && active.terminalConnected &&
+                    active.actualAccountMode == accountMode
+                ) {
+                    // Bridge verified the password for the already-active,
+                    // connected account: persist, then re-read so identity
+                    // matches.
+                    persistPendingProfile(pendingProfile)
                     return state()
                 }
                 throw IllegalStateException(
@@ -886,7 +937,10 @@ class MT5RemoteBridgeClient(
                 )
             } else throw failure
         }
-        persistVerifiedProfile()
+        // Queued/accepted is not proof: persist the slot only when
+        // state() observes this exact account connected (see
+        // pendingVerifiedProfile). Until then the saved slot is untouched.
+        pendingVerifiedProfile = pendingProfile
         return state()
     }
 
@@ -1019,19 +1073,37 @@ class MT5RemoteBridgeClient(
         val profitToday = account?.let { finite(it, "profit_today") }
         val financialSnapshotValid = balance != null && balance > 0.0 && equity != null && equity > 0.0 &&
             margin != null && freeMargin != null
-        val expectedLogin = secrets.getManagedMT5AccountLogin(profile)
-        val expectedServer = secrets.getManagedMT5AccountServer(profile)
+        var expectedLogin = secrets.getManagedMT5AccountLogin(profile)
+        var expectedServer = secrets.getManagedMT5AccountServer(profile)
         val managedBrand = managed?.optString("broker_brand").orEmpty().uppercase()
         val managedLogin = managed?.optString("requested_login").orEmpty()
         val managedServer = managed?.optString("requested_server").orEmpty()
         val managedMode = managed?.optString("account_mode").orEmpty().uppercase()
-        val localIdentityMatches = expectedLogin.isNotBlank() && actualLogin == expectedLogin &&
+        var localIdentityMatches = expectedLogin.isNotBlank() && actualLogin == expectedLogin &&
             expectedServer.isNotBlank() && actualServer == expectedServer &&
             managedLogin == expectedLogin && managedServer == expectedServer &&
             managedBrand == brokerBrand && managedMode == accountMode && actualCompany.isNotBlank()
         val brokerIdentityVerified = managed?.optBoolean(
             "broker_identity_verified", obj.optBoolean("broker_identity_verified", false)
         ) == true
+        // Persist-before-proof fix: a submitted sign-in writes the saved
+        // slot only now, on a connected identity-matched snapshot for
+        // the exact pending login/server/mode with a positive balance.
+        val pending = pendingVerifiedProfile
+        if (pending != null && online && freshness && terminalConnected &&
+            actualLogin == pending.login && actualServer == pending.server &&
+            actualMode == accountMode && brokerIdentityVerified &&
+            obj.optBoolean("account_identity_verified", false) &&
+            managedLogin == pending.login && managedServer == pending.server &&
+            managedBrand == brokerBrand && managedMode == accountMode &&
+            balance != null && balance > 0.0
+        ) {
+            persistPendingProfile(pending)
+            pendingVerifiedProfile = null
+            expectedLogin = pending.login
+            expectedServer = pending.server
+            localIdentityMatches = actualCompany.isNotBlank()
+        }
         val verified = obj.optBoolean("account_identity_verified", false) && localIdentityMatches &&
             actualMode in setOf("DEMO", "LIVE") && actualMode == accountMode
         val zeroBalanceWarning = zeroBalanceDisconnectedMessage(balance, equity)
@@ -1728,7 +1800,7 @@ class MT5RemoteBridgeClient(
     }
 
     /**
-     * Readable server labels only. Genuine MT5 servers.dat files are
+     * Readable server labels only. Genuine MT5 server catalogues are
      * obfuscated, so this normally returns empty even when a catalogue
      * is installed; the exact server is typed from the broker account
      * and sign-in proves it. Never invent labels here.
@@ -1760,84 +1832,6 @@ class MT5RemoteBridgeClient(
             found.values.sortedBy { it.uppercase(Locale.ROOT) }
         }
         return cachedRows.filter { Mt5ServerCatalogCache.normalize(it).contains(normalizedQuery) }
-    }
-
-    data class ServersDatImportResult(
-        val server: String,
-        val size: Long,
-        // False for genuine obfuscated catalogues: the file was checked
-        // by structure only and sign-in must prove the exact server.
-        val serverPresenceVerified: Boolean = false,
-    )
-
-    /**
-     * Authenticated servers.dat upload after SERVER_NOT_FOUND. Sends only
-     * the catalogue file plus broker/mode/exact-server headers and the
-     * pairing token; no password is accepted or sent. The caller must ask
-     * for a fresh SIGN IN tap afterwards (password is never resent here).
-     */
-    suspend fun uploadServersDat(
-        filename: String,
-        bytes: ByteArray,
-        exactServer: String,
-    ): ServersDatImportResult = withContext(Dispatchers.IO) {
-        require(filename.equals("servers.dat", ignoreCase = true)) {
-            "SERVERS_DAT_FILENAME_INVALID: Choose the file named exactly servers.dat."
-        }
-        require(bytes.size in (8 * 1024)..(4 * 1024 * 1024)) {
-            "SERVERS_DAT_SIZE_INVALID: servers.dat must be between 8 KB and 4 MB."
-        }
-        require(mt5ExactServerShape(exactServer)) {
-            "SERVERS_DAT_TARGET_INVALID: The exact server name is invalid."
-        }
-        val token = secrets.getMT5BridgeAccountAppToken(profile)
-        require(token.isNotBlank()) {
-            "SERVERS_DAT_AUTH_REQUIRED: Tap SIGN IN once first so the terminal " +
-                "session is paired, then upload servers.dat and retry."
-        }
-        if (!mainDiscoveryOnline && !savedLightningPairingReady()) {
-            ensureReachableLightningBridge()
-        }
-        val base = validateBaseUrl(baseUrl())
-            ?: throw IllegalStateException("MAIN_BRIDGE_OFFLINE")
-        val sha256 = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(bytes).joinToString("") { "%02x".format(it) }
-        val request = Request.Builder()
-            .url(base.trimEnd('/') + "/v1/app/mt5/servers-dat")
-            .header("Accept", "application/json")
-            .header("Authorization", "Bearer $token")
-            .header("X-Servers-Dat-Filename", "servers.dat")
-            .header("X-Servers-Dat-Sha256", sha256)
-            .header("X-Broker-Brand", brokerBrand)
-            .header("X-Account-Mode", accountMode)
-            .header("X-Exact-Server", exactServer.trim())
-            .apply { addOptionalAccessHeaders(this) }
-            .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
-            .build()
-        // Upload on mobile data needs more than the normal 5s call budget.
-        val uploadClient = http.newBuilder()
-            .writeTimeout(60, TimeUnit.SECONDS)
-            .callTimeout(60, TimeUnit.SECONDS)
-            .build()
-        uploadClient.newCall(request).execute().use { response ->
-            val body = runCatching {
-                JSONObject(response.body?.string().orEmpty())
-            }.getOrElse { JSONObject() }
-            if (!response.isSuccessful) {
-                val detail = body.optJSONObject("detail")
-                val code = detail?.optString("code").orEmpty()
-                    .ifBlank { "SERVERS_DAT_UPLOAD_FAILED" }
-                val message = maskedMt5ErrorDetail(detail?.optString("message").orEmpty())
-                throw IllegalStateException(
-                    if (message.isBlank()) code else "$code: $message"
-                )
-            }
-            ServersDatImportResult(
-                server = body.optString("server", exactServer.trim()),
-                size = body.optLong("size", bytes.size.toLong()),
-                serverPresenceVerified = body.optBoolean("server_presence_verified", false),
-            )
-        }
     }
 
     private fun modePath(brand: String): ModePath? = when (brand.uppercase()) {
@@ -2183,13 +2177,61 @@ class MT5RemoteBridgeClient(
                 .put("quote_timestamp_ms", quote.timestampMs)
         }
 
+        /** Unique terminal-symbol resolution for a requested order symbol. */
+        internal fun resolveRequestedOrderSymbol(
+            requestedSymbol: String,
+            candidates: List<String>
+        ): String {
+            val requested = requestedSymbol.trim()
+            if (requested.isBlank()) {
+                // Legacy callers with no requested symbol keep the first
+                // configured symbol; every real caller passes one.
+                return candidates.firstOrNull()
+                    ?: throw IllegalStateException("The EA has no configured broker symbol.")
+            }
+            val exact = candidates.filter { it.equals(requested, ignoreCase = true) }
+            if (exact.size == 1) return exact.single()
+            require(exact.isEmpty()) {
+                "Requested symbol $requested is ambiguous on this terminal. Order not sent."
+            }
+            fun normalize(value: String) =
+                value.uppercase().filter { it.isLetterOrDigit() }
+            val aliases = mapOf(
+                "US30" to listOf("US30", "DJ30", "US30USD", "WS30", "WALLSTREET30", "DOW30"),
+                "US100" to listOf("US100", "NAS100", "USTEC", "US100USD", "NASDAQ100", "USTECH100"),
+                "SPX500" to listOf("SPX500", "US500", "SPX500USD", "USSP500", "SP500"),
+                "XAUUSD" to listOf("XAUUSD", "GOLD", "XAUUSDUSD"),
+                "XAGUSD" to listOf("XAGUSD", "SILVER"),
+                "BTCUSD" to listOf("BTCUSD", "BTCUSDUSD", "XBTUSD"),
+                "ETHUSD" to listOf("ETHUSD", "ETHUSDUSD"),
+            )
+            val requestedNorm = normalize(requested)
+            val aliasSet = aliases[requestedNorm]
+                ?: aliases.values.firstOrNull { requestedNorm in it }
+                ?: listOf(requestedNorm)
+            val matches = candidates.filter { candidate ->
+                val norm = normalize(candidate)
+                aliasSet.any { alias -> norm.startsWith(alias) }
+            }.distinct()
+            require(matches.size == 1) {
+                if (matches.isEmpty()) {
+                    "Requested symbol $requested is not resolved on this terminal. Order not sent."
+                } else {
+                    "Requested symbol $requested matches multiple terminal symbols " +
+                        "(${matches.joinToString(", ")}). Order not sent."
+                }
+            }
+            return matches.single()
+        }
+
         internal fun marketOrderConfig(
             snapshot: Snapshot,
             side: String,
             stopLoss: Double,
             takeProfit: Double,
             riskPercent: Double,
-            requestedVolume: Double
+            requestedVolume: Double,
+            requestedSymbol: String = ""
         ): JSONObject {
             require(snapshot.snapshotsValid && snapshot.heartbeatFresh && snapshot.terminalConnected &&
                 snapshot.accountVerified && snapshot.brokerIdentityVerified && snapshot.tradeAllowed &&
@@ -2214,12 +2256,21 @@ class MT5RemoteBridgeClient(
                 requestedVolume <= effectiveMaxVolume + 1e-9) {
                 "Requested volume exceeds the current EA effective volume ceiling or its telemetry is unavailable."
             }
-            val symbols = snapshot.raw.optJSONObject("configuration")?.optJSONArray("symbols")
-            val symbol = symbols?.takeIf { it.length() > 0 }?.optString(0)?.takeIf { it.uppercase() != "AUTO" }
-                ?: snapshot.brokerQuotes?.firstOrNull()?.symbol.orEmpty()
-            require(symbol.isNotBlank()) { "The EA has no configured broker symbol." }
+            // The requested symbol decides the order symbol, never the
+            // first configured one: resolve it uniquely against the
+            // terminal-configured symbols + verified quotes (exact match
+            // wins; a single suffixed/alias variant resolves; none or
+            // ambiguous fails closed with no order sent).
+            val configuredSymbols = snapshot.raw.optJSONObject("configuration")
+                ?.optJSONArray("symbols")
+                ?.let { array -> (0 until array.length()).map { array.optString(it) } }
+                .orEmpty()
+                .filter { it.isNotBlank() && it.uppercase() != "AUTO" }
+            val candidates = (configuredSymbols +
+                snapshot.brokerQuotes.orEmpty().map { it.symbol }).distinct()
+            val symbol = resolveRequestedOrderSymbol(requestedSymbol, candidates)
             val quote = snapshot.brokerQuotes?.singleOrNull { it.symbol == symbol }
-                ?: throw IllegalStateException("The first EA-configured symbol has no verified MT5 broker quote.")
+                ?: throw IllegalStateException("Requested symbol $symbol has no verified MT5 broker quote. Order not sent.")
             require(quote.ageMs in 0..15_000L && quote.timestampMs > 0L)
             val priceOk = if (normalizedSide == "BUY") stopLoss < quote.ask && quote.ask < takeProfit
                 else takeProfit < quote.bid && quote.bid < stopLoss

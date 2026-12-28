@@ -41,6 +41,8 @@ from servers_dat_import import (
     catalogue_paths, install_servers_dat, validate_servers_dat,
 )
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
+from catalogue_seed import CatalogueSeedError, ensure_catalogue_seed
+import broker_proof
 from biquote_client import router as biquote_router
 from discovery import router as discovery_router
 import file_bridge
@@ -787,6 +789,7 @@ def _file_bridge_tick():
         state=file_bridge.claim_state(profile)
         next_state[profile['profile']]=state
         if state.get('connected'):
+            broker_proof.observe_claim(_broker_proof_path(),state)
             _file_claim_log(
                 ('ok',state['login'],state['server'],state['account_mode'],state['broker']),
                 f"EA CONNECTED login={state['login']} server={state['server']} "
@@ -907,6 +910,44 @@ def _file_trade_ready(claim):
         and claim.get('mql_trade_allowed') and claim.get('account_trade_allowed')
         and claim.get('account_trade_expert'))
 
+def _broker_proof_path():
+    return os.getenv('DESTINEDFX_BROKER_PROOF_PATH','').strip() or str(Path(DB_PATH).parent/'broker_proof.json')
+
+def _ensure_catalogue_seed(reason):
+    """Install the bundled merged server catalogue in-app (no upload).
+
+    Best effort: a refused seed never blocks sign-in by itself (an
+    already-installed catalogue may serve it), and entries stay
+    fail-closed behind the broker proof gate either way."""
+    try:
+        result=ensure_catalogue_seed()
+    except CatalogueSeedError as failure:
+        print(f"CATALOGUE_SEED refused reason={reason} code={failure.code}",flush=True)
+        return {'installed':False,'reason':failure.code}
+    except Exception:
+        print(f"CATALOGUE_SEED failed reason={reason}",flush=True)
+        return {'installed':False,'reason':'CATALOGUE_SEED_FAILED'}
+    if result.get('installed') or result.get('reason') not in ('ALREADY_INSTALLED','TERMINAL_TEMPLATE_NOT_CONFIGURED'):
+        print(f"CATALOGUE_SEED reason={reason} result={result.get('reason')} "
+              f"size={result.get('size')} sha256_prefix={result.get('sha256_prefix')} "
+              f"backups={result.get('backups')}",flush=True)
+    return result
+
+def _require_broker_proven(broker,mode,login,server,claim=None):
+    """Entry proof gate: execution START + opening orders fail closed
+    with BROKER_NOT_PROVEN until the exact broker/mode is proven
+    (static terminal-proven demo, or a persisted dynamic proof from a
+    connected identity-matched claim with balance>0 and 17/17 symbols).
+    Scan-only START never reaches here; LIVE still needs its typed
+    CONFIRM REAL TRADE lease separately."""
+    status=broker_proof.proof_status(_broker_proof_path(),broker,mode,login,server,claim=claim)
+    if not status['proven']:
+        raise HTTPException(409,detail={'code':'BROKER_NOT_PROVEN',
+            'message':(f"Entries are blocked for {str(broker).upper()} {str(mode).upper()} until this exact "
+                       "account is proven connected with balance and all 17 symbols resolved. "
+                       "Scan-only START is allowed; no order was sent.")})
+    return status
+
 async def _file_bridge_guard():
     while True:
         try:
@@ -930,6 +971,7 @@ async def _host_lifecycle_guard():
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
     global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK, _DISCOVERY_TASK, _TERMINAL_OFFLINE_TASK
+    await asyncio.to_thread(_ensure_catalogue_seed,'startup')
     if _FILE_BRIDGE_TASK is None:
         _FILE_BRIDGE_TASK=asyncio.create_task(_file_bridge_guard())
     if BRIDGE_ROLE!='MAIN':
@@ -2931,6 +2973,10 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
             raise HTTPException(503,detail={'code':'PER_USER_TERMINAL_ISOLATION_REQUIRED','message':'Isolation attestation does not match the selected account'})
     elif not _isolation_evidence_verified():
         isolation_pending=True
+    # In-app catalogue parity: seed the merged server list ourselves
+    # before the sign-in attempt, so FBS (and every broker) signs in
+    # from the app alone -- no upload, no manual file, no password resend.
+    _ensure_catalogue_seed('login')
     _claim_pre,_prof_pre=_file_claim_match(brand,x.account_mode or '',x.login,x.server)
     if _claim_pre:
         _candidates=_host_credential_candidates(brand,x.account_mode or '',x.login,x.server)
@@ -4014,6 +4060,7 @@ def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
     if len(search_query) < 2:
         return {'broker': broker_query, 'mode': account_mode, 'servers': [], 'count': 0,
                 'catalog_available': status['catalog_available'],
+                'catalogue_available': status['catalog_available'],
                 'catalog_status': status['catalog_status'],
                 'labels_readable': status['labels_readable'],
                 'message': status['message'],
@@ -4025,6 +4072,7 @@ def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
         'servers': rows,
         'count': len(rows),
         'catalog_available': status['catalog_available'] or bool(rows),
+        'catalogue_available': status['catalog_available'] or bool(rows),
         'catalog_status': status['catalog_status'],
         'labels_readable': status['labels_readable'] or bool(rows),
         'message': status['message'],
@@ -4105,13 +4153,19 @@ def require_app_token(authorization: str | None = Header(default=None)):
 
 @app.post('/v1/app/mt5/servers-dat')
 async def upload_servers_dat(request: Request, p: dict = Depends(require_app_token)):
-    """Authenticated servers.dat import for SERVER_NOT_FOUND recovery.
+    """Ops-recovery catalogue import. The app never calls this.
+
+    Sign-in parity is in-app: the bridge seeds the bundled merged
+    catalogue itself at startup and before every login attempt
+    (catalogue_seed), so no user upload exists. This authenticated
+    endpoint remains only as an operator recovery route.
 
     Pairing Bearer auth is mandatory: an unauthenticated catalogue
     replacement could redirect a live password to a rogue server. The
-    request carries no password and none is logged. EA entries stay
-    fail-closed for an unproven broker account; importing a catalogue
-    only makes sign-in possible, it does not authorize trading.
+    request carries no password and none is logged. Importing a
+    catalogue only makes sign-in possible; entries stay fail-closed
+    behind the broker proof gate (_require_broker_proven) until the
+    exact broker/mode is proven.
     """
     template = os.getenv('DESTINEDFX_MT5_TERMINAL_TEMPLATE', '').strip()
     if not template:
@@ -5982,6 +6036,8 @@ def issue_market_order_command(x,p):
             cfg.get('account_server')!=account.get('server'),
             cfg.get('account_mode')!=managed['account_mode'])):
         raise HTTPException(409,detail={'code':'MARKET_ORDER_ACCOUNT_MISMATCH','message':'Order profile does not match the fresh authenticated MT5 account'})
+    _require_broker_proven(managed['broker_brand'],managed['account_mode'],
+                           account.get('login',''),account.get('server',''))
     if managed['account_mode']=='LIVE' and not live_authorization_valid(p,managed,beat):
         raise HTTPException(409,detail={'code':'LIVE_AUTHORIZATION_REQUIRED','message':'A current account-bound LIVE lease is required before a real-money order'})
     risk=live_risk_controls(beat)
@@ -6400,6 +6456,8 @@ def _file_position_command(x,p):
         return None
     _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
     if not _claim: return None
+    if x.action in OPENING_ACTIONS:
+        _require_broker_proven(m['broker_brand'],m['account_mode'],_login,_server,claim=_claim)
     if m['account_mode']=='LIVE':
         require_main_live_execution()
         if x.action in OPENING_ACTIONS: _require_file_live_authorization(p,m,_claim,_login,_server)
@@ -6489,6 +6547,8 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server) if _login else (None,None)
         if _claim:
             if x.action in ('START','RESUME'):
+                if x.config.get('scan_only') is not True:
+                    _require_broker_proven(m['broker_brand'],m['account_mode'],_login,_server,claim=_claim)
                 if m['account_mode']=='LIVE' and x.config.get('scan_only') is not True:
                     require_main_live_execution()
                     _require_file_live_authorization(p,m,_claim,_login,_server)
@@ -6533,6 +6593,13 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         # Market Watch symbol but Place() refuses every order. It needs no
         # LIVE confirmation and no worker job because no execution is allowed.
         scan_only = x.config.get('scan_only') is True
+        if not scan_only:
+            try:
+                _fernet2,_=managed_config()
+                _login2=_fernet2.decrypt(m['login_enc']).decode(); _server2=_fernet2.decrypt(m['server_enc']).decode()
+            except Exception:
+                _login2=_server2=''
+            _require_broker_proven(m['broker_brand'],m['account_mode'],_login2,_server2)
         if m['account_mode']=='LIVE' and not scan_only: require_main_live_execution()
         beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()

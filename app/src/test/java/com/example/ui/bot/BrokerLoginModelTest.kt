@@ -209,7 +209,7 @@ class BrokerLoginModelTest {
         }
         assertEquals(ConnectFailures.sentence("LOGIN_FAILED_UNCLASSIFIED"), ConnectFailures.sentence("SOMETHING_NEW"))
         assertTrue(ConnectFailures.sentence("WRONG_CREDENTIALS").startsWith("Broker says: Invalid password - Use the MT5 TRADING"))
-        assertTrue(ConnectFailures.sentence("SERVER_NOT_FOUND").startsWith("Broker says: Server not found"))
+        assertTrue(ConnectFailures.sentence("SERVER_NOT_FOUND").startsWith("Server not found:"))
         assertEquals("No internet. Check connection and DestinedFX will retry automatically.", ConnectFailures.sentence("NO_CONNECTION"))
     }
 

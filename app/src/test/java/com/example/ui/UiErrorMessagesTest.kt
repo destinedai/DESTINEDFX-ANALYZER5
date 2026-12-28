@@ -27,7 +27,7 @@ class UiErrorMessagesTest {
             UiErrorMessages.brokerLogin("WRONG_CREDENTIALS")
         )
         assertEquals(
-            "The broker server name was not found. Check the exact DEMO or REAL server name.",
+            "Server not found: that is not the exact server for this account. Check the exact server and Demo/Live mode from your broker account, then tap SIGN IN again.",
             UiErrorMessages.brokerLogin("SERVER_NOT_FOUND")
         )
         assertEquals(

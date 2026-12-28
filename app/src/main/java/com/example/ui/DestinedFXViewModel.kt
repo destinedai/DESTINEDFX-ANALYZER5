@@ -812,17 +812,15 @@ open class DestinedFXViewModel(
             ) {
                 "Confirm real trading for this live account first (type $LIVE_TYPED_CONFIRMATION_PHRASE), then place the order again. Order not sent."
             }
-            val eaSymbol = before.raw.optJSONObject("configuration")?.optJSONArray("symbols")
-                ?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
-            require(eaSymbol.isBlank() || eaSymbol.uppercase() == "AUTO" ||
-                eaSymbol.uppercase().startsWith(symbol.uppercase())) {
-                "Set the trade symbol to $symbol before trading it from the Analyzer"
-            }
             val cap = before.raw.optJSONObject("risk_controls")?.optDouble("risk_percent", Double.NaN)
                 ?.takeIf { it.isFinite() && it > 0.0 } ?: 0.25
+            // Requested Analyzer symbol is resolved uniquely against the
+            // terminal symbols inside marketOrderConfig; it never falls
+            // back to the first configured symbol.
             val config = MT5RemoteBridgeClient.marketOrderConfig(
                 before, side = side, stopLoss = stopLoss, takeProfit = takeProfit,
-                riskPercent = minOf(cap, 1.0), requestedVolume = volume
+                riskPercent = minOf(cap, 1.0), requestedVolume = volume,
+                requestedSymbol = symbol
             )
             require(secrets.getMT5BridgeAccountPendingCommandId(profile).isBlank()) {
                 "An earlier order is still unresolved; check positions before sending another"
