@@ -145,27 +145,58 @@ class MT5RemoteBridgeClientTest {
     }
 
 
-    @Test fun fbsRegistrationIsBlockedBeforeProfileSaveOrNetwork() = runBlocking {
+    @Test fun fbsRegistrationIsEnabledAndValidatesBeforeNetwork() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val secrets = SecretsManager(context)
         if (!secrets.isSecureStorageAvailable) return@runBlocking
-        // Seed a saved slot: a blocked FBS attempt must not overwrite it,
-        // and its password must never be saved or sent.
+        // Seed a saved slot: a rejected FBS attempt must not overwrite it.
         assertTrue(secrets.saveManagedMT5AccountProfile(
             "FBS_DEMO", "11111111", "FBS-Demo", "MASTER", "saved-pw", true
         ))
         val generationBefore = secrets.getManagedMT5CredentialGeneration("FBS_DEMO")
         val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
-        val failure = runCatching {
+        // FBS is no longer brand-blocked: validation (digits-only login,
+        // exact server) runs before any network call, exactly like the
+        // other brokers, and a valid attempt proceeds to the bridge.
+        val badLogin = runCatching {
             client.registerManagedAccount(
-                login = "22222222", password = "typed-pw", server = "FBS-Demo",
+                login = "not-digits", password = "typed-pw", server = "FBS-Demo",
                 accessType = "MASTER", consent = true, savePasswordLocally = true
             )
         }.exceptionOrNull()
-        assertTrue(failure?.message.orEmpty().contains("not supported yet"))
+        assertTrue(badLogin?.message.orEmpty().contains("digits only"))
+        assertFalse(badLogin?.message.orEmpty().contains("not supported"))
+        val badServer = runCatching {
+            client.registerManagedAccount(
+                login = "22222222", password = "typed-pw", server = "FBS Demo:443",
+                accessType = "MASTER", consent = true, savePasswordLocally = true
+            )
+        }.exceptionOrNull()
+        assertTrue(badServer?.message.orEmpty().contains("Exact broker server"))
         assertEquals("11111111", secrets.getManagedMT5AccountLogin("FBS_DEMO"))
         assertEquals("saved-pw", secrets.getManagedMT5AccountPassword("FBS_DEMO"))
         assertEquals(generationBefore, secrets.getManagedMT5CredentialGeneration("FBS_DEMO"))
+    }
+
+    @Test fun managedJobErrorIsExactAndMasked() {
+        // servers.dat-missing class error keeps its exact code/server,
+        // while a login ID in raw detail is masked out.
+        assertEquals(
+            "SERVER_NOT_FOUND: Terminal could not find FBS-Demo for ••••",
+            com.example.data.trade.mt5ManagedJobError(
+                "SERVER_NOT_FOUND", "Terminal could not find FBS-Demo for 12345678"
+            ),
+        )
+        assertEquals(
+            "NO_CONNECTION",
+            com.example.data.trade.mt5ManagedJobError("NO_CONNECTION", ""),
+        )
+        assertEquals(null, com.example.data.trade.mt5ManagedJobError("", "boom"))
+        assertEquals(null, com.example.data.trade.mt5ManagedJobError(null, null))
+        assertEquals(
+            "login •••• rejected",
+            com.example.data.trade.maskedMt5ErrorDetail("login 12345678 rejected!"),
+        )
     }
 
     @Test fun credentialGenerationComputedWithoutSavingMatchesSavedGeneration() {

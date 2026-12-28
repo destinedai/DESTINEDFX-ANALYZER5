@@ -21,13 +21,14 @@ class BrokerCapabilityMatrixTest {
             BrokerCapabilityMatrix.forBroker(BrokerType.FBS).capability("demo_orders")?.status)
         // Live path is enabled (typed CONFIRM REAL TRADE + exact sign-in);
         // NOT_VERIFIED means enabled-but-unproven, never blanket-blocked.
-        // Only unsupported brokers stay BLOCKED.
-        for (broker in listOf(BrokerType.DERIV, BrokerType.MT5, BrokerType.EXNESS, BrokerType.HFM)) {
+        // Only unsupported brokers stay BLOCKED; FBS sign-in is enabled
+        // (demo/live, exact server) but unproven, like Exness/HFM.
+        for (broker in listOf(BrokerType.DERIV, BrokerType.MT5, BrokerType.EXNESS, BrokerType.HFM, BrokerType.FBS)) {
             assertEquals("$broker live_orders must stay enabled",
                 CapabilityStatus.NOT_VERIFIED,
                 BrokerCapabilityMatrix.forBroker(broker).capability("live_orders")?.status)
         }
-        for (broker in listOf(BrokerType.FBS, BrokerType.XS)) {
+        for (broker in listOf(BrokerType.XS)) {
             assertEquals(CapabilityStatus.BLOCKED,
                 BrokerCapabilityMatrix.forBroker(broker).capability("live_orders")?.status)
         }

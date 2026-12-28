@@ -80,11 +80,11 @@ class Mt5AccountFlowTest {
         }
         listOf("FBS_DEMO", "FBS_LIVE", "EXNESS_DEMO", "EXNESS_LIVE", "HFM_DEMO", "HFM_LIVE", "DERIV_DEMO", "DERIV_LIVE")
             .forEach { id -> composeRule.onNodeWithTag("mt5_saved_$id").assertExists() }
-        // Honest support labels: proven demo brokers vs not tested / not supported.
+        // Honest support labels: proven demo brokers vs not tested yet.
         composeRule.onNodeWithTag("mt5_broker_note_DERIV", useUnmergedTree = true).assertTextContains("Demo tested", substring = true)
         composeRule.onNodeWithTag("mt5_broker_note_EXNESS", useUnmergedTree = true).assertTextContains("Exness-MT5Trial10", substring = true)
         composeRule.onNodeWithTag("mt5_broker_note_HFM", useUnmergedTree = true).assertTextContains("Not tested yet", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_FBS", useUnmergedTree = true).assertTextContains("Not supported yet", substring = true)
+        composeRule.onNodeWithTag("mt5_broker_note_FBS", useUnmergedTree = true).assertTextContains("Not tested yet", substring = true)
         composeRule.onNodeWithTag("mt5_broker_EXNESS").performClick()
         assertEquals("EXNESS", selected)
     }
@@ -101,19 +101,15 @@ class Mt5AccountFlowTest {
             mt5BrokerSupportNote("HFM", "DEMO"),
         )
         assertEquals(
-            "Not supported yet — FBS sign-in is not available in DestinedFX yet.",
+            "Not tested yet — use the exact server from your FBS account. If the terminal cannot find that server, the exact error will show here.",
             mt5BrokerSupportNote("FBS", "DEMO"),
         )
-        listOf("DERIV", "EXNESS", "HFM").forEach { brand ->
+        listOf("DERIV", "EXNESS", "HFM", "FBS").forEach { brand ->
             assertEquals(
                 "Live account — real money. Use the exact server from your account; START requires typing CONFIRM REAL TRADE.",
                 mt5BrokerSupportNote(brand, "LIVE"),
             )
         }
-        assertEquals(
-            "Not supported yet — FBS sign-in is not available in DestinedFX yet.",
-            mt5BrokerSupportNote("FBS", "LIVE"),
-        )
         assertEquals(true, mt5ExactServerValid("Exness-MT5Trial10"))
         assertEquals(true, mt5ExactServerValid("  HFMarketsGlobal-Demo  "))
         assertEquals(false, mt5ExactServerValid(""))
@@ -186,29 +182,60 @@ class Mt5AccountFlowTest {
     }
 
     @Test
-    fun fbsSignInStaysBlockedAndExnessDefaultsToTrial10() {
+    fun fbsDemoAndLiveGetSecureSignInFormWithExactServer() {
+        var submitted: List<String> = emptyList()
         composeRule.setContent {
             DestinedFXTheme {
                 Box(Modifier.width(360.dp).height(800.dp)) {
                     Mt5BrokerLoginScreen(
                         brand = "FBS", mode = "DEMO", initialLogin = "12345678",
                         initialServer = "FBS-Demo", busy = false, message = null,
+                        onModeChange = {}, onBack = {},
+                        onSignIn = { login, password, server, _ ->
+                            submitted = listOf(login, password, server)
+                        },
+                    )
+                }
+            }
+        }
+        // Enabled like every broker: honest not-tested note, masked
+        // password field, exact-server dropdown, real SIGN IN button.
+        composeRule.onNodeWithTag("mt5_support_note")
+            .assertTextContains("Not tested yet", substring = true)
+        composeRule.onNodeWithTag("mt5_login_field").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_server_dropdown").assertIsEnabled()
+            .assertTextContains("FBS-Demo", substring = true)
+        composeRule.onNodeWithTag("mt5_save_password").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("typed-secret")
+        composeRule.onNodeWithTag("mt5_sign_in").performScrollTo()
+            .assertIsEnabled().assertTextContains("SIGN IN", substring = true)
+            .performClick()
+        assertEquals(listOf("12345678", "typed-secret", "FBS-Demo"), submitted)
+    }
+
+    @Test
+    fun fbsLiveFormShowsTypedConfirmNoteAndCustomServer() {
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "FBS", mode = "LIVE", initialLogin = "",
+                        initialServer = "FBS-Real", busy = false, message = null,
                         onModeChange = {}, onBack = {}, onSignIn = { _, _, _, _ -> },
                     )
                 }
             }
         }
-        // Honest blocker: no credential is even collected for FBS.
         composeRule.onNodeWithTag("mt5_support_note")
-            .assertTextContains("Not supported yet", substring = true)
-        composeRule.onNodeWithTag("mt5_login_field").assertIsNotEnabled()
-        composeRule.onNodeWithTag("mt5_password_field").assertIsNotEnabled()
-        composeRule.onNodeWithTag("mt5_server_dropdown").assertIsNotEnabled()
-        composeRule.onNodeWithTag("mt5_save_password").assertIsNotEnabled()
-        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
-        // Back and mode toggle stay usable so the user is not trapped.
-        composeRule.onNodeWithTag("mt5_login_back").assertIsEnabled()
-        composeRule.onNodeWithTag("mt5_mode_live").assertIsEnabled()
+            .assertTextContains("CONFIRM REAL TRADE", substring = true)
+        composeRule.onNodeWithTag("mt5_server_dropdown").assertIsEnabled()
+            .assertTextContains("FBS-Real", substring = true)
+        composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mt5_server_custom_option").performClick()
+        composeRule.onNodeWithTag("mt5_server_custom_field").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
     }
 
     @Test

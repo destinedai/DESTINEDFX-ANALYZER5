@@ -211,6 +211,28 @@ internal fun mt5ServerCatalogRequestPath(broker: String, mode: String, query: St
     return "/v1/mt5/server-catalog?broker=$encodedBroker&mode=$encodedMode&q=$encodedQuery"
 }
 
+/** Mask credential-shaped detail out of a terminal/bridge error before it
+ * is shown or logged: long digit runs (login IDs) become bullets and only
+ * plain error characters survive. Server names are not secret and stay. */
+internal fun maskedMt5ErrorDetail(raw: String): String =
+    raw.replace(Regex("[^A-Za-z0-9 _.:/-]"), " ")
+        .replace(Regex("\\d{5,}"), "••••")
+        .replace(Regex("\\s+"), " ").trim().take(140)
+
+/**
+ * Exact connect-attempt error from the managed worker job (e.g.
+ * SERVER_NOT_FOUND when the terminal server list / servers.dat lacks the
+ * requested FBS server), as "CODE: masked detail". Null when the bridge
+ * reported no job error. This is what stops a failed attempt being
+ * dressed up as a generic reconnect or a fake success.
+ */
+internal fun mt5ManagedJobError(errorCode: String?, errorMessage: String?): String? {
+    val code = errorCode.orEmpty().trim().uppercase()
+        .takeIf { it.matches(Regex("[A-Z0-9_]{3,64}")) } ?: return null
+    val detail = maskedMt5ErrorDetail(errorMessage.orEmpty())
+    return if (detail.isBlank() || detail.equals(code, true)) code else "$code: $detail"
+}
+
 class MT5RemoteBridgeClient(
     private val secrets: SecretsManager,
     profile: String,
@@ -690,10 +712,10 @@ class MT5RemoteBridgeClient(
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
         require(accessType == "MASTER" || accessType == "INVESTOR")
         require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
-        // FBS has no terminal server catalog yet: fail before any profile
-        // save or network call so an FBS password is never stored or sent,
-        // whichever screen or caller reaches this client.
-        require(brokerBrand != "FBS") { "FBS sign-in is not supported yet in DestinedFX." }
+        // FBS demo/live sign in through this same path as every other
+        // broker: the attempt is real, and if the terminal cannot find
+        // the exact server (servers.dat lacks it) the bridge job error
+        // is surfaced exactly instead of a fake success.
         require(consent) { "Explicit consent is required before sending broker credentials." }
         require(login.trim().matches(Regex("[0-9]{1,20}"))) { "Account login must contain digits only." }
         val exactServer = server.trim()
@@ -1012,11 +1034,22 @@ class MT5RemoteBridgeClient(
         val zeroBalanceWarning = zeroBalanceDisconnectedMessage(balance, equity)
         val accountBalanceUnavailable = balance == null || balance <= 0.0 || equity == null || equity <= 0.0
         val suppressFinancialDisplay = zeroBalanceWarning != null || accountBalanceUnavailable
+        val managedJobError = mt5ManagedJobError(
+            managed?.optString("error_code"), managed?.optString("error_message"),
+        )
+        val verifiedConnected = online && freshness && terminalConnected && verified &&
+            brokerIdentityVerified && localIdentityMatches && actualMode == accountMode
         val connectionErrorCode = obj.optJSONObject("connection_error")?.optString("code")
             ?.takeIf { it.isNotBlank() }
-            ?: if (online && terminalConnected && verified && brokerIdentityVerified && accountBalanceUnavailable)
+            ?: if (!verifiedConnected && managedJobError != null)
+                managedJobError.substringBefore(":")
+            else if (online && terminalConnected && verified && brokerIdentityVerified && accountBalanceUnavailable)
                 "ACCOUNT_BALANCE_UNAVAILABLE" else ""
         val connectionWarning = when {
+            // Exact terminal job error first (masked): e.g. an FBS attempt
+            // whose server is missing from the terminal server list must
+            // say so, not hide behind a generic mismatch/offline note.
+            !verifiedConnected && managedJobError != null -> managedJobError
             !localIdentityMatches -> "MT5_ACCOUNT_PROFILE_MISMATCH: selected login/server differs from broker-reported identity."
             !brokerIdentityVerified -> "MT5_BROKER_IDENTITY_UNVERIFIED: broker company/server identity did not pass validation."
             !online -> "MT5_TERMINAL_OFFLINE: no fresh authenticated MT5 heartbeat."

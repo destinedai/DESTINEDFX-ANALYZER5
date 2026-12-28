@@ -892,7 +892,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     }
     // Consume a Telegram account-picker selection once: prefill the login
     // screen exactly like a picker tap (saved-slot login, blank password,
-    // link server). FBS stays submit-blocked on that screen. The selected
+    // link server). FBS demo/live open the same secure sign-in form. The selected
     // profile is adopted for real only after verified sign-in (existing
     // adoptVerifiedMt5AccountProfile), so Trade Review never moves early.
     // A live/latched session is never switched or stopped by a link.
@@ -1116,9 +1116,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         message = null
                     },
                     onSignIn = { typedLogin, typedPassword, typedServer, save ->
-                        if (com.example.ui.bot.mt5BrokerSubmitBlocked(selectedMt5Broker)) {
-                            message = "Not supported yet — FBS sign-in is not available in DestinedFX yet."
-                        } else if (!busy) scope.launch {
+                        if (!busy) scope.launch {
                             busy = true
                             message = null
                             val startedAt = System.currentTimeMillis()
@@ -1147,8 +1145,15 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     )
                                 } catch (first: Exception) {
                                     val raw = first.message.orEmpty()
+                                    // Definitive terminal answers are never auto-retried
+                                    // (that would just resend the password): wrong
+                                    // credentials, a server missing from the terminal
+                                    // server list (servers.dat), disabled account.
                                     val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
                                         raw.contains("INVALID_ACCOUNT", true) ||
+                                        raw.contains("SERVER_NOT_FOUND", true) ||
+                                        raw.contains("servers.dat", true) ||
+                                        raw.contains("ACCOUNT_DISABLED", true) ||
                                         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
                                         (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
                                     val recovering = !credentialFailure && (raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
@@ -1171,11 +1176,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 }
                                 mt5Snapshot = snapshot
                                 mt5SnapshotReceivedAtMs = System.currentTimeMillis()
-                                if (snapshot.actualLogin == typedLogin) {
-                                    // Terminal verified this exact login: now the
-                                    // selected profile follows it everywhere.
-                                    viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
-                                }
                                 viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
                                 val deadline = System.currentTimeMillis() + 10_000L
                                 while (System.currentTimeMillis() < deadline) {
@@ -1185,7 +1185,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     mt5Snapshot = snapshot
                                     mt5SnapshotReceivedAtMs = System.currentTimeMillis()
                                 }
-                                if (snapshot.actualLogin == typedLogin) {
+                                if (snapshot.connected && snapshot.terminalOnline &&
+                                    snapshot.actualLogin == typedLogin) {
+                                    // Terminal verified this exact login connected:
+                                    // only now does the selected profile follow it
+                                    // everywhere (no fake success on a queued or
+                                    // failed attempt, FBS included).
                                     viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                                 }
                                 if (snapshot.connected && snapshot.terminalOnline) {
@@ -1202,7 +1207,12 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     showAccountPicker = false
                                 } else {
                                     message = friendlyMt5LoginError(
-                                        IllegalStateException(snapshot.connectionWarning),
+                                        IllegalStateException(
+                                            snapshot.connectionErrorCode.ifBlank {
+                                                snapshot.connectionWarning
+                                            } + " " + snapshot.connectionWarning
+                                        ),
+                                        brand = brand, server = typedServer,
                                     )
                                     com.example.autobot.AutoBotRuntime.loginAudit(
                                         broker = brand, server = typedServer, login = typedLogin,
@@ -1211,7 +1221,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     )
                                 }
                             } catch (failure: Exception) {
-                                message = friendlyMt5LoginError(failure)
+                                message = friendlyMt5LoginError(
+                                    failure, brand = brand, server = typedServer,
+                                )
                                 com.example.autobot.AutoBotRuntime.loginAudit(
                                     broker = brand, server = typedServer, login = typedLogin,
                                     elapsedMs = System.currentTimeMillis() - startedAt,
@@ -1406,19 +1418,51 @@ internal fun cleanBotCommandError(detail: String, command: String): String {
     }
 }
 
-internal fun friendlyMt5LoginError(failure: Throwable): String {
+/**
+ * Exact, human, masked sign-in error. Definitive terminal answers keep
+ * their exact meaning (a server missing from the terminal server list /
+ * servers.dat is said plainly, with the exact server name — never dressed
+ * up as "wrong server", "reconnecting" or success); login IDs and other
+ * credential-shaped detail are masked out of any raw detail.
+ */
+internal fun friendlyMt5LoginError(
+    failure: Throwable,
+    brand: String = "",
+    server: String = "",
+): String {
     val raw = failure.message.orEmpty()
+    val broker = com.example.ui.bot.mt5BotBrokerName(brand.ifBlank { "MT5" })
+    val exactServer = server.trim().takeIf {
+        it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))
+    }
+    val onServer = exactServer?.let { " $it" }.orEmpty()
     return when {
-        raw.contains("not supported yet", true) ->
-            "Not supported yet — FBS sign-in is not available in DestinedFX yet."
+        raw.contains("SERVER_NOT_FOUND", true) || raw.contains("servers.dat", true) ||
+            raw.contains("could not find the requested server", true) ->
+            "Server not found on the terminal:$onServer is not in the terminal " +
+                "server list yet, so $broker sign-in could not connect. Check the " +
+                "exact server from your $broker account, or try again after the " +
+                "terminal server list is updated. You are not signed in."
         raw.contains("WRONG_CREDENTIALS", true) || raw.contains("INVALID_ACCOUNT", true) ||
             raw.contains("INVALID_LOGIN", true) || raw.contains("AUTH_FAILED", true) ->
             "Password not matched. Check your login ID, password and server, then try again."
+        raw.contains("ACCOUNT_DISABLED", true) ->
+            "$broker reported this account as disabled. Check the account in your $broker area, then try again."
+        raw.contains("NO_CONNECTION", true) ->
+            "Terminal could not connect to $broker$onServer. Check the exact server and mode, then tap SIGN IN again. You are not signed in."
+        raw.contains("ACCOUNT_OR_SERVER_MISMATCH", true) ->
+            "Terminal account or server did not match this $broker sign-in. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
+        raw.contains("ACCOUNT_MODE_UNVERIFIED", true) ->
+            "Terminal could not verify whether this account is Demo or Live. Check the mode and exact server, then try again."
+        raw.contains("TERMINAL_VERSION_UNSUPPORTED", true) ->
+            "The terminal or $broker version is unsupported for this sign-in. You are not signed in."
+        raw.contains("LOGIN_FAILED_UNCLASSIFIED", true) ->
+            "$broker sign-in failed on the terminal for an unclassified reason. " +
+                "Check login ID, password, mode and exact server$onServer, then try again. You are not signed in."
         raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
         raw.contains("identity", true) || raw.contains("mismatch", true) ->
             "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
-        raw.contains("server", true) -> "Wrong server. Choose the exact server for your broker and Demo/Live mode."
         raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
             raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
             raw.contains("CONFIGURATION_REQUIRED", true) ||
@@ -1427,13 +1471,14 @@ internal fun friendlyMt5LoginError(failure: Throwable): String {
             "Reconnecting… check your internet and tap SIGN IN again."
         raw.contains("timeout", true) || raw.contains("timed out", true) ->
             "Terminal did not answer in time. It is recovering — tap SIGN IN again, it reconnects automatically."
+        raw.contains("server", true) -> "Wrong server. Choose the exact server for your broker and Demo/Live mode."
         raw.contains("terminal", true) || raw.contains("not connected", true) ||
             raw.contains("offline", true) ->
             "MT5 terminal is reconnecting. Wait a few seconds and tap SIGN IN again."
         raw.contains("mode", true) ->
             "Demo/Live mode does not match this account. Check the mode and server, then try again."
         raw.isNotBlank() ->
-            "MT5 said: " + raw.replace(Regex("[^A-Za-z0-9 _.:/-]"), " ").trim().take(140)
+            "MT5 said: " + com.example.data.trade.maskedMt5ErrorDetail(raw)
         else -> "MT5 terminal gave no answer. It is reconnecting — tap SIGN IN again."
     }
 }

@@ -282,15 +282,17 @@ def test_home_removed_bottom_nav_has_three_locked_tabs():
     assert "DestinedFXScreen.Home" not in APP_SHELL
 
 
-def test_login_persists_profile_only_after_bridge_verifies_and_fbs_never_submits():
+def test_login_persists_profile_only_after_bridge_verifies_and_fbs_signs_in():
     register = BRIDGE_CLIENT.split("suspend fun registerManagedAccount(", 1)[1].split(
         "suspend fun pair(", 1
     )[0]
-    # FBS guard runs before any profile save or login POST.
-    assert 'require(brokerBrand != "FBS")' in register
-    assert register.index('require(brokerBrand != "FBS")') < register.index(
-        "saveManagedMT5AccountProfile(profile, login.trim()"
-    )
+    # FBS demo/live sign in through the same path: no brand submit-block
+    # anywhere in the form, workstation gate or bridge client.
+    assert 'require(brokerBrand != "FBS")' not in register
+    assert "mt5BrokerSubmitBlocked" not in ACCOUNT_FLOW
+    assert "mt5BrokerSubmitBlocked" not in WORKSTATION
+    assert "NOT SUPPORTED YET" not in ACCOUNT_FLOW
+    assert "FBS sign-in is not available" not in ACCOUNT_FLOW + WORKSTATION
     # Wrong password must not overwrite the saved slot: the only save is
     # inside persistVerifiedProfile, invoked after the login POST (or the
     # verified already-active 409), never before it.
@@ -299,9 +301,21 @@ def test_login_persists_profile_only_after_bridge_verifies_and_fbs_never_submits
     )
     assert register.count("saveManagedMT5AccountProfile(profile, login.trim()") == 1
     assert "managedMT5CredentialGeneration(login.trim(), exactServer, password)" in register
-    # FBS login screen collects nothing: credential controls disabled.
-    assert ACCOUNT_FLOW.count("enabled = !busy && !submitBlocked") >= 5
-
+    # FBS form is fully enabled (login, masked password, server dropdown /
+    # custom exact server, save, SIGN IN), locked only while busy.
+    assert ACCOUNT_FLOW.count("enabled = !busy") >= 5
+    assert "PasswordVisualTransformation()" in ACCOUNT_FLOW
+    assert '"FBS" -> "Not tested yet' in ACCOUNT_FLOW
+    # Exact masked connect error: managed job error (SERVER_NOT_FOUND /
+    # servers.dat) surfaces first in state() and maps to the exact human
+    # message, with login IDs masked; definitive errors are not retried.
+    assert "mt5ManagedJobError(" in BRIDGE_CLIENT
+    assert "maskedMt5ErrorDetail" in BRIDGE_CLIENT
+    assert "SERVER_NOT_FOUND" in WORKSTATION
+    assert "Server not found on the terminal:" in WORKSTATION
+    assert "You are not signed in" in WORKSTATION
+    # No fake success: profile adoption requires verified connected state.
+    assert "snapshot.connected && snapshot.terminalOnline &&" in WORKSTATION
 
 def test_session_restore_tries_all_paired_slots_and_timeout_is_not_success():
     bootstrap = (

@@ -65,7 +65,7 @@ object BrokerCapabilityMatrix {
                 cap("authentication", CapabilityStatus.NOT_VERIFIED, "Requires a genuine FBS MT5 terminal login and fresh EA heartbeat."),
                 cap("account_verification", CapabilityStatus.NOT_VERIFIED, "Requires exact FBS account, server and company identity evidence."),
                 cap("demo_orders", CapabilityStatus.NOT_VERIFIED, "Requires a genuine FBS DEMO terminal and provider-side reconciliation."),
-                cap("live_orders", CapabilityStatus.BLOCKED, "FBS sign-in is not supported yet, so FBS live orders are unavailable."),
+                cap("live_orders", CapabilityStatus.NOT_VERIFIED, "Live path enabled; requires exact live sign-in and typed CONFIRM REAL TRADE per session. Not yet live-proven."),
                 cap("stop_close", CapabilityStatus.NOT_VERIFIED, "Requires provider-confirmed managed-terminal state."),
                 cap("trade_history", CapabilityStatus.NOT_VERIFIED, "Requires terminal-reported history evidence."),
                 cap("reconciliation", CapabilityStatus.NOT_VERIFIED, "Requires provider-confirmed order and fill evidence."),

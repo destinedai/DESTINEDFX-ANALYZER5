@@ -81,35 +81,33 @@ fun mt5BotBrokerName(brand: String): String = when (brand.uppercase()) {
 /**
  * Honest per-broker/mode support wording shown in the picker and on the login
  * screen. Deriv demo and Exness demo (Exness-MT5Trial10) sign-in are proven;
- * HFM demo is not tested yet and FBS sign-in is not supported yet. Live is
- * enabled: live sign-in uses the same path as demo, and START on a live
- * account requires typing CONFIRM REAL TRADE for that exact account.
+ * HFM and FBS sign-in are enabled but not tested yet — the attempt runs for
+ * real and any exact terminal error (e.g. the server is missing from the
+ * terminal server list) is shown, never a fake success. Live is enabled:
+ * live sign-in uses the same path as demo, and START on a live account
+ * requires typing CONFIRM REAL TRADE for that exact account.
  */
 fun mt5BrokerSupportNote(brand: String, mode: String): String =
-    if (mode.uppercase() == "LIVE" && brand.uppercase() == "FBS") {
-        "Not supported yet — FBS sign-in is not available in DestinedFX yet."
-    } else if (mode.uppercase() == "LIVE") {
+    if (mode.uppercase() == "LIVE") {
         "Live account — real money. Use the exact server from your account; START requires typing CONFIRM REAL TRADE."
     } else when (brand.uppercase()) {
         "DERIV" -> "Demo tested — sign-in proven."
         "EXNESS" -> "Demo tested — Exness-MT5Trial10 sign-in proven. Use the exact server from your account."
         "HFM" -> "Not tested yet — use the exact server from your HFM account."
-        "FBS" -> "Not supported yet — FBS sign-in is not available in DestinedFX yet."
+        "FBS" -> "Not tested yet — use the exact server from your FBS account. If the terminal cannot find that server, the exact error will show here."
         else -> "Not tested yet — use the exact server from your broker account."
     }
 
-/** True when the note is a warning (not tested / not supported / live off). */
+/** True when the note is a warning (not tested yet / live real money). */
 fun mt5BrokerSupportIsWarning(brand: String, mode: String): Boolean =
     mode.uppercase() == "LIVE" || brand.uppercase() !in setOf("DERIV", "EXNESS")
 
-/**
- * True when sign-in must not be submitted at all. FBS is not supported yet
- * (no FBS server catalog on the terminal), so its SIGN IN stays disabled
- * instead of sending credentials into a known dead end. Demo/live use the
- * same path for every supported broker; live trading itself stays gated
- * by the typed confirmation + terminal lease at START time.
- */
-fun mt5BrokerSubmitBlocked(brand: String): Boolean = brand.uppercase() == "FBS"
+// No broker is submit-blocked: every picker broker (FBS included, demo and
+// live) gets the same secure sign-in form — exact server dropdown or typed
+// exact server, masked password entered only in this app — and the connect
+// attempt either verifies on the terminal or surfaces its exact masked
+// error. Live trading itself stays gated by the typed confirmation +
+// terminal lease at START time.
 
 /**
  * Exact-server validation, mirroring the sign-in client: letters, digits,
@@ -336,10 +334,7 @@ fun Mt5BrokerLoginScreen(
         mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer))
     }
     var savePassword by remember(brand, mode) { mutableStateOf(false) }
-    // Blocked broker (FBS): credential/server/save controls stay disabled
-    // so no login or password is even collected into a known dead end.
-    val submitBlocked = mt5BrokerSubmitBlocked(brand)
-    val canSubmit = !submitBlocked && login.trim().matches(Regex("[0-9]{1,20}")) &&
+    val canSubmit = login.trim().matches(Regex("[0-9]{1,20}")) &&
         password.isNotBlank() && mt5ExactServerValid(server) && !busy
 
     Column(
@@ -392,7 +387,7 @@ fun Mt5BrokerLoginScreen(
             label = { Text("Login ID") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            enabled = !busy && !submitBlocked,
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("mt5_login_field"),
         )
         OutlinedTextField(
@@ -406,9 +401,9 @@ fun Mt5BrokerLoginScreen(
                 capitalization = KeyboardCapitalization.None,
                 autoCorrect = false,
             ),
-            enabled = !busy && !submitBlocked,
+            enabled = !busy,
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy && !submitBlocked) {
+                IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
                     Icon(
                         if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                         contentDescription = if (passwordVisible) "Hide password" else "Show password",
@@ -437,11 +432,11 @@ fun Mt5BrokerLoginScreen(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrect = false,
                 ),
-                enabled = !busy && !submitBlocked,
+                enabled = !busy,
                 modifier = Modifier.fillMaxWidth().testTag("mt5_server_custom_field"),
             )
             TextButton(
-                enabled = !busy && !submitBlocked,
+                enabled = !busy,
                 onClick = {
                     customServer = false
                     if (mt5ServerIsCustom(brand, mode, server)) {
@@ -458,7 +453,7 @@ fun Mt5BrokerLoginScreen(
                 Row(
                     Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp))
                         .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
-                        .clickable(enabled = !busy && !submitBlocked) { serverMenu = true }
+                        .clickable(enabled = !busy) { serverMenu = true }
                         .padding(horizontal = 14.dp, vertical = 16.dp)
                         .testTag("mt5_server_dropdown"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -499,7 +494,7 @@ fun Mt5BrokerLoginScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.material3.Checkbox(
                 checked = savePassword,
-                enabled = !busy && !submitBlocked,
+                enabled = !busy,
                 onCheckedChange = { savePassword = it },
                 modifier = Modifier.testTag("mt5_save_password"),
             )
@@ -510,7 +505,8 @@ fun Mt5BrokerLoginScreen(
                 it,
                 color = if (it.contains("Wrong", true) || it.contains("failed", true) ||
                     it.contains("not matched", true) || it.contains("does not match", true) ||
-                    it.contains("not supported", true) || it.contains("different account", true)
+                    it.contains("not found on the terminal", true) ||
+                    it.contains("could not connect", true) || it.contains("different account", true)
                 ) LossRed else WarningAmber,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
@@ -527,8 +523,6 @@ fun Mt5BrokerLoginScreen(
                 CircularProgressIndicator(Modifier.size(18.dp), color = DarkBackground, strokeWidth = 2.dp)
                 Spacer(Modifier.size(8.dp))
                 Text("SIGNING IN...", fontWeight = FontWeight.Black)
-            } else if (submitBlocked) {
-                Text("NOT SUPPORTED YET", fontWeight = FontWeight.Black, fontSize = 15.sp)
             } else {
                 Text("SIGN IN", fontWeight = FontWeight.Black, fontSize = 15.sp)
             }

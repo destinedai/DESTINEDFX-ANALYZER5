@@ -5,7 +5,6 @@ import com.example.data.broker.Mt5ServerCatalog
 import com.example.ui.bot.BOT_LIVE_CONFIRM_PHRASE
 import com.example.ui.bot.BotCandleUi
 import com.example.ui.bot.botStartNeedsLiveConfirm
-import com.example.ui.bot.mt5BrokerSubmitBlocked
 import com.example.ui.bot.selectBotChartCandles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,11 +40,15 @@ class BotDashboardLaneBTest {
     }
 
     @Test
-    fun exnessDemoDefaultsToProvenTrial10AndFbsSubmitBlocked() {
+    fun exnessDemoDefaultsToProvenTrial10AndFbsDefaultsExactServers() {
         assertEquals("Exness-MT5Trial10", Mt5ServerCatalog.defaultLabel("EXNESS", LoginMode.DEMO))
         assertEquals("Deriv-Demo", Mt5ServerCatalog.defaultLabel("DERIV", LoginMode.DEMO))
         assertEquals("HFMarketsGlobal-Demo", Mt5ServerCatalog.defaultLabel("HFM", LoginMode.DEMO))
-        assertTrue(mt5BrokerSubmitBlocked("FBS"))
-        listOf("EXNESS", "HFM", "DERIV").forEach { assertFalse(mt5BrokerSubmitBlocked(it)) }
+        // FBS demo/live are enabled with exact catalog servers (+ typed
+        // custom server on the form), never submit-blocked.
+        assertEquals("FBS-Demo", Mt5ServerCatalog.defaultLabel("FBS", LoginMode.DEMO))
+        assertEquals("FBS-Real", Mt5ServerCatalog.defaultLabel("FBS", LoginMode.LIVE))
+        assertTrue(Mt5ServerCatalog.labelsForMode("FBS", LoginMode.DEMO).contains("FBSTradestone-Demo"))
+        assertTrue(Mt5ServerCatalog.labelsForMode("FBS", LoginMode.LIVE).contains("FBSTradestone-Real"))
     }
 }

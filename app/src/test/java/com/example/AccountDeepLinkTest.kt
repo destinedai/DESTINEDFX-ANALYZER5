@@ -21,11 +21,17 @@ class AccountDeepLinkTest {
                 "destinedfx://account?broker=EXNESS&mode=DEMO&server=Exness-MT5Trial10"
             )?.profile,
         )
-        // FBS parses as a selection; the login screen keeps it submit-blocked.
+        // FBS demo/live parse as selections opening the secure sign-in form.
         assertEquals(
             PendingAccountSelection("FBS", "DEMO", "FBS-Demo"),
             AccountDeepLinkParser.parse(
                 "destinedfx://account?broker=FBS&mode=DEMO&server=FBS-Demo"
+            ),
+        )
+        assertEquals(
+            PendingAccountSelection("FBS", "LIVE", "FBS-Real"),
+            AccountDeepLinkParser.parse(
+                "destinedfx://account?broker=FBS&mode=LIVE&server=FBS-Real"
             ),
         )
     }
