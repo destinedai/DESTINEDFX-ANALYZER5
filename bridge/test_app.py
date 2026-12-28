@@ -170,9 +170,14 @@ def test_mt5_server_catalog_returns_only_terminal_reported_labels(monkeypatch):
         calls.append((broker,mode,query))
         return ["FBS-Demo"] if broker == "FBS" and mode == "DEMO" else ["FBS-Real"] if broker == "FBS" and mode == "LIVE" else []
     monkeypatch.setattr(app, "search_mt5_servers", fake_catalog)
+    monkeypatch.setattr(app, "catalogue_status", lambda: {
+        'catalog_available': True, 'catalog_status': 'READABLE_LABELS',
+        'labels_readable': True, 'catalogues': [], 'message': 'readable'})
     demo=client.get('/v1/mt5/server-catalog',params={'broker':'FBS','mode':'DEMO','q':'FBS'})
     live=client.get('/v1/mt5/server-catalog',params={'broker':'FBS','mode':'LIVE','q':'FBS'})
     assert demo.status_code == 200 and demo.json()['servers'] == ["FBS-Demo"]
+    assert demo.json()['catalog_available'] is True
+    assert demo.json()['catalog_status'] == 'READABLE_LABELS'
     assert live.status_code == 200 and live.json()['servers'] == ["FBS-Real"]
     assert calls == [("FBS","DEMO","FBS"),("FBS","LIVE","FBS")]
 
@@ -196,6 +201,9 @@ def test_mt5_server_catalog_accepts_any_valid_broker_name_without_a_whitelist(mo
         return catalogue.get(broker, [])
 
     monkeypatch.setattr(app, 'search_mt5_servers', fake_catalog)
+    monkeypatch.setattr(app, 'catalogue_status', lambda: {
+        'catalog_available': True, 'catalog_status': 'READABLE_LABELS',
+        'labels_readable': True, 'catalogues': [], 'message': 'readable'})
     for broker, expected in catalogue.items():
         response = client.get(
             '/v1/mt5/server-catalog',
@@ -205,6 +213,81 @@ def test_mt5_server_catalog_accepts_any_valid_broker_name_without_a_whitelist(mo
         assert response.json()['servers'] == expected
         assert response.json()['broker'] == broker
     assert calls == [(broker, 'DEMO', broker) for broker in catalogue]
+
+
+def _genuine_servers_dat(size=63224, version=503, catalogue_type="Servers", seed=b"fbs"):
+    import hashlib, struct
+    header = bytearray(428)
+    struct.pack_into("<I", header, 0, version)
+    copyright_bytes = "Copyright 2000-2026, MetaQuotes Ltd.".encode("utf-16le")
+    header[4:4 + len(copyright_bytes)] = copyright_bytes
+    type_bytes = catalogue_type.encode("utf-16le")
+    header[132:132 + len(type_bytes)] = type_bytes
+    body = bytearray(); counter = 0
+    while len(header) + len(body) < size:
+        body.extend(hashlib.sha256(seed + counter.to_bytes(4, "little")).digest())
+        counter += 1
+    return bytes(header) + bytes(body[:size - len(header)])
+
+
+def test_mt5_server_catalog_genuine_obfuscated_is_honest_not_empty_claim(monkeypatch):
+    monkeypatch.setattr(app, "search_mt5_servers", lambda broker, mode, query: [])
+    monkeypatch.setattr(app, "catalogue_status", lambda: {
+        'catalog_available': True,
+        'catalog_status': 'OBFUSCATED_LABELS_UNREADABLE',
+        'labels_readable': False, 'catalogues': [],
+        'message': 'installed but obfuscated'})
+    response = client.get('/v1/mt5/server-catalog',
+                          params={'broker': 'FBS', 'mode': 'DEMO', 'q': 'FBS'})
+    assert response.status_code == 200
+    body = response.json()
+    assert body['servers'] == [] and body['count'] == 0
+    assert body['catalog_available'] is True
+    assert body['catalog_status'] == 'OBFUSCATED_LABELS_UNREADABLE'
+    assert body['labels_readable'] is False
+
+
+def test_servers_dat_upload_genuine_obfuscated_accepted_structural_only(tmp_path, monkeypatch):
+    import hashlib
+    current = _genuine_servers_dat(48012, version=506, seed=b"current")
+    upload = _genuine_servers_dat(63224, version=503, seed=b"fbs-upload")
+    for dirname in ("Config", "config"):
+        folder = tmp_path / dirname; folder.mkdir()
+        (folder / "servers.dat").write_bytes(current)
+    monkeypatch.setenv('DESTINEDFX_MT5_TERMINAL_TEMPLATE', str(tmp_path))
+    pairing = pair()
+    headers = {
+        'Authorization': 'Bearer ' + pairing['app_token'],
+        'Content-Type': 'application/octet-stream',
+        'X-Servers-Dat-Filename': 'servers.dat',
+        'X-Servers-Dat-Sha256': hashlib.sha256(upload).hexdigest(),
+        'X-Broker-Brand': 'FBS', 'X-Account-Mode': 'DEMO',
+        'X-Exact-Server': 'FBS-Demo',
+    }
+    # Unauthenticated catalogue replacement must stay impossible.
+    unauth = client.post('/v1/app/mt5/servers-dat', content=upload,
+                         headers={k: v for k, v in headers.items() if k != 'Authorization'})
+    assert unauth.status_code == 401
+    response = client.post('/v1/app/mt5/servers-dat', content=upload, headers=headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['installed'] is True
+    assert body['server'] == 'FBS-Demo'
+    assert body['server_presence_verified'] is False
+    assert body['verification'] == 'STRUCTURAL_ONLY'
+    assert body['backup_created'] is True
+    assert body['next'] == 'RETRY_SIGN_IN'
+    for dirname in ("Config", "config"):
+        assert (tmp_path / dirname / "servers.dat").read_bytes() == upload
+        backups = list((tmp_path / dirname).glob("servers.dat.bak-*"))
+        assert len(backups) == 1 and backups[0].read_bytes() == current
+    # accounts.dat renamed to servers.dat is rejected by its type field.
+    accounts = _genuine_servers_dat(24048, version=518,
+                                     catalogue_type="Accounts", seed=b"accounts")
+    headers['X-Servers-Dat-Sha256'] = hashlib.sha256(accounts).hexdigest()
+    rejected = client.post('/v1/app/mt5/servers-dat', content=accounts, headers=headers)
+    assert rejected.status_code == 422
+    assert rejected.json()['detail']['code'] == 'SERVERS_DAT_ACCOUNTS_FILE'
 
 
 def test_unspecified_bridge_host_and_storage_defaults_fail_closed(monkeypatch):

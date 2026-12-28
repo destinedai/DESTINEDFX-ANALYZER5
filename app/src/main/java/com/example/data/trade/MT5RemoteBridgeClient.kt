@@ -1727,7 +1727,12 @@ class MT5RemoteBridgeClient(
         return proof
     }
 
-    /** Search only server labels downloaded by the genuine MT5 terminal into Config/servers.dat. */
+    /**
+     * Readable server labels only. Genuine MT5 servers.dat files are
+     * obfuscated, so this normally returns empty even when a catalogue
+     * is installed; the exact server is typed from the broker account
+     * and sign-in proves it. Never invent labels here.
+     */
     suspend fun searchServerCatalog(mode: String, query: String): List<String> {
         val requestedMode = mode.trim().uppercase(Locale.ROOT)
         val cleanQuery = query.trim()
@@ -1757,7 +1762,13 @@ class MT5RemoteBridgeClient(
         return cachedRows.filter { Mt5ServerCatalogCache.normalize(it).contains(normalizedQuery) }
     }
 
-    data class ServersDatImportResult(val server: String, val size: Long)
+    data class ServersDatImportResult(
+        val server: String,
+        val size: Long,
+        // False for genuine obfuscated catalogues: the file was checked
+        // by structure only and sign-in must prove the exact server.
+        val serverPresenceVerified: Boolean = false,
+    )
 
     /**
      * Authenticated servers.dat upload after SERVER_NOT_FOUND. Sends only
@@ -1773,8 +1784,8 @@ class MT5RemoteBridgeClient(
         require(filename.equals("servers.dat", ignoreCase = true)) {
             "SERVERS_DAT_FILENAME_INVALID: Choose the file named exactly servers.dat."
         }
-        require(bytes.size in 1024..(16 * 1024 * 1024)) {
-            "SERVERS_DAT_SIZE_INVALID: servers.dat must be between 1 KB and 16 MB."
+        require(bytes.size in (8 * 1024)..(4 * 1024 * 1024)) {
+            "SERVERS_DAT_SIZE_INVALID: servers.dat must be between 8 KB and 4 MB."
         }
         require(mt5ExactServerShape(exactServer)) {
             "SERVERS_DAT_TARGET_INVALID: The exact server name is invalid."
@@ -1803,7 +1814,7 @@ class MT5RemoteBridgeClient(
             .apply { addOptionalAccessHeaders(this) }
             .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
             .build()
-        // 16 MB on mobile data needs more than the normal 5s call budget.
+        // Upload on mobile data needs more than the normal 5s call budget.
         val uploadClient = http.newBuilder()
             .writeTimeout(60, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
@@ -1824,6 +1835,7 @@ class MT5RemoteBridgeClient(
             ServersDatImportResult(
                 server = body.optString("server", exactServer.trim()),
                 size = body.optLong("size", bytes.size.toLong()),
+                serverPresenceVerified = body.optBoolean("server_presence_verified", false),
             )
         }
     }

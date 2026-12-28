@@ -35,10 +35,10 @@ except Exception:
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
-from mt5_server_catalog import search_mt5_servers
+from mt5_server_catalog import catalogue_status, search_mt5_servers
 from servers_dat_import import (
-    MAX_SERVERS_DAT_BYTES, ServersDatImportError, catalogue_paths,
-    install_servers_dat, readable_labels, validate_servers_dat,
+    MAX_SERVERS_DAT_BYTES, MIN_SERVERS_DAT_BYTES, ServersDatImportError,
+    catalogue_paths, install_servers_dat, validate_servers_dat,
 )
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
 from biquote_client import router as biquote_router
@@ -3996,7 +3996,12 @@ def safe_terminal_chart_symbol(value):
 def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
                        mode: str = Query(..., min_length=4, max_length=4),
                        q: str = Query(default='', max_length=96)):
-    """Search any typed broker name against exact labels in the installed MT5 catalogue."""
+    """Honest catalogue status + any readable labels for a typed broker name.
+
+    Genuine MT5 servers.dat files are obfuscated, so ``servers`` is
+    normally empty even when a catalogue is installed; ``catalog_status``
+    / ``catalog_available`` / ``message`` say which case it is instead of
+    inventing server names or claiming no catalogue exists."""
     broker_query = broker.strip()
     account_mode = mode.strip().upper()
     normalized_broker = re.sub(r'[^A-Za-z0-9]', '', broker_query)
@@ -4005,15 +4010,24 @@ def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
         account_mode not in {'DEMO', 'LIVE'}):
         raise HTTPException(400, detail={'code': 'INVALID_BROKER_SEARCH_OR_MODE'})
     search_query = q.strip() or broker_query
+    status = catalogue_status()
     if len(search_query) < 2:
-        return {'broker': broker_query, 'mode': account_mode, 'servers': [], 'catalog_available': False}
+        return {'broker': broker_query, 'mode': account_mode, 'servers': [], 'count': 0,
+                'catalog_available': status['catalog_available'],
+                'catalog_status': status['catalog_status'],
+                'labels_readable': status['labels_readable'],
+                'message': status['message'],
+                'source': 'MT5 Config/servers.dat'}
     rows = search_mt5_servers(broker_query, account_mode, search_query)
     return {
         'broker': broker_query,
         'mode': account_mode,
         'servers': rows,
         'count': len(rows),
-        'catalog_available': bool(rows),
+        'catalog_available': status['catalog_available'] or bool(rows),
+        'catalog_status': status['catalog_status'],
+        'labels_readable': status['labels_readable'] or bool(rows),
+        'message': status['message'],
         'source': 'MT5 Config/servers.dat',
     }
 
@@ -4105,25 +4119,24 @@ async def upload_servers_dat(request: Request, p: dict = Depends(require_app_tok
             'code': 'SERVERS_DAT_IMPORT_NOT_CONFIGURED',
             'message': 'Terminal server-list import is not configured on the host yet. You are not signed in.'})
     declared = request.headers.get('content-length', '')
-    if not declared.isdigit() or not 1024 <= int(declared) <= MAX_SERVERS_DAT_BYTES:
+    if not declared.isdigit() or not MIN_SERVERS_DAT_BYTES <= int(declared) <= MAX_SERVERS_DAT_BYTES:
         raise HTTPException(413, detail={
             'code': 'SERVERS_DAT_SIZE_INVALID',
-            'message': 'servers.dat must be between 1 KB and 16 MB.'})
+            'message': 'servers.dat must be between 8 KB and 4 MB.'})
     raw = await request.body()
     if len(raw) != int(declared):
         raise HTTPException(400, detail={
             'code': 'SERVERS_DAT_SIZE_INVALID',
             'message': 'The uploaded file did not arrive intact. Choose servers.dat again.'})
-    # Superset guard runs against the union of every existing catalogue
-    # location, so neither Config nor config labels can be silently lost.
-    current_labels = set()
-    for target in catalogue_paths(template):
-        if target.is_file():
-            current_labels.update(readable_labels(target.read_bytes()))
-    current_raw = None
-    if current_labels:
-        current_raw = '\x00'.join(sorted(current_labels)).encode('utf-16le')
-        current_raw += b'\x00' * max(0, 2048 - len(current_raw))
+    # Genuine catalogues are obfuscated (no readable labels), so the
+    # superset guard is size + backup preservation against every
+    # existing catalogue location, not a label comparison. A much
+    # smaller upload is rejected unless the authenticated owner
+    # explicitly sends X-Servers-Dat-Allow-Smaller: true.
+    current_raws = [
+        target.read_bytes() for target in catalogue_paths(template) if target.is_file()
+    ]
+    allow_smaller = request.headers.get('x-servers-dat-allow-smaller', '').strip().lower() == 'true'
     try:
         checked = validate_servers_dat(
             raw,
@@ -4132,25 +4145,40 @@ async def upload_servers_dat(request: Request, p: dict = Depends(require_app_tok
             broker_brand=request.headers.get('x-broker-brand', ''),
             account_mode=request.headers.get('x-account-mode', ''),
             exact_server=request.headers.get('x-exact-server', ''),
-            current_raw=current_raw,
+            current_raws=current_raws,
+            allow_smaller=allow_smaller,
         )
         installed = install_servers_dat(template, raw, checked['sha256'])
     except ServersDatImportError as failure:
         raise HTTPException(failure.status, detail={
             'code': failure.code, 'message': failure.message})
     logging.info(
-        'servers_dat_import pairing=%s broker=%s mode=%s server=%s size=%s sha256_prefix=%s backup=%s',
+        'servers_dat_import pairing=%s broker=%s mode=%s server=%s size=%s sha256_prefix=%s backup=%s verification=%s',
         p['id'], request.headers.get('x-broker-brand', ''),
         request.headers.get('x-account-mode', ''), checked['server'],
-        checked['size'], checked['sha256'][:8], installed['backup'])
+        checked['size'], checked['sha256'][:8], installed['backup'],
+        checked['verification'])
     return {
         'installed': True,
         'server': checked['server'],
         'size': checked['size'],
         'sha256_prefix': checked['sha256'][:8],
+        'catalogue_version': checked['catalogue_version'],
+        # Honest: an obfuscated catalogue cannot prove the exact
+        # server is inside it. Only the sign-in retry proves that.
+        'server_presence_verified': checked['server_presence_verified'],
+        'verification': checked['verification'],
+        'already_installed': checked['already_installed'],
         'backup_created': bool(installed['backup']),
+        'previous_catalogue_preserved_in_backup': checked['previous_catalogue_preserved_in_backup'],
         'restart_required': True,
         'next': 'RETRY_SIGN_IN',
+        'message': (
+            'Server list file installed and checked by structure. '
+            'Tap SIGN IN again to prove the exact server is in it.'
+            if not checked['server_presence_verified'] else
+            'Server list updated. Tap SIGN IN again.'
+        ),
     }
 
 
@@ -4252,7 +4280,12 @@ def sync_broker_servers(x: BrokerServerSync, p: dict = Depends(require_app_token
                 _record_broker_server_event(c, p['id'], server_id, 'CREATE',
                                             {'server': label, 'company': company, 'account_mode': mode, 'source': 'MT5_CATALOGUE'})
             imported.append(label)
-    return {'imported': imported, 'count': len(imported), 'broker_brand': brand, 'account_mode': mode}
+    status = catalogue_status(template or None)
+    return {'imported': imported, 'count': len(imported), 'broker_brand': brand,
+            'account_mode': mode, 'catalog_status': status['catalog_status'],
+            'catalog_available': status['catalog_available'],
+            'labels_readable': status['labels_readable'],
+            'message': status['message']}
 
 
 @app.patch('/v1/app/servers/{server_id}')

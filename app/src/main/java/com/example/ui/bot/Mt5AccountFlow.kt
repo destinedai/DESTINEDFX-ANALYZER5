@@ -301,9 +301,9 @@ private fun queryDisplayName(context: android.content.Context, uri: android.net.
         }
     }.getOrNull()
 
-/** Read at most 16 MiB + 1 byte; returns null when the file is larger. */
+/** Read at most 4 MiB + 1 byte; returns null when the file is larger. */
 private fun readServersDatCapped(context: android.content.Context, uri: android.net.Uri): ByteArray? {
-    val limit = 16 * 1024 * 1024
+    val limit = 4 * 1024 * 1024
     return context.contentResolver.openInputStream(uri)?.use { stream ->
         val buffer = java.io.ByteArrayOutputStream()
         val chunk = ByteArray(64 * 1024)

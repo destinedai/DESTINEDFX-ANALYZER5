@@ -1,72 +1,78 @@
+"""Catalogue status/search honesty tests.
+
+Genuine MT5 servers.dat files are obfuscated: no readable server
+labels. Search must return [] for them (never garbage tokens dressed
+as servers) while status says a genuine catalogue IS installed.
+Readable-label search remains only for legacy readable catalogues.
+"""
+import hashlib
+import struct
 from pathlib import Path
 
-from mt5_server_catalog import search_mt5_servers
+from mt5_server_catalog import catalogue_status, search_mt5_servers
 
 
-def write_catalog(root: Path, labels: list[str]) -> None:
+def genuine_catalogue(size=63224, version=503, seed=b"fbs"):
+    header = bytearray(428)
+    struct.pack_into("<I", header, 0, version)
+    copyright_bytes = "Copyright 2000-2026, MetaQuotes Ltd.".encode("utf-16le")
+    header[4:4 + len(copyright_bytes)] = copyright_bytes
+    type_bytes = "Servers".encode("utf-16le")
+    header[132:132 + len(type_bytes)] = type_bytes
+    body = bytearray()
+    counter = 0
+    while len(header) + len(body) < size:
+        body.extend(hashlib.sha256(seed + counter.to_bytes(4, "little")).digest())
+        counter += 1
+    return bytes(header) + bytes(body[:size - len(header)])
+
+
+def write_genuine(root: Path, raw: bytes) -> None:
     config = root / "Config"
     config.mkdir(parents=True)
-    # UTF-16LE, null-separated labels mirror the readable index within servers.dat.
+    (config / "servers.dat").write_bytes(raw)
+
+
+def write_readable(root: Path, labels: list[str]) -> None:
+    config = root / "Config"
+    config.mkdir(parents=True)
     payload = "\x00".join(labels).encode("utf-16le")
     (config / "servers.dat").write_bytes(payload)
 
 
-def test_fbs_exness_and_deriv_are_discovered_from_catalogue_for_both_modes(tmp_path):
-    write_catalog(tmp_path, [
-        "FBS-Demo",
-        "FBS-Real",
-        "Exness-MT5Trial5",
-        "Exness-MT5Real7",
-        "Deriv-Demo",
-        "Deriv-Real",
-        "Unrelated-Demo",
-    ])
-
-    assert search_mt5_servers("FBS", "DEMO", "FBS", terminal_root=tmp_path) == ["FBS-Demo"]
-    assert search_mt5_servers("FBS", "LIVE", "FBS", terminal_root=tmp_path) == ["FBS-Real"]
-    assert search_mt5_servers("Exness", "DEMO", "Exness", terminal_root=tmp_path) == ["Exness-MT5Trial5"]
-    assert search_mt5_servers("Exness", "LIVE", "Exness", terminal_root=tmp_path) == ["Exness-MT5Real7"]
-    assert search_mt5_servers("Deriv", "DEMO", "Deriv", terminal_root=tmp_path) == ["Deriv-Demo"]
-    assert search_mt5_servers("Deriv", "LIVE", "Deriv", terminal_root=tmp_path) == ["Deriv-Real"]
+def test_genuine_obfuscated_catalogue_status_available_but_labels_unreadable(tmp_path):
+    write_genuine(tmp_path, genuine_catalogue())
+    status = catalogue_status(tmp_path)
+    assert status["catalog_available"] is True
+    assert status["catalog_status"] == "OBFUSCATED_LABELS_UNREADABLE"
+    assert status["labels_readable"] is False
+    assert status["catalogues"][0]["genuine"] is True
+    assert status["catalogues"][0]["version"] == 503
+    assert status["catalogues"][0]["size"] == 63224
+    # No invented/garbage server names for any broker or mode.
+    for broker in ("FBS", "Exness", "Deriv", "HFM"):
+        for mode in ("DEMO", "LIVE"):
+            assert search_mt5_servers(broker, mode, broker, terminal_root=tmp_path) == []
 
 
-def test_catalogue_search_is_generic_for_additional_brokers_without_a_code_allowlist(tmp_path):
-    labels = [
-        "XMGlobal-Demo", "XMGlobal-Real",
-        "OctaFX-Demo", "OctaFX-Real",
-        "ICMarketsSC-Demo", "ICMarketsSC-Live",
-        "Pepperstone-EdgeDemo", "Pepperstone-EdgeLive",
-        "Tickmill-Demo", "Tickmill-Live",
-        "RoboForex-ProDemo", "RoboForex-ProReal",
-    ]
-    write_catalog(tmp_path, labels)
-
-    searches = [
-        ("XM", "XMGlobal-Demo", "XMGlobal-Real"),
-        ("OctaFX", "OctaFX-Demo", "OctaFX-Real"),
-        ("IC Markets", "ICMarketsSC-Demo", "ICMarketsSC-Live"),
-        ("Pepperstone", "Pepperstone-EdgeDemo", "Pepperstone-EdgeLive"),
-        ("Tickmill", "Tickmill-Demo", "Tickmill-Live"),
-        ("RoboForex", "RoboForex-ProDemo", "RoboForex-ProReal"),
-    ]
-    for broker, demo_server, live_server in searches:
-        assert search_mt5_servers(broker, "DEMO", broker, terminal_root=tmp_path) == [demo_server]
-        assert search_mt5_servers(broker, "LIVE", broker, terminal_root=tmp_path) == [live_server]
+def test_missing_and_invalid_catalogue_status(tmp_path):
+    status = catalogue_status(tmp_path)
+    assert status["catalog_available"] is False
+    assert status["catalog_status"] == "CATALOGUE_MISSING"
+    write_genuine(tmp_path, b"not a catalogue" * 100)
+    status = catalogue_status(tmp_path)
+    assert status["catalog_available"] is False
+    assert status["catalog_status"] == "CATALOGUE_INVALID"
 
 
-def test_catalogue_absence_never_invents_fbs_or_other_broker_servers(tmp_path):
-    assert search_mt5_servers("FBS", "DEMO", "FBS", terminal_root=tmp_path) == []
-    assert search_mt5_servers("FBS", "LIVE", "FBS", terminal_root=tmp_path) == []
-    assert search_mt5_servers("Exness", "DEMO", "Exness", terminal_root=tmp_path) == []
-    assert search_mt5_servers("Deriv", "LIVE", "Deriv", terminal_root=tmp_path) == []
-    assert search_mt5_servers("UnknownBroker", "DEMO", "UnknownBroker", terminal_root=tmp_path) == []
-
-
-def test_mode_filter_rejects_ambiguous_and_wrong_mode_catalogue_entries(tmp_path):
-    write_catalog(tmp_path, [
+def test_readable_legacy_catalogue_labels_still_searchable_by_mode(tmp_path):
+    write_readable(tmp_path, [
         "FBS-Demo", "FBS-Real", "FBS-Server", "FBS-DemoLive",
-        "Exness-MT5Trial5", "Exness-MT5Real7",
+        "Exness-MT5Trial5", "Exness-MT5Real7", "Deriv-Demo", "Deriv-Real",
     ])
+    status = catalogue_status(tmp_path)
+    assert status["catalog_status"] == "READABLE_LABELS"
+    assert status["labels_readable"] is True
     assert search_mt5_servers("FBS", "DEMO", "FBS", terminal_root=tmp_path) == ["FBS-Demo"]
     assert search_mt5_servers("FBS", "LIVE", "FBS", terminal_root=tmp_path) == ["FBS-Real"]
     assert search_mt5_servers("Exness", "DEMO", "Exness", terminal_root=tmp_path) == ["Exness-MT5Trial5"]

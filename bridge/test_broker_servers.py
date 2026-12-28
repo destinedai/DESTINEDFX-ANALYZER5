@@ -120,6 +120,32 @@ def test_catalogue_sync_stores_only_real_labels(tmp_path, monkeypatch):
     assert listed.json()['servers'][0]['source'] == 'MT5_CATALOGUE'
 
 
+def test_catalogue_sync_genuine_obfuscated_imports_nothing_and_says_so(tmp_path, monkeypatch):
+    import hashlib, struct
+    header = bytearray(428)
+    struct.pack_into("<I", header, 0, 503)
+    copyright_bytes = "Copyright 2000-2026, MetaQuotes Ltd.".encode("utf-16le")
+    header[4:4 + len(copyright_bytes)] = copyright_bytes
+    type_bytes = "Servers".encode("utf-16le")
+    header[132:132 + len(type_bytes)] = type_bytes
+    body = bytearray(); counter = 0
+    while len(header) + len(body) < 63224:
+        body.extend(hashlib.sha256(b"fbs" + counter.to_bytes(4, "little")).digest())
+        counter += 1
+    config = tmp_path / 'Config'; config.mkdir()
+    (config / 'servers.dat').write_bytes(bytes(header) + bytes(body[:63224 - len(header)]))
+    monkeypatch.setenv('DESTINEDFX_MT5_TERMINAL_TEMPLATE', str(tmp_path))
+    seed_pairing()
+    synced = client.post('/v1/app/servers/sync', headers=HEADERS,
+                         json={'broker_brand': 'FBS', 'account_mode': 'DEMO'})
+    assert synced.status_code == 200, synced.text
+    body_json = synced.json()
+    assert body_json['imported'] == [] and body_json['count'] == 0
+    assert body_json['catalog_available'] is True
+    assert body_json['catalog_status'] == 'OBFUSCATED_LABELS_UNREADABLE'
+    assert body_json['labels_readable'] is False
+
+
 def test_biquote_monthly_interval_keeps_case_and_is_forwarded(monkeypatch):
     captured = {}
 

@@ -399,3 +399,9 @@ def test_servers_dat_upload_retry_is_authenticated_and_never_resends_password():
     assert "onUploadServersDat = { filename, bytes, exactServer ->" in WORKSTATION
     assert "tap SIGN IN again" in WORKSTATION
     assert "SERVERS_DAT_" in WORKSTATION
+    # Genuine catalogues are obfuscated: structure-only honesty end to end.
+    assert "server_presence_verified" in endpoint
+    assert "'verification': checked['verification']" in endpoint
+    assert "serverPresenceVerified" in upload
+    assert "checked by " in WORKSTATION and "structure only" in WORKSTATION
+    assert "8 KB and 4 MB" in upload

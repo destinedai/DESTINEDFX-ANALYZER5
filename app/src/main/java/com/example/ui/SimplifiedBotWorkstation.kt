@@ -1128,8 +1128,16 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 val result = mt5Client("${brand}_$mode", mode, brand)
                                     .uploadServersDat(filename, bytes, exactServer)
                                 serverNotFound = false
-                                message = "Server list updated for ${result.server}. " +
-                                    "Check your password is still entered, then tap SIGN IN again."
+                                message = if (result.serverPresenceVerified) {
+                                    "Server list updated for ${result.server}. " +
+                                        "Check your password is still entered, then tap SIGN IN again."
+                                } else {
+                                    // Genuine catalogues are obfuscated: structure
+                                    // checked only, sign-in proves the server.
+                                    "Server list file installed. It was checked by " +
+                                        "structure only, so tap SIGN IN again to prove " +
+                                        "${result.server} is in it."
+                                }
                                 // Deliberately NO automatic retry: resending the
                                 // password without a fresh tap is forbidden by
                                 // the credential no-auto-retry rule.
