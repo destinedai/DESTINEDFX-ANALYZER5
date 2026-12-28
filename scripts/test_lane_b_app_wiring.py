@@ -22,9 +22,9 @@ def test_start_feedback_is_immediate_and_ack_polled():
 
 def test_live_confirm_reachable_with_bridge_phrase_demo_unaffected():
     assert 'BOT_LIVE_CONFIRM_PHRASE = "CONFIRM REAL TRADE"' in DASH
-    assert "botStartNeedsLiveConfirm(ui.account.mode, ui.account.liveAuthorized)" in DASH
+    assert "botStartNeedsLiveConfirm(selectedMode, ui.account.mode, ui.account.liveAuthorized)" in DASH
     assert "client.liveChallenge()" in WORK
-    assert "challenge.typedConfirmation == typedConfirmation" in WORK
+    assert "isExactLiveTypedConfirmation(typedConfirmation, challenge.typedConfirmation)" in WORK
     assert "client.authorizeLiveSession(challenge.challengeId, typedConfirmation)" in WORK
 
 

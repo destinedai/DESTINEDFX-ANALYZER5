@@ -198,8 +198,17 @@ class Mt5AccountFlowTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("mt5_password_field").performTextInput("secret")
+        // Honest blocker: no credential is even collected for FBS.
+        composeRule.onNodeWithTag("mt5_support_note")
+            .assertTextContains("Not supported yet", substring = true)
+        composeRule.onNodeWithTag("mt5_login_field").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_password_field").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_server_dropdown").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_save_password").assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+        // Back and mode toggle stay usable so the user is not trapped.
+        composeRule.onNodeWithTag("mt5_login_back").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_mode_live").assertIsEnabled()
     }
 
     @Test
@@ -322,5 +331,43 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_server_custom_field").assertIsDisplayed()
             .assertTextContains("Exness-MT5Trial99", substring = true)
         composeRule.onNodeWithTag("mt5_server_dropdown").assertDoesNotExist()
+    }
+
+    @Test
+    fun keyedModeToggleSeedsSavedSlotAndNeverCarriesPassword() {
+        // Mirrors SimplifiedBotWorkstation: login screen keyed by
+        // broker+mode, caller seeds the target slot's saved login/server.
+        var mode by mutableStateOf("DEMO")
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    androidx.compose.runtime.key("EXNESS", mode) {
+                        Mt5BrokerLoginScreen(
+                            brand = "EXNESS",
+                            mode = mode,
+                            initialLogin = if (mode == "DEMO") "11111111" else "22222222",
+                            initialServer = if (mode == "DEMO") "Exness-MT5Trial10" else "Exness-MT5Real9",
+                            busy = false,
+                            message = null,
+                            onModeChange = { mode = it },
+                            onBack = {},
+                            onSignIn = { _, _, _, _ -> },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "11111111")
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("demo-secret")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_mode_live").performClick()
+        // LIVE seeds its own saved login/server; demo password is gone.
+        composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "22222222")
+        composeRule.onNodeWithTag("mt5_server_custom_field")
+            .assertTextContains("Exness-MT5Real9", substring = true)
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mt5_mode_demo").performClick()
+        composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "11111111")
+        composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
     }
 }

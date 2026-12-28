@@ -336,6 +336,8 @@ fun Mt5BrokerLoginScreen(
         mutableStateOf(mt5ServerIsCustom(brand, mode, initialServer))
     }
     var savePassword by remember(brand, mode) { mutableStateOf(false) }
+    // Blocked broker (FBS): credential/server/save controls stay disabled
+    // so no login or password is even collected into a known dead end.
     val submitBlocked = mt5BrokerSubmitBlocked(brand)
     val canSubmit = !submitBlocked && login.trim().matches(Regex("[0-9]{1,20}")) &&
         password.isNotBlank() && mt5ExactServerValid(server) && !busy
@@ -390,7 +392,7 @@ fun Mt5BrokerLoginScreen(
             label = { Text("Login ID") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            enabled = !busy,
+            enabled = !busy && !submitBlocked,
             modifier = Modifier.fillMaxWidth().testTag("mt5_login_field"),
         )
         OutlinedTextField(
@@ -404,9 +406,9 @@ fun Mt5BrokerLoginScreen(
                 capitalization = KeyboardCapitalization.None,
                 autoCorrect = false,
             ),
-            enabled = !busy,
+            enabled = !busy && !submitBlocked,
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
+                IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy && !submitBlocked) {
                     Icon(
                         if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                         contentDescription = if (passwordVisible) "Hide password" else "Show password",
@@ -435,11 +437,11 @@ fun Mt5BrokerLoginScreen(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrect = false,
                 ),
-                enabled = !busy,
+                enabled = !busy && !submitBlocked,
                 modifier = Modifier.fillMaxWidth().testTag("mt5_server_custom_field"),
             )
             TextButton(
-                enabled = !busy,
+                enabled = !busy && !submitBlocked,
                 onClick = {
                     customServer = false
                     if (mt5ServerIsCustom(brand, mode, server)) {
@@ -456,7 +458,7 @@ fun Mt5BrokerLoginScreen(
                 Row(
                     Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(8.dp))
                         .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
-                        .clickable(enabled = !busy) { serverMenu = true }
+                        .clickable(enabled = !busy && !submitBlocked) { serverMenu = true }
                         .padding(horizontal = 14.dp, vertical = 16.dp)
                         .testTag("mt5_server_dropdown"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -497,7 +499,7 @@ fun Mt5BrokerLoginScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.material3.Checkbox(
                 checked = savePassword,
-                enabled = !busy,
+                enabled = !busy && !submitBlocked,
                 onCheckedChange = { savePassword = it },
                 modifier = Modifier.testTag("mt5_save_password"),
             )

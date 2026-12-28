@@ -1047,131 +1047,142 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 },
             )
         } else {
-            Mt5BrokerLoginScreen(
-                brand = selectedMt5Broker,
-                mode = mt5Mode,
-                initialLogin = login,
-                initialServer = server,
-                busy = busy,
-                message = message,
-                onModeChange = { mode ->
-                    mt5Mode = mode
-                    if (mode != selectedMt5ModeFromViewModel) viewModel.selectMt5Mode(mode)
-                    server = defaultServer(selectedMt5Broker, mode)
-                    message = null
-                },
-                onBack = {
-                    showAccountPicker = true
-                    message = null
-                },
-                onSignIn = { typedLogin, typedPassword, typedServer, save ->
-                    if (com.example.ui.bot.mt5BrokerSubmitBlocked(selectedMt5Broker)) {
-                        message = "Not supported yet — FBS sign-in is not available in DestinedFX yet."
-                    } else if (!busy) scope.launch {
-                        busy = true
+            // Keyed by broker+mode: toggling DEMO<->LIVE reseeds that
+            // slot's saved login/server and always starts password blank,
+            // so demo credentials never carry into live (or back).
+            androidx.compose.runtime.key(selectedMt5Broker, mt5Mode) {
+                Mt5BrokerLoginScreen(
+                    brand = selectedMt5Broker,
+                    mode = mt5Mode,
+                    initialLogin = login,
+                    initialServer = server,
+                    busy = busy,
+                    message = message,
+                    onModeChange = { mode ->
+                        mt5Mode = mode
+                        if (mode != selectedMt5ModeFromViewModel) viewModel.selectMt5Mode(mode)
+                        // Seed the target slot exactly as saved (login +
+                        // exact server), not the other mode's values and
+                        // not a catalog default over a saved exact server.
+                        val profile = "${selectedMt5Broker}_$mode"
+                        login = secrets.getManagedMT5AccountLogin(profile)
+                        server = secrets.getManagedMT5AccountServer(profile)
+                            .ifBlank { defaultServer(selectedMt5Broker, mode) }
                         message = null
-                        val startedAt = System.currentTimeMillis()
-                        val brand = selectedMt5Broker
-                        val mode = mt5Mode
-                        val profile = "${brand}_$mode"
-                        try {
-                            // Do NOT adopt the profile before verification: a
-                            // wrong password must not move the selected
-                            // account away from the session that is actually
-                            // signed in (Trade Review then said "login to
-                            // see" for a logged-in user).
-                            viewModel.selectBroker(BrokerType.forBrand(brand))
-                            broker = BrokerType.forBrand(brand)
-                            val client = mt5Client(profile, mode, brand)
-                            // Terminal recovering (e.g. 4-hour cycle): retry once
-                            // automatically instead of dead-ending the sign-in.
-                            var snapshot = try {
-                                client.registerManagedAccount(
-                                login = typedLogin,
-                                password = typedPassword,
-                                server = typedServer,
-                                accessType = "MASTER",
-                                consent = true,
-                                savePasswordLocally = save,
-                                )
-                            } catch (first: Exception) {
-                                val raw = first.message.orEmpty()
-                                val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
-                                    raw.contains("INVALID_ACCOUNT", true) ||
-                                    raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
-                                    (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
-                                val recovering = !credentialFailure && (raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
-                                    raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
-                                    raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
-                                    first is MT5RemoteBridgeClient.BridgeHttpException)
-                                if (!recovering) throw first
-                                message = "Reconnecting… terminal is recovering, signing you in automatically."
-                                delay(2_000L)
-                                // Fresh client forces rediscovery: a stale/blocked
-                                // tunnel URL must not strand sign-in on retry.
-                                mt5Client(profile, mode, brand).registerManagedAccount(
+                    },
+                    onBack = {
+                        showAccountPicker = true
+                        message = null
+                    },
+                    onSignIn = { typedLogin, typedPassword, typedServer, save ->
+                        if (com.example.ui.bot.mt5BrokerSubmitBlocked(selectedMt5Broker)) {
+                            message = "Not supported yet — FBS sign-in is not available in DestinedFX yet."
+                        } else if (!busy) scope.launch {
+                            busy = true
+                            message = null
+                            val startedAt = System.currentTimeMillis()
+                            val brand = selectedMt5Broker
+                            val mode = mt5Mode
+                            val profile = "${brand}_$mode"
+                            try {
+                                // Do NOT adopt the profile before verification: a
+                                // wrong password must not move the selected
+                                // account away from the session that is actually
+                                // signed in (Trade Review then said "login to
+                                // see" for a logged-in user).
+                                viewModel.selectBroker(BrokerType.forBrand(brand))
+                                broker = BrokerType.forBrand(brand)
+                                val client = mt5Client(profile, mode, brand)
+                                // Terminal recovering (e.g. 4-hour cycle): retry once
+                                // automatically instead of dead-ending the sign-in.
+                                var snapshot = try {
+                                    client.registerManagedAccount(
                                     login = typedLogin,
                                     password = typedPassword,
                                     server = typedServer,
                                     accessType = "MASTER",
                                     consent = true,
                                     savePasswordLocally = save,
-                                )
-                            }
-                            mt5Snapshot = snapshot
-                            mt5SnapshotReceivedAtMs = System.currentTimeMillis()
-                            if (snapshot.actualLogin == typedLogin) {
-                                // Terminal verified this exact login: now the
-                                // selected profile follows it everywhere.
-                                viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
-                            }
-                            viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
-                            val deadline = System.currentTimeMillis() + 10_000L
-                            while (System.currentTimeMillis() < deadline) {
-                                if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
-                                delay(350L)
-                                snapshot = runCatching { client.state() }.getOrElse { snapshot }
+                                    )
+                                } catch (first: Exception) {
+                                    val raw = first.message.orEmpty()
+                                    val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
+                                        raw.contains("INVALID_ACCOUNT", true) ||
+                                        raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
+                                        (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
+                                    val recovering = !credentialFailure && (raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
+                                        raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
+                                        raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
+                                        first is MT5RemoteBridgeClient.BridgeHttpException)
+                                    if (!recovering) throw first
+                                    message = "Reconnecting… terminal is recovering, signing you in automatically."
+                                    delay(2_000L)
+                                    // Fresh client forces rediscovery: a stale/blocked
+                                    // tunnel URL must not strand sign-in on retry.
+                                    mt5Client(profile, mode, brand).registerManagedAccount(
+                                        login = typedLogin,
+                                        password = typedPassword,
+                                        server = typedServer,
+                                        accessType = "MASTER",
+                                        consent = true,
+                                        savePasswordLocally = save,
+                                    )
+                                }
                                 mt5Snapshot = snapshot
                                 mt5SnapshotReceivedAtMs = System.currentTimeMillis()
-                            }
-                            if (snapshot.actualLogin == typedLogin) {
-                                viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
-                            }
-                            if (snapshot.connected && snapshot.terminalOnline) {
-                                login = typedLogin
-                                server = typedServer
-                                val elapsed = System.currentTimeMillis() - startedAt
-                                message = "Signed in in ${String.format(Locale.US, "%.1f", elapsed / 1000.0)}s"
-                                com.example.autobot.AutoBotRuntime.loginAudit(
-                                    broker = brand, server = typedServer, login = typedLogin,
-                                    elapsedMs = elapsed, failureReason = null,
-                                    startedAtMillis = startedAt,
-                                )
-                                refreshSavedAccounts()
-                                showAccountPicker = false
-                            } else {
-                                message = friendlyMt5LoginError(
-                                    IllegalStateException(snapshot.connectionWarning),
-                                )
+                                if (snapshot.actualLogin == typedLogin) {
+                                    // Terminal verified this exact login: now the
+                                    // selected profile follows it everywhere.
+                                    viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
+                                }
+                                viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
+                                val deadline = System.currentTimeMillis() + 10_000L
+                                while (System.currentTimeMillis() < deadline) {
+                                    if (snapshot.connected && snapshot.terminalOnline && snapshot.heartbeatFresh) break
+                                    delay(350L)
+                                    snapshot = runCatching { client.state() }.getOrElse { snapshot }
+                                    mt5Snapshot = snapshot
+                                    mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                                }
+                                if (snapshot.actualLogin == typedLogin) {
+                                    viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
+                                }
+                                if (snapshot.connected && snapshot.terminalOnline) {
+                                    login = typedLogin
+                                    server = typedServer
+                                    val elapsed = System.currentTimeMillis() - startedAt
+                                    message = "Signed in in ${String.format(Locale.US, "%.1f", elapsed / 1000.0)}s"
+                                    com.example.autobot.AutoBotRuntime.loginAudit(
+                                        broker = brand, server = typedServer, login = typedLogin,
+                                        elapsedMs = elapsed, failureReason = null,
+                                        startedAtMillis = startedAt,
+                                    )
+                                    refreshSavedAccounts()
+                                    showAccountPicker = false
+                                } else {
+                                    message = friendlyMt5LoginError(
+                                        IllegalStateException(snapshot.connectionWarning),
+                                    )
+                                    com.example.autobot.AutoBotRuntime.loginAudit(
+                                        broker = brand, server = typedServer, login = typedLogin,
+                                        elapsedMs = System.currentTimeMillis() - startedAt,
+                                        failureReason = message, startedAtMillis = startedAt,
+                                    )
+                                }
+                            } catch (failure: Exception) {
+                                message = friendlyMt5LoginError(failure)
                                 com.example.autobot.AutoBotRuntime.loginAudit(
                                     broker = brand, server = typedServer, login = typedLogin,
                                     elapsedMs = System.currentTimeMillis() - startedAt,
                                     failureReason = message, startedAtMillis = startedAt,
                                 )
+                            } finally {
+                                busy = false
                             }
-                        } catch (failure: Exception) {
-                            message = friendlyMt5LoginError(failure)
-                            com.example.autobot.AutoBotRuntime.loginAudit(
-                                broker = brand, server = typedServer, login = typedLogin,
-                                elapsedMs = System.currentTimeMillis() - startedAt,
-                                failureReason = message, startedAtMillis = startedAt,
-                            )
-                        } finally {
-                            busy = false
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
         return
     }
@@ -1357,6 +1368,8 @@ internal fun cleanBotCommandError(detail: String, command: String): String {
 internal fun friendlyMt5LoginError(failure: Throwable): String {
     val raw = failure.message.orEmpty()
     return when {
+        raw.contains("not supported yet", true) ->
+            "Not supported yet — FBS sign-in is not available in DestinedFX yet."
         raw.contains("WRONG_CREDENTIALS", true) || raw.contains("INVALID_ACCOUNT", true) ||
             raw.contains("INVALID_LOGIN", true) || raw.contains("AUTH_FAILED", true) ->
             "Password not matched. Check your login ID, password and server, then try again."

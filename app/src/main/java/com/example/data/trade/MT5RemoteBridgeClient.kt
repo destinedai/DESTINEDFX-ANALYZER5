@@ -690,6 +690,10 @@ class MT5RemoteBridgeClient(
         check(secrets.isSecureStorageAvailable) { "Secure storage is unavailable; managed account registration was not attempted." }
         require(accessType == "MASTER" || accessType == "INVESTOR")
         require(brokerBrand in setOf("FBS", "EXNESS", "HFM", "DERIV", "XS")) { "Unsupported MT5 broker brand." }
+        // FBS has no terminal server catalog yet: fail before any profile
+        // save or network call so an FBS password is never stored or sent,
+        // whichever screen or caller reaches this client.
+        require(brokerBrand != "FBS") { "FBS sign-in is not supported yet in DestinedFX." }
         require(consent) { "Explicit consent is required before sending broker credentials." }
         require(login.trim().matches(Regex("[0-9]{1,20}"))) { "Account login must contain digits only." }
         val exactServer = server.trim()
@@ -747,10 +751,15 @@ class MT5RemoteBridgeClient(
         val previousLogin = secrets.getManagedMT5AccountLogin(profile)
         val previousServer = secrets.getManagedMT5AccountServer(profile)
         val previousGeneration = secrets.getManagedMT5CredentialGeneration(profile)
-        check(secrets.saveManagedMT5AccountProfile(profile, login.trim(), exactServer, accessType, password, savePasswordLocally)) {
-            "Managed MT5 profile could not be durably saved in encrypted storage; no credentials were submitted."
-        }
-        val nextGeneration = secrets.getManagedMT5CredentialGeneration(profile)
+        // Do NOT persist the typed profile yet: a wrong password previously
+        // overwrote the saved slot, its saved password and its credential
+        // generation (and cleared demo acceptance / live arming) before the
+        // terminal verified anything, so session restore and Trade Review
+        // then expected an account that never signed in. The generation is
+        // computed without saving; the slot is written only after the
+        // Bridge verifies this exact login below, before state() so its
+        // identity match reads the verified login/server.
+        val nextGeneration = secrets.managedMT5CredentialGeneration(login.trim(), exactServer, password)
         val modePath = when (brokerBrand) {
             "FBS" -> ModePath.FBS_MT5
             "EXNESS" -> ModePath.EXNESS_MT5
@@ -759,16 +768,21 @@ class MT5RemoteBridgeClient(
             "XS" -> ModePath.XS_MT5
             else -> throw IllegalStateException("Unsupported MT5 broker brand")
         }
-        if (previousGeneration.isNotBlank() && previousGeneration != nextGeneration) {
-            if (accountMode == "DEMO" && previousLogin.isNotBlank() && previousServer.isNotBlank()) {
-                secrets.clearPathDemoAcceptance(
-                    ModeAccountIdentity(modePath, brokerBrand, previousLogin, previousServer, AccountMode.DEMO, previousGeneration)
-                )
+        fun persistVerifiedProfile() {
+            check(secrets.saveManagedMT5AccountProfile(profile, login.trim(), exactServer, accessType, password, savePasswordLocally)) {
+                "MT5 verified this login, but the account could not be saved on this phone. Tap SIGN IN again."
             }
-            modeArmingPolicy?.onCredentialChanged(modePath, brokerBrand, previousLogin.ifBlank { login.trim() })
-        }
-        if (previousLogin.isNotBlank() && previousLogin != login.trim()) {
-            modeArmingPolicy?.onAccountSwitch(modePath, brokerBrand, login.trim())
+            if (previousGeneration.isNotBlank() && previousGeneration != nextGeneration) {
+                if (accountMode == "DEMO" && previousLogin.isNotBlank() && previousServer.isNotBlank()) {
+                    secrets.clearPathDemoAcceptance(
+                        ModeAccountIdentity(modePath, brokerBrand, previousLogin, previousServer, AccountMode.DEMO, previousGeneration)
+                    )
+                }
+                modeArmingPolicy?.onCredentialChanged(modePath, brokerBrand, previousLogin.ifBlank { login.trim() })
+            }
+            if (previousLogin.isNotBlank() && previousLogin != login.trim()) {
+                modeArmingPolicy?.onAccountSwitch(modePath, brokerBrand, login.trim())
+            }
         }
         if (secrets.getMT5BridgeAccountAppToken(profile).isNotBlank() &&
             !secrets.isMT5BridgeAutoPaired(profile) &&
@@ -836,7 +850,10 @@ class MT5RemoteBridgeClient(
             if (failure.status == 409 && failure.safeDescription == "PAIRING_TERMINAL_ALREADY_ACTIVE") {
                 val active = runCatching { state() }.getOrNull()
                 if (active != null && active.actualLogin == login.trim() && active.actualServer == exactServer) {
-                    return active
+                    // Bridge verified the password for the already-active
+                    // account: persist, then re-read so identity matches.
+                    persistVerifiedProfile()
+                    return state()
                 }
                 throw IllegalStateException(
                     "PAIRING_TERMINAL_ALREADY_ACTIVE: another MT5 account is active. " +
@@ -844,6 +861,7 @@ class MT5RemoteBridgeClient(
                 )
             } else throw failure
         }
+        persistVerifiedProfile()
         return state()
     }
 

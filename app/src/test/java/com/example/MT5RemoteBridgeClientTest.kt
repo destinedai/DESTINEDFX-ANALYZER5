@@ -145,6 +145,44 @@ class MT5RemoteBridgeClientTest {
     }
 
 
+    @Test fun fbsRegistrationIsBlockedBeforeProfileSaveOrNetwork() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val secrets = SecretsManager(context)
+        if (!secrets.isSecureStorageAvailable) return@runBlocking
+        // Seed a saved slot: a blocked FBS attempt must not overwrite it,
+        // and its password must never be saved or sent.
+        assertTrue(secrets.saveManagedMT5AccountProfile(
+            "FBS_DEMO", "11111111", "FBS-Demo", "MASTER", "saved-pw", true
+        ))
+        val generationBefore = secrets.getManagedMT5CredentialGeneration("FBS_DEMO")
+        val client = MT5RemoteBridgeClient(secrets, "FBS_DEMO", accountMode = "DEMO", brokerBrand = "FBS")
+        val failure = runCatching {
+            client.registerManagedAccount(
+                login = "22222222", password = "typed-pw", server = "FBS-Demo",
+                accessType = "MASTER", consent = true, savePasswordLocally = true
+            )
+        }.exceptionOrNull()
+        assertTrue(failure?.message.orEmpty().contains("not supported yet"))
+        assertEquals("11111111", secrets.getManagedMT5AccountLogin("FBS_DEMO"))
+        assertEquals("saved-pw", secrets.getManagedMT5AccountPassword("FBS_DEMO"))
+        assertEquals(generationBefore, secrets.getManagedMT5CredentialGeneration("FBS_DEMO"))
+    }
+
+    @Test fun credentialGenerationComputedWithoutSavingMatchesSavedGeneration() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val secrets = SecretsManager(context)
+        if (!secrets.isSecureStorageAvailable) return
+        // Login computes the generation before verification and persists
+        // only after: both must be the identical value for the payload.
+        val computed = secrets.managedMT5CredentialGeneration("12345678", "Deriv-Demo", "pw")
+        assertTrue(secrets.saveManagedMT5AccountProfile(
+            "DERIV_DEMO", "12345678", "Deriv-Demo", "MASTER", "pw", false
+        ))
+        assertEquals(computed, secrets.getManagedMT5CredentialGeneration("DERIV_DEMO"))
+        assertFalse(secrets.isManagedMT5AccountPasswordSaveEnabled("DERIV_DEMO"))
+        assertEquals("", secrets.getManagedMT5AccountPassword("DERIV_DEMO"))
+    }
+
     @Test fun blankManagementIdentityAddsNoHeaderForLightningAppTokenLogin() {
         val builder = Request.Builder().url("https://bridge.example.com")
         MT5RemoteBridgeClient.addManagementIdentityHeader(builder, "POST", "/v1/app/login", "")

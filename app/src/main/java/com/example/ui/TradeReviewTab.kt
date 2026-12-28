@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -268,6 +269,19 @@ object TradeReviewCalculator {
     }
 }
 
+/**
+ * Broker label for a Review snapshot: the terminal-reported brand of the
+ * account the trades belong to, never the Bot-selected brand when Review
+ * is reading the other paired account.
+ */
+internal fun tradeReviewBrokerLabel(
+    snapshot: MT5RemoteBridgeClient.Snapshot,
+    selectedBrand: String,
+): String =
+    snapshot.raw.optJSONObject("managed_execution")?.optString("broker_brand")
+        ?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+        ?: selectedBrand.trim().uppercase().ifBlank { "MT5" }
+
 private fun MT5RemoteBridgeClient.Snapshot.isReviewReady(): Boolean =
     connected && terminalConnected && snapshotsValid && actualLogin.isNotBlank() &&
         positions != null && closedDeals != null
@@ -352,7 +366,9 @@ fun TradeReviewTab(
         viewModel.fetchMt5SnapshotForMode(it)
     },
 ) {
-    val selectedBotMode = viewModel.selectedMt5Mode.value.uppercase()
+    // Collected, not read once: a verified login adopting a new Bot mode
+    // while Review is composed must move Review to that account.
+    val selectedBotMode by viewModel.selectedMt5Mode.collectAsStateWithLifecycle()
     // Open on the mode that is actually signed in: after a DEMO login the
     // Review must not open on an empty REAL "login to see" prompt (or the
     // reverse), even if the persisted Bot selection drifted.
@@ -371,7 +387,7 @@ fun TradeReviewTab(
             snapshot,
             TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
             TradeReviewCalculator.summarizeAll(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
-            viewModel.selectedMt5BrokerBrand.value.ifBlank { "MT5" },
+            tradeReviewBrokerLabel(snapshot, viewModel.selectedMt5BrokerBrand.value),
             mode,
         )
     }
@@ -424,7 +440,7 @@ fun TradeReviewTab(
             snapshot,
             TradeReviewCalculator.summarize(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
             TradeReviewCalculator.summarizeAll(snapshot.positions.orEmpty(), snapshot.closedDeals.orEmpty()),
-            viewModel.selectedMt5BrokerBrand.value.ifBlank { "MT5" },
+            tradeReviewBrokerLabel(snapshot, viewModel.selectedMt5BrokerBrand.value),
             mode,
         )
     }

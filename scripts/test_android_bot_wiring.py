@@ -280,3 +280,47 @@ def test_home_removed_bottom_nav_has_three_locked_tabs():
     assert "MutableStateFlow<DestinedFXScreen>(DestinedFXScreen.Analyzer)" in VIEWMODEL
     assert "HomeDashboardTab" not in APP_SHELL
     assert "DestinedFXScreen.Home" not in APP_SHELL
+
+
+def test_login_persists_profile_only_after_bridge_verifies_and_fbs_never_submits():
+    register = BRIDGE_CLIENT.split("suspend fun registerManagedAccount(", 1)[1].split(
+        "suspend fun pair(", 1
+    )[0]
+    # FBS guard runs before any profile save or login POST.
+    assert 'require(brokerBrand != "FBS")' in register
+    assert register.index('require(brokerBrand != "FBS")') < register.index(
+        "saveManagedMT5AccountProfile(profile, login.trim()"
+    )
+    # Wrong password must not overwrite the saved slot: the only save is
+    # inside persistVerifiedProfile, invoked after the login POST (or the
+    # verified already-active 409), never before it.
+    assert register.index('request("POST", "/v1/app/login"') < register.index(
+        "persistVerifiedProfile()\n        return state()"
+    )
+    assert register.count("saveManagedMT5AccountProfile(profile, login.trim()") == 1
+    assert "managedMT5CredentialGeneration(login.trim(), exactServer, password)" in register
+    # FBS login screen collects nothing: credential controls disabled.
+    assert ACCOUNT_FLOW.count("enabled = !busy && !submitBlocked") >= 5
+
+
+def test_session_restore_tries_all_paired_slots_and_timeout_is_not_success():
+    bootstrap = (
+        ROOT / "app/src/main/java/com/example/ui/SilentBridgeBootstrap.kt"
+    ).read_text(encoding="utf-8")
+    assert "mt5SessionRestoreCandidates(" in bootstrap
+    assert "for (saved in savedLinks())" in bootstrap
+    # null is both success and timeout for withTimeoutOrNull: the success
+    # boolean must be compared, or a slow terminal stops restore forever.
+    assert "{ applyLink(saved) == null } == true" in bootstrap
+    assert "{ discoverOnce() == null } == true" in bootstrap
+    assert "{ applyLink(saved) } == null" not in bootstrap
+    assert "{ discoverOnce() } == null" not in bootstrap
+
+
+def test_demo_live_toggle_seeds_saved_slot_under_keyed_login_screen():
+    assert "androidx.compose.runtime.key(selectedMt5Broker, mt5Mode)" in WORKSTATION
+    toggle = WORKSTATION.split("onModeChange = { mode ->", 1)[1].split(
+        "onBack = {", 1
+    )[0]
+    assert "login = secrets.getManagedMT5AccountLogin(profile)" in toggle
+    assert "server = secrets.getManagedMT5AccountServer(profile)" in toggle

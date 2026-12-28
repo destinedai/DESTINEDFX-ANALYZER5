@@ -1260,6 +1260,15 @@ class SecretsManager internal constructor(
             .toList()
     }
 
+    /**
+     * Credential generation for a login attempt, computed without persisting
+     * anything: a wrong password must not overwrite the saved slot, its
+     * saved password, or its generation before the terminal verifies it.
+     * Identical to the generation [saveManagedMT5AccountProfile] stores.
+     */
+    fun managedMT5CredentialGeneration(login: String, server: String, password: String): String =
+        sha256Hex(login.trim() + "\u0000" + server.trim() + "\u0000" + password)
+
     fun saveManagedMT5AccountProfile(
         profileKey: String, login: String, server: String, accessType: String,
         password: String, savePassword: Boolean = false
@@ -1274,7 +1283,7 @@ class SecretsManager internal constructor(
             .putString("${prefix}_server", server.trim())
             .putString("${prefix}_access", accessType)
             .putBoolean("${prefix}_save_password", savePassword)
-            .putString("${prefix}_credential_generation", sha256Hex(login.trim() + "\u0000" + server.trim() + "\u0000" + password))
+            .putString("${prefix}_credential_generation", managedMT5CredentialGeneration(login, server, password))
         if (savePassword) edit.putString("${prefix}_password", password)
         else edit.remove("${prefix}_password")
         return edit.commit()

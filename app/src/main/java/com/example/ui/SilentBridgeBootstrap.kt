@@ -79,29 +79,30 @@ fun SilentBridgeBootstrap(viewModel: DestinedFXViewModel, content: @Composable (
             }
         }
 
-        suspend fun savedLinkOrNull(): LightningPairingLink? {
+        fun savedLinks(): List<LightningPairingLink> {
             val savedUrl = secrets.getManagedMT5ServiceUrl()
-            if (!MT5RemoteBridgeClient.isLightningBridgeOrigin(savedUrl)) return null
+            if (!MT5RemoteBridgeClient.isLightningBridgeOrigin(savedUrl)) return emptyList()
             // Restart restore must find the paired session even when the
-            // persisted selected brand/mode drifted from it.
-            val paired = MT5_SESSION_BRANDS.flatMap { brand ->
-                listOf("DEMO", "LIVE").map { mode -> brand to mode }
-            }.sortedWith(
-                compareByDescending<Pair<String, String>> {
-                    it.first == secrets.getSelectedMT5BrokerBrand() &&
-                        it.second == secrets.getSelectedMT5Mode()
-                }
-            )
-            for ((brand, mode) in paired) {
+            // persisted selected brand/mode drifted from it, and must try
+            // every paired slot: a stale token on the selected slot must
+            // not strand a still-valid session on another slot.
+            val pairedProfiles = MT5_SESSION_BRANDS.flatMap { brand ->
+                listOf("DEMO", "LIVE").map { mode -> "${brand}_$mode" }
+            }.filter { profile ->
+                secrets.getMT5BridgeAccountAppToken(profile).isNotBlank()
+            }.toSet()
+            return mt5SessionRestoreCandidates(
+                secrets.getSelectedMT5BrokerBrand(),
+                secrets.getSelectedMT5Mode(),
+                pairedProfiles,
+            ).map { (brand, mode) ->
                 val profile = "${brand}_$mode"
-                val savedToken = secrets.getMT5BridgeAccountAppToken(profile)
-                if (savedToken.isBlank()) continue
-                return LightningPairingLink(savedUrl, savedToken,
+                LightningPairingLink(savedUrl,
+                    secrets.getMT5BridgeAccountAppToken(profile),
                     brand, mode,
                     secrets.getManagedMT5AccountLogin(profile),
                     secrets.getManagedMT5AccountServer(profile), savedUrl)
             }
-            return null
         }
 
         suspend fun discoverOnce(): String? {
@@ -116,10 +117,19 @@ fun SilentBridgeBootstrap(viewModel: DestinedFXViewModel, content: @Composable (
         }
 
         LaunchedEffect(Unit) {
-            val saved = savedLinkOrNull()
-            if (saved != null && withTimeoutOrNull(3_000L) { applyLink(saved) } == null) return@LaunchedEffect
+            // applyLink/discoverOnce return null on SUCCESS, and
+            // withTimeoutOrNull also returns null on timeout: comparing
+            // against null treated a slow terminal as restored and stopped
+            // restore forever. Compare the success boolean instead.
+            for (saved in savedLinks()) {
+                if (withTimeoutOrNull(3_000L) { applyLink(saved) == null } == true) {
+                    return@LaunchedEffect
+                }
+            }
             while (true) {
-                if (withTimeoutOrNull(3_500L) { discoverOnce() } == null) return@LaunchedEffect
+                if (withTimeoutOrNull(3_500L) { discoverOnce() == null } == true) {
+                    return@LaunchedEffect
+                }
                 delay(1_500L)
             }
         }

@@ -119,6 +119,48 @@ internal fun tradeReviewInitialMode(selectedMode: String, pairedModes: Set<Strin
 }
 
 /**
+ * Whether reading [fetchedMode]'s verified snapshot may move the selected
+ * Bot profile to that account. Trade Review loads BOTH modes every refresh:
+ * when DEMO and LIVE are both paired, adopting on each load flip-flopped
+ * the selected profile (and the Bot tab) between accounts. Adopt only to
+ * repair brand drift inside the selected mode, or when the selected mode
+ * has no paired session at all and the fetched mode is the signed-in one.
+ */
+internal fun mt5SnapshotShouldAdoptProfile(
+    selectedBrand: String,
+    selectedMode: String,
+    fetchedBrand: String,
+    fetchedMode: String,
+    pairedModes: Set<String>,
+): Boolean {
+    val selected = if (selectedMode.uppercase() == "DEMO") "DEMO" else "LIVE"
+    val fetched = if (fetchedMode.uppercase() == "DEMO") "DEMO" else "LIVE"
+    if (fetched == selected) {
+        return fetchedBrand.trim().uppercase() != selectedBrand.trim().uppercase()
+    }
+    return selected !in pairedModes && fetched in pairedModes
+}
+
+/**
+ * Paired profiles to try for automatic session restore, selected account
+ * first, then every other paired slot in stable brand/mode order. Restore
+ * must not stop at the first paired slot: a stale token on the selected
+ * slot must not strand a still-valid session on another slot.
+ */
+internal fun mt5SessionRestoreCandidates(
+    selectedBrand: String,
+    selectedMode: String,
+    pairedProfiles: Set<String>,
+): List<Pair<String, String>> {
+    val all = MT5_SESSION_BRANDS.flatMap { brand ->
+        listOf("DEMO", "LIVE").map { mode -> brand to mode }
+    }.filter { (brand, mode) -> "${brand}_$mode" in pairedProfiles }
+    val selected = selectedBrand.trim().uppercase() to
+        (if (selectedMode.uppercase() == "DEMO") "DEMO" else "LIVE")
+    return (listOf(selected) + all).distinct().filter { it in all }
+}
+
+/**
  * Builds the START configuration from the user's Bot selections exactly as
  * chosen (symbol/strategy/timeframe/risk/lot). Nothing is substituted:
  * invalid selections fail closed instead of falling back to defaults.
@@ -689,10 +731,17 @@ open class DestinedFXViewModel(
                 continue
             }
             if (snapshot.actualLogin.isNotBlank() &&
-                (brand != selectedMt5BrokerBrand.value || normalized != selectedMt5Mode.value.uppercase())
+                mt5SnapshotShouldAdoptProfile(
+                    selectedBrand = selectedMt5BrokerBrand.value,
+                    selectedMode = selectedMt5Mode.value,
+                    fetchedBrand = brand,
+                    fetchedMode = normalized,
+                    pairedModes = pairedMt5Modes(),
+                )
             ) {
                 // The signed-in session is the truth: align the selected
-                // profile to it so Bot, Analyzer and Review agree.
+                // profile to it so Bot, Analyzer and Review agree. Reading
+                // the other mode while both are paired must never move it.
                 adoptVerifiedMt5AccountProfile(brand, normalized)
             }
             if (normalized == selectedMt5Mode.value.uppercase()) {
