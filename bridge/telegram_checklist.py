@@ -2177,6 +2177,10 @@ class BridgeExecutor:
                "shift_stops_to_fill": True,
                "management_plan": answers["management"],
                "manual_journal": True}
+        if answers.get("demo_test") is True:
+            # Labelled DEMO TEST only: Bridge+EA enforce DEMO + 0.01.
+            cfg["demo_test"] = True
+            cfg["test_label"] = "DEMO_TEST"
         request_id = str(uuid.uuid4())
         result = self._call("POST", "/v1/app/commands", token,
                             {"request_id": request_id,

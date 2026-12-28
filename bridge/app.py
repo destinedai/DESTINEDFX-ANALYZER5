@@ -1,4 +1,3 @@
-
 import asyncio, signal, os, secrets, hashlib, hmac, json, time, math, uuid, ipaddress, urllib.request, urllib.error, base64
 import httpx
 import re
@@ -35,8 +34,14 @@ except Exception:
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
-from mt5_server_catalog import search_mt5_servers
+from mt5_server_catalog import catalogue_status, search_mt5_servers
+from servers_dat_import import (
+    MAX_SERVERS_DAT_BYTES, MIN_SERVERS_DAT_BYTES, ServersDatImportError,
+    catalogue_paths, install_servers_dat, validate_servers_dat,
+)
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
+from catalogue_seed import CatalogueSeedError, ensure_catalogue_seed
+import broker_proof
 from biquote_client import router as biquote_router
 from discovery import router as discovery_router
 import file_bridge
@@ -300,12 +305,9 @@ app.include_router(discovery_router)
 BRIDGE_ROLE=os.getenv('BRIDGE_ROLE','SUPPORT' if os.getenv('RENDER_SERVICE_ID','').strip() else 'MAIN').strip().upper()
 if BRIDGE_ROLE not in ('MAIN','SUPPORT'):
     raise ValueError('BRIDGE_ROLE must be MAIN or SUPPORT')
-# Live is enabled by default on the MAIN bridge (owner correction: live is
-# the main course, not blanket-disabled). Set LIVE_EXECUTION_ENABLED=false
-# only as an explicit operator kill switch. SUPPORT/Render stays off via
-# BRIDGE_ROLE=SUPPORT + its explicit false in render.yaml (discovery only).
-# Safety is per-session: exact live sign-in + typed CONFIRM REAL TRADE +
-# mode-mismatch refusal, enforced before any live START/order.
+# Live enabled by default on MAIN (owner correction); explicit false is
+# operator kill switch. Safety: exact live sign-in + typed CONFIRM REAL
+# TRADE + mode-mismatch refusal before any live START/order.
 LIVE_EXECUTION_CONFIGURED=os.getenv('LIVE_EXECUTION_ENABLED','true').strip().lower()=='true'
 MAIN_BRIDGE_LEASE_FILE=os.getenv('MAIN_BRIDGE_LEASE_FILE','').strip()
 MAIN_BRIDGE_LEASE_TTL_SECONDS=75
@@ -351,17 +353,13 @@ def main_bridge_lease_status(now_epoch=None):
 
 
 def live_execution_enabled():
-    # The exclusive-host lease is only required when a lease file is
-    # configured (Codespaces Main). The destiny/InstaBox MAIN bridge has no
-    # lease file; requiring one there would blanket-block live.
+    # Exclusive-host lease only when a lease file is configured; destiny
+    # MAIN has none, requiring one would blanket-block live.
     return bool(BRIDGE_ROLE=='MAIN' and LIVE_EXECUTION_CONFIGURED and
                 (not MAIN_BRIDGE_LEASE_FILE or main_bridge_lease_status().get('active')))
 
 
 def require_main_live_execution():
-    # Live capability gate only: MAIN role + not explicitly disabled +
-    # lease (when configured). Per-session typed CONFIRM REAL TRADE and
-    # account-mode matching are enforced separately before START/orders.
     if not live_execution_enabled():
         code='LIVE_EXECUTION_DISABLED' if not LIVE_EXECUTION_CONFIGURED else 'MAIN_BRIDGE_LEASE_REQUIRED'
         raise HTTPException(503,detail={
@@ -514,7 +512,12 @@ async def render_support_execution_guard(request:Request,call_next):
                 'message':'Render is discovery only. Account login, pairing, saved sessions, balances and trading are handled by Codespaces Main.',
             }})
     try:
-        return await asyncio.wait_for(call_next(request), timeout=5.0)
+        # EA file-bridge commands ack from the claim file (up to ~10s);
+        # the generic 5s route timeout turned a filled DEMO TEST order
+        # into a 504 with no ack (2026-12-28). Only that route gets 15s.
+        _timeout=15.0 if (request.method.upper()=='POST'
+                          and request.url.path=='/v1/app/commands') else 5.0
+        return await asyncio.wait_for(call_next(request), timeout=_timeout)
     except asyncio.TimeoutError:
         return JSONResponse(status_code=504,content={'ok':False,'error':'ROUTE_TIMEOUT'})
 
@@ -783,6 +786,7 @@ def _file_bridge_tick():
         state=file_bridge.claim_state(profile)
         next_state[profile['profile']]=state
         if state.get('connected'):
+            broker_proof.observe_claim(_broker_proof_path(),state)
             _file_claim_log(
                 ('ok',state['login'],state['server'],state['account_mode'],state['broker']),
                 f"EA CONNECTED login={state['login']} server={state['server']} "
@@ -903,6 +907,44 @@ def _file_trade_ready(claim):
         and claim.get('mql_trade_allowed') and claim.get('account_trade_allowed')
         and claim.get('account_trade_expert'))
 
+def _broker_proof_path():
+    return os.getenv('DESTINEDFX_BROKER_PROOF_PATH','').strip() or str(Path(DB_PATH).parent/'broker_proof.json')
+
+def _ensure_catalogue_seed(reason):
+    """Install the bundled merged server catalogue in-app (no upload).
+
+    Best effort: a refused seed never blocks sign-in by itself (an
+    already-installed catalogue may serve it), and entries stay
+    fail-closed behind the broker proof gate either way."""
+    try:
+        result=ensure_catalogue_seed()
+    except CatalogueSeedError as failure:
+        print(f"CATALOGUE_SEED refused reason={reason} code={failure.code}",flush=True)
+        return {'installed':False,'reason':failure.code}
+    except Exception:
+        print(f"CATALOGUE_SEED failed reason={reason}",flush=True)
+        return {'installed':False,'reason':'CATALOGUE_SEED_FAILED'}
+    if result.get('installed') or result.get('reason') not in ('ALREADY_INSTALLED','TERMINAL_TEMPLATE_NOT_CONFIGURED'):
+        print(f"CATALOGUE_SEED reason={reason} result={result.get('reason')} "
+              f"size={result.get('size')} sha256_prefix={result.get('sha256_prefix')} "
+              f"backups={result.get('backups')}",flush=True)
+    return result
+
+def _require_broker_proven(broker,mode,login,server,claim=None):
+    """Entry proof gate: execution START + opening orders fail closed
+    with BROKER_NOT_PROVEN until the exact broker/mode is proven
+    (static terminal-proven demo, or a persisted dynamic proof from a
+    connected identity-matched claim with balance>0 and 17/17 symbols).
+    Scan-only START never reaches here; LIVE still needs its typed
+    CONFIRM REAL TRADE lease separately."""
+    status=broker_proof.proof_status(_broker_proof_path(),broker,mode,login,server,claim=claim)
+    if not status['proven']:
+        raise HTTPException(409,detail={'code':'BROKER_NOT_PROVEN',
+            'message':(f"Entries are blocked for {str(broker).upper()} {str(mode).upper()} until this exact "
+                       "account is proven connected with balance and all 17 symbols resolved. "
+                       "Scan-only START is allowed; no order was sent.")})
+    return status
+
 async def _file_bridge_guard():
     while True:
         try:
@@ -926,6 +968,7 @@ async def _host_lifecycle_guard():
 @app.on_event('startup')
 async def _start_host_lifecycle_guard():
     global _HOST_LIFECYCLE_TASK, _FILE_BRIDGE_TASK, _DISCOVERY_TASK, _TERMINAL_OFFLINE_TASK
+    await asyncio.to_thread(_ensure_catalogue_seed,'startup')
     if _FILE_BRIDGE_TASK is None:
         _FILE_BRIDGE_TASK=asyncio.create_task(_file_bridge_guard())
     if BRIDGE_ROLE!='MAIN':
@@ -2927,6 +2970,10 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
             raise HTTPException(503,detail={'code':'PER_USER_TERMINAL_ISOLATION_REQUIRED','message':'Isolation attestation does not match the selected account'})
     elif not _isolation_evidence_verified():
         isolation_pending=True
+    # In-app catalogue parity: seed the merged server list ourselves
+    # before the sign-in attempt, so FBS (and every broker) signs in
+    # from the app alone -- no upload, no manual file, no password resend.
+    _ensure_catalogue_seed('login')
     _claim_pre,_prof_pre=_file_claim_match(brand,x.account_mode or '',x.login,x.server)
     if _claim_pre:
         _candidates=_host_credential_candidates(brand,x.account_mode or '',x.login,x.server)
@@ -3323,6 +3370,44 @@ def live_health(): return {'status':'ok','bridge_role':BRIDGE_ROLE}
 _active_mt5_status = {'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': ''}
 
 
+def mask_login(value):
+    """Public-surface login mask: keep only the last 3 digits (***492)."""
+    text = str(value or '').strip()
+    if not text:
+        return ''
+    return '***' + text[-3:] if len(text) > 3 else '***'
+
+
+def _mask_login_in_text(text, login):
+    """Mask the MT5 login inside a log/proof line (it appears in quotes)."""
+    out = str(text or '')
+    login = str(login or '').strip()
+    if login:
+        out = out.replace(login, mask_login(login))
+    # Defence in depth: any remaining quoted account-number-shaped token.
+    return re.sub(r"'(\d{4,})'", lambda m: "'" + mask_login(m.group(1)) + "'", out)
+
+
+def public_mt5_status(status):
+    """Unauthenticated /health view of the MT5 login proof.
+
+    /health is reachable over the public Funnel with no auth, so the login
+    is masked everywhere it can appear: the login field and the proof/sync/
+    trade log lines, which embed it in quotes. Server/mode/proven stay.
+    Internal callers keep using mt5_status_for_health() unmasked (discovery
+    registration and identity checks need the real login); the authenticated
+    app/state surfaces are untouched.
+    """
+    out = dict(status or {})
+    login = str(out.get('login') or '')
+    out['login'] = mask_login(login)
+    for key in ('proof', 'sync', 'trade'):
+        if out.get(key):
+            out[key] = _mask_login_in_text(out[key], login)
+    out.pop('log', None)  # local filesystem path: not public information
+    return out
+
+
 def wine_status():
     """Files-only Wine prefix truth. Never runs wineboot (health must stay fast)."""
     prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
@@ -3392,88 +3477,92 @@ def _read_mt5_log(path):
 
 
 def mt5_log_proof():
-    """Prove the terminal login from the real MT5 log, not from the EA heartbeat.
+    """Prove the terminal login from the real MT5 log, not the EA heartbeat.
 
-    This Studio writes C:\\Program\\logs\\<date>.log. The old /health used only
-    _active_mt5_status, so it said false while the terminal was authorized.
+    Chronological, latest-event-wins (2026-12-27 audit): only dated
+    terminal logs (YYYYMMDD.log) count, scanned oldest to newest. An
+    'authorized' line proves login only when its sync/trade lines follow
+    it AND no later 'authorization failed' / 'connection lost' line
+    supersedes it. The old code scanned by mtime, fell back to a previous
+    day's log, and paired proof with the first sync line in the file, so
+    /health said proven while Deriv-Demo answered 'Invalid account'.
     """
     prefix = Path(os.getenv('WINEPREFIX') or (Path.home() / '.wine'))
     files = []
     for pattern in (
-        'drive_c/Program/logs/*.log',
-        'drive_c/Program Files/*/logs/*.log',
-        'drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log',
+        'drive_c/Program/logs/[0-9]*.log',
+        'drive_c/Program Files/*/logs/[0-9]*.log',
+        'drive_c/users/*/AppData/Roaming/MetaQuotes/Terminal/*/logs/[0-9]*.log',
     ):
-        files.extend(prefix.glob(pattern))
-    def _mtime(path):
-        try:
-            return path.stat().st_mtime
-        except OSError:
-            return 0
-    for path in sorted(set(files), key=_mtime, reverse=True):
+        files.extend(p for p in prefix.glob(pattern)
+                     if re.fullmatch(r'\d{8}\.log', p.name))
+    state = {'broker_login': False, 'proven': False, 'login': '',
+             'server': '', 'account_mode': '', 'proof_status': 'NO_LOG'}
+    pending = None
+    for path in sorted(set(files), key=lambda p: p.name):
         try:
             text = _read_mt5_log(path)[-600_000:]
         except OSError:
             continue
-        lines = text.splitlines()
-        for line in reversed(lines):
-            match = re.search(r"Network\s+'(\d{4,})':\s+authorized on\s+([^\s]+)", line, re.I)
-            if not match:
+        for line in text.splitlines():
+            low = line.lower()
+            auth = re.search(
+                r"Network\s+'(\d{4,})':\s+authorized on\s+([^\s]+)", line, re.I)
+            if auth:
+                pending = {'login': auth.group(1), 'server': auth.group(2),
+                           'proof': line.strip()[:240], 'sync': '', 'trade': '',
+                           'log': str(path), 'log_date': path.stem}
                 continue
-            login, server = match.group(1), match.group(2)
-            sync = next((row.strip() for row in lines
-                         if login in row and 'terminal synchronized' in row.lower()), '')
-            trade = next((row.strip() for row in lines
-                          if login in row and 'trading has been enabled' in row.lower()), '')
-            if not sync or not trade:
+            fail = re.search(
+                r"Network\s+'(\d{4,})':\s+(authorization on\s+\S+\s+failed"
+                r"|connection to\s+\S+\s+lost)", line, re.I)
+            if fail:
+                state = {'broker_login': False, 'proven': False,
+                         'login': fail.group(1), 'server': '',
+                         'account_mode': '',
+                         'proof_status': ('INVALID_ACCOUNT'
+                                          if 'invalid account' in low
+                                          else 'DISCONNECTED'),
+                         'proof': line.strip()[:240],
+                         'log': str(path), 'log_date': path.stem}
+                pending = None
                 continue
-            low = f'{server} {trade}'.lower()
-            mode = 'DEMO' if ('demo' in low or 'trial' in low) else (
-                'LIVE' if ('live' in low or 'real' in low) else '')
-            return {
-                'broker_login': True, 'proven': True,
-                'login': login, 'server': server, 'account_mode': mode,
-                'proof': line.strip()[:240],
-                'sync': sync[:240], 'trade': trade[:240],
-                'log': str(path),
-            }
-    return {'broker_login': False, 'proven': False, 'login': '', 'server': '', 'account_mode': ''}
+            if pending and pending['login'] in line:
+                if 'terminal synchronized' in low and not pending['sync']:
+                    pending['sync'] = line.strip()[:240]
+                elif 'trading has been enabled' in low and not pending['trade']:
+                    pending['trade'] = line.strip()[:240]
+                if pending['sync'] and pending['trade']:
+                    mode_src = f"{pending['server']} {pending['trade']}".lower()
+                    mode = 'DEMO' if ('demo' in mode_src or 'trial' in mode_src) else (
+                        'LIVE' if ('live' in mode_src or 'real' in mode_src) else '')
+                    state = {'broker_login': True, 'proven': True,
+                             'login': pending['login'],
+                             'server': pending['server'], 'account_mode': mode,
+                             'proof_status': 'AUTHORIZED',
+                             'proof': pending['proof'], 'sync': pending['sync'],
+                             'trade': pending['trade'], 'log': pending['log'],
+                             'log_date': pending['log_date']}
+    return state
 
 
 def mt5_status_for_health():
+    """Fresh log proof every call; never serve a cached 'proven'.
+
+    A terminal that was authorized yesterday and fails today must read
+    not-proven today (2026-12-27 stale /health blocker)."""
     global _active_mt5_status
-    active = dict(_active_mt5_status)
-    if active.get('proven') and active.get('login'):
-        return active
     proof = mt5_log_proof()
-    if proof.get('proven'):
-        _active_mt5_status = proof
-        return proof
-    return active
+    _active_mt5_status = proof
+    return proof
 
-
-def _public_mt5_status():
-    # /health is unauthenticated on the public Funnel route: prove the
-    # terminal is authorized without publishing the full MT5 login or the
-    # raw log lines / filesystem path that contain it. The exact login stays
-    # on authenticated surfaces (/mt5/status, /v1/app/state) and in the
-    # internal discovery-registration payload.
-    status=mt5_status_for_health()
-    login=str(status.get('login') or '')
-    return {
-        'broker_login': bool(status.get('broker_login')),
-        'proven': bool(status.get('proven')),
-        'login': ('***'+login[-3:]) if len(login)>3 else ('***' if login else ''),
-        'server': str(status.get('server') or ''),
-        'account_mode': str(status.get('account_mode') or ''),
-    }
 
 @app.get('/health')
 def health():
     lease=main_bridge_lease_status()
     return {
         'status':'ok','health_schema':2,'bridge_role':BRIDGE_ROLE,
-        'mt5_status': {'broker_login': _public_mt5_status()},
+        'mt5_status': {'broker_login': public_mt5_status(mt5_status_for_health())},
         'wine_status': wine_status(),
         'live_execution_configured':LIVE_EXECUTION_CONFIGURED,
         'live_execution_enabled':live_execution_enabled(),
@@ -3950,7 +4039,7 @@ def fresh_terminal_broker_candles(beat, now_ms=None):
     accepted = []
     seen = set()
     supported = {'M1','M5','M15','M30','H1','H4','D1','W1'}
-    for row in rows[:3000]:
+    for row in rows[:8000]:
         if not isinstance(row,dict):
             continue
         symbol = row.get('symbol')
@@ -3992,7 +4081,12 @@ def safe_terminal_chart_symbol(value):
 def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
                        mode: str = Query(..., min_length=4, max_length=4),
                        q: str = Query(default='', max_length=96)):
-    """Search any typed broker name against exact labels in the installed MT5 catalogue."""
+    """Honest catalogue status + any readable labels for a typed broker name.
+
+    Genuine MT5 servers.dat files are obfuscated, so ``servers`` is
+    normally empty even when a catalogue is installed; ``catalog_status``
+    / ``catalog_available`` / ``message`` say which case it is instead of
+    inventing server names or claiming no catalogue exists."""
     broker_query = broker.strip()
     account_mode = mode.strip().upper()
     normalized_broker = re.sub(r'[^A-Za-z0-9]', '', broker_query)
@@ -4001,15 +4095,26 @@ def mt5_server_catalog(broker: str = Query(..., min_length=2, max_length=64),
         account_mode not in {'DEMO', 'LIVE'}):
         raise HTTPException(400, detail={'code': 'INVALID_BROKER_SEARCH_OR_MODE'})
     search_query = q.strip() or broker_query
+    status = catalogue_status()
     if len(search_query) < 2:
-        return {'broker': broker_query, 'mode': account_mode, 'servers': [], 'catalog_available': False}
+        return {'broker': broker_query, 'mode': account_mode, 'servers': [], 'count': 0,
+                'catalog_available': status['catalog_available'],
+                'catalogue_available': status['catalog_available'],
+                'catalog_status': status['catalog_status'],
+                'labels_readable': status['labels_readable'],
+                'message': status['message'],
+                'source': 'MT5 Config/servers.dat'}
     rows = search_mt5_servers(broker_query, account_mode, search_query)
     return {
         'broker': broker_query,
         'mode': account_mode,
         'servers': rows,
         'count': len(rows),
-        'catalog_available': bool(rows),
+        'catalog_available': status['catalog_available'] or bool(rows),
+        'catalogue_available': status['catalog_available'] or bool(rows),
+        'catalog_status': status['catalog_status'],
+        'labels_readable': status['labels_readable'] or bool(rows),
+        'message': status['message'],
         'source': 'MT5 Config/servers.dat',
     }
 
@@ -4083,6 +4188,91 @@ def _record_broker_server_event(connection, pairing_id, server_id, action, paylo
 
 def require_app_token(authorization: str | None = Header(default=None)):
     return auth(authorization, 'app')
+
+
+@app.post('/v1/app/mt5/servers-dat')
+async def upload_servers_dat(request: Request, p: dict = Depends(require_app_token)):
+    """Ops-recovery catalogue import. The app never calls this.
+
+    Sign-in parity is in-app: the bridge seeds the bundled merged
+    catalogue itself at startup and before every login attempt
+    (catalogue_seed), so no user upload exists. This authenticated
+    endpoint remains only as an operator recovery route.
+
+    Pairing Bearer auth is mandatory: an unauthenticated catalogue
+    replacement could redirect a live password to a rogue server. The
+    request carries no password and none is logged. Importing a
+    catalogue only makes sign-in possible; entries stay fail-closed
+    behind the broker proof gate (_require_broker_proven) until the
+    exact broker/mode is proven.
+    """
+    template = os.getenv('DESTINEDFX_MT5_TERMINAL_TEMPLATE', '').strip()
+    if not template:
+        raise HTTPException(503, detail={
+            'code': 'SERVERS_DAT_IMPORT_NOT_CONFIGURED',
+            'message': 'Terminal server-list import is not configured on the host yet. You are not signed in.'})
+    declared = request.headers.get('content-length', '')
+    if not declared.isdigit() or not MIN_SERVERS_DAT_BYTES <= int(declared) <= MAX_SERVERS_DAT_BYTES:
+        raise HTTPException(413, detail={
+            'code': 'SERVERS_DAT_SIZE_INVALID',
+            'message': 'servers.dat must be between 8 KB and 4 MB.'})
+    raw = await request.body()
+    if len(raw) != int(declared):
+        raise HTTPException(400, detail={
+            'code': 'SERVERS_DAT_SIZE_INVALID',
+            'message': 'The uploaded file did not arrive intact. Choose servers.dat again.'})
+    # Genuine catalogues are obfuscated (no readable labels), so the
+    # superset guard is size + backup preservation against every
+    # existing catalogue location, not a label comparison. A much
+    # smaller upload is rejected unless the authenticated owner
+    # explicitly sends X-Servers-Dat-Allow-Smaller: true.
+    current_raws = [
+        target.read_bytes() for target in catalogue_paths(template) if target.is_file()
+    ]
+    allow_smaller = request.headers.get('x-servers-dat-allow-smaller', '').strip().lower() == 'true'
+    try:
+        checked = validate_servers_dat(
+            raw,
+            filename=request.headers.get('x-servers-dat-filename', ''),
+            expected_sha256=request.headers.get('x-servers-dat-sha256', ''),
+            broker_brand=request.headers.get('x-broker-brand', ''),
+            account_mode=request.headers.get('x-account-mode', ''),
+            exact_server=request.headers.get('x-exact-server', ''),
+            current_raws=current_raws,
+            allow_smaller=allow_smaller,
+        )
+        installed = install_servers_dat(template, raw, checked['sha256'])
+    except ServersDatImportError as failure:
+        raise HTTPException(failure.status, detail={
+            'code': failure.code, 'message': failure.message})
+    logging.info(
+        'servers_dat_import pairing=%s broker=%s mode=%s server=%s size=%s sha256_prefix=%s backup=%s verification=%s',
+        p['id'], request.headers.get('x-broker-brand', ''),
+        request.headers.get('x-account-mode', ''), checked['server'],
+        checked['size'], checked['sha256'][:8], installed['backup'],
+        checked['verification'])
+    return {
+        'installed': True,
+        'server': checked['server'],
+        'size': checked['size'],
+        'sha256_prefix': checked['sha256'][:8],
+        'catalogue_version': checked['catalogue_version'],
+        # Honest: an obfuscated catalogue cannot prove the exact
+        # server is inside it. Only the sign-in retry proves that.
+        'server_presence_verified': checked['server_presence_verified'],
+        'verification': checked['verification'],
+        'already_installed': checked['already_installed'],
+        'backup_created': bool(installed['backup']),
+        'previous_catalogue_preserved_in_backup': checked['previous_catalogue_preserved_in_backup'],
+        'restart_required': True,
+        'next': 'RETRY_SIGN_IN',
+        'message': (
+            'Server list file installed and checked by structure. '
+            'Tap SIGN IN again to prove the exact server is in it.'
+            if not checked['server_presence_verified'] else
+            'Server list updated. Tap SIGN IN again.'
+        ),
+    }
 
 
 @app.get('/v1/app/servers')
@@ -4183,7 +4373,12 @@ def sync_broker_servers(x: BrokerServerSync, p: dict = Depends(require_app_token
                 _record_broker_server_event(c, p['id'], server_id, 'CREATE',
                                             {'server': label, 'company': company, 'account_mode': mode, 'source': 'MT5_CATALOGUE'})
             imported.append(label)
-    return {'imported': imported, 'count': len(imported), 'broker_brand': brand, 'account_mode': mode}
+    status = catalogue_status(template or None)
+    return {'imported': imported, 'count': len(imported), 'broker_brand': brand,
+            'account_mode': mode, 'catalog_status': status['catalog_status'],
+            'catalog_available': status['catalog_available'],
+            'labels_readable': status['labels_readable'],
+            'message': status['message']}
 
 
 @app.patch('/v1/app/servers/{server_id}')
@@ -4724,12 +4919,185 @@ def verify_app_pairing(body:dict, authorization:str|None=Header(default=None)):
     }
 
 
+# --- START state-lag retention + scanner stale enrichment -------------------
+# After a START ack (EA RUNNING) the EA's first full scan can block its claim
+# writer for 30-45s. The claim file then ages past file_bridge.FRESH_SECONDS
+# (15s), claim_state() reports not-connected, and /v1/app/state used to drop
+# to OFFLINE with empty account/scanner/quotes until the next fresh claim --
+# on the phone that reads as "START broke it" seconds after a RUNNING ack.
+# Fix: retain the last identity-verified beat per pairing for a bounded
+# grace window and serve it display-only, explicitly flagged state_stale,
+# with trade_allowed forced False. Execution paths never consult this cache:
+# commands/orders still require a fresh claim via _file_claim_match().
+STATE_RETENTION_GRACE_SECONDS = 90
+_LAST_GOOD_STATE = {}
+_LAST_GOOD_STATE_LOCK = threading.Lock()
+# Mirror of aplus_scanner.UNIVERSE (the EA A+ universe). Hardcoded so the
+# Bridge never depends on the scanner mirror module being deployed.
+SCANNER_UNIVERSE = ('XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
+                    'USDCAD', 'NZDUSD', 'USDCHF', 'GBPJPY', 'EURJPY')
+
+
+def _beat_from_claim(claim):
+    """App-state beat shape from a validated fresh file claim."""
+    return {'timestamp': iso(),
+            'state': claim.get('ea_state') if claim.get('ea_state') in ('READY', 'RUNNING', 'PAUSED', 'STOPPED', 'ERROR') else 'READY',
+            'terminal_connected': True,
+            'trade_allowed': bool(claim.get('trade_allowed')),
+            'account': {'login': claim.get('login'), 'server': claim.get('server'),
+                        'company': claim.get('company') or '', 'currency': claim.get('currency') or '',
+                        'account_mode': claim.get('account_mode') or claim.get('mode'),
+                        'balance': claim.get('balance'), 'equity': claim.get('equity'),
+                        'margin': claim.get('margin') if claim.get('margin') is not None else 0,
+                        'free_margin': claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity'),
+                        'margin_level': claim.get('margin_level'), 'leverage': claim.get('leverage'),
+                        'profit_today': claim.get('profit')},
+            'sizing': claim.get('sizing') or {},
+            'configuration': {'symbols': claim.get('symbols') or [], 'risk_percent': claim.get('risk_percent'),
+                              'max_concurrent_positions': claim.get('max_concurrent_positions') or 0},
+            'last_signal': None, 'last_error': claim.get('last_error') or '',
+            'open_positions': claim.get('positions') or [], 'active_orders': claim.get('orders') or [],
+            'closed_deals': claim.get('closed_deals') or [],
+            'history_scope': claim.get('history_scope') or 'BOT_MANAGED_MAGIC_90D_MAX100',
+            'managed_positions': claim.get('managed_positions') or 0,
+            'live_lease_valid': bool(claim.get('live_lease_valid')),
+            'news_verdict': {'status': 'UNKNOWN', 'detail': 'NEWS UNKNOWN: file-claim heartbeat'},
+            'active_chart_symbol': '', 'active_chart_timeframe': 'M15',
+            'broker_quotes': claim.get('broker_quotes') or [], 'broker_candles': claim.get('broker_candles') or [],
+            'scanner': claim.get('scanner') or {}}
+
+
+def _remember_last_good_state(pairing_id, beat):
+    """Cache a fresh, identity-verified beat for display-only retention."""
+    if not pairing_id or not isinstance(beat, dict):
+        return
+    try:
+        snapshot = json.loads(json.dumps(beat, default=str))
+    except (TypeError, ValueError):
+        return
+    with _LAST_GOOD_STATE_LOCK:
+        _LAST_GOOD_STATE[str(pairing_id)] = {'at': time.time(), 'beat': snapshot}
+
+
+def _retained_last_good_state(pairing_id, now_epoch=None):
+    """(beat, age_seconds) if a retained beat is inside the grace window."""
+    now_epoch = time.time() if now_epoch is None else float(now_epoch)
+    with _LAST_GOOD_STATE_LOCK:
+        entry = _LAST_GOOD_STATE.get(str(pairing_id))
+        if not entry:
+            return None, None
+        age = now_epoch - float(entry.get('at') or 0)
+        if age < 0 or age > STATE_RETENTION_GRACE_SECONDS:
+            _LAST_GOOD_STATE.pop(str(pairing_id), None)
+            return None, None
+        return json.loads(json.dumps(entry['beat'])), int(age)
+
+
+def _quote_age_map(raw_quotes, now_ms):
+    ages = {}
+    for row in raw_quotes if isinstance(raw_quotes, list) else []:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get('symbol') or '').strip().upper()
+        try:
+            timestamp_ms = int(row.get('timestamp_ms'))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if symbol and timestamp_ms > 0:
+            ages[symbol] = max(0, now_ms - timestamp_ms)
+    return ages
+
+
+def enrich_scanner_state(scanner, raw_quotes, ea_state='', now_ms=None):
+    """Make scanner state explicit when quotes are missing/stale.
+
+    Pre-START and on a Saturday the EA reports top-3 with empty symbols,
+    score 0 and an empty brain focus, which reads as a static/broken
+    scanner on the phone. Populate symbols, per-symbol quote ages and an
+    explicit fail-closed reason instead. Scores are never invented: an
+    unscored symbol stays 0.0 with the reason it was not scored.
+    """
+    now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    out = dict(scanner) if isinstance(scanner, dict) else {}
+    ages = _quote_age_map(raw_quotes, now_ms)
+    running = str(ea_state or '').upper() == 'RUNNING'
+
+    def quote_status(symbol):
+        age = ages.get(symbol)
+        if age is None:
+            return None, 'missing'
+        return age, ('fresh' if age <= BROKER_QUOTE_MAX_AGE_MS else 'stale')
+
+    def unscored_reason(symbol):
+        _, status = quote_status(symbol)
+        if status != 'fresh':
+            return 'Market closed/stale — fail closed: no fresh quote'
+        return 'Awaiting START — not scored yet' if not running else 'Scanning — not scored yet'
+
+    top = []
+    for row in out.get('top') if isinstance(out.get('top'), list) else []:
+        if not isinstance(row, dict) or not str(row.get('symbol') or '').strip():
+            continue
+        symbol = str(row['symbol']).strip().upper()
+        age, status = quote_status(symbol)
+        entry = dict(row)
+        entry['symbol'] = symbol
+        entry['quote_age_ms'] = age
+        entry['quote_status'] = status
+        entry['stale'] = status != 'fresh'
+        if not str(entry.get('reason') or '').strip():
+            entry['reason'] = unscored_reason(symbol)
+        top.append(entry)
+    if not top:
+        top = [{'symbol': symbol, 'score': 0.0, 'bias': '—',
+                'reason': unscored_reason(symbol),
+                'quote_age_ms': quote_status(symbol)[0],
+                'quote_status': quote_status(symbol)[1],
+                'stale': quote_status(symbol)[1] != 'fresh'}
+               for symbol in SCANNER_UNIVERSE[:3]]
+    out['top'] = top
+
+    brain = dict(out.get('brain')) if isinstance(out.get('brain'), dict) else {}
+    if not str(brain.get('focus_symbol') or '').strip():
+        brain['focus_symbol'] = top[0]['symbol']
+        brain['focus_score'] = top[0].get('score', 0.0)
+        brain.setdefault('focus_tier', 'WATCH')
+        brain.setdefault('focus_bias', top[0].get('bias', '—'))
+    focus_age, focus_status = quote_status(str(brain.get('focus_symbol') or '').upper())
+    brain['focus_quote_age_ms'] = focus_age
+    brain['focus_quote_status'] = focus_status
+    brain['stale'] = focus_status != 'fresh'
+    out['brain'] = brain
+
+    symbols_status = []
+    seen = set()
+    for symbol in list(SCANNER_UNIVERSE) + sorted(ages):
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        age, status = quote_status(symbol)
+        symbols_status.append({
+            'symbol': symbol, 'quote_age_ms': age, 'quote_status': status,
+            'stale': status != 'fresh',
+            'reason': '' if status == 'fresh' else 'Market closed/stale — fail closed: no fresh quote',
+        })
+    out['symbols_status'] = symbols_status
+    fresh_universe = [s for s in SCANNER_UNIVERSE if quote_status(s)[1] == 'fresh']
+    out['stale'] = not fresh_universe
+    out['stale_reason'] = ('' if fresh_universe else
+                           'Market closed/stale — fail closed: no fresh quotes for the scanner universe')
+    if out['stale'] and not str(out.get('reason') or '').strip():
+        out['reason'] = out['stale_reason']
+    return out
+
+
 @app.get('/v1/app/state')
 def state(authorization:str|None=Header(default=None)):
     # Passive state polling must not keep an idle engine awake indefinitely.
     p=auth(authorization,'app'); beat=json.loads(p['heartbeat']) if p['heartbeat'] else None
     age=max(0,int(time.time()-datetime.fromisoformat(beat['timestamp'].replace('Z','+00:00')).timestamp())) if beat else None
     online=bool(beat and age is not None and age<=STALE)
+    state_stale=False
     if not online:
         # EA WebRequest blocked under Wine: fresh validated file claim is the
         # terminal heartbeat, same fallback discovery registration uses.
@@ -4738,22 +5106,20 @@ def state(authorization:str|None=Header(default=None)):
             for profile in file_bridge.load_profiles(profile_path):
                 claim=file_bridge.claim_state(profile)
                 if claim.get('connected') and claim.get('balance') is not None:
-                    beat={'timestamp':iso(),'state':claim.get('ea_state') if claim.get('ea_state') in ('READY','RUNNING','PAUSED','STOPPED','ERROR') else 'READY','terminal_connected':True,
-                          'trade_allowed':bool(claim.get('trade_allowed')),
-                          'account':{'login':claim.get('login'),'server':claim.get('server'),
-                                     'company':claim.get('company') or '','currency':claim.get('currency') or '',
-                                     'account_mode':claim.get('account_mode') or claim.get('mode'),
-                                     'balance':claim.get('balance'),'equity':claim.get('equity'),
-                                     'margin':claim.get('margin') if claim.get('margin') is not None else 0,'free_margin':claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity'),'margin_level':claim.get('margin_level'),'leverage':claim.get('leverage'),'profit_today':claim.get('profit')},'sizing':claim.get('sizing') or {},
-                          'configuration':{},'last_signal':None,'last_error':claim.get('last_error') or '',
-                          'open_positions':claim.get('positions') or [],'active_orders':[],'closed_deals':claim.get('closed_deals') or [],
-                          'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
-                          'active_chart_symbol':'','active_chart_timeframe':'M15',
-                          'broker_quotes':claim.get('broker_quotes') or [],'broker_candles':[],'scanner':claim.get('scanner') or {}}
+                    beat=_beat_from_claim(claim)
                     age=int(claim.get('heartbeat_age_seconds') or 0); online=True
                     break
         except Exception:
             pass
+    if not online:
+        # Transient claim gap (e.g. EA busy on its first post-START scan):
+        # serve the last identity-verified beat display-only instead of
+        # downgrading to OFFLINE/empty. Validated against the managed
+        # account below; trade_allowed is forced off while stale.
+        retained_beat, retained_age=_retained_last_good_state(p['id'])
+        if retained_beat:
+            beat=retained_beat; beat['trade_allowed']=False
+            age=retained_age; online=True; state_stale=True
     with tx() as c: cmd=c.execute('SELECT * FROM commands WHERE pairing_id=? ORDER BY id DESC LIMIT 1',(p['id'],)).fetchone()
     last_command=None
     if cmd:
@@ -4768,6 +5134,7 @@ def state(authorization:str|None=Header(default=None)):
         job=c.execute('SELECT status,error_code,error_message FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1',(p['id'],)).fetchone()
     managed=None
     identity_verified=False
+    broker_identity_verified=False
     actual=None
     if m:
         actual=fresh_heartbeat(p); worker_ready=bool(job and job['status']=='READY')
@@ -4783,9 +5150,28 @@ def state(authorization:str|None=Header(default=None)):
         app_status='READY' if identity_verified and worker_ready and execution_state_eligible(actual) else ('STALE' if worker_ready and p['heartbeat'] else ('AUTHENTICATING' if worker_ready else (job['status'] if job else 'QUEUED')))
         live_auth=live_authorization_valid(p,m,actual) if m['account_mode']=='LIVE' else False
         managed={'status':app_status,'worker_status':job['status'] if job else 'NOT_CONFIGURED','access_type':m['access_type'],'account_mode':m['account_mode'],'broker_brand':m['broker_brand'],'requested_login':expected_login,'requested_server':expected_server,'terminal_fresh':bool(actual),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified,'execution_state_eligible':execution_state_eligible(actual),'news_ready':heartbeat_news_clear(actual),'live_authorized':live_auth,'live_authorized_until':iso(datetime.fromtimestamp(p['live_authorized_until'],timezone.utc)) if p['live_authorized_until'] else None,'trade_allowed':bool(actual and actual.get('trade_allowed')),'error_code':job['error_code'] if job else None,'error_message':job['error_message'] if job else None}
-        if actual:
+        if state_stale and not identity_verified:
+            # Retained beat belongs to a different account than the managed
+            # one (e.g. broker switch): never serve it, drop to OFFLINE.
+            with _LAST_GOOD_STATE_LOCK: _LAST_GOOD_STATE.pop(str(p['id']),None)
+            online=False; state_stale=False; actual=None
+            managed.update({'terminal_fresh':False,'execution_state_eligible':False,
+                            'news_ready':False,'live_authorized':False,'trade_allowed':False})
+        elif state_stale:
+            # Display-only retention: identity/account/scanner stay visible,
+            # every execution-facing flag fails closed until a fresh claim.
+            # Managed status is STALE (not READY) so app START/order gates
+            # that key on READY stay closed; ea_state still shows RUNNING.
+            managed.update({'status':'STALE','terminal_fresh':False,'execution_state_eligible':False,
+                            'news_ready':False,'live_authorized':False,'trade_allowed':False})
+        elif online and identity_verified and broker_identity_verified:
+            _remember_last_good_state(p['id'], beat)
+        if actual and not state_stale:
             with tx(True) as c: ingest_trade_ledger(c,p['id'],m['account_mode'],actual,time.time())
-    risk_controls=live_risk_controls(actual)
+    if state_stale and not m:
+        with _LAST_GOOD_STATE_LOCK: _LAST_GOOD_STATE.pop(str(p['id']),None)
+        online=False; state_stale=False
+    risk_controls=live_risk_controls(actual if not state_stale else None)
     terminal_data_verified = bool(online and beat and beat.get('terminal_connected') is True and actual and
                                  identity_verified and broker_identity_verified)
     engine_status = read_status(HOST_CONTROL_DIR)
@@ -4814,7 +5200,9 @@ def state(authorization:str|None=Header(default=None)):
             'code':'ACCOUNT_BALANCE_UNAVAILABLE',
             'message':'The authenticated terminal did not provide a finite positive balance and equity snapshot; quote display may continue, but order execution remains blocked.'
         }
-    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS,'sizing':beat.get('sizing') or {} if online else {},'scanner':beat.get('scanner') or {} if online else {},'wait_reason':(beat.get('scanner') or {}).get('reason','') if online else ''}
+    scanner_state=enrich_scanner_state(beat.get('scanner'), beat.get('broker_quotes'),
+                                       beat.get('state')) if online and isinstance(beat,dict) else {}
+    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STATE_RETENTION_GRACE_SECONDS if state_stale else STALE,'state_stale':state_stale,'state_stale_reason':('Last known terminal state retained while the EA claim is stale (scan in progress or terminal busy); entries fail closed until a fresh claim' if state_stale else ''),'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':bool(beat['trade_allowed']) and not state_stale if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'history_scope':beat.get('history_scope','BOT_MANAGED_MAGIC_90D_MAX100') if online else None,'managed_positions':beat.get('managed_positions') if online else None,'live_lease_valid':bool(beat.get('live_lease_valid')) if online else False,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS,'sizing':beat.get('sizing') or {} if online else {},'scanner':scanner_state,'wait_reason':scanner_state.get('reason','') if online else ''}
     if managed is not None: result['managed_execution']=managed
     return result
 
@@ -5168,6 +5556,14 @@ def host_ea_command(body: dict, request: Request,
     if parts is None or not isinstance(command, dict) or not command:
         raise HTTPException(422, detail={'code': 'COMMAND_INVALID', 'message': 'A supported profile and a command object are required'})
     check_json(command)
+    # Host loopback route must not bypass the app order gates: opening and
+    # destructive actions go through /v1/app/commands validation + LIVE
+    # lease. Only state controls are accepted here.
+    if str(command.get('action','')).upper() not in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP'):
+        raise HTTPException(422, detail={'code': 'HOST_COMMAND_ACTION_BLOCKED',
+            'message': 'Opening/close/tighten actions must use the gated app command route'})
+    command.setdefault('issued_at', int(time.time()))
+    command.setdefault('request_id', str(uuid.uuid4()))
     key = parts[0] + '_' + parts[1]
     profile = next((p for p in file_bridge.load_profiles(_FILE_BRIDGE_PROFILE_PATH) if p['profile'] == key), None)
     if not profile or not profile.get('command_path'):
@@ -5872,6 +6268,8 @@ def issue_market_order_command(x,p):
             cfg.get('account_server')!=account.get('server'),
             cfg.get('account_mode')!=managed['account_mode'])):
         raise HTTPException(409,detail={'code':'MARKET_ORDER_ACCOUNT_MISMATCH','message':'Order profile does not match the fresh authenticated MT5 account'})
+    _require_broker_proven(managed['broker_brand'],managed['account_mode'],
+                           account.get('login',''),account.get('server',''))
     if managed['account_mode']=='LIVE' and not live_authorization_valid(p,managed,beat):
         raise HTTPException(409,detail={'code':'LIVE_AUTHORIZATION_REQUIRED','message':'A current account-bound LIVE lease is required before a real-money order'})
     risk=live_risk_controls(beat)
@@ -6128,9 +6526,181 @@ def _require_file_live_authorization(p,m,claim,login,server):
     if not ok:
         raise HTTPException(409,detail={'code':'LIVE_AUTHORIZATION_REQUIRED','message':'Type CONFIRM REAL TRADE for this exact LIVE account before START or opening an order'})
 
+def _conveyed_live_lease(p,login,server):
+    """Lease fields for the EA file command, only when the server lease is
+    currently valid and bound to this exact login/server; else zeros so
+    the EA clears any stale lease (fail closed)."""
+    ok=(p['live_authorized_until'] is not None and p['live_authorized_until']>time.time()
+        and str(p['live_authorized_login'])==str(login)
+        and str(p['live_authorized_server'])==str(server))
+    if not ok:
+        return {'live_authorized_until':0,'live_authorized_login':'','live_authorized_server':''}
+    return {'live_authorized_until':int(p['live_authorized_until']),
+            'live_authorized_login':str(login),'live_authorized_server':str(server)}
+
+def _validate_file_position_command(x,claim,login,server,mode):
+    """Mirror the HTTP Place/close/tighten gates on the file-bridge route
+    using the fresh claim. Returns the normalized config written to the EA.
+    Magic scope: only Bot-owned (managed_by_ea) positions/orders."""
+    cfg=x.config
+    if not isinstance(cfg,dict):
+        raise HTTPException(422,'Invalid command config')
+    if (str(cfg.get('account_login',''))!=str(login) or str(cfg.get('account_server',''))!=str(server)
+            or str(cfg.get('account_mode','')).upper()!=mode):
+        raise HTTPException(409,detail={'code':'FILE_COMMAND_ACCOUNT_MISMATCH',
+            'message':'Command account/server/mode does not match the fresh terminal claim'})
+    def finite_positive(v):
+        return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(float(v)) and float(v)>0
+    positions=[q for q in (claim.get('positions') or []) if isinstance(q,dict)]
+    managed=[q for q in positions if q.get('managed_by_ea') is True]
+    quotes={q.get('symbol'):q for q in (claim.get('broker_quotes') or []) if isinstance(q,dict)}
+    expiry=int(time.time())+20
+    base={'account_login':str(login),'account_server':str(server),'account_mode':mode,
+          'expires_at_epoch':expiry}
+    if x.action=='PLACE_MARKET_ORDER':
+        symbol=cfg.get('symbol'); side=str(cfg.get('side','')).upper()
+        if not isinstance(symbol,str) or not symbol or len(symbol)>64 or side not in ('BUY','SELL'):
+            raise HTTPException(422,'A valid broker symbol and side are required')
+        configured=claim.get('symbols') or []
+        if symbol not in configured and not (cfg.get('manual_journal') is True and symbol in quotes):
+            raise HTTPException(409,detail={'code':'FILE_ORDER_SYMBOL_NOT_CONFIGURED',
+                'message':'Order symbol is not a terminal-resolved locked-universe symbol in the EA claim'})
+        for field in ('risk_percent','requested_volume','stop_loss','take_profit','expected_bid','expected_ask'):
+            if not finite_positive(cfg.get(field)):
+                raise HTTPException(422,f'{field} must be finite and positive')
+        cap=claim.get('risk_percent')
+        # Telegram manual journal + locked forward Execute: own risk engine,
+        # 2% cap (demo spec), not the AUTO EA cap. App orders keep EA cap.
+        manual=cfg.get('manual_journal') is True
+        risk_cap=2.0 if manual else (min(1.0,float(cap)) if finite_positive(cap) else 0)
+        if not risk_cap or float(cfg['risk_percent'])>risk_cap+1e-9:
+            raise HTTPException(422,'Requested risk exceeds the EA-configured per-trade cap')
+        sizing=claim.get('sizing') if isinstance(claim.get('sizing'),dict) else {}
+        vol_cap=sizing.get('volume_cap')
+        if float(cfg['requested_volume'])<0.01 or (not manual and finite_positive(vol_cap) and float(cfg['requested_volume'])>float(vol_cap)+1e-9):
+            raise HTTPException(422,'Requested volume is below 0.01 or exceeds the EA volume ceiling')
+        quote=quotes.get(symbol)
+        stamp=cfg.get('quote_timestamp_ms')
+        if (not quote or isinstance(stamp,bool) or not isinstance(stamp,int)
+                or quote.get('timestamp_ms')!=stamp
+                or abs(float(cfg['expected_bid'])-float(quote.get('bid',0)))>1e-9
+                or abs(float(cfg['expected_ask'])-float(quote.get('ask',0)))>1e-9):
+            raise HTTPException(409,detail={'code':'FILE_ORDER_QUOTE_CHANGED',
+                'message':'Submitted quote is not the exact fresh quote in the terminal claim'})
+        bid,ask=float(quote['bid']),float(quote['ask'])
+        if side=='BUY' and not (float(cfg['stop_loss'])<ask<float(cfg['take_profit'])):
+            raise HTTPException(422,'BUY protection must satisfy stop-loss < ask < take-profit')
+        if side=='SELL' and not (float(cfg['take_profit'])<bid<float(cfg['stop_loss'])):
+            raise HTTPException(422,'SELL protection must satisfy take-profit < bid < stop-loss')
+        max_concurrent=claim.get('max_concurrent_positions') or 0
+        if max_concurrent and len(managed)>=int(max_concurrent):
+            raise HTTPException(409,'Bot concurrent-position limit already reached')
+        out={**base,'symbol':symbol,'side':side,'risk_percent':float(cfg['risk_percent']),
+                'requested_volume':float(cfg['requested_volume']),
+                'stop_loss':float(cfg['stop_loss']),'take_profit':float(cfg['take_profit']),
+                'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp}
+        if manual:
+            out['manual_journal']=True
+            if cfg.get('demo_test') is True:
+                # Narrow labelled DEMO TEST exception (2026-12-28): a
+                # manual-journal test order may pass while autonomous
+                # entries stay scan-only/paused. DEMO only, exactly the
+                # 0.01 minimum lot, explicit label required by the EA.
+                # It never flips scan_only and is journalled as
+                # demo_test, outside manual/forward samples.
+                if mode!='DEMO' or abs(float(cfg['requested_volume'])-0.01)>1e-9:
+                    raise HTTPException(422,'DEMO TEST requires DEMO mode and exactly 0.01 lot')
+                out['demo_test']=True
+                out['test_label']='DEMO_TEST'
+            if isinstance(cfg.get('management_plan'),str) and cfg['management_plan']:
+                out['management_plan']=cfg['management_plan'][:64]
+            if finite_positive(cfg.get('planned_entry')):
+                out['planned_entry']=float(cfg['planned_entry'])
+            out['shift_stops_to_fill']=cfg.get('shift_stops_to_fill') is True
+        return out
+    if x.action=='TIGHTEN_POSITION_SL':
+        ticket=snapshot_ticket(cfg.get('ticket')); position_id=snapshot_ticket(cfg.get('position_id'))
+        if not ticket or not position_id:
+            raise HTTPException(422,'Canonical ticket and position_id are required')
+        matches=[q for q in managed if snapshot_ticket(q.get('ticket'))==ticket
+                 and snapshot_ticket(q.get('position_id'))==position_id]
+        if len(matches)!=1:
+            raise HTTPException(409,detail={'code':'FILE_TIGHTEN_NOT_BOT_OWNED',
+                'message':'Exact Bot-owned position is not present in the fresh claim (magic scope)'})
+        pos=matches[0]; symbol=pos.get('symbol'); direction=str(pos.get('direction','')).upper()
+        if cfg.get('symbol')!=symbol or str(cfg.get('direction','')).upper()!=direction:
+            raise HTTPException(409,'Position symbol/direction changed; refresh before editing')
+        expected=cfg.get('expected_stop_loss'); new_stop=cfg.get('new_stop_loss')
+        if not (isinstance(expected,(int,float)) and not isinstance(expected,bool)
+                and math.isfinite(float(expected)) and float(expected)>=0) or not finite_positive(new_stop):
+            raise HTTPException(422,'Stop prices must be finite; new stop positive')
+        if abs(float(expected)-float(pos.get('stop_loss') or 0))>1e-9:
+            raise HTTPException(409,'Position SL changed since review; refresh before editing')
+        quote=quotes.get(symbol); stamp=cfg.get('quote_timestamp_ms')
+        if (not quote or isinstance(stamp,bool) or not isinstance(stamp,int)
+                or quote.get('timestamp_ms')!=stamp
+                or not finite_positive(cfg.get('expected_bid')) or not finite_positive(cfg.get('expected_ask'))
+                or abs(float(cfg['expected_bid'])-float(quote.get('bid',0)))>1e-9
+                or abs(float(cfg['expected_ask'])-float(quote.get('ask',0)))>1e-9):
+            raise HTTPException(409,'Position quote changed or stale; refresh before editing SL')
+        bid,ask=float(quote['bid']),float(quote['ask'])
+        tighter=(direction=='BUY' and (float(expected)<=0 or float(new_stop)>float(expected)) and float(new_stop)<bid) or \
+                (direction=='SELL' and (float(expected)<=0 or float(new_stop)<float(expected)) and float(new_stop)>ask)
+        if not tighter:
+            raise HTTPException(422,detail={'code':'POSITION_STOP_MUST_TIGHTEN',
+                'message':'Only a strictly tighter stop on the broker-valid side is allowed; widening/removing is blocked'})
+        return {**base,'ticket':ticket,'position_id':position_id,'symbol':symbol,'direction':direction,
+                'expected_stop_loss':float(expected),'new_stop_loss':float(new_stop),
+                'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp}
+    if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL','CANCEL_PENDING_SELECTED','CANCEL_EA_PENDING'):
+        supplied=cfg.get('tickets')
+        if x.action=='CANCEL_EA_PENDING':
+            orders=[o for o in (claim.get('orders') or []) if isinstance(o,dict) and o.get('managed_by_ea') is True]
+            tickets=[snapshot_ticket(o.get('ticket')) for o in orders]
+            if not tickets or any(not t for t in tickets):
+                raise HTTPException(409,'No Bot-owned pending orders in the fresh claim')
+            return {**base,'tickets':tickets}
+        if not isinstance(supplied,list) or not supplied or any(not isinstance(t,str) for t in supplied):
+            raise HTTPException(422,'Exact canonical tickets are required')
+        tickets=[snapshot_ticket(t) for t in supplied]
+        if any(not t for t in tickets) or len(set(tickets))!=len(tickets):
+            raise HTTPException(422,'Tickets must be unique canonical positive ids')
+        if x.action=='CANCEL_PENDING_SELECTED':
+            if len(tickets)!=1:
+                raise HTTPException(422,'Exactly one pending-order ticket is required')
+            orders=[o for o in (claim.get('orders') or []) if isinstance(o,dict) and o.get('managed_by_ea') is True]
+            if tickets[0] not in {snapshot_ticket(o.get('ticket')) for o in orders}:
+                raise HTTPException(409,'Pending order is not Bot-owned in the fresh claim (magic scope)')
+            return {**base,'tickets':tickets}
+        managed_ids={snapshot_ticket(q.get('position_id')) for q in managed}
+        if x.action=='CLOSE_POSITION_SELECTED':
+            if len(tickets)!=1 or tickets[0] not in managed_ids:
+                raise HTTPException(409,detail={'code':'FILE_CLOSE_NOT_BOT_OWNED',
+                    'message':'Selected position is not Bot-owned in the fresh claim (magic scope)'})
+        else:  # CLOSE_ALL: exact Bot-owned set + one-use confirmation (consumed by caller)
+            if set(tickets)!=managed_ids or not managed_ids:
+                raise HTTPException(409,'Close-all tickets do not exactly match Bot-owned positions in the fresh claim')
+            if not isinstance(cfg.get('confirmation'),str) or not cfg.get('confirmation'):
+                raise HTTPException(422,'Close-all requires a one-use confirmation token')
+            return {**base,'tickets':tickets,'confirmation':cfg['confirmation']}
+        return {**base,'tickets':tickets}
+    raise HTTPException(422,'Unsupported file-bridge action')
+
 def _file_position_command(x,p):
     """File-bridge (Wine) route for close/tighten/manual-order: EA WebRequest
-    is blocked, so write the command file and ack from the fresh claim."""
+    is blocked, so write the command file and ack from the fresh claim.
+    Same gates as the HTTP routes; the EA re-checks at execution."""
+    try:
+        raw_config=json.dumps(x.config,sort_keys=True,separators=(',',':'),allow_nan=False)
+    except (TypeError,ValueError):
+        raise HTTPException(422,'Invalid command config')
+    with tx() as c:
+        prior=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+    if prior:
+        if prior['action']!=x.action or prior['request_config']!=raw_config:
+            raise HTTPException(409,'request_id was already used for a different command payload')
+        return {'id':prior['id'],'request_id':prior['request_id'],'action':prior['action'],
+                'config':json.loads(prior['config']),'status':'acknowledged' if prior['ack'] else 'queued'}
     with tx() as c:
         m=c.execute('SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
     if not m or m['revoked'] or m['access_type']!='MASTER': return None
@@ -6141,39 +6711,95 @@ def _file_position_command(x,p):
         return None
     _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
     if not _claim: return None
+    if x.action in OPENING_ACTIONS:
+        _require_broker_proven(m['broker_brand'],m['account_mode'],_login,_server,claim=_claim)
     if m['account_mode']=='LIVE':
         require_main_live_execution()
         if x.action in OPENING_ACTIONS: _require_file_live_authorization(p,m,_claim,_login,_server)
     if not _file_trade_ready(_claim):
         raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then try again')
-    _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
+    # Telegram manual/forward executor sends no account/quote/risk fields;
+    # enrich server-side from the managed account + fresh claim (exact
+    # quote). Client-asserted mismatches still fail in validation.
+    if isinstance(x.config,dict):
+        _cfg=dict(x.config)
+        _cfg.setdefault('account_login',str(_login))
+        _cfg.setdefault('account_server',str(_server))
+        _cfg.setdefault('account_mode',m['account_mode'])
+        if x.action=='PLACE_MARKET_ORDER':
+            _q=next((q for q in (_claim.get('broker_quotes') or [])
+                     if isinstance(q,dict) and q.get('symbol')==_cfg.get('symbol')),None)
+            if _q:
+                _cfg.setdefault('expected_bid',_q.get('bid'))
+                _cfg.setdefault('expected_ask',_q.get('ask'))
+                _cfg.setdefault('quote_timestamp_ms',_q.get('timestamp_ms'))
+            _cfg.setdefault('risk_percent',_claim.get('risk_percent') or 0.5)
+        x.config.update({k:v for k,v in _cfg.items() if k not in x.config})
+    _config=_validate_file_position_command(x,_claim,_login,_server,m['account_mode'])
+    _serialized=json.dumps(_config,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
-        c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
+        if x.action=='CLOSE_ALL':
+            _row=c.execute('SELECT * FROM close_all_confirmations WHERE token_hash=? AND pairing_id=?',
+                           (digest(_config['confirmation']),p['id'])).fetchone()
+            if (not _row or _row['used'] or _row['expires_at']<=time.time()
+                    or _row['account_mode']!=m['account_mode'] or _row['login']!=_login
+                    or _row['server']!=_server):
+                raise HTTPException(409,'Close-all confirmation is expired, already used, or bound to a different account')
+            _used=c.execute('UPDATE close_all_confirmations SET used=1 WHERE token_hash=? AND used=0 AND expires_at>?',
+                            (digest(_config['confirmation']),time.time()))
+            if _used.rowcount!=1:
+                raise HTTPException(409,'Close-all confirmation was already used or expired')
+        c.execute('INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)',
+                  (p['id'],x.request_id,x.action,_serialized,time.time()+30,raw_config,HOST_GENERATION))
         _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
-    if not _r['ack']:
-        file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':x.config,'issued_at':int(time.time())})
-        _tickets=[str(t) for t in (x.config.get('tickets') or ([x.config.get('ticket')] if x.config.get('ticket') else []))]
-        _ack=None
-        for _ in range(40):
-            time.sleep(0.25)
-            _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
-            if not _c2: continue
-            _pos=_c2.get('positions') or []
-            _open={str(q.get('ticket')) for q in _pos}|{str(q.get('position_id')) for q in _pos}
-            if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL') and _tickets and not (_open & set(_tickets)):
-                _ack={'outcome':'APPLIED','message':f"Closed via file bridge; open_positions={len(_pos)}"}; break
-            if x.action=='TIGHTEN_POSITION_SL':
-                _hit=[q for q in _pos if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
-                if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(x.config.get('new_stop_loss') or 0))<1e-9:
-                    _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
-            if x.action=='PLACE_MARKET_ORDER' and _pos:
-                _ack={'outcome':'APPLIED','message':f"Order placed via file bridge; open_positions={len(_pos)}"}; break
-            if _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
-                _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
-        if _ack:
-            with tx(True) as c:
-                c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',(json.dumps(_ack,separators=(',',':')),_r['id']))
-                _r=c.execute('SELECT * FROM commands WHERE id=?',(_r['id'],)).fetchone()
+    _base_tick=int(_claim.get('tick_count') or 0)
+    _base_tickets={str(q.get('ticket')) for q in (_claim.get('positions') or []) if isinstance(q,dict) and q.get('managed_by_ea') is True}
+    _base_deals={str(q.get('position_id')) for q in (_claim.get('closed_deals') or []) if isinstance(q,dict)}
+    file_bridge.write_command(_prof['command_path'],
+        {'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':_config,
+         'issued_at':int(time.time()),**_conveyed_live_lease(p,_login,_server)})
+    _tickets=[str(t) for t in (_config.get('tickets') or ([_config.get('ticket')] if _config.get('ticket') else []))]
+    _ack=None
+    for _ in range(40):
+        time.sleep(0.25)
+        _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
+        if not _c2: continue
+        _consumed=not os.path.exists(_prof['command_path'])
+        _fresh=_consumed and int(_c2.get('tick_count') or 0)>_base_tick
+        _pos=_c2.get('positions') or []
+        _managed=[q for q in _pos if isinstance(q,dict) and q.get('managed_by_ea') is True]
+        _open={str(q.get('ticket')) for q in _managed}|{str(q.get('position_id')) for q in _managed}
+        if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL') and _tickets and not (_open & set(_tickets)):
+            _ack={'outcome':'APPLIED','message':f"Closed Bot-owned position(s) via file bridge; managed_open={len(_managed)}"}; break
+        if x.action in ('CANCEL_PENDING_SELECTED','CANCEL_EA_PENDING'):
+            _orders={str(o.get('ticket')) for o in (_c2.get('orders') or []) if isinstance(o,dict)}
+            if _tickets and not (_orders & set(_tickets)):
+                _ack={'outcome':'APPLIED','message':'Cancelled Bot-owned pending order(s) via file bridge'}; break
+        if x.action=='TIGHTEN_POSITION_SL':
+            _hit=[q for q in _managed if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
+            if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(_config.get('new_stop_loss') or 0))<1e-9:
+                _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
+        if x.action=='PLACE_MARKET_ORDER':
+            _new=[q for q in _managed if str(q.get('ticket')) not in _base_tickets
+                  and q.get('symbol')==_config.get('symbol')
+                  and str(q.get('direction') or '').upper()==str(_config.get('side') or '').upper()]
+            if _new:
+                _ack={'outcome':'APPLIED','message':f"Order FILLED via file bridge; ticket={_new[0].get('ticket')} open_positions={len(_pos)}"}; break
+            # Filled and already closed before the ack poll (EA
+            # session-end management, 2026-12-28 DEMO TEST): a new
+            # closed deal for this symbol/side is fill proof too.
+            _deals=[q for q in (_c2.get('closed_deals') or []) if isinstance(q,dict)
+                    and str(q.get('position_id')) not in _base_deals
+                    and q.get('symbol')==_config.get('symbol')
+                    and str(q.get('direction') or '').upper()==str(_config.get('side') or '').upper()]
+            if _deals:
+                _ack={'outcome':'APPLIED','message':f"Order FILLED and CLOSED via file bridge; ticket={_deals[0].get('position_id')} profit={_deals[0].get('profit')} open_positions={len(_pos)}"}; break
+        if _fresh and _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
+            _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
+    if _ack:
+        with tx(True) as c:
+            c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',(json.dumps(_ack,separators=(',',':')),_r['id']))
+            _r=c.execute('SELECT * FROM commands WHERE id=?',(_r['id'],)).fetchone()
     return {'id':_r['id'],'request_id':_r['request_id'],'action':_r['action'],'config':json.loads(_r['config']),'status':'acknowledged' if _r['ack'] else 'queued'}
 
 @app.post('/v1/app/commands',status_code=202)
@@ -6187,7 +6813,7 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     # A non-durable diagnostic deployment may still deliver a narrowly scoped
     # safety stop to a terminal already paired in the current process. It must
     # never create a new START/RESUME or a destructive trading command.
-    safety_actions = {'STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'}
+    safety_actions = {'STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'}
     if not execution_storage_available() and x.action not in safety_actions:
         raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only STOP, PAUSE and EMERGENCY_STOP are available on non-durable storage'})
     try: uuid.UUID(x.request_id)
@@ -6198,10 +6824,10 @@ def command(x:Command,authorization:str|None=Header(default=None)):
     if x.action in DESTRUCTIVE_ACTIONS: return issue_destructive_command(x,p)
     if x.action in OPENING_ACTIONS: return issue_market_order_command(x,p)
     if x.action in POSITION_MANAGEMENT_ACTIONS: return issue_position_stop_command(x,p)
-    if x.action not in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP','SET_ANALYZER_CHART'): raise HTTPException(422,'Invalid action')
+    if x.action not in ('START','STOP','STOP_NO_FLATTEN','PAUSE','RESUME','EMERGENCY_STOP','SET_ANALYZER_CHART'): raise HTTPException(422,'Invalid action')
     with tx() as c:
         m=c.execute('SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
-    if x.action in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP') and m and not m['revoked']:
+    if x.action in ('START','STOP','STOP_NO_FLATTEN','PAUSE','RESUME','EMERGENCY_STOP') and m and not m['revoked']:
         try:
             _fernet,_=managed_config()
             _login=_fernet.decrypt(m['login_enc']).decode(); _server=_fernet.decrypt(m['server_enc']).decode()
@@ -6210,6 +6836,8 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         _claim,_prof=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server) if _login else (None,None)
         if _claim:
             if x.action in ('START','RESUME'):
+                if x.config.get('scan_only') is not True:
+                    _require_broker_proven(m['broker_brand'],m['account_mode'],_login,_server,claim=_claim)
                 if m['account_mode']=='LIVE' and x.config.get('scan_only') is not True:
                     require_main_live_execution()
                     _require_file_live_authorization(p,m,_claim,_login,_server)
@@ -6217,20 +6845,30 @@ def command(x:Command,authorization:str|None=Header(default=None)):
                     raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then tap START again')
                 if not (_claim.get('balance') or 0)>0:
                     raise HTTPException(409,'Account balance is not available from the terminal yet')
+            _raw=json.dumps(x.config,sort_keys=True,separators=(',',':'),allow_nan=False)
             _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
             with tx(True) as c:
-                c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
+                _prior=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+                if _prior and (_prior['action']!=x.action or _prior['request_config']!=_raw):
+                    raise HTTPException(409,'request_id was already used for a different command payload')
+                _is_new=_prior is None
+                if _is_new:
+                    c.execute('INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)',
+                              (p['id'],x.request_id,x.action,_serialized,time.time()+30,_raw,HOST_GENERATION))
                 _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
-            if not _r['ack']:
-                file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':x.action in ('START','RESUME'),'config':x.config,'issued_at':int(time.time())})
-                _want={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','EMERGENCY_STOP':'STOPPED'}[x.action]
+            if _is_new and not _r['ack']:
+                file_bridge.write_command(_prof['command_path'],
+                    {'action':x.action,'request_id':x.request_id,'trading_enabled':x.action in ('START','RESUME'),
+                     'config':x.config,'issued_at':int(time.time()),**_conveyed_live_lease(p,_login,_server)})
+                _want={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','STOP_NO_FLATTEN':'STOPPED','EMERGENCY_STOP':'STOPPED'}[x.action]
                 _ack=None
                 for _ in range(40):
                     time.sleep(0.25)
                     _claim2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
                     if _claim2 and _claim2.get('ea_state')==_want:
-                        if x.action in ('STOP','EMERGENCY_STOP') and len(_claim2.get('positions') or [])>0: continue
-                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge; open_positions={len(_claim2.get('positions') or [])} balance={_claim2.get('balance')}"}
+                        if x.action in ('STOP','EMERGENCY_STOP') and (_claim2.get('managed_positions') if _claim2.get('managed_positions') is not None else len(_claim2.get('positions') or []))>0: continue
+                        _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge"+(' (no flatten; open positions untouched)' if x.action=='STOP_NO_FLATTEN' else '')+f"; open_positions={len(_claim2.get('positions') or [])} balance={_claim2.get('balance')}"}
+                        _remember_last_good_state(p['id'], _beat_from_claim(_claim2))
                         break
                     if _claim2 and x.action in ('START','RESUME') and _claim2.get('ea_state')=='STOPPED' and _claim2.get('last_error'):
                         _ack={'outcome':'REJECTED','state':'STOPPED','message':str(_claim2.get('last_error'))[:240]}; break
@@ -6245,6 +6883,13 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         # Market Watch symbol but Place() refuses every order. It needs no
         # LIVE confirmation and no worker job because no execution is allowed.
         scan_only = x.config.get('scan_only') is True
+        if not scan_only:
+            try:
+                _fernet2,_=managed_config()
+                _login2=_fernet2.decrypt(m['login_enc']).decode(); _server2=_fernet2.decrypt(m['server_enc']).decode()
+            except Exception:
+                _login2=_server2=''
+            _require_broker_proven(m['broker_brand'],m['account_mode'],_login2,_server2)
         if m['account_mode']=='LIVE' and not scan_only: require_main_live_execution()
         beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()
@@ -6280,7 +6925,7 @@ def poll(cursor:int=Query(default=0,ge=0),authorization:str|None=Header(default=
         else:
             # Never deliver a previously queued START/RESUME from an ephemeral
             # database. Keep emergency stop controls available as a safe fallback.
-            rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
+            rows=c.execute("SELECT * FROM commands WHERE pairing_id=? AND action IN ('STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART') AND (id>? OR ack IS NULL) AND (expires_at IS NULL OR expires_at>?) ORDER BY id",(p['id'],cursor,time.time())).fetchall()
         if HOST_PROFILE=='EPHEMERAL':
             rows=[r for r in rows if r['action'] not in ('START','RESUME') or
                   (r['host_generation']==HOST_GENERATION and mode in ('DEMO','LIVE'))]
@@ -6293,7 +6938,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
     with tx(True) as c:
         r=c.execute('SELECT * FROM commands WHERE id=? AND pairing_id=?',(command_id,p['id'])).fetchone()
         if not r: raise HTTPException(404,'Command not found')
-        if not execution_storage_available() and r['action'] not in ('STOP','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'):
+        if not execution_storage_available() and r['action'] not in ('STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP','SET_ANALYZER_CHART'):
             raise HTTPException(503, detail={'code':'NON_DURABLE_STORAGE','message':'Only safety-stop acknowledgements are accepted on non-durable storage'})
         if r['expires_at'] is not None and r['expires_at']<=time.time() and not r['ack']: raise HTTPException(410,'Command expired')
         if r['action'] in DESTRUCTIVE_ACTIONS:
@@ -6334,7 +6979,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
                               (result['status'],result['message'],current_seq,'REJECTED' if result['status']=='REJECTED' else 'PENDING',command_id,ticket))
             c.execute('UPDATE commands SET ack=? WHERE id=?',(ack,command_id))
             return {'id':command_id,'acknowledged':True}
-        expected_state={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','EMERGENCY_STOP':'STOPPED'}.get(r['action'])
+        expected_state={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','STOP_NO_FLATTEN':'STOPPED','EMERGENCY_STOP':'STOPPED'}.get(r['action'])
         if x.outcome=='APPLIED' and expected_state is not None and x.state!=expected_state:
             raise HTTPException(422,'Applied acknowledgement state does not match command action')
         prior_ack=json.loads(r['ack']) if r['ack'] else None
@@ -6353,7 +6998,7 @@ def acknowledge(command_id:int,x:Ack,authorization:str|None=Header(default=None)
                 raise HTTPException(409,'Stored command acknowledgement is invalid; manual reconciliation is required')
         ack=json.dumps({'outcome':x.outcome,'state':x.state,'message':x.message},separators=(',',':'))
         c.execute('UPDATE commands SET ack=? WHERE id=?',(ack,command_id))
-        if notifications is not None and x.outcome=='APPLIED' and r['action'] in ('START','RESUME','STOP','PAUSE','EMERGENCY_STOP'):
+        if notifications is not None and x.outcome=='APPLIED' and r['action'] in ('START','RESUME','STOP','STOP_NO_FLATTEN','PAUSE','EMERGENCY_STOP'):
             try:
                 account=json.loads(p['account'] or '{}')
             except (TypeError,ValueError):
