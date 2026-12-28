@@ -7,10 +7,11 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=ROOT/"scripts/broker_validation_config.json"
 SPECS=ROOT/"app/src/main/java/com/example/data/broker/BrokerLoginSpec.kt"
+CATALOG=ROOT/"app/src/main/java/com/example/data/broker/Mt5ServerCatalog.kt"
 EXPECTED={"FBS_MT5","EXNESS_MT5","HFM_MT5","DERIV_MT5","XS_MT5"}
 ORDER=("FBS_MT5","EXNESS_MT5","HFM_MT5","DERIV_MT5","XS_MT5")
 LABELS={"FBS_MT5":"FBS","EXNESS_MT5":"Exness","HFM_MT5":"HFM","DERIV_MT5":"Deriv MT5","XS_MT5":"XS MT5"}
-SKIPPED="SKIPPED - NEEDS OWNER SERVER"
+SKIPPED="CATALOGUE IN APP - DNS N/A"
 
 def read_mt5_specs():
     source=SPECS.read_text(encoding="utf-8")
@@ -23,6 +24,20 @@ def read_mt5_specs():
         m["id"] for m in pattern.finditer(source)
         if m["connector"] == "MT5_TERMINAL" and "$" not in m["id"]
     }
+
+
+def app_catalog_labels():
+    source=CATALOG.read_text(encoding="utf-8")
+    brokers=("DERIV","HFM","EXNESS","FBS","XS")
+    labels={}
+    for index,broker in enumerate(brokers):
+        start=source.index(f'"{broker}" to listOf(')
+        end=(source.index(f'"{brokers[index+1]}" to listOf(')
+             if index+1<len(brokers) else source.index("\n    )\n",start))
+        block=source[start:end]
+        labels[broker]={"demo":re.findall(r'demo\("([^"]+)"',block),
+                        "real":re.findall(r'live\("([^"]+)"',block)}
+    return labels
 
 def validate_catalog(data):
     errors=[]
@@ -43,6 +58,11 @@ def validate_catalog(data):
             endpoints=entry.get("network_endpoints",[])
             if not isinstance(labels,list) or not labels or not all(isinstance(x,str) and x.strip() for x in labels):
                 errors.append(f"{bid} {mode}: missing server label")
+            else:
+                brand=str(broker.get("brand_id","")).upper()
+                expected=app_catalog_labels().get(brand,{}).get(mode,[])
+                if expected and labels!=expected:
+                    errors.append(f"{bid} {mode}: server labels must exactly match app catalogue {expected}; found {labels}")
             if not isinstance(endpoints,list):
                 errors.append(f"{bid} {mode}: network_endpoints must be a list")
                 continue
@@ -86,7 +106,7 @@ def probe_mode(entry,timeout):
         return {
             "server_names":entry["server_names"],"dns":"SKIPPED","tcp":"SKIPPED",
             "port_tested":None,"probes":[],"result":SKIPPED,
-            "note":entry.get("network_note","Owner must supply the exact account server."),
+            "note":entry.get("network_note","Exact server catalogue is in the app."),
         }
     results=[]
     for endpoint in endpoints:
@@ -135,7 +155,7 @@ def render(report):
             lines.append("")
     lines.extend([
         "## Interpretation",
-        f"- {SKIPPED} is an owner-action item, not a network failure. The owner must type the exact account server in the app.",
+        f"- {SKIPPED}: exact server catalogue ships in the app dropdown/search (typed exact server also accepted) and the bridge installs the terminal catalogue automatically; no owner file/env hunt. Provider publishes no reusable DNS host:port for those labels.",
         "- HFM Demo uses port 1950 and HFM Live1 uses port 1951 on the configured Europe1 cluster host.",
         "- TCP success proves only that a socket accepted a connection on the tested port.",
         "- DNS/TCP checks do not authenticate an account, verify terminal version, or prove the account's actual DEMO/REAL mode.",
@@ -187,7 +207,7 @@ def main():
     summary=os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary,"a",encoding="utf-8") as stream: stream.write(markdown)
-    # Only explicitly configured endpoint failures gate CI; owner-required skips do not.
+    # Only explicitly configured endpoint failures gate CI; catalogue-only labels do not.
     if args.strict_network and failures:
         print("NETWORK FAIL: "+"; ".join(failures),file=sys.stderr)
         return 1

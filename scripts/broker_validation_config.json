@@ -1,23 +1,31 @@
 {
   "schema_version": 2,
-  "note": "Only the four MT5 broker profiles defined in BrokerLoginSpec.kt. FBS, Exness and Deriv require exact owner-assigned servers and are intentionally skipped until the owner supplies them in the phone app. HFM uses the published Europe1 MT5 endpoints: Demo 1950 and Live1 1951.",
+  "note": "Exact server catalogue is bundled in the app (dropdown/search + typed exact server) and the bridge installs the merged terminal catalogue automatically before sign-in. DNS/TCP only where provider publishes a host:port; otherwise catalogue-in-app, handshake proven by terminal sign-in, no owner file/env hunt.",
   "brokers": [
     {
       "spec_id": "FBS_MT5",
       "brand_id": "FBS",
       "demo": {
         "server_names": [
-          "ACCOUNT-SPECIFIC FBS MT5 DEMO server"
+          "FBS-Demo",
+          "FBSTradestone-Demo",
+          "FBSTradestone-Demo-01",
+          "FBSTradingSeychelles-Demo",
+          "FBSOceania-Demo"
         ],
         "network_endpoints": [],
-        "network_note": "Needs the exact server shown in this FBS account's MT5 login details. The app accepts a manually entered server."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
-          "FBS-Real (official example; owner must confirm exact assigned server)"
+          "FBS-Real",
+          "FBSTradestone-Real",
+          "FBSTradestone-EU",
+          "FBSTradingSeychelles-Real",
+          "FBSOceania-Real"
         ],
         "network_endpoints": [],
-        "network_note": "FBS-Real is an example label only. The actual account server must be copied from the owner's FBS MT5 login details."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://fbs.com/fbs-academy/trading-tutorials/how-to-video-guides/three-steps-to-start-trading-on-your-desktop"
@@ -28,17 +36,61 @@
       "brand_id": "EXNESS",
       "demo": {
         "server_names": [
-          "ACCOUNT-SPECIFIC Exness MT5 DEMO server"
+          "Exness-MT5Trial",
+          "Exness-MT5Trial5",
+          "Exness-MT5Trial9",
+          "Exness-MT5Trial10",
+          "Exness-MT5Trial11",
+          "Exness-MT5Trial12",
+          "ExnessBV-MT5Trial2",
+          "ExnessBV-MT5Trial5",
+          "ExnessSC-MT5Trial2",
+          "ExnessSC-MT5Trial5",
+          "ExnessUK-Demo",
+          "ExnessCY-Demo"
         ],
         "network_endpoints": [],
-        "network_note": "Exness assigns servers per account. The exact account server is shown in the owner's Personal Area; enter it in the app."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
-          "ACCOUNT-SPECIFIC Exness MT5 REAL server"
+          "Exness-MT5Real3",
+          "Exness-MT5Real7",
+          "Exness-MT5Real8",
+          "Exness-MT5Real10",
+          "Exness-MT5Real11",
+          "Exness-MT5Real12",
+          "Exness-MT5Real14",
+          "Exness-MT5Real15",
+          "ExnessBV-MT5Real4",
+          "ExnessBV-MT5Real7",
+          "ExnessBV-MT5Real10",
+          "ExnessBV-MT5Real11",
+          "ExnessBV-MT5Real12",
+          "ExnessBV-MT5Real14",
+          "ExnessBV-MT5Real15",
+          "ExnessSC-MT5Real4",
+          "ExnessSC-MT5Real7",
+          "ExnessSC-MT5Real9",
+          "ExnessSC-MT5Real10",
+          "ExnessSC-MT5Real11",
+          "ExnessSC-MT5Real12",
+          "ExnessSC-MT5Real14",
+          "ExnessSC-MT5Real15",
+          "ExnessMU-MT5Real2",
+          "ExnessMU-MT5Real3",
+          "ExnessMU-MT5Real4",
+          "ExnessMU-MT5Real5",
+          "ExnessMU-MT5Real10",
+          "ExnessMU-MT5Real11",
+          "ExnessMU-MT5Real12",
+          "ExnessMU-MT5Real14",
+          "ExnessMU-MT5Real15",
+          "ExnessUK-LP_Real1",
+          "ExnessCY-LP_Real1"
         ],
         "network_endpoints": [],
-        "network_note": "Exness server is account-specific. Copy the exact server from the owner's Personal Area and enter it in the app."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://get.exness.help/hc/en-us/articles/360012578619-Trading-account-login-and-server-details",
@@ -50,7 +102,9 @@
       "brand_id": "HFM",
       "demo": {
         "server_names": [
-          "HFMarketsGlobal-Demo"
+          "HFMarketsGlobal-Demo",
+          "HFMarketsGlobal-Demo3",
+          "HFMarketsGlobal-Demo4"
         ],
         "network_endpoints": [
           {
@@ -63,7 +117,27 @@
       },
       "real": {
         "server_names": [
-          "HFMarketsGlobal-Live1"
+          "HFMarketsGlobal-Live1",
+          "HFMarketsGlobal-Live3",
+          "HFMarketsGlobal-Live4",
+          "HFMarketsGlobal-Live5",
+          "HFMarketsGlobal-Live7",
+          "HFMarketsGlobal-Live8",
+          "HFMarketsGlobal-Live9",
+          "HFMarketsGlobal-Live10",
+          "HFMarketsGlobal-Live11",
+          "HFMarketsGlobal-Live12",
+          "HFMarketsGlobal-Live13",
+          "HFMarketsGlobal-Live14",
+          "HFMarketsGlobal-Live15",
+          "HFMarketsGlobal-Live16",
+          "HFMarketsGlobal-Live17",
+          "HFMarketsGlobal-Live18",
+          "HFMarketsGlobal-Live19",
+          "HFMarketsGlobal-Live20",
+          "HFMarkets-Live1",
+          "HFMarketsSC-Live1",
+          "HFMarketsSA-Live1"
         ],
         "network_endpoints": [
           {
@@ -83,17 +157,22 @@
       "brand_id": "DERIV",
       "demo": {
         "server_names": [
-          "Deriv-Demo"
+          "Deriv-Demo",
+          "DerivBVI-Demo"
         ],
         "network_endpoints": [],
-        "network_note": "Deriv-Demo is an MT5 server label, not a reusable FQDN. Owner must confirm the exact account server and enter it in the app."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
-          "ACCOUNT-SPECIFIC Deriv MT5 REAL server"
+          "Deriv-Server",
+          "Deriv-Server-02",
+          "DerivBVI-Server",
+          "DerivBVI-Server-02",
+          "DerivBVI-Server-03"
         ],
         "network_endpoints": [],
-        "network_note": "Deriv REAL server varies by account/company entity. Copy it from the owner's MT5 dashboard and enter it in the app."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://deriv.com/help-centre-question/how-to-log-in-to-deriv-mt5-account",
@@ -105,17 +184,21 @@
       "brand_id": "XS",
       "demo": {
         "server_names": [
-          "ACCOUNT-SPECIFIC XS MT5 DEMO server"
+          "XSFintech-DEMO",
+          "XSMarkets-DEMO"
         ],
         "network_endpoints": [],
-        "network_note": "Needs the exact server shown in this XS account's MT5 login details."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
-          "ACCOUNT-SPECIFIC XS MT5 LIVE server"
+          "XSFintech-REAL-1",
+          "XSFintech-REAL-2",
+          "XSFintech-REAL-3",
+          "XSMarkets-REAL-1"
         ],
         "network_endpoints": [],
-        "network_note": "Needs the exact server shown in this XS account's MT5 login details."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://www.xs.com/"

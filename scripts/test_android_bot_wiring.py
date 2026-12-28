@@ -32,7 +32,7 @@ def test_mt5_login_waits_for_verified_host_warmup_before_submitting_credentials(
     assert "ensureReachableLightningBridge()" in BRIDGE_CLIENT
     assert "SERVICE_CONFIGURATION_NOT_READY" in BRIDGE_CLIENT
     assert "PER_USER_TERMINAL_ISOLATION_REQUIRED" in BRIDGE_CLIENT
-    assert BRIDGE_CLIENT.index("ensureReachableLightningBridge()") < BRIDGE_CLIENT.index("saveManagedMT5AccountProfile(profile, login.trim()")
+    assert BRIDGE_CLIENT.index("ensureReachableLightningBridge()") < BRIDGE_CLIENT.index("pendingVerifiedProfile = pendingProfile")
     wake = WORKSTATION.split("suspend fun wakeCodespacesHostForMt5(", 1)[1].split(
         'if (showModernBrokerFlow && !connected)', 1
     )[0]
@@ -294,25 +294,26 @@ def test_login_persists_profile_only_after_bridge_verifies_and_fbs_signs_in():
     assert "NOT SUPPORTED YET" not in ACCOUNT_FLOW
     assert "FBS sign-in is not available" not in ACCOUNT_FLOW + WORKSTATION
     # Wrong password must not overwrite the saved slot: the only save is
-    # inside persistVerifiedProfile, invoked after the login POST (or the
+    # inside persistPendingProfile, invoked after the login POST (or the
     # verified already-active 409), never before it.
     assert register.index('request("POST", "/v1/app/login"') < register.index(
-        "persistVerifiedProfile()\n        return state()"
+        "pendingVerifiedProfile = pendingProfile"
     )
-    assert register.count("saveManagedMT5AccountProfile(profile, login.trim()") == 1
+    assert BRIDGE_CLIENT.count("saveManagedMT5AccountProfile(") == 1
+    assert "persistPendingProfile(pending)" in BRIDGE_CLIENT
     assert "managedMT5CredentialGeneration(login.trim(), exactServer, password)" in register
     # FBS form is fully enabled (login, masked password, server dropdown /
     # custom exact server, save, SIGN IN), locked only while busy.
     assert ACCOUNT_FLOW.count("enabled = !busy") >= 5
     assert "PasswordVisualTransformation()" in ACCOUNT_FLOW
-    assert '"FBS" -> "Not tested yet' in ACCOUNT_FLOW
+    assert '"FBS" -> "Demo tested' in ACCOUNT_FLOW
     # Exact masked connect error: managed job error (SERVER_NOT_FOUND /
     # servers.dat) surfaces first in state() and maps to the exact human
     # message, with login IDs masked; definitive errors are not retried.
     assert "mt5ManagedJobError(" in BRIDGE_CLIENT
     assert "maskedMt5ErrorDetail" in BRIDGE_CLIENT
     assert "SERVER_NOT_FOUND" in WORKSTATION
-    assert "Server not found on the terminal:" in WORKSTATION
+    assert "Server not found:" in WORKSTATION
     assert "You are not signed in" in WORKSTATION
     # No fake success: profile adoption requires verified connected state.
     assert "snapshot.connected && snapshot.terminalOnline &&" in WORKSTATION
@@ -375,33 +376,13 @@ def test_telegram_account_deep_link_prefills_login_without_credentials():
     assert "registerManagedAccount" not in consume
 
 
-def test_servers_dat_upload_retry_is_authenticated_and_never_resends_password():
-    assert "/v1/app/mt5/servers-dat" in BRIDGE_CLIENT
-    assert "/v1/app/mt5/servers-dat" in BRIDGE_API
-    endpoint = BRIDGE_API.split("@app.post('/v1/app/mt5/servers-dat')", 1)[1].split(
-        "@app.get('/v1/app/servers')", 1
-    )[0]
-    assert "Depends(require_app_token)" in endpoint
-    assert "validate_servers_dat(" in endpoint
-    assert "install_servers_dat(" in endpoint
-    assert "password" not in endpoint.lower().split("request carries no password", 1)[-1]
-    upload = BRIDGE_CLIENT.split("suspend fun uploadServersDat(", 1)[1].split(
-        "private fun modePath", 1
-    )[0]
-    assert '"Authorization", "Bearer $token"' in upload
-    assert '"X-Servers-Dat-Sha256", sha256' in upload
-    assert '"X-Exact-Server", exactServer.trim()' in upload
-    assert '"application/octet-stream"' in upload
-    assert "password" not in upload.lower().split("no password is accepted or sent", 1)[-1]
-    assert 'testTag("upload_servers_dat")' in ACCOUNT_FLOW
-    assert "serverNotFound && onUploadServersDat != null" in ACCOUNT_FLOW
-    assert "never send accounts.dat or your password" in ACCOUNT_FLOW
-    assert "onUploadServersDat = { filename, bytes, exactServer ->" in WORKSTATION
+def test_catalogue_seed_is_automatic_and_no_upload_ui_or_password_resend():
+    # Everything inside the app: bundled catalogue seed installs in the
+    # bridge before sign-in; no external file/upload step in the app.
+    assert "ensure_catalogue_seed" in BRIDGE_API
+    assert "_ensure_catalogue_seed(" in BRIDGE_API
+    assert 'testTag("upload_servers_dat")' not in ACCOUNT_FLOW
+    assert "onUploadServersDat" not in ACCOUNT_FLOW + WORKSTATION
+    assert "uploadServersDat" not in BRIDGE_CLIENT
     assert "tap SIGN IN again" in WORKSTATION
-    assert "SERVERS_DAT_" in WORKSTATION
-    # Genuine catalogues are obfuscated: structure-only honesty end to end.
-    assert "server_presence_verified" in endpoint
-    assert "'verification': checked['verification']" in endpoint
-    assert "serverPresenceVerified" in upload
-    assert "checked by " in WORKSTATION and "structure only" in WORKSTATION
-    assert "8 KB and 4 MB" in upload
+    assert "You are not signed in" in WORKSTATION

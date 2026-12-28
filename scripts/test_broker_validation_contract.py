@@ -50,7 +50,7 @@ class BrokerValidationContractTests(unittest.TestCase):
             live,
         )
 
-    def test_account_assigned_brokers_are_skipped_without_failing_gate(self):
+    def test_catalogue_brokers_are_catalogue_only_without_failing_gate(self):
         for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5", "XS_MT5"):
             for mode in ("demo", "real"):
                 with self.subTest(broker=spec_id, mode=mode):
@@ -72,11 +72,20 @@ class BrokerValidationContractTests(unittest.TestCase):
         self.assertNotIn("password", source.lower())
         self.assertNotIn("443", source)
 
-    def test_missing_owner_servers_are_not_network_failures(self):
+    def test_catalogue_only_servers_are_not_network_failures(self):
         for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5", "XS_MT5"):
             for mode in ("demo", "real"):
                 result = VALIDATOR.probe_mode(self.by_id[spec_id][mode], 1.0)
                 self.assertNotEqual("FAIL", result["result"])
+
+    def test_fbs_exness_labels_exactly_match_app_catalogue(self):
+        labels=VALIDATOR.app_catalog_labels()
+        for spec_id,brand in (("FBS_MT5","FBS"),("EXNESS_MT5","EXNESS")):
+            for mode in ("demo","real"):
+                self.assertEqual(labels[brand][mode],self.by_id[spec_id][mode]["server_names"])
+        self.assertIn("FBS-Demo",self.by_id["FBS_MT5"]["demo"]["server_names"])
+        self.assertIn("FBS-Real",self.by_id["FBS_MT5"]["real"]["server_names"])
+        self.assertIn("Exness-MT5Trial10",self.by_id["EXNESS_MT5"]["demo"]["server_names"])
 
     def test_no_unconfigured_broker_brands_added(self):
         content = json.dumps(self.data).lower()

@@ -202,10 +202,10 @@ class Mt5AccountFlowTest {
                 }
             }
         }
-        // Enabled like every broker: honest not-tested note, masked
+        // Enabled like every broker: FBS-Demo proven note, masked
         // password field, exact-server dropdown, real SIGN IN button.
         composeRule.onNodeWithTag("mt5_support_note")
-            .assertTextContains("Not tested yet", substring = true)
+            .assertTextContains("Demo tested", substring = true)
         composeRule.onNodeWithTag("mt5_login_field").assertIsEnabled()
         composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
         composeRule.onNodeWithTag("mt5_server_dropdown").assertIsEnabled()

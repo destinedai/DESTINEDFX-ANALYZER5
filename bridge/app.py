@@ -948,6 +948,13 @@ def _require_broker_proven(broker,mode,login,server,claim=None):
                        "Scan-only START is allowed; no order was sent.")})
     return status
 
+def _heartbeat_proof_claim(managed, beat):
+    account=(beat or {}).get('account') or {}
+    return {'connected':bool((beat or {}).get('terminal_connected')),
+            'broker':managed['broker_brand'],'account_mode':managed['account_mode'],
+            'login':account.get('login'),'server':account.get('server'),
+            'balance':account.get('balance'),'scanner':(beat or {}).get('scanner') or {}}
+
 async def _file_bridge_guard():
     while True:
         try:
@@ -2045,7 +2052,7 @@ class AnalyzerMarketHeartbeat(BaseModel):
 
 class Heartbeat(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    state:str; timestamp:str; terminal_connected:bool; trade_allowed:bool; account:Account; configuration:dict[str,Any]=Field(default_factory=dict); last_signal:Any=None; last_error:str=Field(default='',max_length=1000); open_positions:list[Position]; active_orders:list[ActiveOrder]=Field(default_factory=list); closed_deals:list[ClosedDeal]; news_verdict:dict[str,Any]=Field(default_factory=dict); cancelled_order_tickets:list[str]=Field(default_factory=list);     broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=128); broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=8000); active_chart_symbol:str=Field(default='',max_length=32); active_chart_timeframe:str=Field(default='M15',min_length=2,max_length=3); sizing:dict[str,Any]=Field(default_factory=dict)
+    state:str; timestamp:str; terminal_connected:bool; trade_allowed:bool; account:Account; configuration:dict[str,Any]=Field(default_factory=dict); last_signal:Any=None; last_error:str=Field(default='',max_length=1000); open_positions:list[Position]; active_orders:list[ActiveOrder]=Field(default_factory=list); closed_deals:list[ClosedDeal]; news_verdict:dict[str,Any]=Field(default_factory=dict); cancelled_order_tickets:list[str]=Field(default_factory=list);     broker_quotes:list[TerminalQuote]=Field(default_factory=list,max_length=128); broker_candles:list[TerminalCandle]=Field(default_factory=list,max_length=8000); active_chart_symbol:str=Field(default='',max_length=32); active_chart_timeframe:str=Field(default='M15',min_length=2,max_length=3); sizing:dict[str,Any]=Field(default_factory=dict); scanner:dict[str,Any]=Field(default_factory=dict)
 
 def relevant_news_currencies(symbol):
     s=''.join(ch for ch in (symbol or '').upper() if ch.isalnum())
@@ -6037,7 +6044,8 @@ def issue_market_order_command(x,p):
             cfg.get('account_mode')!=managed['account_mode'])):
         raise HTTPException(409,detail={'code':'MARKET_ORDER_ACCOUNT_MISMATCH','message':'Order profile does not match the fresh authenticated MT5 account'})
     _require_broker_proven(managed['broker_brand'],managed['account_mode'],
-                           account.get('login',''),account.get('server',''))
+                           account.get('login',''),account.get('server',''),
+                           claim=_heartbeat_proof_claim(managed,beat))
     if managed['account_mode']=='LIVE' and not live_authorization_valid(p,managed,beat):
         raise HTTPException(409,detail={'code':'LIVE_AUTHORIZATION_REQUIRED','message':'A current account-bound LIVE lease is required before a real-money order'})
     risk=live_risk_controls(beat)
@@ -6593,15 +6601,16 @@ def command(x:Command,authorization:str|None=Header(default=None)):
         # Market Watch symbol but Place() refuses every order. It needs no
         # LIVE confirmation and no worker job because no execution is allowed.
         scan_only = x.config.get('scan_only') is True
+        beat=fresh_heartbeat(p)
         if not scan_only:
             try:
                 _fernet2,_=managed_config()
                 _login2=_fernet2.decrypt(m['login_enc']).decode(); _server2=_fernet2.decrypt(m['server_enc']).decode()
             except Exception:
                 _login2=_server2=''
-            _require_broker_proven(m['broker_brand'],m['account_mode'],_login2,_server2)
+            _require_broker_proven(m['broker_brand'],m['account_mode'],_login2,_server2,
+                                   claim=_heartbeat_proof_claim(m,beat))
         if m['account_mode']=='LIVE' and not scan_only: require_main_live_execution()
-        beat=fresh_heartbeat(p)
         with tx() as c: job=c.execute("SELECT status FROM worker_jobs WHERE pairing_id=? ORDER BY created DESC LIMIT 1",(p['id'],)).fetchone()
         account=beat.get('account',{}) if beat else {}
         live_ok=(m['account_mode']!='LIVE' or scan_only or live_authorization_valid(p,m,beat))
