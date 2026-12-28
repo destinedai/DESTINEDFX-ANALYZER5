@@ -397,4 +397,35 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "11111111")
         composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
     }
+
+    @Test
+    fun serversDatUploadShowsOnlyAfterServerNotFound() {
+        var serverNotFound by mutableStateOf(false)
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "FBS",
+                        mode = "LIVE",
+                        initialLogin = "",
+                        initialServer = "FBS-Real",
+                        busy = false,
+                        message = if (serverNotFound) {
+                            "Server not found on the terminal: FBS-Real is not in the terminal server list yet. You are not signed in."
+                        } else {
+                            "Password not matched. Check your login ID, password and server, then try again."
+                        },
+                        onModeChange = {},
+                        onBack = {},
+                        onSignIn = { _, _, _, _ -> },
+                        serverNotFound = serverNotFound,
+                        onUploadServersDat = { _, _, _ -> },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("upload_servers_dat").assertDoesNotExist()
+        composeRule.runOnIdle { serverNotFound = true }
+        composeRule.onNodeWithTag("upload_servers_dat").performScrollTo().assertIsDisplayed()
+    }
 }

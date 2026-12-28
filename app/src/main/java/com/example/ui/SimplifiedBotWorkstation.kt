@@ -431,6 +431,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var consent by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var serverNotFound by remember { mutableStateOf(false) }
     var serviceUrl by remember { mutableStateOf("") }
     var cloudflareClientId by remember { mutableStateOf("") }
     var cloudflareClientSecret by remember { mutableStateOf("") }
@@ -1110,15 +1111,42 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         server = secrets.getManagedMT5AccountServer(profile)
                             .ifBlank { defaultServer(selectedMt5Broker, mode) }
                         message = null
+                        serverNotFound = false
                     },
                     onBack = {
                         showAccountPicker = true
                         message = null
+                        serverNotFound = false
+                    },
+                    serverNotFound = serverNotFound,
+                    onUploadServersDat = { filename, bytes, exactServer ->
+                        if (!busy) scope.launch {
+                            busy = true
+                            try {
+                                val brand = selectedMt5Broker
+                                val mode = mt5Mode
+                                val result = mt5Client("${brand}_$mode", mode, brand)
+                                    .uploadServersDat(filename, bytes, exactServer)
+                                serverNotFound = false
+                                message = "Server list updated for ${result.server}. " +
+                                    "Check your password is still entered, then tap SIGN IN again."
+                                // Deliberately NO automatic retry: resending the
+                                // password without a fresh tap is forbidden by
+                                // the credential no-auto-retry rule.
+                            } catch (failure: Exception) {
+                                message = friendlyMt5LoginError(
+                                    failure, brand = selectedMt5Broker, server = exactServer,
+                                )
+                            } finally {
+                                busy = false
+                            }
+                        }
                     },
                     onSignIn = { typedLogin, typedPassword, typedServer, save ->
                         if (!busy) scope.launch {
                             busy = true
                             message = null
+                            serverNotFound = false
                             val startedAt = System.currentTimeMillis()
                             val brand = selectedMt5Broker
                             val mode = mt5Mode
@@ -1194,6 +1222,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                                 }
                                 if (snapshot.connected && snapshot.terminalOnline) {
+                                    serverNotFound = false
                                     login = typedLogin
                                     server = typedServer
                                     val elapsed = System.currentTimeMillis() - startedAt
@@ -1206,6 +1235,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     refreshSavedAccounts()
                                     showAccountPicker = false
                                 } else {
+                                    serverNotFound =
+                                        snapshot.connectionErrorCode.contains("SERVER_NOT_FOUND", true) ||
+                                            snapshot.connectionWarning.contains("servers.dat", true)
                                     message = friendlyMt5LoginError(
                                         IllegalStateException(
                                             snapshot.connectionErrorCode.ifBlank {
@@ -1221,6 +1253,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     )
                                 }
                             } catch (failure: Exception) {
+                                val rawFailure = failure.message.orEmpty()
+                                serverNotFound = rawFailure.contains("SERVER_NOT_FOUND", true) ||
+                                    rawFailure.contains("servers.dat", true) ||
+                                    rawFailure.contains("could not find the requested server", true)
                                 message = friendlyMt5LoginError(
                                     failure, brand = brand, server = typedServer,
                                 )
@@ -1437,6 +1473,10 @@ internal fun friendlyMt5LoginError(
     }
     val onServer = exactServer?.let { " $it" }.orEmpty()
     return when {
+        raw.contains("SERVERS_DAT_", true) ->
+            "Server list not updated: " + com.example.data.trade.maskedMt5ErrorDetail(
+                raw.substringAfter(": ", raw)
+            ) + " You are not signed in."
         raw.contains("SERVER_NOT_FOUND", true) || raw.contains("servers.dat", true) ||
             raw.contains("could not find the requested server", true) ->
             "Server not found on the terminal:$onServer is not in the terminal " +

@@ -65,7 +65,9 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The four MT5 brokers in the Bot. Demo and Live are separate account slots. */
 val Mt5BotBrokerIds = listOf("FBS", "EXNESS", "HFM", "DERIV")
@@ -290,6 +292,31 @@ fun Mt5AccountPickerScreen(
     }
 }
 
+private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String? =
+    runCatching {
+        context.contentResolver.query(
+            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+/** Read at most 16 MiB + 1 byte; returns null when the file is larger. */
+private fun readServersDatCapped(context: android.content.Context, uri: android.net.Uri): ByteArray? {
+    val limit = 16 * 1024 * 1024
+    return context.contentResolver.openInputStream(uri)?.use { stream ->
+        val buffer = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(64 * 1024)
+        while (true) {
+            val read = stream.read(chunk)
+            if (read < 0) break
+            if (buffer.size() + read > limit + 1) return null
+            buffer.write(chunk, 0, read)
+        }
+        buffer.toByteArray().takeIf { it.size <= limit }
+    }
+}
+
 @Composable
 fun Mt5BrokerLoginScreen(
     brand: String,
@@ -301,6 +328,8 @@ fun Mt5BrokerLoginScreen(
     onModeChange: (String) -> Unit,
     onBack: () -> Unit,
     onSignIn: (login: String, password: String, server: String, savePassword: Boolean) -> Unit,
+    serverNotFound: Boolean = false,
+    onUploadServersDat: ((filename: String, bytes: ByteArray, server: String) -> Unit)? = null,
 ) {
     val name = mt5BotBrokerName(brand)
     val loginMode = if (mode == "LIVE") LoginMode.LIVE else LoginMode.DEMO
@@ -512,6 +541,42 @@ fun Mt5BrokerLoginScreen(
                 lineHeight = 16.sp,
                 modifier = Modifier.testTag("mt5_login_message"),
             )
+        }
+        if (serverNotFound && onUploadServersDat != null) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val uploadScope = rememberCoroutineScope()
+            val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    val name = queryDisplayName(context, uri).orEmpty()
+                    val selectedServer = server
+                    uploadScope.launch {
+                        val bytes = withContext(Dispatchers.IO) {
+                            runCatching { readServersDatCapped(context, uri) }.getOrNull()
+                        }
+                        if (bytes != null) {
+                            onUploadServersDat(name, bytes, selectedServer)
+                        } else {
+                            onUploadServersDat(name, ByteArray(0), selectedServer)
+                        }
+                    }
+                }
+            }
+            Text(
+                "Fix: on a Windows PC, open MT5, sign in to this exact server once, " +
+                    "then copy Config\\servers.dat here. It contains the server list only — " +
+                    "never send accounts.dat or your password.",
+                color = WarningAmber, fontSize = 11.sp, lineHeight = 15.sp,
+            )
+            Button(
+                onClick = { picker.launch(arrayOf("*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("upload_servers_dat"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DarkSurfaceVariant, contentColor = TextPrimary,
+                ),
+            ) { Text("UPLOAD servers.dat", fontWeight = FontWeight.Black, fontSize = 12.sp) }
         }
         Button(
             onClick = { onSignIn(login.trim(), password, server.trim(), savePassword) },

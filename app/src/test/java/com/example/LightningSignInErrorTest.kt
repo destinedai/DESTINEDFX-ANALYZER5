@@ -93,4 +93,15 @@ class LightningSignInErrorTest {
         assertFalse(message.contains("12345678"))
         assertTrue(message.contains("••••"))
     }
+    @Test fun serversDatUploadErrorIsExactMaskedAndNotSignedIn() {
+        val message = friendlyMt5LoginError(
+            IllegalStateException(
+                "SERVERS_DAT_WOULD_REMOVE_EXISTING: would remove Deriv-Demo for 12345678"
+            ),
+            brand = "FBS", server = "FBS-Real",
+        )
+        assertTrue(message.startsWith("Server list not updated:"))
+        assertTrue(message.contains("You are not signed in"))
+        assertFalse(message.contains("12345678"))
+    }
 }

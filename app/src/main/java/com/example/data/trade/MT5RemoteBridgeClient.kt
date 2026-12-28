@@ -200,6 +200,9 @@ internal fun mt5LoginPayload(
     .put("commission_per_lot", commissionPerLot)
     .put("cost_evidence", costEvidence)
 
+internal fun mt5ExactServerShape(server: String): Boolean =
+    Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}").matches(server.trim())
+
 internal fun mt5ServerCatalogRequestPath(broker: String, mode: String, query: String): String {
     val cleanBroker = broker.trim()
     require(cleanBroker.length in 2..64 && Regex("[A-Za-z0-9][A-Za-z0-9 .&_-]{1,63}").matches(cleanBroker)) {
@@ -1752,6 +1755,77 @@ class MT5RemoteBridgeClient(
             found.values.sortedBy { it.uppercase(Locale.ROOT) }
         }
         return cachedRows.filter { Mt5ServerCatalogCache.normalize(it).contains(normalizedQuery) }
+    }
+
+    data class ServersDatImportResult(val server: String, val size: Long)
+
+    /**
+     * Authenticated servers.dat upload after SERVER_NOT_FOUND. Sends only
+     * the catalogue file plus broker/mode/exact-server headers and the
+     * pairing token; no password is accepted or sent. The caller must ask
+     * for a fresh SIGN IN tap afterwards (password is never resent here).
+     */
+    suspend fun uploadServersDat(
+        filename: String,
+        bytes: ByteArray,
+        exactServer: String,
+    ): ServersDatImportResult = withContext(Dispatchers.IO) {
+        require(filename.equals("servers.dat", ignoreCase = true)) {
+            "SERVERS_DAT_FILENAME_INVALID: Choose the file named exactly servers.dat."
+        }
+        require(bytes.size in 1024..(16 * 1024 * 1024)) {
+            "SERVERS_DAT_SIZE_INVALID: servers.dat must be between 1 KB and 16 MB."
+        }
+        require(mt5ExactServerShape(exactServer)) {
+            "SERVERS_DAT_TARGET_INVALID: The exact server name is invalid."
+        }
+        val token = secrets.getMT5BridgeAccountAppToken(profile)
+        require(token.isNotBlank()) {
+            "SERVERS_DAT_AUTH_REQUIRED: Tap SIGN IN once first so the terminal " +
+                "session is paired, then upload servers.dat and retry."
+        }
+        if (!mainDiscoveryOnline && !savedLightningPairingReady()) {
+            ensureReachableLightningBridge()
+        }
+        val base = validateBaseUrl(baseUrl())
+            ?: throw IllegalStateException("MAIN_BRIDGE_OFFLINE")
+        val sha256 = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it) }
+        val request = Request.Builder()
+            .url(base.trimEnd('/') + "/v1/app/mt5/servers-dat")
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $token")
+            .header("X-Servers-Dat-Filename", "servers.dat")
+            .header("X-Servers-Dat-Sha256", sha256)
+            .header("X-Broker-Brand", brokerBrand)
+            .header("X-Account-Mode", accountMode)
+            .header("X-Exact-Server", exactServer.trim())
+            .apply { addOptionalAccessHeaders(this) }
+            .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        // 16 MB on mobile data needs more than the normal 5s call budget.
+        val uploadClient = http.newBuilder()
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .build()
+        uploadClient.newCall(request).execute().use { response ->
+            val body = runCatching {
+                JSONObject(response.body?.string().orEmpty())
+            }.getOrElse { JSONObject() }
+            if (!response.isSuccessful) {
+                val detail = body.optJSONObject("detail")
+                val code = detail?.optString("code").orEmpty()
+                    .ifBlank { "SERVERS_DAT_UPLOAD_FAILED" }
+                val message = maskedMt5ErrorDetail(detail?.optString("message").orEmpty())
+                throw IllegalStateException(
+                    if (message.isBlank()) code else "$code: $message"
+                )
+            }
+            ServersDatImportResult(
+                server = body.optString("server", exactServer.trim()),
+                size = body.optLong("size", bytes.size.toLong()),
+            )
+        }
     }
 
     private fun modePath(brand: String): ModePath? = when (brand.uppercase()) {

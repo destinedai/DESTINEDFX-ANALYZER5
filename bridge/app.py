@@ -36,6 +36,10 @@ from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
 from mt5_server_catalog import search_mt5_servers
+from servers_dat_import import (
+    MAX_SERVERS_DAT_BYTES, ServersDatImportError, catalogue_paths,
+    install_servers_dat, readable_labels, validate_servers_dat,
+)
 from pairing_client import PermanentPairingError, ensure_auto_pairing_vault, ensure_permanent_pairing
 from biquote_client import router as biquote_router
 from discovery import router as discovery_router
@@ -4083,6 +4087,71 @@ def _record_broker_server_event(connection, pairing_id, server_id, action, paylo
 
 def require_app_token(authorization: str | None = Header(default=None)):
     return auth(authorization, 'app')
+
+
+@app.post('/v1/app/mt5/servers-dat')
+async def upload_servers_dat(request: Request, p: dict = Depends(require_app_token)):
+    """Authenticated servers.dat import for SERVER_NOT_FOUND recovery.
+
+    Pairing Bearer auth is mandatory: an unauthenticated catalogue
+    replacement could redirect a live password to a rogue server. The
+    request carries no password and none is logged. EA entries stay
+    fail-closed for an unproven broker account; importing a catalogue
+    only makes sign-in possible, it does not authorize trading.
+    """
+    template = os.getenv('DESTINEDFX_MT5_TERMINAL_TEMPLATE', '').strip()
+    if not template:
+        raise HTTPException(503, detail={
+            'code': 'SERVERS_DAT_IMPORT_NOT_CONFIGURED',
+            'message': 'Terminal server-list import is not configured on the host yet. You are not signed in.'})
+    declared = request.headers.get('content-length', '')
+    if not declared.isdigit() or not 1024 <= int(declared) <= MAX_SERVERS_DAT_BYTES:
+        raise HTTPException(413, detail={
+            'code': 'SERVERS_DAT_SIZE_INVALID',
+            'message': 'servers.dat must be between 1 KB and 16 MB.'})
+    raw = await request.body()
+    if len(raw) != int(declared):
+        raise HTTPException(400, detail={
+            'code': 'SERVERS_DAT_SIZE_INVALID',
+            'message': 'The uploaded file did not arrive intact. Choose servers.dat again.'})
+    # Superset guard runs against the union of every existing catalogue
+    # location, so neither Config nor config labels can be silently lost.
+    current_labels = set()
+    for target in catalogue_paths(template):
+        if target.is_file():
+            current_labels.update(readable_labels(target.read_bytes()))
+    current_raw = None
+    if current_labels:
+        current_raw = '\x00'.join(sorted(current_labels)).encode('utf-16le')
+        current_raw += b'\x00' * max(0, 2048 - len(current_raw))
+    try:
+        checked = validate_servers_dat(
+            raw,
+            filename=request.headers.get('x-servers-dat-filename', ''),
+            expected_sha256=request.headers.get('x-servers-dat-sha256', ''),
+            broker_brand=request.headers.get('x-broker-brand', ''),
+            account_mode=request.headers.get('x-account-mode', ''),
+            exact_server=request.headers.get('x-exact-server', ''),
+            current_raw=current_raw,
+        )
+        installed = install_servers_dat(template, raw, checked['sha256'])
+    except ServersDatImportError as failure:
+        raise HTTPException(failure.status, detail={
+            'code': failure.code, 'message': failure.message})
+    logging.info(
+        'servers_dat_import pairing=%s broker=%s mode=%s server=%s size=%s sha256_prefix=%s backup=%s',
+        p['id'], request.headers.get('x-broker-brand', ''),
+        request.headers.get('x-account-mode', ''), checked['server'],
+        checked['size'], checked['sha256'][:8], installed['backup'])
+    return {
+        'installed': True,
+        'server': checked['server'],
+        'size': checked['size'],
+        'sha256_prefix': checked['sha256'][:8],
+        'backup_created': bool(installed['backup']),
+        'restart_required': True,
+        'next': 'RETRY_SIGN_IN',
+    }
 
 
 @app.get('/v1/app/servers')

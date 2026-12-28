@@ -373,3 +373,29 @@ def test_telegram_account_deep_link_prefills_login_without_credentials():
     assert "showAccountPicker = false" in consume
     assert "if (connected || sessionLatched)" in consume
     assert "registerManagedAccount" not in consume
+
+
+def test_servers_dat_upload_retry_is_authenticated_and_never_resends_password():
+    assert "/v1/app/mt5/servers-dat" in BRIDGE_CLIENT
+    assert "/v1/app/mt5/servers-dat" in BRIDGE_API
+    endpoint = BRIDGE_API.split("@app.post('/v1/app/mt5/servers-dat')", 1)[1].split(
+        "@app.get('/v1/app/servers')", 1
+    )[0]
+    assert "Depends(require_app_token)" in endpoint
+    assert "validate_servers_dat(" in endpoint
+    assert "install_servers_dat(" in endpoint
+    assert "password" not in endpoint.lower().split("request carries no password", 1)[-1]
+    upload = BRIDGE_CLIENT.split("suspend fun uploadServersDat(", 1)[1].split(
+        "private fun modePath", 1
+    )[0]
+    assert '"Authorization", "Bearer $token"' in upload
+    assert '"X-Servers-Dat-Sha256", sha256' in upload
+    assert '"X-Exact-Server", exactServer.trim()' in upload
+    assert '"application/octet-stream"' in upload
+    assert "password" not in upload.lower().split("no password is accepted or sent", 1)[-1]
+    assert 'testTag("upload_servers_dat")' in ACCOUNT_FLOW
+    assert "serverNotFound && onUploadServersDat != null" in ACCOUNT_FLOW
+    assert "never send accounts.dat or your password" in ACCOUNT_FLOW
+    assert "onUploadServersDat = { filename, bytes, exactServer ->" in WORKSTATION
+    assert "tap SIGN IN again" in WORKSTATION
+    assert "SERVERS_DAT_" in WORKSTATION
