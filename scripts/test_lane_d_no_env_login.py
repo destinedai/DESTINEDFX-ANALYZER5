@@ -27,7 +27,10 @@ EA = read("mt5-ea/DestinedFXTraderEA.mq5")
 def test_scan_only_start_reachable_in_app():
     # Button -> workstation -> config scan_only=true (was always false).
     assert 'testTag("bot_start_scan_only")' in DASH
-    assert "SCAN ONLY — NO TRADES" in DASH
+    # Shares START/STOP row (dashboard squeeze fix); label + code state
+    # scan-only never places an order.
+    assert '"SCAN ONLY"' in DASH
+    assert "never places an order" in DASH
     assert "onStartScanOnly" in DASH and "onStartScanOnly" in WORK
     assert 'runBotCommand("START", scanOnly = true)' in WORK
     assert '.put("scan_only", scanOnly)' in WORK

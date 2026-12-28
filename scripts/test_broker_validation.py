@@ -35,7 +35,9 @@ def app_catalog_labels():
         end=(source.index(f'"{brokers[index+1]}" to listOf(')
              if index+1<len(brokers) else source.index("\n    )\n",start))
         block=source[start:end]
-        labels[broker]={"demo":re.findall(r'demo\("([^"]+)"',block),
+        # demoBoth(...) labels exist on MT4 and MT5 (e.g. FBS-Demo), so
+        # they are MT5 catalogue labels too; demoMt4/liveMt4 stay excluded.
+        labels[broker]={"demo":re.findall(r'(?:demo|demoBoth)\("([^"]+)"',block),
                         "real":re.findall(r'live\("([^"]+)"',block)}
     return labels
 

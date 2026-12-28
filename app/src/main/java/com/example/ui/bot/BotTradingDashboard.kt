@@ -666,28 +666,27 @@ fun BotTradingDashboard(
                     shape = RoundedCornerShape(8.dp),
                 ) { Text("CONTINUE", fontSize = 11.sp, fontWeight = FontWeight.Black) }
             }
+            // Scan-only shares the START/STOP row: a separate full-width
+            // button + caption squeezed the fixed-height dashboard and
+            // pushed tab content/nav off small screens.
+            // Scan-only never places an order, no live confirmation.
+            OutlinedButton(
+                onClick = { runPending("SCAN") { onStartScanOnly() } },
+                enabled = botStartEnabled(
+                    connected = ui.account.connected || ui.account.identityConnected,
+                    busy = busy,
+                    pending = pendingAction != null, state = localBotState,
+                ),
+                modifier = Modifier.weight(1f).height(52.dp).testTag("bot_start_scan_only"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    if (pendingAction == "SCAN") "SCANNING…" else "SCAN ONLY",
+                    fontSize = 11.sp, fontWeight = FontWeight.Black,
+                )
+            }
         }
-        OutlinedButton(
-            onClick = { runPending("SCAN") { onStartScanOnly() } },
-            enabled = botStartEnabled(
-                connected = ui.account.connected || ui.account.identityConnected,
-                busy = busy,
-                pending = pendingAction != null, state = localBotState,
-            ),
-            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("bot_start_scan_only"),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricCyan),
-            shape = RoundedCornerShape(8.dp),
-        ) {
-            Text(
-                if (pendingAction == "SCAN") "STARTING SCAN…" else "SCAN ONLY — NO TRADES",
-                fontSize = 12.sp, fontWeight = FontWeight.Black,
-            )
-        }
-        Text(
-            "Scan only ranks the market and proves this account's symbols. " +
-                "It never places an order and needs no live confirmation.",
-            color = TextMuted, fontSize = 10.sp,
-        )
         if (ui.scanner.status.isNotBlank() || ui.scanner.top.isNotEmpty()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),

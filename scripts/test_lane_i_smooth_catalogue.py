@@ -117,3 +117,19 @@ def test_hfm_live21_official_catalogue():
     assert '"HFMarketsGlobal-Live21", "LIVE", "beeksfx-sgp-ga-1.dcglobalfarm.com", 22101' in VERIFIER
     assert "Live7-Live21" in VERIFIER
     assert "https://www.hfm.com/int/en/platforms/mt5-how-to-connect" in CATALOG
+
+
+def test_robot_icon_generated_res_builtby_and_fail_loud():
+    # CI #3077 bootstrap/JVM: generated robot-icon resources must be a
+    # real task dependency (builtBy), not only preBuild ordering, and
+    # decode must fail loud if assets are missing instead of silently
+    # producing zero resources (AAPT/Kotlin unresolved icon).
+    gradle = read("app/build.gradle.kts")
+    assert "builtBy(decodeRobotIcon)" in gradle
+    assert gradle.index("val decodeRobotIcon") < gradle.index("\nandroid {")
+    assert "Robot icon assets missing or unexpected" in gradle
+    assert "decoded empty" in gradle
+    assets = sorted(p.name for p in (ROOT / "app/icon-assets").glob("*.b64"))
+    assert len(assets) == 11
+    for name in assets:
+        assert f'"{name}"' in gradle

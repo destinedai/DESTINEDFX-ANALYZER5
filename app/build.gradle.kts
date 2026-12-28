@@ -117,6 +117,50 @@ val destinedFxEmulatorAccepted = when (emulatorAcceptedRaw.lowercase()) {
   else -> error("destinedfxEmulatorAccepted must be true or false.")
 }
 
+// DestinedFX Bot robot icon: exact owner artwork stored as text (base64) in
+// icon-assets/ and decoded into generated resources at build time, so the
+// launcher/adaptive/splash/in-app icon is the robot with no golden emblem.
+// Registered before android{} so the main source set can declare builtBy:
+// every resource/Kotlin task then depends on the decode, not only preBuild.
+val decodeRobotIcon by tasks.registering {
+  val inputDir = layout.projectDirectory.dir("icon-assets")
+  val outputDir = layout.buildDirectory.dir("generated/robotIconRes")
+  inputs.dir(inputDir)
+  outputs.dir(outputDir)
+  doLast {
+    val expected = listOf(
+      "drawable__destinedfx_robot_icon.jpg.b64",
+      "mipmap-hdpi__ic_launcher.png.b64",
+      "mipmap-hdpi__ic_launcher_round.png.b64",
+      "mipmap-mdpi__ic_launcher.png.b64",
+      "mipmap-mdpi__ic_launcher_round.png.b64",
+      "mipmap-xhdpi__ic_launcher.png.b64",
+      "mipmap-xhdpi__ic_launcher_round.png.b64",
+      "mipmap-xxhdpi__ic_launcher.png.b64",
+      "mipmap-xxhdpi__ic_launcher_round.png.b64",
+      "mipmap-xxxhdpi__ic_launcher.png.b64",
+      "mipmap-xxxhdpi__ic_launcher_round.png.b64",
+    )
+    val files = inputDir.asFile.listFiles { f -> f.name.endsWith(".b64") }
+      ?.sortedBy { it.name }.orEmpty()
+    check(files.map { it.name } == expected) {
+      "Robot icon assets missing or unexpected in icon-assets/: " +
+        "expected $expected, found ${files.map { it.name }}"
+    }
+    val outRoot = outputDir.get().asFile
+    outRoot.deleteRecursively()
+    files.forEach { file ->
+      val targetName = file.name.removeSuffix(".b64")
+      val (resDir, fileName) = targetName.split("__", limit = 2)
+      val target = outRoot.resolve(resDir).resolve(fileName)
+      target.parentFile.mkdirs()
+      val bytes = java.util.Base64.getMimeDecoder().decode(file.readText())
+      check(bytes.isNotEmpty()) { "Robot icon asset decoded empty: ${file.name}" }
+      target.writeBytes(bytes)
+    }
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -239,7 +283,9 @@ android {
   // The auto-bot acceptance suite is pure Kotlin + JUnit, so one copy runs on the JVM (fast check)
   // and on the API 34 emulator (connectedDebugAndroidTest) with identical assertions.
   sourceSets {
-    getByName("main").res.srcDir(layout.buildDirectory.dir("generated/robotIconRes"))
+    getByName("main").res.srcDir(
+      files(layout.buildDirectory.dir("generated/robotIconRes")).builtBy(decodeRobotIcon)
+    )
     getByName("test").java.srcDir("src/sharedTest/java")
     getByName("androidTest").java.srcDir("src/sharedTest/java")
   }
@@ -252,28 +298,6 @@ android {
     includeInBundle = true
   }
 }
-
-// DestinedFX Bot robot icon: exact owner artwork stored as text (base64) in
-// icon-assets/ and decoded into generated resources at build time, so the
-// launcher/adaptive/splash/in-app icon is the robot with no golden emblem.
-val decodeRobotIcon by tasks.registering {
-  val inputDir = layout.projectDirectory.dir("icon-assets")
-  val outputDir = layout.buildDirectory.dir("generated/robotIconRes")
-  inputs.dir(inputDir)
-  outputs.dir(outputDir)
-  doLast {
-    val outRoot = outputDir.get().asFile
-    outRoot.deleteRecursively()
-    inputDir.asFile.listFiles { f -> f.name.endsWith(".b64") }?.sortedBy { it.name }?.forEach { file ->
-      val targetName = file.name.removeSuffix(".b64")
-      val (resDir, fileName) = targetName.split("__", limit = 2)
-      val target = outRoot.resolve(resDir).resolve(fileName)
-      target.parentFile.mkdirs()
-      target.writeBytes(java.util.Base64.getMimeDecoder().decode(file.readText()))
-    }
-  }
-}
-tasks.named("preBuild") { dependsOn(decodeRobotIcon) }
 
 chaquopy {
   defaultConfig {
