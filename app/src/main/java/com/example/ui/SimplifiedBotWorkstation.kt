@@ -591,7 +591,7 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                     )
                     val minutes = ((lease.expiresAtMs - now + 59_999L) / 60_000L).coerceAtLeast(1L)
                     manager?.notify(reminderKey.hashCode(), androidx.core.app.NotificationCompat.Builder(context, channelId)
-                        .setSmallIcon(com.example.R.drawable.ic_stat_destinedfx)
+                        .setSmallIcon(com.example.R.drawable.ic_launcher_foreground)
                         .setContentTitle("DestinedFX · LIVE renewal")
                         .setContentText("${lease.identity.broker}: $minutes min left. Tap to renew.")
                         .setContentIntent(openApp).setAutoCancel(true)
@@ -963,7 +963,10 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         if (!client.hasPairing()) return "Sign in to your MT5 account first."
         val snapshot = mt5Snapshot
         if (snapshot == null || !snapshot.connected || !snapshot.terminalOnline) {
-            return "Reconnecting… try again in a few seconds."
+            return "Not connected: " + com.example.data.trade.maskedMt5ErrorDetail(
+                snapshot?.connectionErrorCode?.ifBlank { snapshot.connectionWarning }
+                    ?: snapshot?.connectionWarning.orEmpty()
+            ).ifBlank { "no fresh terminal state" } + ". Try again in a few seconds."
         }
         val command = if (action == "CONTINUE") "RESUME" else action
         // Duplicate-START + LIVE typed-confirmation gate, enforced here so it
@@ -1149,18 +1152,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     // (that would just resend the password): wrong
                                     // credentials, a server missing from the terminal
                                     // server list, disabled account.
-                                    val credentialFailure = raw.contains("WRONG_CREDENTIALS", true) ||
-                                        raw.contains("INVALID_ACCOUNT", true) ||
-                                        raw.contains("SERVER_NOT_FOUND", true) ||
-                                        raw.contains("ACCOUNT_DISABLED", true) ||
-                                        raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ||
-                                        (first is MT5RemoteBridgeClient.BridgeHttpException && first.status in setOf(400, 401, 403, 409, 422))
-                                    val recovering = !credentialFailure && (raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) ||
-                                        raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
-                                        raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
-                                        first is MT5RemoteBridgeClient.BridgeHttpException)
+                                    val recovering = mt5LoginRetryable(first)
                                     if (!recovering) throw first
-                                    message = "Reconnecting… terminal is recovering, signing you in automatically."
+                                    message = "Sign-in service did not answer (" +
+                                        com.example.data.trade.maskedMt5ErrorDetail(raw).take(80) +
+                                        "). Retrying once automatically…"
                                     delay(2_000L)
                                     // Fresh client forces rediscovery: a stale/blocked
                                     // tunnel URL must not strand sign-in on retry.
@@ -1208,7 +1204,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     message = friendlyMt5LoginError(
                                         IllegalStateException(
                                             snapshot.connectionErrorCode.ifBlank {
-                                                snapshot.connectionWarning
+                                                snapshot.connectionWarning.ifBlank {
+                                                    "NO_ERROR_DETAIL"
+                                                }
                                             } + " " + snapshot.connectionWarning
                                         ),
                                         brand = brand, server = typedServer, mode = mode,
@@ -1420,12 +1418,33 @@ internal fun cleanBotCommandError(detail: String, command: String): String {
 }
 
 /**
- * Exact, human, masked sign-in error. Definitive terminal answers keep
- * their exact meaning (SERVER_NOT_FOUND is the wrong exact server or
- * Demo/Live mode for this account, said plainly with the exact server
- * name — never dressed up as "reconnecting" or success, and never an
- * external file/upload step: everything happens inside this app);
- * login IDs and other credential-shaped detail are masked out.
+ * True only for a transient transport failure worth one automatic retry
+ * (which resends the password): service unreachable/offline, a gateway
+ * 502/503/504, or a socket timeout. Definitive answers (credentials,
+ * server, platform, account state) and configuration/management errors
+ * are never retried — retrying cannot fix them and only resends the
+ * password. Previously any BridgeHttpException was retried and then
+ * collapsed to a generic "Reconnecting…" message.
+ */
+internal fun mt5LoginRetryable(failure: Throwable): Boolean {
+    val raw = failure.message.orEmpty()
+    if (failure is MT5RemoteBridgeClient.BridgeHttpException) {
+        return failure.status in setOf(502, 503, 504) &&
+            listOf("BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE", "HOST_STATUS_UNAVAILABLE")
+                .any { raw.contains(it, true) }
+    }
+    return listOf("BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE")
+        .any { raw.contains(it, true) } ||
+        failure is java.net.SocketTimeoutException ||
+        failure is java.io.InterruptedIOException
+}
+
+/**
+ * Exact, human, masked sign-in error. Every known code keeps its exact
+ * meaning and code; unknown detail is shown masked (login IDs become
+ * bullets). Nothing is dressed up as a generic "Reconnecting…" — that
+ * hid the true Deriv-Demo failure cause. "MT5 said" is used only for a
+ * genuine terminal detail with no known code.
  */
 internal fun friendlyMt5LoginError(
     failure: Throwable,
@@ -1435,54 +1454,107 @@ internal fun friendlyMt5LoginError(
 ): String {
     val raw = failure.message.orEmpty()
     val broker = com.example.ui.bot.mt5BotBrokerName(brand.ifBlank { "MT5" })
+    val modeName = if (mode.uppercase() == "LIVE") "Live" else "Demo"
     val exactServer = server.trim().takeIf {
         it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))
     }
     val onServer = exactServer?.let { " $it" }.orEmpty()
+    val http = (failure as? MT5RemoteBridgeClient.BridgeHttpException)?.status
+    fun code(name: String) = raw.contains(name, true)
     return when {
-        raw.contains("SERVER_NOT_FOUND", true) ||
-            raw.contains("could not find the requested server", true) ->
+        code("PLATFORM_MT4_UNSUPPORTED") ->
+            com.example.ui.bot.mt5PlatformBlockMessage(brand, server)
+        code("SERVER_NOT_FOUND") || code("could not find the requested server") ->
             "Server not found:$onServer is not the exact server for this " +
-                "$broker ${if (mode.uppercase() == "LIVE") "Live" else "Demo"} account. " +
+                "$broker $modeName account. " +
                 "Check the exact server and Demo/Live mode from your $broker " +
                 "account, then tap SIGN IN again. You are not signed in."
-        raw.contains("WRONG_CREDENTIALS", true) || raw.contains("INVALID_ACCOUNT", true) ||
-            raw.contains("INVALID_LOGIN", true) || raw.contains("AUTH_FAILED", true) ->
+        code("WRONG_CREDENTIALS") || code("INVALID_ACCOUNT") ||
+            code("INVALID_LOGIN") || code("AUTH_FAILED") ->
             "Password not matched. Check your login ID, password and server, then try again."
-        raw.contains("ACCOUNT_DISABLED", true) ->
+        code("ACCOUNT_DISABLED") ->
             "$broker reported this account as disabled. Check the account in your $broker area, then try again."
-        raw.contains("NO_CONNECTION", true) ->
+        code("NO_CONNECTION") ->
             "Terminal could not connect to $broker$onServer. Check the exact server and mode, then tap SIGN IN again. You are not signed in."
-        raw.contains("ACCOUNT_OR_SERVER_MISMATCH", true) ->
+        code("ACCOUNT_OR_SERVER_MISMATCH") || code("MT5_ACCOUNT_PROFILE_MISMATCH") ||
+            code("TERMINAL_IDENTITY_MISMATCH") ->
             "Terminal account or server did not match this $broker sign-in. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
-        raw.contains("ACCOUNT_MODE_UNVERIFIED", true) ->
+        code("ACCOUNT_MODE_UNVERIFIED") ->
             "Terminal could not verify whether this account is Demo or Live. Check the mode and exact server, then try again."
-        raw.contains("TERMINAL_VERSION_UNSUPPORTED", true) ->
+        code("TERMINAL_VERSION_UNSUPPORTED") ->
             "The terminal or $broker version is unsupported for this sign-in. You are not signed in."
-        raw.contains("LOGIN_FAILED_UNCLASSIFIED", true) ->
+        code("LOGIN_FAILED_UNCLASSIFIED") ->
             "$broker sign-in failed on the terminal for an unclassified reason. " +
                 "Check login ID, password, mode and exact server$onServer, then try again. You are not signed in."
-        raw.contains("PAIRING_TERMINAL_ALREADY_ACTIVE", true) ->
+        code("PAIRING_TERMINAL_ALREADY_ACTIVE") || code("TERMINAL_BUSY") ->
             "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
-        raw.contains("identity", true) || raw.contains("mismatch", true) ->
-            "Terminal is signed in to a different account. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
-        raw.contains("INVALID_RESPONSE", true) || raw.contains("MANAGEMENT_", true) || raw.contains("MANAGEMENT_API_ORIGIN", true) || raw.contains("not configured in this APK", true) || raw.contains("BRIDGE_UNREACHABLE", true) || raw.contains("MAIN_BRIDGE_OFFLINE", true) ||
-            raw.contains("SERVICE_CONFIGURATION_NOT_READY", true) ||
-            raw.contains("CONFIGURATION_REQUIRED", true) ||
-            raw.contains("PER_USER_TERMINAL_ISOLATION", true) ||
-            failure is MT5RemoteBridgeClient.BridgeHttpException ->
-            "Reconnecting… check your internet and tap SIGN IN again."
-        raw.contains("timeout", true) || raw.contains("timed out", true) ->
-            "Terminal did not answer in time. It is recovering — tap SIGN IN again, it reconnects automatically."
-        raw.contains("server", true) -> "Wrong server. Choose the exact server for your broker and Demo/Live mode."
-        raw.contains("terminal", true) || raw.contains("not connected", true) ||
-            raw.contains("offline", true) ->
-            "MT5 terminal is reconnecting. Wait a few seconds and tap SIGN IN again."
-        raw.contains("mode", true) ->
-            "Demo/Live mode does not match this account. Check the mode and server, then try again."
+        code("PAIRING_MIGRATION_PENDING") ->
+            "Previous MT5 terminal is still shutting down. Wait for cleanup to finish, then tap SIGN IN again. You are not signed in."
+        code("PAIRING_MIGRATION_FAILED") || code("PAIRING_MIGRATION_UNVERIFIED") ||
+            code("PAIRING_MIGRATION_STATUS_UNKNOWN") ->
+            "Previous MT5 terminal shutdown could not be verified, so sign-in was not sent. " +
+                "Wait a minute and tap SIGN IN again. You are not signed in."
+        code("MT5_TERMINAL_OFFLINE") || code("TERMINAL_OFFLINE") ->
+            "MT5 terminal is offline for this $broker $modeName account (no fresh terminal heartbeat). " +
+                "Wait for the terminal to recover, then tap SIGN IN again. You are not signed in."
+        code("MT5_HEARTBEAT_STALE") || code("TERMINAL_HEARTBEAT_STALE") ->
+            "MT5 terminal heartbeat is stale for this $broker $modeName account. " +
+                "Wait a few seconds, then tap SIGN IN again. You are not signed in."
+        code("MT5_TERMINAL_DISCONNECTED") ->
+            "MT5 terminal reports disconnected from $broker$onServer. Check the exact server and mode, then tap SIGN IN again. You are not signed in."
+        code("MT5_BROKER_IDENTITY_UNVERIFIED") ->
+            "Broker company/server identity did not pass validation for $broker$onServer. " +
+                "Check the exact server from your $broker account, then try again. You are not signed in."
+        code("MT5_ACCOUNT_IDENTITY_UNVERIFIED") ->
+            "Broker account identity is not verified for this $broker $modeName sign-in. " +
+                "Check login ID, mode and exact server$onServer, then try again. You are not signed in."
+        code("ACCOUNT_BALANCE_UNAVAILABLE") ->
+            "Signed in to $broker$onServer, but balance/equity is missing or zero, so trading is blocked. " +
+                "Check the account in your $broker area."
+        code("ACCOUNT_FINANCIAL_SNAPSHOT_UNAVAILABLE") ->
+            "Signed in to $broker$onServer, but balance/equity/margin data is incomplete, so trading is blocked."
+        code("TERMINAL_AUTH_TIMEOUT") ->
+            "Terminal did not authenticate this $broker $modeName account in time. Tap SIGN IN again. You are not signed in."
+        code("TERMINAL_LAUNCH_FAILED") || code("terminal_launch_failed") ->
+            "MT5 terminal failed to launch for this sign-in. Wait a minute, then tap SIGN IN again. You are not signed in."
+        code("EA_OFFLINE") ->
+            "MT5 terminal is up but its trading component is offline, so sign-in cannot be verified yet. " +
+                "Wait a few seconds, then tap SIGN IN again. You are not signed in."
+        code("ALGO_TRADING_DISABLED") ->
+            "Algorithmic trading is disabled in the MT5 terminal, so the bot cannot trade this account yet."
+        code("WEBREQUEST_NOT_ALLOWED") ->
+            "MT5 terminal WebRequest allowlist is not configured, so sign-in cannot be verified yet. You are not signed in."
+        code("HOST_SHUTDOWN_PENDING") ->
+            "Terminal host is restarting. Wait a few seconds, then tap SIGN IN again. You are not signed in."
+        code("BRIDGE_UNREACHABLE") || code("MAIN_BRIDGE_OFFLINE") || code("HOST_STATUS_UNAVAILABLE") ->
+            "Sign-in service unreachable for $broker $modeName$onServer" +
+                (http?.let { " (HTTP $it)" }.orEmpty()) +
+                ": " + com.example.data.trade.maskedMt5ErrorDetail(raw).take(100) +
+                ". Check your internet, then tap SIGN IN again. You are not signed in."
+        code("SERVICE_CONFIGURATION_NOT_READY") || code("CONFIGURATION_REQUIRED") ||
+            code("PER_USER_TERMINAL_ISOLATION") || code("MANAGEMENT_API_ORIGIN") ||
+            code("not configured in this APK") || code("INVALID_RESPONSE") ||
+            code("MANAGEMENT_SIGN_IN_REQUIRED") || code("MANAGEMENT_IDENTITY") ->
+            "Sign-in service is not ready for $broker $modeName" +
+                (http?.let { " (HTTP $it)" }.orEmpty()) +
+                ": " + com.example.data.trade.maskedMt5ErrorDetail(raw).take(100) +
+                ". Your password was not accepted; tap SIGN IN again in a minute. You are not signed in."
+        code("NO_ERROR_DETAIL") ->
+            "Sign-in did not complete for $broker $modeName$onServer and the terminal returned no error detail. " +
+                "Tap SIGN IN again; if it repeats, switch account and sign in fresh. You are not signed in."
+        failure is MT5RemoteBridgeClient.BridgeHttpException ->
+            "Sign-in failed for $broker $modeName$onServer (HTTP ${failure.status}): " +
+                com.example.data.trade.maskedMt5ErrorDetail(raw).take(100) +
+                ". You are not signed in."
+        code("timeout") || code("timed out") ||
+            failure is java.net.SocketTimeoutException ->
+            "Terminal did not answer in time for $broker $modeName$onServer. " +
+                "Tap SIGN IN again. You are not signed in."
         raw.isNotBlank() ->
             "MT5 said: " + com.example.data.trade.maskedMt5ErrorDetail(raw)
-        else -> "MT5 terminal gave no answer. It is reconnecting — tap SIGN IN again."
+        else ->
+            "Sign-in did not complete for $broker $modeName$onServer and no error detail was returned. " +
+                "Tap SIGN IN again. You are not signed in."
     }
 }
 

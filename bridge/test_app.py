@@ -1132,6 +1132,34 @@ def test_app_login_alias_attempts_owner_supplied_fbs_and_deriv_servers(monkeypat
     })
     assert invalid.status_code == 422
 
+def test_app_login_rejects_fbs_mt4_server_exactly_without_storing(monkeypatch):
+    managed_env(monkeypatch)
+    p, ah = managed_pair(subject='fixture-fbs-mt4', tenant='fixture-fbs-mt4')
+    for server in ('FBS-Real-5', 'FBSTradingSeychelles-Real-7', 'FBS-Real-11'):
+        response = client.post('/v1/app/login', headers=ah, json={
+            'login': '99881', 'server': server, 'password': 'fixture-secret',
+            'access_type': 'MASTER', 'account_mode': 'LIVE',
+            'broker_brand': 'FBS', 'consent': True,
+        })
+        assert response.status_code == 422, server
+        detail = response.json()['detail']
+        assert detail['code'] == 'PLATFORM_MT4_UNSUPPORTED'
+        assert server in detail['message']
+        assert 'MT4 account cannot sign in' in detail['message']
+        assert 'fixture-secret' not in response.text
+    # Nothing was enrolled/queued for the MT4 attempts.
+    state = client.get('/v1/app/state', headers=ah).json()
+    managed = state.get('managed_execution') or {}
+    assert managed.get('requested_server') in ('', None)
+    # The MT5 live server for the same broker still enrols (read-only
+    # enrolment here; no live trade is placed by sign-in).
+    ok = client.post('/v1/app/login', headers=ah, json={
+        'login': '99881', 'server': 'FBS-Real', 'password': 'fixture-secret',
+        'access_type': 'MASTER', 'account_mode': 'LIVE',
+        'broker_brand': 'FBS', 'consent': True,
+    })
+    assert ok.status_code == 202
+
 
 def test_mt5_journal_reason_and_exact_failure_code_are_returned_to_owner(monkeypatch):
     managed_env(monkeypatch)

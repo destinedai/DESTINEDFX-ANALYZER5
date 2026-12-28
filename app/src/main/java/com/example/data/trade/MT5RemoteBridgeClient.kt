@@ -9,6 +9,7 @@ import com.example.data.broker.ModeAccountIdentity
 import com.example.data.broker.ModePath
 import com.example.data.broker.AccountMode
 import com.example.data.broker.HostProfile
+import com.example.data.broker.Mt5ServerCatalog
 import com.example.data.broker.ModeReadOnlyVerification
 import com.destinedfx.core.strategy.StrategyRegistry
 import kotlinx.coroutines.Dispatchers
@@ -779,6 +780,13 @@ class MT5RemoteBridgeClient(
             "Exact broker server is required; spaces and :port suffixes are not allowed."
         }
         require(password.isNotBlank()) { "Broker password is required." }
+        // Platform gate, before any network/password use: the terminal is
+        // MT5, so an MT4-only server (e.g. FBS-Real-5) can never sign in.
+        require(!Mt5ServerCatalog.isMt4OnlyServer(brokerBrand, exactServer)) {
+            "PLATFORM_MT4_UNSUPPORTED: $exactServer is an MT4 server and the " +
+                "DestinedFX terminal is MT5; an MT4 account cannot sign in here. " +
+                "Use an MT5 account and its exact server. Password was not sent."
+        }
 
         // Never bypass the Bridge login POST just because the terminal is
         // already authorized: that skipped password verification (wrong
