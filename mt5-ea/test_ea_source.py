@@ -219,7 +219,8 @@ def test_trade_report_fields_come_from_ea_owned_broker_history():
     assert "conversionDistance=MathMin(1.0,entry*0.1)" in source
     assert "entryCommission*share" in source
     assert "MathAbs(entryVolume-positionExitVolume-openVolume)<=tolerance" in source
-    assert "emitted<30" in source
+    assert "emitted<100" in source  # history scope BOT_MANAGED_MAGIC_90D_MAX100
+    assert "BOT_MANAGED_MAGIC_90D_MAX100" in source
     assert r'\"commission\":null' in source
     assert "closeSwap+entrySwap*share" in source
 
@@ -629,7 +630,12 @@ def test_ea_requires_internal_enable_and_real_terminal_flags():
     # STOPPED); internal enable still gates START/RESUME in the command path.
     assert "bool eaTradeAllowed=terminalTradeAllowed&&mqlTradeAllowed;" in claim
     assert "bool tradeAllowed=connected&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&modeMatch&&g_configValid;" in claim
-    assert "g_tradingEnabled&&terminalTradeAllowed&&mqlTradeAllowed&&accountTradeAllowed&&accountTradeExpert&&(action==\"START\"||action==\"RESUME\")" in source
+    # START/RESUME file path: FileStartReady checks identity, all four trade
+    # permissions, balance, LIVE lease, candle depth and daily risk before
+    # g_tradingEnabled/g_state=RUNNING are set.
+    assert "bool FileStartReady" in source
+    assert "!TerminalInfoInteger(TERMINAL_CONNECTED)||!MQLInfoInteger(MQL_TRADE_ALLOWED)" in source
+    assert "START without validated config rejected" in source
     assert '\\"trading_enabled\\":%s' in claim
     assert '\\"terminal_trade_allowed\\":%s' in claim
     assert '\\"mql_trade_allowed\\":%s' in claim
@@ -642,7 +648,7 @@ def test_ea_requires_internal_enable_and_real_terminal_flags():
     assert "bool modeMatch=ClaimModeMatches();" in claim
     assert "string actualMode=ClaimActualMode();" in claim
     assert 'action=="ENABLE_TRADING"' in source
-    assert "g_tradingEnabled=(requested!=\"false\")" in source
+    assert "g_tradingEnabled=true;g_state=\"RUNNING\"" in source  # only after FileStartReady
     assert "FileDelete(InpFileCommand)" in source
 
 
@@ -740,13 +746,14 @@ def test_aplus_ranking_engine():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     for concept in ["APLUS_THRESHOLD 80.0","APLUS_RISK_PERCENT 0.5","APLUS_MAX_OPEN 1",
                     "APLUS_MAX_TRADES_DAY 3","APLUS_DAILY_STOP_PERCENT 1.5",
-                    '"XAUUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","USDCHF"',
+                    '"XAUUSD","XAGUSD","EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","EURGBP","EURJPY","GBPJPY","BTCUSD","ETHUSD","US30","US100","SPX500"',
                     "AplusStrength","AplusHtfBias","AplusSessionOk","AplusSpreadRatio",
                     "Scanning — no A+ setup","BRAIN_SCAN","BRAIN_TRIGGER","BRAIN_ORDER",
                     "AplusScannerJson","Daily stop: 2 losses","TRADE_RETCODE_REQUOTE"]:
         assert concept in source, concept
-    # exotics/crypto/indices no longer seeded into AUTO scan
-    assert '"BTCUSD","ETHUSD"' not in source
+    # locked 17 universe includes crypto/indices, terminal-resolved
+    assert '"BTCUSD","ETHUSD"' in source
+    assert "APLUS_UNIVERSE[17]" in source
     assert '"USDMXN","USDZAR"' not in source
 
 def test_institutional_market_brain():

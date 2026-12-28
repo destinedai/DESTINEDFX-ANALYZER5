@@ -220,11 +220,20 @@ def test_ea_command_writes_command_file(monkeypatch, tmp_path):
     response = client.post(
         "/v1/host/ea-command",
         headers={"X-DestinedFX-Host-Token": HOST_TOKEN},
-        json={"profile": "DERIV_DEMO", "command": {"action": "PING"}},
+        json={"profile": "DERIV_DEMO", "command": {"action": "PAUSE"}},
     )
     assert response.status_code == 200
     assert response.json()["accepted"] is True
-    assert json.loads(command_path.read_text(encoding="utf-8")) == {"action": "PING"}
+    written = json.loads(command_path.read_text(encoding="utf-8"))
+    assert written["action"] == "PAUSE"
+    assert written["issued_at"] > 0 and written["request_id"]
+    # Opening/destructive actions must not bypass the gated app route.
+    blocked = client.post(
+        "/v1/host/ea-command",
+        headers={"X-DestinedFX-Host-Token": HOST_TOKEN},
+        json={"profile": "DERIV_DEMO", "command": {"action": "PLACE_MARKET_ORDER", "config": {}}},
+    )
+    assert blocked.status_code == 422
 
 
 def test_claim_exposes_ea_state_positions_and_deals(tmp_path):

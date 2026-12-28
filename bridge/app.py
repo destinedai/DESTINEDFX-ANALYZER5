@@ -4814,8 +4814,8 @@ def state(authorization:str|None=Header(default=None)):
                                      'account_mode':claim.get('account_mode') or claim.get('mode'),
                                      'balance':claim.get('balance'),'equity':claim.get('equity'),
                                      'margin':claim.get('margin') if claim.get('margin') is not None else 0,'free_margin':claim.get('free_margin') if claim.get('free_margin') is not None else claim.get('equity'),'margin_level':claim.get('margin_level'),'leverage':claim.get('leverage'),'profit_today':claim.get('profit')},'sizing':claim.get('sizing') or {},
-                          'configuration':{},'last_signal':None,'last_error':claim.get('last_error') or '',
-                          'open_positions':claim.get('positions') or [],'active_orders':[],'closed_deals':claim.get('closed_deals') or [],
+                          'configuration':{'symbols':claim.get('symbols') or [],'risk_percent':claim.get('risk_percent'),'max_concurrent_positions':claim.get('max_concurrent_positions') or 0},'last_signal':None,'last_error':claim.get('last_error') or '',
+                          'open_positions':claim.get('positions') or [],'active_orders':claim.get('orders') or [],'closed_deals':claim.get('closed_deals') or [],'history_scope':claim.get('history_scope') or 'BOT_MANAGED_MAGIC_90D_MAX100','managed_positions':claim.get('managed_positions') or 0,'live_lease_valid':bool(claim.get('live_lease_valid')),
                           'news_verdict':{'status':'UNKNOWN','detail':'NEWS UNKNOWN: file-claim heartbeat'},
                           'active_chart_symbol':'','active_chart_timeframe':'M15',
                           'broker_quotes':claim.get('broker_quotes') or [],'broker_candles':[],'scanner':claim.get('scanner') or {}}
@@ -4883,7 +4883,7 @@ def state(authorization:str|None=Header(default=None)):
             'code':'ACCOUNT_BALANCE_UNAVAILABLE',
             'message':'The authenticated terminal did not provide a finite positive balance and equity snapshot; quote display may continue, but order execution remains blocked.'
         }
-    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS,'sizing':beat.get('sizing') or {} if online else {},'scanner':beat.get('scanner') or {} if online else {},'wait_reason':(beat.get('scanner') or {}).get('reason','') if online else ''}
+    result={'pairing_id':p['id'],'management_identity_bound':bool(p['owner_subject'] and p['owner_tenant']),'host_profile':HOST_PROFILE,'idle_timeout_seconds':HOST_IDLE_TIMEOUT_SECONDS,'host_started_at_epoch_seconds':HOST_STARTED_AT_EPOCH_SECONDS,**host_lifecycle_state(),'engine_idle_status':engine_idle_status,'engine_idle_timeout_seconds':engine_idle_timeout_seconds,'engine_idle_remaining_seconds':engine_idle_remaining_seconds,'pairing_status':'PAIRED' if p['consumed'] else 'PAIRING','terminal_online':online,'heartbeat_age_seconds':age,'heartbeat_stale_seconds':STALE,'ea_state':beat['state'] if online else 'OFFLINE','terminal_connected':beat['terminal_connected'] if online else False,'trade_allowed':beat['trade_allowed'] if online else False,'account':beat['account'] if online else None,'account_balance_available':account_balance_available,'connection_error':connection_error,'execution_storage_durable':durable_execution_enabled(),'account_identity_verified':identity_verified,'broker_identity_verified':broker_identity_verified if m else False,'configuration':beat['configuration'] if online else {},'risk_controls':risk_controls,'news_verdict':beat.get('news_verdict',{'status':'UNKNOWN','detail':'NEWS UNKNOWN: authenticated verdict unavailable'}) if online else {'status':'UNKNOWN','detail':'NEWS UNKNOWN: terminal heartbeat unavailable'},'last_signal':beat['last_signal'] if online else None,'last_error':beat['last_error'] if online else ('Terminal heartbeat is stale or missing' if p['heartbeat'] else ''),'open_positions':beat['open_positions'] if online else None,'active_orders':beat.get('active_orders',[]) if online else None,'closed_deals':beat['closed_deals'] if online else None,'history_scope':beat.get('history_scope','BOT_MANAGED_MAGIC_90D_MAX100') if online else None,'managed_positions':beat.get('managed_positions') if online else None,'live_lease_valid':bool(beat.get('live_lease_valid')) if online else False,'last_heartbeat_at':beat['timestamp'] if beat else None,'last_command':last_command,'broker_quotes':broker_quotes,'broker_candles':broker_candles,'active_chart_symbol':safe_terminal_chart_symbol(beat.get('active_chart_symbol')) if terminal_data_verified else '', 'active_chart_timeframe':safe_terminal_chart_timeframe(beat.get('active_chart_timeframe')) if terminal_data_verified else '', 'broker_quote_stale_ms':BROKER_QUOTE_MAX_AGE_MS,'sizing':beat.get('sizing') or {} if online else {},'scanner':beat.get('scanner') or {} if online else {},'wait_reason':(beat.get('scanner') or {}).get('reason','') if online else ''}
     if managed is not None: result['managed_execution']=managed
     return result
 
@@ -5237,6 +5237,14 @@ def host_ea_command(body: dict, request: Request,
     if parts is None or not isinstance(command, dict) or not command:
         raise HTTPException(422, detail={'code': 'COMMAND_INVALID', 'message': 'A supported profile and a command object are required'})
     check_json(command)
+    # Host loopback route must not bypass the app order gates: opening and
+    # destructive actions go through /v1/app/commands validation + LIVE
+    # lease. Only state controls are accepted here.
+    if str(command.get('action','')).upper() not in ('START','STOP','PAUSE','RESUME','EMERGENCY_STOP'):
+        raise HTTPException(422, detail={'code': 'HOST_COMMAND_ACTION_BLOCKED',
+            'message': 'Opening/close/tighten actions must use the gated app command route'})
+    command.setdefault('issued_at', int(time.time()))
+    command.setdefault('request_id', str(uuid.uuid4()))
     key = parts[0] + '_' + parts[1]
     profile = next((p for p in file_bridge.load_profiles(_FILE_BRIDGE_PROFILE_PATH) if p['profile'] == key), None)
     if not profile or not profile.get('command_path'):
@@ -6197,9 +6205,158 @@ def _require_file_live_authorization(p,m,claim,login,server):
     if not ok:
         raise HTTPException(409,detail={'code':'LIVE_AUTHORIZATION_REQUIRED','message':'Type CONFIRM REAL TRADE for this exact LIVE account before START or opening an order'})
 
+def _conveyed_live_lease(p,login,server):
+    """Lease fields for the EA file command, only when the server lease is
+    currently valid and bound to this exact login/server; else zeros so
+    the EA clears any stale lease (fail closed)."""
+    ok=(p['live_authorized_until'] is not None and p['live_authorized_until']>time.time()
+        and str(p['live_authorized_login'])==str(login)
+        and str(p['live_authorized_server'])==str(server))
+    if not ok:
+        return {'live_authorized_until':0,'live_authorized_login':'','live_authorized_server':''}
+    return {'live_authorized_until':int(p['live_authorized_until']),
+            'live_authorized_login':str(login),'live_authorized_server':str(server)}
+
+def _validate_file_position_command(x,claim,login,server,mode):
+    """Mirror the HTTP Place/close/tighten gates on the file-bridge route
+    using the fresh claim. Returns the normalized config written to the EA.
+    Magic scope: only Bot-owned (managed_by_ea) positions/orders."""
+    cfg=x.config
+    if not isinstance(cfg,dict):
+        raise HTTPException(422,'Invalid command config')
+    if (str(cfg.get('account_login',''))!=str(login) or str(cfg.get('account_server',''))!=str(server)
+            or str(cfg.get('account_mode','')).upper()!=mode):
+        raise HTTPException(409,detail={'code':'FILE_COMMAND_ACCOUNT_MISMATCH',
+            'message':'Command account/server/mode does not match the fresh terminal claim'})
+    def finite_positive(v):
+        return isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(float(v)) and float(v)>0
+    positions=[q for q in (claim.get('positions') or []) if isinstance(q,dict)]
+    managed=[q for q in positions if q.get('managed_by_ea') is True]
+    quotes={q.get('symbol'):q for q in (claim.get('broker_quotes') or []) if isinstance(q,dict)}
+    expiry=int(time.time())+20
+    base={'account_login':str(login),'account_server':str(server),'account_mode':mode,
+          'expires_at_epoch':expiry}
+    if x.action=='PLACE_MARKET_ORDER':
+        symbol=cfg.get('symbol'); side=str(cfg.get('side','')).upper()
+        if not isinstance(symbol,str) or not symbol or len(symbol)>64 or side not in ('BUY','SELL'):
+            raise HTTPException(422,'A valid broker symbol and side are required')
+        configured=claim.get('symbols') or []
+        if symbol not in configured:
+            raise HTTPException(409,detail={'code':'FILE_ORDER_SYMBOL_NOT_CONFIGURED',
+                'message':'Order symbol is not a terminal-resolved locked-universe symbol in the EA claim'})
+        for field in ('risk_percent','requested_volume','stop_loss','take_profit','expected_bid','expected_ask'):
+            if not finite_positive(cfg.get(field)):
+                raise HTTPException(422,f'{field} must be finite and positive')
+        cap=claim.get('risk_percent')
+        if not finite_positive(cap) or float(cfg['risk_percent'])>min(1.0,float(cap))+1e-9:
+            raise HTTPException(422,'Requested risk exceeds the EA-configured per-trade cap')
+        sizing=claim.get('sizing') if isinstance(claim.get('sizing'),dict) else {}
+        vol_cap=sizing.get('volume_cap')
+        if float(cfg['requested_volume'])<0.01 or (finite_positive(vol_cap) and float(cfg['requested_volume'])>float(vol_cap)+1e-9):
+            raise HTTPException(422,'Requested volume is below 0.01 or exceeds the EA volume ceiling')
+        quote=quotes.get(symbol)
+        stamp=cfg.get('quote_timestamp_ms')
+        if (not quote or isinstance(stamp,bool) or not isinstance(stamp,int)
+                or quote.get('timestamp_ms')!=stamp
+                or abs(float(cfg['expected_bid'])-float(quote.get('bid',0)))>1e-9
+                or abs(float(cfg['expected_ask'])-float(quote.get('ask',0)))>1e-9):
+            raise HTTPException(409,detail={'code':'FILE_ORDER_QUOTE_CHANGED',
+                'message':'Submitted quote is not the exact fresh quote in the terminal claim'})
+        bid,ask=float(quote['bid']),float(quote['ask'])
+        if side=='BUY' and not (float(cfg['stop_loss'])<ask<float(cfg['take_profit'])):
+            raise HTTPException(422,'BUY protection must satisfy stop-loss < ask < take-profit')
+        if side=='SELL' and not (float(cfg['take_profit'])<bid<float(cfg['stop_loss'])):
+            raise HTTPException(422,'SELL protection must satisfy take-profit < bid < stop-loss')
+        max_concurrent=claim.get('max_concurrent_positions') or 0
+        if max_concurrent and len(managed)>=int(max_concurrent):
+            raise HTTPException(409,'Bot concurrent-position limit already reached')
+        return {**base,'symbol':symbol,'side':side,'risk_percent':float(cfg['risk_percent']),
+                'requested_volume':float(cfg['requested_volume']),
+                'stop_loss':float(cfg['stop_loss']),'take_profit':float(cfg['take_profit']),
+                'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp}
+    if x.action=='TIGHTEN_POSITION_SL':
+        ticket=snapshot_ticket(cfg.get('ticket')); position_id=snapshot_ticket(cfg.get('position_id'))
+        if not ticket or not position_id:
+            raise HTTPException(422,'Canonical ticket and position_id are required')
+        matches=[q for q in managed if snapshot_ticket(q.get('ticket'))==ticket
+                 and snapshot_ticket(q.get('position_id'))==position_id]
+        if len(matches)!=1:
+            raise HTTPException(409,detail={'code':'FILE_TIGHTEN_NOT_BOT_OWNED',
+                'message':'Exact Bot-owned position is not present in the fresh claim (magic scope)'})
+        pos=matches[0]; symbol=pos.get('symbol'); direction=str(pos.get('direction','')).upper()
+        if cfg.get('symbol')!=symbol or str(cfg.get('direction','')).upper()!=direction:
+            raise HTTPException(409,'Position symbol/direction changed; refresh before editing')
+        expected=cfg.get('expected_stop_loss'); new_stop=cfg.get('new_stop_loss')
+        if not (isinstance(expected,(int,float)) and not isinstance(expected,bool)
+                and math.isfinite(float(expected)) and float(expected)>=0) or not finite_positive(new_stop):
+            raise HTTPException(422,'Stop prices must be finite; new stop positive')
+        if abs(float(expected)-float(pos.get('stop_loss') or 0))>1e-9:
+            raise HTTPException(409,'Position SL changed since review; refresh before editing')
+        quote=quotes.get(symbol); stamp=cfg.get('quote_timestamp_ms')
+        if (not quote or isinstance(stamp,bool) or not isinstance(stamp,int)
+                or quote.get('timestamp_ms')!=stamp
+                or not finite_positive(cfg.get('expected_bid')) or not finite_positive(cfg.get('expected_ask'))
+                or abs(float(cfg['expected_bid'])-float(quote.get('bid',0)))>1e-9
+                or abs(float(cfg['expected_ask'])-float(quote.get('ask',0)))>1e-9):
+            raise HTTPException(409,'Position quote changed or stale; refresh before editing SL')
+        bid,ask=float(quote['bid']),float(quote['ask'])
+        tighter=(direction=='BUY' and (float(expected)<=0 or float(new_stop)>float(expected)) and float(new_stop)<bid) or \
+                (direction=='SELL' and (float(expected)<=0 or float(new_stop)<float(expected)) and float(new_stop)>ask)
+        if not tighter:
+            raise HTTPException(422,detail={'code':'POSITION_STOP_MUST_TIGHTEN',
+                'message':'Only a strictly tighter stop on the broker-valid side is allowed; widening/removing is blocked'})
+        return {**base,'ticket':ticket,'position_id':position_id,'symbol':symbol,'direction':direction,
+                'expected_stop_loss':float(expected),'new_stop_loss':float(new_stop),
+                'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp}
+    if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL','CANCEL_PENDING_SELECTED','CANCEL_EA_PENDING'):
+        supplied=cfg.get('tickets')
+        if x.action=='CANCEL_EA_PENDING':
+            orders=[o for o in (claim.get('orders') or []) if isinstance(o,dict) and o.get('managed_by_ea') is True]
+            tickets=[snapshot_ticket(o.get('ticket')) for o in orders]
+            if not tickets or any(not t for t in tickets):
+                raise HTTPException(409,'No Bot-owned pending orders in the fresh claim')
+            return {**base,'tickets':tickets}
+        if not isinstance(supplied,list) or not supplied or any(not isinstance(t,str) for t in supplied):
+            raise HTTPException(422,'Exact canonical tickets are required')
+        tickets=[snapshot_ticket(t) for t in supplied]
+        if any(not t for t in tickets) or len(set(tickets))!=len(tickets):
+            raise HTTPException(422,'Tickets must be unique canonical positive ids')
+        if x.action=='CANCEL_PENDING_SELECTED':
+            if len(tickets)!=1:
+                raise HTTPException(422,'Exactly one pending-order ticket is required')
+            orders=[o for o in (claim.get('orders') or []) if isinstance(o,dict) and o.get('managed_by_ea') is True]
+            if tickets[0] not in {snapshot_ticket(o.get('ticket')) for o in orders}:
+                raise HTTPException(409,'Pending order is not Bot-owned in the fresh claim (magic scope)')
+            return {**base,'tickets':tickets}
+        managed_ids={snapshot_ticket(q.get('position_id')) for q in managed}
+        if x.action=='CLOSE_POSITION_SELECTED':
+            if len(tickets)!=1 or tickets[0] not in managed_ids:
+                raise HTTPException(409,detail={'code':'FILE_CLOSE_NOT_BOT_OWNED',
+                    'message':'Selected position is not Bot-owned in the fresh claim (magic scope)'})
+        else:  # CLOSE_ALL: exact Bot-owned set + one-use confirmation (consumed by caller)
+            if set(tickets)!=managed_ids or not managed_ids:
+                raise HTTPException(409,'Close-all tickets do not exactly match Bot-owned positions in the fresh claim')
+            if not isinstance(cfg.get('confirmation'),str) or not cfg.get('confirmation'):
+                raise HTTPException(422,'Close-all requires a one-use confirmation token')
+            return {**base,'tickets':tickets,'confirmation':cfg['confirmation']}
+        return {**base,'tickets':tickets}
+    raise HTTPException(422,'Unsupported file-bridge action')
+
 def _file_position_command(x,p):
     """File-bridge (Wine) route for close/tighten/manual-order: EA WebRequest
-    is blocked, so write the command file and ack from the fresh claim."""
+    is blocked, so write the command file and ack from the fresh claim.
+    Same gates as the HTTP routes; the EA re-checks at execution."""
+    try:
+        raw_config=json.dumps(x.config,sort_keys=True,separators=(',',':'),allow_nan=False)
+    except (TypeError,ValueError):
+        raise HTTPException(422,'Invalid command config')
+    with tx() as c:
+        prior=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+    if prior:
+        if prior['action']!=x.action or prior['request_config']!=raw_config:
+            raise HTTPException(409,'request_id was already used for a different command payload')
+        return {'id':prior['id'],'request_id':prior['request_id'],'action':prior['action'],
+                'config':json.loads(prior['config']),'status':'acknowledged' if prior['ack'] else 'queued'}
     with tx() as c:
         m=c.execute('SELECT access_type,revoked,account_mode,broker_brand,login_enc,server_enc FROM managed_accounts WHERE pairing_id=?',(p['id'],)).fetchone()
     if not m or m['revoked'] or m['access_type']!='MASTER': return None
@@ -6215,34 +6372,54 @@ def _file_position_command(x,p):
         if x.action in OPENING_ACTIONS: _require_file_live_authorization(p,m,_claim,_login,_server)
     if not _file_trade_ready(_claim):
         raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then try again')
-    _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
+    _config=_validate_file_position_command(x,_claim,_login,_server,m['account_mode'])
+    _serialized=json.dumps(_config,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
-        c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
+        if x.action=='CLOSE_ALL':
+            _row=c.execute('SELECT * FROM close_all_confirmations WHERE token_hash=? AND pairing_id=?',
+                           (digest(_config['confirmation']),p['id'])).fetchone()
+            if (not _row or _row['used'] or _row['expires_at']<=time.time()
+                    or _row['account_mode']!=m['account_mode'] or _row['login']!=_login
+                    or _row['server']!=_server):
+                raise HTTPException(409,'Close-all confirmation is expired, already used, or bound to a different account')
+            _used=c.execute('UPDATE close_all_confirmations SET used=1 WHERE token_hash=? AND used=0 AND expires_at>?',
+                            (digest(_config['confirmation']),time.time()))
+            if _used.rowcount!=1:
+                raise HTTPException(409,'Close-all confirmation was already used or expired')
+        c.execute('INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)',
+                  (p['id'],x.request_id,x.action,_serialized,time.time()+30,raw_config,HOST_GENERATION))
         _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
-    if not _r['ack']:
-        file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':x.config,'issued_at':int(time.time())})
-        _tickets=[str(t) for t in (x.config.get('tickets') or ([x.config.get('ticket')] if x.config.get('ticket') else []))]
-        _ack=None
-        for _ in range(40):
-            time.sleep(0.25)
-            _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
-            if not _c2: continue
-            _pos=_c2.get('positions') or []
-            _open={str(q.get('ticket')) for q in _pos}|{str(q.get('position_id')) for q in _pos}
-            if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL') and _tickets and not (_open & set(_tickets)):
-                _ack={'outcome':'APPLIED','message':f"Closed via file bridge; open_positions={len(_pos)}"}; break
-            if x.action=='TIGHTEN_POSITION_SL':
-                _hit=[q for q in _pos if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
-                if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(x.config.get('new_stop_loss') or 0))<1e-9:
-                    _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
-            if x.action=='PLACE_MARKET_ORDER' and _pos:
-                _ack={'outcome':'APPLIED','message':f"Order placed via file bridge; open_positions={len(_pos)}"}; break
-            if _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
-                _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
-        if _ack:
-            with tx(True) as c:
-                c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',(json.dumps(_ack,separators=(',',':')),_r['id']))
-                _r=c.execute('SELECT * FROM commands WHERE id=?',(_r['id'],)).fetchone()
+    # Write exactly once, only for the newly inserted command.
+    file_bridge.write_command(_prof['command_path'],
+        {'action':x.action,'request_id':x.request_id,'trading_enabled':False,'config':_config,
+         'issued_at':int(time.time()),**_conveyed_live_lease(p,_login,_server)})
+    _tickets=[str(t) for t in (_config.get('tickets') or ([_config.get('ticket')] if _config.get('ticket') else []))]
+    _ack=None
+    for _ in range(40):
+        time.sleep(0.25)
+        _c2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
+        if not _c2: continue
+        _pos=_c2.get('positions') or []
+        _managed=[q for q in _pos if isinstance(q,dict) and q.get('managed_by_ea') is True]
+        _open={str(q.get('ticket')) for q in _managed}|{str(q.get('position_id')) for q in _managed}
+        if x.action in ('CLOSE_POSITION_SELECTED','CLOSE_ALL') and _tickets and not (_open & set(_tickets)):
+            _ack={'outcome':'APPLIED','message':f"Closed Bot-owned position(s) via file bridge; managed_open={len(_managed)}"}; break
+        if x.action in ('CANCEL_PENDING_SELECTED','CANCEL_EA_PENDING'):
+            _orders={str(o.get('ticket')) for o in (_c2.get('orders') or []) if isinstance(o,dict)}
+            if _tickets and not (_orders & set(_tickets)):
+                _ack={'outcome':'APPLIED','message':'Cancelled Bot-owned pending order(s) via file bridge'}; break
+        if x.action=='TIGHTEN_POSITION_SL':
+            _hit=[q for q in _managed if str(q.get('ticket')) in _tickets or str(q.get('position_id')) in _tickets]
+            if _hit and abs(float(_hit[0].get('stop_loss') or 0)-float(_config.get('new_stop_loss') or 0))<1e-9:
+                _ack={'outcome':'APPLIED','message':'Stop-loss tightened via file bridge'}; break
+        if x.action=='PLACE_MARKET_ORDER' and _managed:
+            _ack={'outcome':'APPLIED','message':f"Order placed via file bridge; managed_open={len(_managed)}"}; break
+        if _c2.get('last_error') and 'FILECMD' in str(_c2.get('last_error')):
+            _ack={'outcome':'REJECTED','message':str(_c2.get('last_error'))[:240]}; break
+    if _ack:
+        with tx(True) as c:
+            c.execute('UPDATE commands SET ack=? WHERE id=? AND ack IS NULL',(json.dumps(_ack,separators=(',',':')),_r['id']))
+            _r=c.execute('SELECT * FROM commands WHERE id=?',(_r['id'],)).fetchone()
     return {'id':_r['id'],'request_id':_r['request_id'],'action':_r['action'],'config':json.loads(_r['config']),'status':'acknowledged' if _r['ack'] else 'queued'}
 
 @app.post('/v1/app/commands',status_code=202)
@@ -6286,19 +6463,28 @@ def command(x:Command,authorization:str|None=Header(default=None)):
                     raise HTTPException(409,'Terminal trade permission is off: enable Algo Trading in MT5, then tap START again')
                 if not (_claim.get('balance') or 0)>0:
                     raise HTTPException(409,'Account balance is not available from the terminal yet')
+            _raw=json.dumps(x.config,sort_keys=True,separators=(',',':'),allow_nan=False)
             _serialized=json.dumps(x.config,separators=(',',':'),allow_nan=False)
             with tx(True) as c:
-                c.execute('INSERT OR IGNORE INTO commands(pairing_id,request_id,action,config,host_generation) VALUES(?,?,?,?,?)',(p['id'],x.request_id,x.action,_serialized,HOST_GENERATION))
+                _prior=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
+                if _prior and (_prior['action']!=x.action or _prior['request_config']!=_raw):
+                    raise HTTPException(409,'request_id was already used for a different command payload')
+                _is_new=_prior is None
+                if _is_new:
+                    c.execute('INSERT INTO commands(pairing_id,request_id,action,config,expires_at,request_config,host_generation) VALUES(?,?,?,?,?,?,?)',
+                              (p['id'],x.request_id,x.action,_serialized,time.time()+30,_raw,HOST_GENERATION))
                 _r=c.execute('SELECT * FROM commands WHERE pairing_id=? AND request_id=?',(p['id'],x.request_id)).fetchone()
-            if not _r['ack']:
-                file_bridge.write_command(_prof['command_path'],{'action':x.action,'request_id':x.request_id,'trading_enabled':x.action in ('START','RESUME'),'config':x.config,'issued_at':int(time.time())})
+            if _is_new and not _r['ack']:
+                file_bridge.write_command(_prof['command_path'],
+                    {'action':x.action,'request_id':x.request_id,'trading_enabled':x.action in ('START','RESUME'),
+                     'config':x.config,'issued_at':int(time.time()),**_conveyed_live_lease(p,_login,_server)})
                 _want={'START':'RUNNING','RESUME':'RUNNING','PAUSE':'PAUSED','STOP':'STOPPED','EMERGENCY_STOP':'STOPPED'}[x.action]
                 _ack=None
                 for _ in range(40):
                     time.sleep(0.25)
                     _claim2,_=_file_claim_match(m['broker_brand'],m['account_mode'],_login,_server)
                     if _claim2 and _claim2.get('ea_state')==_want:
-                        if x.action in ('STOP','EMERGENCY_STOP') and len(_claim2.get('positions') or [])>0: continue
+                        if x.action in ('STOP','EMERGENCY_STOP') and (_claim2.get('managed_positions') or 0)>0: continue
                         _ack={'outcome':'APPLIED','state':_want,'message':f"EA {_want} via file bridge; open_positions={len(_claim2.get('positions') or [])} balance={_claim2.get('balance')}"}
                         break
                     if _claim2 and x.action in ('START','RESUME') and _claim2.get('ea_state')=='STOPPED' and _claim2.get('last_error'):

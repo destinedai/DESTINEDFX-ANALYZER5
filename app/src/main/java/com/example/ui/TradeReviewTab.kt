@@ -688,7 +688,12 @@ private fun ReadyContent(state: ModeState.Ready) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    tr("Source", "Source", "Fuente") + ": Live MT5 - ${state.broker} ${state.mode} · ${state.snapshot.actualServer.ifBlank { tr("server unknown", "serveur inconnu", "servidor desconocido") }}",
+                    tr("Source", "Source", "Fuente") + ": Live MT5 - ${state.broker} ${state.mode} · ${state.snapshot.actualServer.ifBlank { tr("server unknown", "serveur inconnu", "servidor desconocido") }}" +
+                        " · " + tr(
+                            "Closed: Bot trades only, last 90 days (max 100). Open: all account positions.",
+                            "Fermés : trades du Bot uniquement, 90 derniers jours (max 100). Ouverts : toutes les positions du compte.",
+                            "Cerradas: solo operaciones del Bot, últimos 90 días (máx. 100). Abiertas: todas las posiciones de la cuenta.",
+                        ),
                     color = TextMuted,
                     fontSize = 10.sp,
                 )

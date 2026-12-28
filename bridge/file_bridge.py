@@ -93,6 +93,13 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "profit": None,
         "sizing": {},
         "scanner": {},
+        "symbols": [],
+        "orders": [],
+        "history_scope": "",
+        "managed_positions": 0,
+        "live_lease_valid": False,
+        "max_concurrent_positions": 0,
+        "risk_percent": None,
         "broker_quotes": [],
         "scan_symbols": 0,
         "scan_only": False,
@@ -196,6 +203,13 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "scan_cursor": int(claim.get("scan_cursor", 0) or 0) if str(claim.get("scan_cursor", 0)).lstrip("-").isdigit() else 0,
         "symbols_total": int(claim.get("symbols_total", 0) or 0) if str(claim.get("symbols_total", 0)).lstrip("-").isdigit() else 0,
         "strategy": _text(claim.get("strategy"))[:60],
+        "symbols": [str(x)[:64] for x in claim.get("symbols")[:32]] if isinstance(claim.get("symbols"), list) else [],
+        "orders": claim.get("orders")[:50] if isinstance(claim.get("orders"), list) else [],
+        "history_scope": _text(claim.get("history_scope"))[:64],
+        "managed_positions": sum(1 for q in positions if isinstance(q, dict) and q.get("managed_by_ea") is True),
+        "live_lease_valid": claim.get("live_lease_valid") is True,
+        "max_concurrent_positions": claim.get("max_concurrent_positions") if isinstance(claim.get("max_concurrent_positions"), int) else 0,
+        "risk_percent": claim.get("risk_percent") if isinstance(claim.get("risk_percent"), (int, float)) else None,
     })
     return base
 

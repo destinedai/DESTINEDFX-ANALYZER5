@@ -22,8 +22,9 @@ interface MT5Bridge {
 
 object AutoBotUniverse {
     val symbols: List<String> = listOf(
-        "XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
-        "EURGBP", "EURJPY", "GBPJPY", "BTCUSD", "ETHUSD", "US30", "US100", "NAS100", "SPX500",
+        // Locked 17; NAS100 is an alias of US100 (EA resolves terminal symbol).
+        "XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD",
+        "EURGBP", "EURJPY", "GBPJPY", "BTCUSD", "ETHUSD", "US30", "US100", "SPX500",
     )
 }
 
