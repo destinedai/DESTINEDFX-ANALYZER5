@@ -1530,9 +1530,9 @@ class MT5RemoteBridgeClient(
         if (action == "START") {
             if (config.optString("strategy") !in StrategyRegistry.managedStrategyIds) return CommandResult(requestId, false, "START requires a registered managed strategy.", rejected = true)
             val risk = config.optDouble("risk_percent", Double.NaN)
-            if (!isValidRiskPercent(risk)) return CommandResult(requestId, false, "Risk must be finite and in (0, 1] percent.", rejected = true)
-            val daily = config.optDouble("max_daily_loss_percent", 2.0)
-            if (!isValidDailyLossPercent(daily)) return CommandResult(requestId, false, "Daily loss must be finite, positive, and no greater than 2 percent.", rejected = true)
+            if (!isValidRiskPercent(risk)) return CommandResult(requestId, false, "Risk must be finite and in (0, 0.5] percent.", rejected = true)
+            val daily = config.optDouble("max_daily_loss_percent", 1.0)
+            if (!isValidDailyLossPercent(daily)) return CommandResult(requestId, false, "Daily loss must be finite, positive, and no greater than 1 percent.", rejected = true)
         }
         return try {
             val reply = request("POST", "/v1/app/commands", commandPayload(requestId, action, config))
@@ -1639,7 +1639,7 @@ class MT5RemoteBridgeClient(
                 val newsSymbol = configured?.takeIf { it.length() > 0 }?.optString(0).orEmpty()
                 if (symbol.isBlank() || symbol != newsSymbol) return "This EA heartbeat has a fresh news verdict only for its first configured symbol."
                 if (quote.ageMs !in 0..15_000L || quote.timestampMs <= 0L) return "A fresh MT5 broker quote is required."
-                if (side !in setOf("BUY", "SELL") || !risk.isFinite() || risk <= 0.0 || risk > 1.0 ||
+                if (side !in setOf("BUY", "SELL") || !risk.isFinite() || risk <= 0.0 || risk > 0.5 ||
                     !sl.isFinite() || !tp.isFinite() || sl <= 0.0 || tp <= 0.0) return "Order side, risk or protective prices are invalid."
                 val cap = snapshot.raw.optJSONObject("risk_controls")?.optDouble("risk_percent", Double.NaN) ?: Double.NaN
                 if (!cap.isFinite() || risk > cap + 1e-9) return "Requested risk exceeds the current EA-configured per-trade risk cap."
@@ -2589,8 +2589,8 @@ class MT5RemoteBridgeClient(
             }.getOrNull()
         }
 
-        internal fun isValidRiskPercent(value: Double): Boolean = value.isFinite() && value > 0.0 && value <= 1.0
-        internal fun isValidDailyLossPercent(value: Double): Boolean = value.isFinite() && value > 0.0 && value <= 2.0
+        internal fun isValidRiskPercent(value: Double): Boolean = value.isFinite() && value > 0.0 && value <= 0.5 // locked spec
+        internal fun isValidDailyLossPercent(value: Double): Boolean = value.isFinite() && value > 0.0 && value <= 1.0 // locked spec
 
         internal fun commandPayload(requestId: String, action: String, config: JSONObject = JSONObject()): JSONObject {
             require(runCatching { UUID.fromString(requestId) }.isSuccess) { "request_id must be a UUID" }
@@ -2616,7 +2616,7 @@ class MT5RemoteBridgeClient(
                 val tp = config.optDouble("take_profit", Double.NaN)
                 val bid = config.optDouble("expected_bid", Double.NaN)
                 val ask = config.optDouble("expected_ask", Double.NaN)
-                require(risk.isFinite() && risk > 0.0 && risk <= 1.0 && sl.isFinite() && tp.isFinite() && bid.isFinite() && ask.isFinite())
+                require(risk.isFinite() && risk > 0.0 && risk <= 0.5 && sl.isFinite() && tp.isFinite() && bid.isFinite() && ask.isFinite())
                 require(sl > 0.0 && tp > 0.0 && bid > 0.0 && ask >= bid && config.optLong("quote_timestamp_ms", 0L) > 0L)
                 require(config.optJSONArray("tickets") == null)
             }

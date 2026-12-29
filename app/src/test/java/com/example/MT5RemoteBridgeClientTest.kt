@@ -309,7 +309,8 @@ class MT5RemoteBridgeClientTest {
     }
     @Test fun riskMustBeFiniteAndWithinTheExactSupportedInterval() {
         assertTrue(MT5RemoteBridgeClient.isValidRiskPercent(0.25))
-        assertTrue(MT5RemoteBridgeClient.isValidRiskPercent(1.0))
+        assertTrue(MT5RemoteBridgeClient.isValidRiskPercent(0.5))
+        assertFalse(MT5RemoteBridgeClient.isValidRiskPercent(1.0))
         assertFalse(MT5RemoteBridgeClient.isValidRiskPercent(0.0))
         assertFalse(MT5RemoteBridgeClient.isValidRiskPercent(-0.1))
         assertFalse(MT5RemoteBridgeClient.isValidRiskPercent(1.01))

@@ -14,15 +14,15 @@ RISK_PERCENT = 0.5
 MAX_OPEN = 1
 MAX_TRADES_DAY = 3
 MAX_LOSSES_DAY = 2
-DAILY_STOP_PERCENT = 1.5
+DAILY_STOP_PERCENT = 1.0  # locked spec (was 1.5)
 MIN_RR = 2.0
 NEWS_BLACKOUT_SECONDS = 900
 SPREAD_MAX_RATIO = 1.5
 TOP_N = 3
 WEIGHTS = {"htf": 25.0, "strength": 20.0, "trigger": 25.0, "poi": 15.0, "conditions": 15.0}
-# Breakeven choice: move SL to breakeven at 1:1 (existing EA trade
-# management, retained; no SL widening, no martingale/grid/averaging).
-BREAKEVEN_AT_R = 1.0
+# Plan C (locked): partial 50% + breakeven only at +2R. The old +1R
+# breakeven is superseded; no SL widening, no martingale/grid/averaging.
+BREAKEVEN_AT_R = 2.0
 
 
 def currency_strength(h1_moves_pct: dict[str, float]) -> dict[str, float]:
@@ -116,7 +116,7 @@ def daily_pause(trades_today: int, losses_today: int, daily_pnl: float,
     if losses_today >= MAX_LOSSES_DAY:
         return "Daily stop: 2 losses"
     if day_start_equity > 0 and daily_pnl <= -day_start_equity * DAILY_STOP_PERCENT / 100.0:
-        return "Daily stop: -1.5% equity"
+        return "Daily stop: -1% equity"
     return ""
 
 

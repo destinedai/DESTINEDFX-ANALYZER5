@@ -43,7 +43,8 @@ class TradingCoreValidationTest {
 
     @Test
     fun testRiskPercentValidationRejectsRatherThanClamping() {
-        assertTrue(RiskEngine.isValidRiskPercent(1.0))
+        assertTrue(RiskEngine.isValidRiskPercent(0.5))
+        assertFalse(RiskEngine.isValidRiskPercent(1.0))
         assertTrue(RiskEngine.isValidRiskPercent(0.35))
         assertFalse(RiskEngine.isValidRiskPercent(1.0001))
         assertFalse(RiskEngine.isValidRiskPercent(0.0))

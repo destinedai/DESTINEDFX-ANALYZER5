@@ -309,7 +309,7 @@ def claimed(p):
     r=client.post('/v1/terminal/claim',json={'pairing_code':p['pairing_code'],'terminal_instance_id':'test-terminal-1','account':ACCOUNT}); assert r.status_code==200; return r.json()
 def heartbeat_data(**kwargs):
     now_ms=int(time.time()*1000)
-    x={'state':'READY','timestamp':app.iso(),'terminal_connected':True,'trade_allowed':True,'account':{**ACCOUNT,'balance':10000,'equity':9990,'margin':100,'free_margin':9890,'margin_level':9990,'leverage':100},'configuration':{'strategy':'demo','risk_percent':0.25,'max_daily_loss_percent':2.0,'max_concurrent_positions':2,'daily_risk_status':'NORMAL','daily_loss_used_percent':10.0},'news_verdict':{'status':'CLEAR','detail':'NEWS CLEAR','source':'fixture-provider','retrieved_at_ms':now_ms,'coverage_from_ms':now_ms-86400000,'coverage_to_ms':now_ms+7*86400000,'affected_currencies':['EUR','USD']},'last_signal':None,'last_error':'','open_positions':[],'active_orders':[],'closed_deals':[],'broker_quotes':[],'broker_candles':[],'active_chart_symbol':'EURUSD','active_chart_timeframe':'M15','scanner':{'universe_total':17,'universe_resolved':17,'universe_missing':0}}; x.update(kwargs); return x
+    x={'state':'READY','timestamp':app.iso(),'terminal_connected':True,'trade_allowed':True,'account':{**ACCOUNT,'balance':10000,'equity':9990,'margin':100,'free_margin':9890,'margin_level':9990,'leverage':100},'configuration':{'strategy':'demo','risk_percent':0.25,'max_daily_loss_percent':1.0,'max_concurrent_positions':2,'daily_risk_status':'NORMAL','daily_loss_used_percent':10.0},'news_verdict':{'status':'CLEAR','detail':'NEWS CLEAR','source':'fixture-provider','retrieved_at_ms':now_ms,'coverage_from_ms':now_ms-86400000,'coverage_to_ms':now_ms+7*86400000,'affected_currencies':['EUR','USD']},'last_signal':None,'last_error':'','open_positions':[],'active_orders':[],'closed_deals':[],'broker_quotes':[],'broker_candles':[],'active_chart_symbol':'EURUSD','active_chart_timeframe':'M15','scanner':{'universe_total':17,'universe_resolved':17,'universe_missing':0}}; x.update(kwargs); return x
 
 def analysis_payload(request_id='analysis-1'):
     return {'request_id':request_id,'symbol':'EUR/USD','timeframe':'M1','strategy_id':'smc-confluence-1.0.0'}
@@ -2955,7 +2955,7 @@ def test_live_state_exposes_validated_ea_risk_controls(monkeypatch):
     assert controls['risk_caps_clear'] is True
     assert controls['authorized'] is True
     assert controls['risk_percent']==0.25
-    assert controls['max_daily_loss_percent']==2.0
+    assert controls['max_daily_loss_percent']==1.0
     assert state['managed_execution']['live_authorized'] is False
     authorized=authorize_live_fixture(pairing,headers,job,actual)
     assert authorized.status_code==200, authorized.text
@@ -2967,7 +2967,7 @@ def test_live_confirmation_challenge_requires_exact_reachable_real_session(monke
     # Authorization establishes the real broker session; entry and order routes
     # continue evaluating current quotes, risk caps and economic-calendar data.
     bad_config = {
-        'strategy':'demo', 'risk_percent':1.01, 'max_daily_loss_percent':2.01,
+        'strategy':'demo', 'risk_percent':1.01, 'max_daily_loss_percent':1.01,
         'max_concurrent_positions':3, 'daily_risk_status':'DATA_UNAVAILABLE',
         'daily_loss_used_percent':100.0,
     }
@@ -2986,7 +2986,7 @@ def test_live_daily_loss_breach_revokes_existing_server_lease(monkeypatch):
     assert authorized.status_code==200, authorized.text
     account={**actual,'balance':10000,'equity':9500,'margin':0,'free_margin':9500,'margin_level':0,'leverage':100}
     breached={
-        'strategy':'demo','risk_percent':0.25,'max_daily_loss_percent':2.0,
+        'strategy':'demo','risk_percent':0.25,'max_daily_loss_percent':1.0,
         'max_concurrent_positions':2,'daily_risk_status':'BREACHED_LOCKED',
         'daily_loss_used_percent':100.0,
     }
@@ -3307,6 +3307,7 @@ def test_host_stop_rechecks_backup_and_clears_gate_when_state_changes(monkeypatc
 
 
 def _market_order_ready_profile(monkeypatch, mode='DEMO'):
+    monkeypatch.setattr(app, '_forex_gate_now', lambda: 1767261600.0)  # Thu 10:00 UTC
     if mode == 'LIVE':
         pairing, headers, worker, job, terminal_headers, actual = live_ready(monkeypatch)
         return pairing, headers, worker, job, terminal_headers, actual
@@ -3325,11 +3326,12 @@ def _publish_market_order_quote(terminal_headers, actual, *,
                                 age_ms=0, risk_percent=0.25):
     now_ms = int(time.time() * 1000)
     beat = heartbeat_data(
-        account={**actual, 'balance':10000, 'equity':10000,
+        account={**actual, 'balance':10000, 'equity':10000, 'currency':'USD',
+                 'profit_today':0.0,
                  'margin':0, 'free_margin':10000, 'margin_level':0, 'leverage':100},
         configuration={
             'strategy':'ict-silver-bullet', 'symbols':[symbol],
-            'risk_percent':risk_percent, 'max_daily_loss_percent':2.0,
+            'risk_percent':risk_percent, 'max_daily_loss_percent':1.0,
             'max_concurrent_positions':2, 'initial_volume':0.01, 'max_volume':0.05,
             'effective_max_volume':0.02, 'scaling_enabled':False, 'daily_risk_status':'NORMAL',
             'daily_loss_used_percent':10.0,
@@ -3337,12 +3339,16 @@ def _publish_market_order_quote(terminal_headers, actual, *,
         broker_quotes=[{
             'symbol':symbol, 'bid':bid, 'ask':ask, 'digits':5,
             'timestamp_ms':now_ms-age_ms,
+            'tick_value':1.0, 'tick_size':0.00001, 'contract_size':100000.0,
+            'min_lot':0.01, 'max_lot':50.0, 'lot_step':0.01,
+            'stop_level_pts':0.0, 'freeze_level_pts':0.0,
+            'margin_per_lot':1000.0,
         }],
     )
     response = client.post('/v1/terminal/heartbeat', headers=terminal_headers, json=beat)
     assert response.status_code == 200, response.text
     return {'symbol':symbol,'side':'BUY','risk_percent':0.25,'requested_volume':0.01,
-            'stop_loss':bid-0.01000,'take_profit':ask+0.02000,
+            'stop_loss':bid-0.01000,'take_profit':ask+0.02100,
             'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':now_ms-age_ms,
             'account_login':actual['login'],'account_server':actual['server'],
             'account_mode':actual['account_mode']}

@@ -243,7 +243,7 @@ internal fun botStartConfig(
         .put("initial_volume", bot.lot)
         .put("max_volume", bot.lot)
         .put("scaling_enabled", false)
-        .put("max_daily_loss_percent", 2.0)
+        .put("max_daily_loss_percent", 1.0) // locked spec
         .put("max_concurrent_positions", 1)
         .put("scan_only", scanOnly)
 

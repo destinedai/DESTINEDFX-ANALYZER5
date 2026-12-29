@@ -103,6 +103,10 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "broker_quotes": [],
         "scan_symbols": 0,
         "scan_only": False,
+        "daily_pnl": None,
+        "news_status": "",
+        "news_event_ms": None,
+        "news_by_symbol": {},
         "last_error": "",
         "wait_reason": "",
         "sig_state": "",
@@ -209,6 +213,11 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "managed_positions": sum(1 for q in positions if isinstance(q, dict) and q.get("managed_by_ea") is True),
         "live_lease_valid": claim.get("live_lease_valid") is True,
         "scan_only": claim.get("scan_only") is True,
+        # Forex gate evidence (EA-published; None/"" blocks entries).
+        "daily_pnl": claim.get("daily_pnl") if isinstance(claim.get("daily_pnl"), (int, float)) and not isinstance(claim.get("daily_pnl"), bool) else None,
+        "news_status": _text(claim.get("news_status")).upper()[:40],
+        "news_event_ms": claim.get("news_event_ms") if isinstance(claim.get("news_event_ms"), (int, float)) and not isinstance(claim.get("news_event_ms"), bool) else None,
+        "news_by_symbol": {str(k)[:64]: str(v).upper()[:40] for k, v in claim["news_by_symbol"].items()} if isinstance(claim.get("news_by_symbol"), dict) else {},
         "max_concurrent_positions": claim.get("max_concurrent_positions") if isinstance(claim.get("max_concurrent_positions"), int) else 0,
         "risk_percent": claim.get("risk_percent") if isinstance(claim.get("risk_percent"), (int, float)) else None,
     })

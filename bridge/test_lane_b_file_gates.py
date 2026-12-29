@@ -4,6 +4,13 @@ from fastapi import HTTPException
 
 import app
 
+STAMP = 1767261600000  # Thu 2026-01-01 10:00 UTC (London, weekday)
+
+
+@pytest.fixture(autouse=True)
+def _gate_clock(monkeypatch):
+    monkeypatch.setattr(app, "_forex_gate_now", lambda: STAMP / 1000.0)
+
 
 class Cmd:
     def __init__(self, action, config):
@@ -23,7 +30,15 @@ def claim(**over):
         "orders": [{"ticket": "333", "managed_by_ea": True}],
         "symbols": ["EURUSDm", "XAUUSD"],
         "broker_quotes": [{"symbol": "EURUSDm", "bid": 1.10, "ask": 1.1002,
-                           "digits": 5, "timestamp_ms": 123456}],
+                           "digits": 5, "timestamp_ms": STAMP,
+                           "tick_value": 1.0, "tick_size": 0.00001,
+                           "contract_size": 100000.0, "min_lot": 0.01,
+                           "max_lot": 50.0, "lot_step": 0.01,
+                           "stop_level_pts": 0.0, "freeze_level_pts": 0.0,
+                           "margin_per_lot": 1000.0}],
+        "balance": 10000.0, "equity": 10000.0, "free_margin": 10000.0,
+        "leverage": 100.0, "currency": "USD", "connected": True,
+        "daily_pnl": 0.0, "news_by_symbol": {"EURUSDm": "CLEAR"},
         "risk_percent": 0.5, "max_concurrent_positions": 2,
         "sizing": {"volume_cap": 0.05},
     }
@@ -42,9 +57,11 @@ def validate(action, cfg, cl=None):
 def test_place_ok_and_normalized():
     out = validate("PLACE_MARKET_ORDER", {
         "symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
-        "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.12,
-        "expected_bid": 1.10, "expected_ask": 1.1002, "quote_timestamp_ms": 123456})
+        "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.121,
+        "expected_bid": 1.10, "expected_ask": 1.1002, "quote_timestamp_ms": STAMP},
+        cl=claim(positions=[], orders=[]))
     assert out["symbol"] == "EURUSDm" and out["expires_at_epoch"] > 0
+    assert out["forex_gate"]["allowed"] is True
 
 
 @pytest.mark.parametrize("cfg", [
@@ -56,8 +73,8 @@ def test_place_ok_and_normalized():
 ])
 def test_place_rejected(cfg):
     good = {"symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
-            "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.12,
-            "expected_bid": 1.10, "expected_ask": 1.1002, "quote_timestamp_ms": 123456}
+            "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.121,
+            "expected_bid": 1.10, "expected_ask": 1.1002, "quote_timestamp_ms": STAMP}
     with pytest.raises(HTTPException):
         validate("PLACE_MARKET_ORDER", {**good, **cfg})
 
@@ -74,7 +91,7 @@ def test_close_magic_scope():
 def test_tighten_magic_scope_and_monotonic():
     good = {"ticket": "111", "position_id": "111", "symbol": "EURUSDm", "direction": "BUY",
             "expected_stop_loss": 1.05, "new_stop_loss": 1.08,
-            "expected_bid": 1.10, "expected_ask": 1.1002, "quote_timestamp_ms": 123456}
+            "expected_bid": 1.10, "expected_ask": 1.1002, "quote_timestamp_ms": STAMP}
     assert validate("TIGHTEN_POSITION_SL", good)["new_stop_loss"] == 1.08
     with pytest.raises(HTTPException):  # widen
         validate("TIGHTEN_POSITION_SL", {**good, "new_stop_loss": 1.04})
@@ -100,11 +117,11 @@ def test_conveyed_lease_bound_or_zero():
 
 def test_demo_test_labelled_exception_gates():
     good = {"symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
-            "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.12,
+            "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.121,
             "expected_bid": 1.10, "expected_ask": 1.1002,
-            "quote_timestamp_ms": 123456, "manual_journal": True,
+            "quote_timestamp_ms": STAMP, "manual_journal": True,
             "demo_test": True}
-    out = validate("PLACE_MARKET_ORDER", good)
+    out = validate("PLACE_MARKET_ORDER", good, cl=claim(positions=[], orders=[]))
     assert out["demo_test"] is True and out["test_label"] == "DEMO_TEST"
     # manual_journal is a carrier flag only: no risk/symbol relaxation.
     with pytest.raises(HTTPException):  # above EA cap despite manual flag
@@ -120,7 +137,8 @@ def test_demo_test_labelled_exception_gates():
             claim(), "999", "FBS-Demo", "LIVE")
     # Without the manual carrier the narrow exception still applies.
     out2 = validate("PLACE_MARKET_ORDER",
-                    {k: v for k, v in good.items() if k != "manual_journal"})
+                    {k: v for k, v in good.items() if k != "manual_journal"},
+                    cl=claim(positions=[], orders=[]))
     assert out2["test_label"] == "DEMO_TEST" and "manual_journal" not in out2
 
 
@@ -183,7 +201,7 @@ def test_closed_deal_is_fill_ack_proof(monkeypatch, tmp_path):
         def decrypt(self, value):
             return value
 
-    base_claim = {**claim(), "tick_count": 10, "closed_deals": [
+    base_claim = {**claim(positions=[], orders=[]), "tick_count": 10, "closed_deals": [
         {"position_id": "555", "symbol": "EURUSDm", "direction": "BUY",
          "profit": 1.0}]}
     # Poll 1: only the pre-existing managed position + old deal (no ack).
@@ -215,8 +233,8 @@ def test_closed_deal_is_fill_ack_proof(monkeypatch, tmp_path):
     cmd = Cmd("PLACE_MARKET_ORDER", {**IDENT,
               "symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
               "requested_volume": 0.01, "stop_loss": 1.09,
-              "take_profit": 1.12, "expected_bid": 1.10,
-              "expected_ask": 1.1002, "quote_timestamp_ms": 123456,
+              "take_profit": 1.121, "expected_bid": 1.10,
+              "expected_ask": 1.1002, "quote_timestamp_ms": STAMP,
               "demo_test": True, "test_label": "DEMO_TEST"})
     result = app._file_position_command(cmd, {"id": 1, "live_authorized_until": None,
               "live_authorized_login": None, "live_authorized_server": None})
@@ -225,3 +243,19 @@ def test_closed_deal_is_fill_ack_proof(monkeypatch, tmp_path):
     assert ack["outcome"] == "APPLIED"
     assert "FILLED and CLOSED" in ack["message"] and "777" in ack["message"]
     assert _json.loads(state["config"])["test_label"] == "DEMO_TEST"
+
+
+def test_forex_gate_blocks_missing_data_and_wide_spread():
+    good = {"symbol": "EURUSDm", "side": "BUY", "risk_percent": 0.5,
+            "requested_volume": 0.01, "stop_loss": 1.09, "take_profit": 1.121,
+            "expected_bid": 1.10, "expected_ask": 1.1002,
+            "quote_timestamp_ms": STAMP}
+    clean = claim(positions=[], orders=[])
+    with pytest.raises(HTTPException) as exc:  # no news evidence
+        validate("PLACE_MARKET_ORDER", good,
+                 cl={**clean, "news_by_symbol": {}})
+    assert exc.value.detail["code"] == "FOREX_GATE_BLOCKED"
+    with pytest.raises(HTTPException):  # daily lock 1% of 10000
+        validate("PLACE_MARKET_ORDER", good, cl={**clean, "daily_pnl": -100.0})
+    with pytest.raises(HTTPException):  # correlated open BUY
+        validate("PLACE_MARKET_ORDER", good, cl=claim(orders=[]))

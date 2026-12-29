@@ -14,7 +14,7 @@ TIER_A_RISK, TIER_B_RISK = 0.5, 0.25
 FOCUS_SWITCH_POINTS = 5.0
 COOLDOWN_M5_CANDLES = 1
 LOSS_BLOCK_SECONDS = 3600
-PARTIAL_PERCENT, PARTIAL_AT_R = 50.0, 1.0
+PARTIAL_PERCENT, PARTIAL_AT_R = 50.0, 2.0  # Plan C locked (was 1.0)
 TIME_STOP_M5_CANDLES = 12  # 60 min without progress -> close/reduce rule
 STRATEGIES = (
     # name, logic, timeframe, regimes, sessions
@@ -217,8 +217,8 @@ def lifecycle(profit_r: float, age_m5_candles: int, invalidated: bool,
         return {"action": "CLOSE", "reason": "Session end without progress"}
     if profit_r >= PARTIAL_AT_R and not partial_done:
         return {"action": "PARTIAL_BREAKEVEN", "percent": PARTIAL_PERCENT,
-                "reason": "Partial 50% at 1:1 + breakeven if structure supports; never widen SL"}
-    if profit_r >= 1.0:
+                "reason": "Plan C partial 50% at +2R + breakeven; never widen SL"}
+    if profit_r >= 3.0:  # trail only >= +3R (forex_rules Plan C)
         return {"action": "TRAIL_M15_SWING", "reason": "Trail behind M15 swing structure"}
     return {"action": "HOLD", "reason": "Managing"}
 
@@ -229,7 +229,7 @@ def next_trade_gate(now: float, cooldown_until: float, symbol: str,
         return {"trade": False, "reason": "Cooldown: 1 closed M5 candle + full rescan"}
     if loss_block.get(symbol, 0) > now:
         return {"trade": False, "reason": "Same symbol blocked 1 hour after loss"}
-    if trades_today >= 3 or losses_today >= 2 or daily_pnl_pct <= -1.5:
+    if trades_today >= 3 or losses_today >= 2 or daily_pnl_pct <= -1.0:  # locked 1% daily lock
         return {"trade": False, "reason": "Daily guard stop"}
     return {"trade": True, "reason": "Rescan/re-rank complete, limits ok"}
 

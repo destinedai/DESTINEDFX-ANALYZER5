@@ -46,6 +46,7 @@ import broker_proof
 from biquote_client import router as biquote_router
 from discovery import router as discovery_router
 import file_bridge
+import forex_gate
 import notifications
 try:
     import notifications
@@ -914,6 +915,48 @@ def _file_trade_ready(claim):
     return bool(claim and claim.get('connected') and claim.get('terminal_trade_allowed')
         and claim.get('mql_trade_allowed') and claim.get('account_trade_allowed')
         and claim.get('account_trade_expert'))
+
+
+def _forex_gate_now():
+    return time.time()
+
+def _enforce_forex_gate(*, account, quote, positions, pending, symbol, side,
+                        stop_loss, take_profit, risk_percent,
+                        requested_volume, daily_pnl, news_minutes):
+    """Fail-closed forex_rules gate on every bridge opening order.
+
+    Explicit phone/manual/forward-Execute/DEMO_TEST submission is the
+    entry confirmation.  Blocked orders raise 409 with the plain
+    explanation (incl. amount-too-small / minimum safe amount); no
+    command is written or queued.  Returns the audit summary."""
+    decision=forex_gate.gate_opening_order(
+        account=account, quote=quote, positions=positions, pending=pending,
+        symbol=symbol, side=side, stop_loss=stop_loss,
+        take_profit=take_profit, risk_percent=risk_percent,
+        requested_volume=requested_volume, daily_pnl=daily_pnl,
+        news_minutes_to_event=news_minutes, confirmation=True,
+        now_epoch=_forex_gate_now())
+    if not decision.allowed:
+        raise HTTPException(409,detail={'code':'FOREX_GATE_BLOCKED',
+            'reasons':list(decision.reasons),
+            'message':decision.explanation,
+            'min_safe_amount':decision.min_safe_amount,
+            'min_safe_capital':decision.min_safe_capital})
+    return forex_gate.gate_summary(decision)
+
+def _news_minutes_from_claim(claim,symbol):
+    """Per-symbol EA news evidence; None = missing/unknown (blocks).
+
+    CLEAR means the EA calendar check found no high-impact event
+    within +/-15 minutes for this exact symbol; HIGH_IMPACT_WINDOW
+    means inside the blackout now."""
+    by_symbol=claim.get('news_by_symbol') if isinstance(claim.get('news_by_symbol'),dict) else {}
+    status=str(by_symbol.get(symbol,'')).upper()
+    if status=='CLEAR':
+        return 999.0
+    if status=='HIGH_IMPACT_WINDOW':
+        return 0.0
+    return None
 
 def _broker_proof_path():
     return os.getenv('DESTINEDFX_BROKER_PROOF_PATH','').strip() or str(Path(DB_PATH).parent/'broker_proof.json')
@@ -1970,7 +2013,7 @@ class ActiveOrder(BaseModel):
 class Account(BaseModel):
     model_config=ConfigDict(extra='forbid')
     login:str=Field(min_length=1,max_length=128); server:str=Field(min_length=1,max_length=128); company:str=Field(min_length=1,max_length=128); currency:str=Field(min_length=1,max_length=16); account_mode:str
-    balance:float|None=Field(default=None,ge=0,allow_inf_nan=False); equity:float|None=Field(default=None,ge=0,allow_inf_nan=False); margin:float|None=Field(default=None,ge=0,allow_inf_nan=False); free_margin:float|None=Field(default=None,ge=0,allow_inf_nan=False); margin_level:float|None=Field(default=None,ge=0,allow_inf_nan=False); leverage:int|None=Field(default=None,gt=0)
+    balance:float|None=Field(default=None,ge=0,allow_inf_nan=False); equity:float|None=Field(default=None,ge=0,allow_inf_nan=False); margin:float|None=Field(default=None,ge=0,allow_inf_nan=False); free_margin:float|None=Field(default=None,ge=0,allow_inf_nan=False); margin_level:float|None=Field(default=None,ge=0,allow_inf_nan=False); leverage:int|None=Field(default=None,gt=0); profit_today:float|None=Field(default=None,allow_inf_nan=False)  # forex gate daily P/L evidence
 class TerminalQuote(BaseModel):
     model_config=ConfigDict(extra='forbid')
     symbol:StrictStr=Field(min_length=1,max_length=64)
@@ -1978,6 +2021,16 @@ class TerminalQuote(BaseModel):
     ask:float=Field(gt=0,allow_inf_nan=False)
     digits:StrictInt=Field(default=5,ge=0,le=12)
     timestamp_ms:StrictInt=Field(gt=0)
+    # Forex gate symbol-spec evidence (EA-published; absent = blocked).
+    tick_value:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    tick_size:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    contract_size:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    min_lot:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    max_lot:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    lot_step:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    stop_level_pts:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    freeze_level_pts:float|None=Field(default=None,ge=0,allow_inf_nan=False)
+    margin_per_lot:float|None=Field(default=None,ge=0,allow_inf_nan=False)
 
     @model_validator(mode='after')
     def validate_two_sided_quote(self):
@@ -2474,8 +2527,8 @@ def live_risk_controls(beat):
         return (isinstance(value, (int, float)) and not isinstance(value, bool)
                 and math.isfinite(float(value)))
 
-    risk_valid = finite_number(risk) and 0.0 < float(risk) <= 1.0
-    daily_limit_valid = finite_number(daily_limit) and 0.0 < float(daily_limit) <= 2.0
+    risk_valid = finite_number(risk) and 0.0 < float(risk) <= 0.5  # locked spec
+    daily_limit_valid = finite_number(daily_limit) and 0.0 < float(daily_limit) <= 1.0  # locked spec
     concurrent_valid = (isinstance(concurrent, int) and not isinstance(concurrent, bool)
                         and 1 <= concurrent <= 2)
     risk_caps_clear = risk_valid and daily_limit_valid and concurrent_valid
@@ -2486,9 +2539,9 @@ def live_risk_controls(beat):
 
     reasons = []
     if not risk_valid:
-        reasons.append('TRADE_RISK_PERCENT_MISSING_OR_ABOVE_1_PERCENT')
+        reasons.append('TRADE_RISK_PERCENT_MISSING_OR_ABOVE_0_5_PERCENT')
     if not daily_limit_valid:
-        reasons.append('DAILY_LOSS_CAP_MISSING_OR_ABOVE_2_PERCENT')
+        reasons.append('DAILY_LOSS_CAP_MISSING_OR_ABOVE_1_PERCENT')
     if not concurrent_valid:
         reasons.append('MAX_CONCURRENT_POSITIONS_MISSING_OR_ABOVE_2')
     if not daily_status_clear:
@@ -4003,8 +4056,14 @@ def fresh_terminal_broker_quotes(beat, now_ms=None):
         if key in seen:
             continue
         seen.add(key)
-        accepted.append({'symbol':symbol.strip(),'bid':bid,'ask':ask,'digits':digits,'timestamp_ms':timestamp_ms,
-                         'age_ms':max(0,age_ms),'source':'MT5_TERMINAL'})
+        row_out={'symbol':symbol.strip(),'bid':bid,'ask':ask,'digits':digits,'timestamp_ms':timestamp_ms,
+                         'age_ms':max(0,age_ms),'source':'MT5_TERMINAL'}
+        for _spec_field in ('tick_value','tick_size','contract_size','min_lot','max_lot',
+                            'lot_step','stop_level_pts','freeze_level_pts','margin_per_lot'):
+            _spec_value=row.get(_spec_field)
+            if isinstance(_spec_value,(int,float)) and not isinstance(_spec_value,bool) and math.isfinite(float(_spec_value)):
+                row_out[_spec_field]=float(_spec_value)
+        accepted.append(row_out)
     return accepted
 
 def fresh_terminal_broker_candles(beat, now_ms=None):
@@ -6080,8 +6139,8 @@ def issue_market_order_command(x,p):
     expected_bid=cfg.get('expected_bid')
     expected_ask=cfg.get('expected_ask')
     quote_timestamp=cfg.get('quote_timestamp_ms')
-    if not finite_positive(risk_percent) or float(risk_percent)>min(1.0,float(risk['risk_percent'])):
-        raise HTTPException(422,'Requested per-trade risk must be positive and no higher than the current EA risk cap (maximum 1%)')
+    if not finite_positive(risk_percent) or float(risk_percent)>min(0.5,float(risk['risk_percent'])):  # locked 0.5% cap
+        raise HTTPException(422,'Requested per-trade risk must be positive and no higher than the current EA risk cap (maximum 0.5%)')
     if not all(finite_positive(v) for v in (stop_loss,take_profit,expected_bid,expected_ask)):
         raise HTTPException(422,'Fresh quote, stop-loss and take-profit prices must be finite and positive')
     if isinstance(quote_timestamp,bool) or not isinstance(quote_timestamp,int) or quote_timestamp<=0:
@@ -6125,6 +6184,24 @@ def issue_market_order_command(x,p):
 
     positions=beat.get('open_positions')
     active_orders=beat.get('active_orders')
+    _verdict=beat.get('news_verdict') if isinstance(beat.get('news_verdict'),dict) else {}
+    _event_ms=_verdict.get('event_time_ms')
+    _news_minutes=((float(_event_ms)/1000.0-_forex_gate_now())/60.0
+                   if isinstance(_event_ms,(int,float)) and not isinstance(_event_ms,bool) and _event_ms>0
+                   else 999.0)  # CLEAR verdict already enforced above
+    _gate=_enforce_forex_gate(
+        account={'balance':account.get('balance'),'equity':account.get('equity'),
+                 'free_margin':account.get('free_margin'),
+                 'leverage':account.get('leverage'),
+                 'currency':account.get('currency') or 'USD',
+                 'connected':bool(beat.get('terminal_connected'))},
+        quote=quote,
+        positions=positions if isinstance(positions,list) else [],
+        pending=len(active_orders) if isinstance(active_orders,list) else 0,
+        symbol=symbol, side=side, stop_loss=float(stop_loss),
+        take_profit=float(take_profit), risk_percent=float(risk_percent),
+        requested_volume=float(requested_volume),
+        daily_pnl=account.get('profit_today'), news_minutes=_news_minutes)
     if not isinstance(positions,list) or not isinstance(active_orders,list):
         raise HTTPException(409,'Complete broker position and active-order snapshots are required before a new order')
     max_concurrent=int(risk['max_concurrent_positions'])
@@ -6139,6 +6216,7 @@ def issue_market_order_command(x,p):
         'stop_loss':float(stop_loss),'take_profit':float(take_profit),
         'expected_bid':quote['bid'],'expected_ask':quote['ask'],
         'quote_timestamp_ms':quote['timestamp_ms'],'expires_at_epoch':int(expiry),
+        'forex_gate':_gate,
     }
     serialized=json.dumps(queued_config,separators=(',',':'),allow_nan=False)
     with tx(True) as c:
@@ -6359,7 +6437,7 @@ def _validate_file_position_command(x,claim,login,server,mode):
             if not finite_positive(cfg.get(field)):
                 raise HTTPException(422,f'{field} must be finite and positive')
         cap=claim.get('risk_percent')
-        if not finite_positive(cap) or float(cfg['risk_percent'])>min(1.0,float(cap))+1e-9:
+        if not finite_positive(cap) or float(cfg['risk_percent'])>min(0.5,float(cap))+1e-9:  # locked 0.5% cap
             raise HTTPException(422,'Requested risk exceeds the EA-configured per-trade cap')
         sizing=claim.get('sizing') if isinstance(claim.get('sizing'),dict) else {}
         vol_cap=sizing.get('volume_cap')
@@ -6381,10 +6459,27 @@ def _validate_file_position_command(x,claim,login,server,mode):
         max_concurrent=claim.get('max_concurrent_positions') or 0
         if max_concurrent and len(managed)>=int(max_concurrent):
             raise HTTPException(409,'Bot concurrent-position limit already reached')
+        # Unified forex gate (manual carrier + DEMO_TEST included; no
+        # bypass): live account/spec/market from the fresh claim.
+        _gate=_enforce_forex_gate(
+            account={'balance':claim.get('balance'),'equity':claim.get('equity'),
+                     'free_margin':claim.get('free_margin'),
+                     'leverage':claim.get('leverage'),
+                     'currency':claim.get('currency') or 'USD',
+                     'connected':bool(claim.get('connected'))},
+            quote=quote, positions=positions,
+            pending=len([o for o in (claim.get('orders') or []) if isinstance(o,dict)]),
+            symbol=symbol, side=side,
+            stop_loss=float(cfg['stop_loss']), take_profit=float(cfg['take_profit']),
+            risk_percent=float(cfg['risk_percent']),
+            requested_volume=float(cfg['requested_volume']),
+            daily_pnl=claim.get('daily_pnl'),
+            news_minutes=_news_minutes_from_claim(claim,symbol))
         out={**base,'symbol':symbol,'side':side,'risk_percent':float(cfg['risk_percent']),
                 'requested_volume':float(cfg['requested_volume']),
                 'stop_loss':float(cfg['stop_loss']),'take_profit':float(cfg['take_profit']),
-                'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp}
+                'expected_bid':bid,'expected_ask':ask,'quote_timestamp_ms':stamp,
+                'forex_gate':_gate}
         if cfg.get('manual_journal') is True:
             # Carrier flag only (Telegram journal sender): it grants no
             # risk-cap or symbol relaxation on this branch.

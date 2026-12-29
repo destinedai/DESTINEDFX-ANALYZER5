@@ -68,7 +68,8 @@ def test_lifecycle_rules():
     assert b.lifecycle(**{**base,"invalidated":True})["action"] == "CLOSE"
     assert b.lifecycle(**{**base,"destination_reached":True})["action"] == "CLOSE"
     assert b.lifecycle(**{**base,"age_m5_candles":12})["action"] == "CLOSE"  # time stop
-    assert b.lifecycle(**{**base,"profit_r":1.0})["action"] == "PARTIAL_BREAKEVEN"
+    assert b.lifecycle(**{**base,"profit_r":1.0})["action"] == "HOLD"  # Plan C: no partial/BE at +1R
+    assert b.lifecycle(**{**base,"profit_r":2.0})["action"] == "PARTIAL_BREAKEVEN"
     assert b.lifecycle(**{**base,"profit_r":1.3,"stalled":True})["action"] == "CLOSE"
     assert b.lifecycle(**{**base,"news_approaching":True})["action"] == "CLOSE"
     assert b.lifecycle(**base)["action"] == "HOLD"

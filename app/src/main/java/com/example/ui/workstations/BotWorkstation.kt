@@ -1379,7 +1379,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text("RISK LIMIT", fontSize = 9.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
-                            Text("${riskPercent}% (max 1%)", fontSize = 12.sp, color = WarningAmber,
+                            Text("${riskPercent}% (max 0.5%)", fontSize = 12.sp, color = WarningAmber,
                                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
                         }
                     }
@@ -1519,7 +1519,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                         .put("max_daily_loss_percent", TradingSafetyLimits.MAX_DAILY_LOSS_PERCENT)
                                         .put("max_concurrent_positions", TradingSafetyLimits.MAX_CONCURRENT_POSITIONS)
                                     if (active && !supportedStrategy) { bridgeMessage = "Blocked: strategy not available."; bridgeBusy = false; return@launch }
-                                    if (active && (!MT5RemoteBridgeClient.isValidRiskPercent(riskPercent))) { bridgeMessage = "Blocked: risk must be finite and in (0, 1]%; no clamping applied."; bridgeBusy = false; return@launch }
+                                    if (active && (!MT5RemoteBridgeClient.isValidRiskPercent(riskPercent))) { bridgeMessage = "Blocked: risk must be finite and in (0, 0.5]%; no clamping applied."; bridgeBusy = false; return@launch }
                                     if (active && !bridgeCanStart) { bridgeMessage = "Blocked: connect a verified account."; bridgeBusy = false; return@launch }
                                     sendBridgeCommand(bridgeClient, action, config, bridgeSecrets, bridgeProfileKey, { bridgeBusy = it }, { bridgeCommandPending = it }, { bridgePendingId = it }, { bridgePendingAction = it }, { bridgeExpectedState = it }, { bridgeMessage = it })
                                 } else if (derivExecutionMode) {
@@ -1745,7 +1745,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     Text("4. RISK PER TRADE • hard maximum 1%", fontSize = 9.sp,
                         fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0.25, 0.5, 1.0).forEach { risk ->
+                        listOf(0.25, 0.5).forEach { risk ->
                             FilterChip(
                                 selected = riskPercent == risk,
                                 onClick = { viewModel.setBotRiskPercent(risk) },
@@ -2884,7 +2884,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Max Risk per Trade:", fontSize = 11.sp, color = TextSecondary)
-                        Text("${riskPercent}% (Capped strictly <= 1.0%)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ProfitGreen)
+                        Text("${riskPercent}% (Capped strictly <= 0.5%)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ProfitGreen)
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

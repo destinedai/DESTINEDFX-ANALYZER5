@@ -171,7 +171,7 @@ class BotLoginChainProofTest {
         assertEquals(0.5, config.getDouble("risk_percent"), 0.001)
         assertEquals(0.02, config.getDouble("initial_volume"), 0.001)
         assertEquals(0.02, config.getDouble("max_volume"), 0.001)
-        assertEquals(2.0, config.getDouble("max_daily_loss_percent"), 0.001)
+        assertEquals(1.0, config.getDouble("max_daily_loss_percent"), 0.001)
         assertTrue(config.getJSONArray("timeframes").length() >= 1)
         // AUTO scans the whole Market Watch and picks the suitable pair; it is also the fallback.
         assertEquals("AUTO", botStartSymbols("XAUUSD", listOf("EURUSD")).getString(0))
