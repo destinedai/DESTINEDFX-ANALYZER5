@@ -103,3 +103,28 @@ def test_fbs_numbered_real_servers_are_mt4_only():
         assert not is_mt4_only_server("FBS", label), label
     assert not is_mt4_only_server("DERIV", "FBS-Real-5")
     assert not is_mt4_only_server("FBS", "")
+
+
+def test_server_label_mode_mismatch_both_ways():
+    from mt5_server_catalog import mode_mismatch, server_label_mode
+
+    assert server_label_mode("Exness-MT5Trial10") == "DEMO"
+    assert server_label_mode("Exness-MT5Real9") == "LIVE"
+    assert server_label_mode("Deriv-Demo") == "DEMO"
+    assert server_label_mode("Deriv-Server") == "LIVE"
+    assert server_label_mode("DerivSVG-Server-03") == "LIVE"
+    assert server_label_mode("HFMarketsGlobal-Demo") == "DEMO"
+    assert server_label_mode("HFMarketsGlobal-Live21") == "LIVE"
+    assert server_label_mode("FBS-Demo") == "DEMO"
+    assert server_label_mode("FBS-Real") == "LIVE"
+    # No marker: left to terminal proof, never a mismatch.
+    assert server_label_mode("SomeBroker-Server1") is None
+    assert not mode_mismatch("SomeBroker-Server1", "DEMO")
+    # Both directions refused; matching mode passes.
+    assert mode_mismatch("Exness-MT5Trial10", "LIVE")
+    assert mode_mismatch("Exness-MT5Real9", "DEMO")
+    assert mode_mismatch("DerivSVG-Server", "DEMO")
+    assert mode_mismatch("FBS-Demo", "LIVE")
+    assert not mode_mismatch("Exness-MT5Trial10", "DEMO")
+    assert not mode_mismatch("Exness-MT5Real9", "LIVE")
+    assert not mode_mismatch("FBS-Real", "")

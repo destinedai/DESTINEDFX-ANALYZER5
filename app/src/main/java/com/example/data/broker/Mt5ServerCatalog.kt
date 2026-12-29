@@ -42,6 +42,12 @@ object Mt5ServerCatalog {
     // platform error instead of a doomed MT5 sign-in attempt.
     private const val FBS_DIRECTORY = "https://www.marginvps.com/fbs-vps/"
     private const val XS_DOWNLOAD = "https://www.xs.com/en/platforms/metatrader-5-desktop/"
+    // Measured server directories (terminal-visible labels, checked
+    // 2026-11): Deriv SVG entity servers and the Exness main-entity
+    // Trial/Real ranges. Rows sourced here are official=false: measured,
+    // not broker-published. No entity row is guessed from a pattern.
+    private const val DERIV_DIRECTORY = "https://www.marginvps.com/deriv-vps/"
+    private const val EXNESS_DIRECTORY = "https://www.ready-trade.com/blog/exness-mt5-server-names"
 
     private fun demo(label: String, source: String, official: Boolean = true) =
         Mt5ServerEntry(label, LoginMode.DEMO, source, official)
@@ -70,6 +76,10 @@ object Mt5ServerCatalog {
             live("DerivBVI-Server", DERIV_HELP),
             live("DerivBVI-Server-02", DERIV_HELP),
             live("DerivBVI-Server-03", DERIV_HELP),
+            live("Deriv-Server-03", DERIV_DIRECTORY, official = false),
+            live("DerivSVG-Server", DERIV_DIRECTORY, official = false),
+            live("DerivSVG-Server-02", DERIV_DIRECTORY, official = false),
+            live("DerivSVG-Server-03", DERIV_DIRECTORY, official = false),
         ),
         "HFM" to listOf(
             demo("HFMarketsGlobal-Demo", HFM_CONNECT),
@@ -99,30 +109,79 @@ object Mt5ServerCatalog {
             live("HFMarketsSA-Live1", HFM_CONNECT),
         ),
         "EXNESS" to listOf(
-            demo("Exness-MT5Trial", EXNESS_HELP),
-            demo("Exness-MT5Trial5", EXNESS_HELP),
-            demo("Exness-MT5Trial9", EXNESS_HELP),
-            // Proven on the owner's terminal 2026-12-25 (demo sign-in, $10,000).
-            // Not verified on the Exness help page, so official=false. Trial6/7/8
-            // are pattern-consistent guesses only and are deliberately NOT listed;
-            // an unlisted exact server can be typed on the login screen instead.
-            demo("Exness-MT5Trial10", EXNESS_HELP, official = false),
-            demo("Exness-MT5Trial11", EXNESS_HELP),
-            demo("Exness-MT5Trial12", EXNESS_HELP),
+            // Main entity, measured complete ranges (2026-11): Trial,
+            // Trial2-Trial12, Trial14-Trial17 (no Trial13); Real,
+            // Real2-Real12, Real14-Real44, Real46/48/50/51 (no Real13).
+            // Trial10 was also proven on the owner terminal 2026-12-25.
+            demo("Exness-MT5Trial", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial2", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial3", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial4", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial5", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial6", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial7", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial8", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial9", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial10", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial11", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial12", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial14", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial15", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial16", EXNESS_DIRECTORY, official = false),
+            demo("Exness-MT5Trial17", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real2", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real3", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real4", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real5", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real6", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real7", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real8", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real9", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real10", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real11", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real12", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real14", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real15", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real16", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real17", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real18", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real19", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real20", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real21", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real22", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real23", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real24", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real25", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real26", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real27", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real28", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real29", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real30", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real31", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real32", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real33", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real34", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real35", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real36", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real37", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real38", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real39", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real40", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real41", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real42", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real43", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real44", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real46", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real48", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real50", EXNESS_DIRECTORY, official = false),
+            live("Exness-MT5Real51", EXNESS_DIRECTORY, official = false),
             demo("ExnessBV-MT5Trial2", EXNESS_HELP),
             demo("ExnessBV-MT5Trial5", EXNESS_HELP),
             demo("ExnessSC-MT5Trial2", EXNESS_HELP),
             demo("ExnessSC-MT5Trial5", EXNESS_HELP),
             demo("ExnessUK-Demo", EXNESS_HELP),
             demo("ExnessCY-Demo", EXNESS_HELP),
-            live("Exness-MT5Real3", EXNESS_HELP),
-            live("Exness-MT5Real7", EXNESS_HELP),
-            live("Exness-MT5Real8", EXNESS_HELP),
-            live("Exness-MT5Real10", EXNESS_HELP),
-            live("Exness-MT5Real11", EXNESS_HELP),
-            live("Exness-MT5Real12", EXNESS_HELP),
-            live("Exness-MT5Real14", EXNESS_HELP),
-            live("Exness-MT5Real15", EXNESS_HELP),
             live("ExnessBV-MT5Real4", EXNESS_HELP),
             live("ExnessBV-MT5Real7", EXNESS_HELP),
             live("ExnessBV-MT5Real10", EXNESS_HELP),
@@ -268,6 +327,16 @@ object Mt5ServerCatalog {
             label.lowercase().filter { it.isLetterOrDigit() }.contains(needle)
         }
     }
+
+    /**
+     * Mode a catalogued [server] belongs to for [brand], or null when the
+     * label is not catalogued. Lets the login screen refuse a Demo/Live
+     * mismatch (e.g. a Trial server under LIVE) before the password is
+     * collected or sent; uncatalogued exact servers are left to the
+     * terminal/bridge check.
+     */
+    fun modeForServer(brand: String, server: String): LoginMode? =
+        sourceFor(brand, server)?.mode
 
     fun allLabels(): List<String> = byBroker.values.flatten().map { it.label }.distinct()
 

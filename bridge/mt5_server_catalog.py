@@ -222,3 +222,34 @@ def is_mt4_only_server(broker: str, server: str) -> bool:
         return False
     label = str(server or "").strip()
     return bool(_MT4_ONLY_FBS.fullmatch(label)) or label.casefold() == "fbsinc2-demo2"
+
+
+# Server-label mode markers. A label that plainly names its mode
+# (Trial/Demo vs Real/Live, plus Deriv's unmarked live -Server family)
+# must match the selected DEMO/LIVE mode; a mismatch is refused before
+# the password is stored or sent, in both directions. Labels with no
+# mode marker return None and are left to terminal sign-in proof.
+_DEMO_LABEL = re.compile(r"(?i)(demo|trial)")
+_LIVE_LABEL = re.compile(r"(?i)(real|live)")
+_DERIV_LIVE_LABEL = re.compile(r"(?i)Deriv(BVI|SVG)?-Server(-[0-9]{1,2})?")
+
+
+def server_label_mode(server: str) -> str | None:
+    """DEMO/LIVE when the server label itself names its mode, else None."""
+    label = str(server or "").strip()
+    if not label:
+        return None
+    demo = bool(_DEMO_LABEL.search(label))
+    live = bool(_LIVE_LABEL.search(label)) or bool(_DERIV_LIVE_LABEL.fullmatch(label))
+    if demo == live:
+        return None
+    return "DEMO" if demo else "LIVE"
+
+
+def mode_mismatch(server: str, account_mode: str) -> bool:
+    """True when a mode-marked server label contradicts the selected mode."""
+    selected = str(account_mode or "").strip().upper()
+    if selected not in {"DEMO", "LIVE"}:
+        return False
+    label_mode = server_label_mode(server)
+    return label_mode is not None and label_mode != selected

@@ -35,7 +35,7 @@ except Exception:
 from host_lifecycle import backup_database, cancel_stop, inspect_shutdown_safety, read_status, touch_activity
 from pathlib import Path
 from quantitative import STRATEGY_RULESETS, analyze_json
-from mt5_server_catalog import catalogue_status, is_mt4_only_server, search_mt5_servers
+from mt5_server_catalog import catalogue_status, is_mt4_only_server, mode_mismatch, search_mt5_servers
 from servers_dat_import import (
     MAX_SERVERS_DAT_BYTES, MIN_SERVERS_DAT_BYTES, ServersDatImportError,
     catalogue_paths, install_servers_dat, validate_servers_dat,
@@ -3016,6 +3016,12 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
     if is_mt4_only_server(brand,x.server):
         _mt5_kind='demo' if (x.account_mode or '').upper()=='DEMO' else 'live'
         raise HTTPException(422,detail={'code':'PLATFORM_MT4_UNSUPPORTED','message':f'{x.server} is an MT4 server and the DestinedFX terminal is MT5; an MT4 account cannot sign in here. Use an MT5 {_mt5_kind} account and its exact server. Password was not stored or sent.'})
+    # Mode gate, both ways, before catalogue seeding/credential storage:
+    # a Demo/Trial server under LIVE (or Real/Live server under DEMO)
+    # can never sign in as the selected mode.
+    if mode_mismatch(x.server, x.account_mode or ''):
+        _selected=(x.account_mode or '').upper()
+        raise HTTPException(422,detail={'code':'ACCOUNT_MODE_SERVER_MISMATCH','message':f'{x.server} is not a {_selected} server. Select the matching Demo/Live mode, or use the exact {_selected} server from your broker account. Password was not stored or sent.'})
     evidence=x.cost_evidence.strip()
     if any(ord(ch)<32 or ord(ch)==127 for ch in evidence): raise HTTPException(422,'Cost evidence reference must not contain control characters')
     if x.cost_model not in ('OBSERVED_ROUND_TURN','CONFIGURED_ROUND_TURN','CONFIGURED_PER_SIDE','ZERO_COMMISSION_SPREAD_ONLY'): raise HTTPException(422,'Invalid transaction cost model')
@@ -4623,6 +4629,9 @@ def create_saved_account(x: SavedAccountCreate, p: dict = Depends(require_app_to
     if is_mt4_only_server(brand, x.server):
         raise HTTPException(422, detail={'code': 'PLATFORM_MT4_UNSUPPORTED',
             'message': f'{x.server} is an MT4 server and the DestinedFX terminal is MT5; an MT4 account cannot sign in here. Use an MT5 account and its exact server. Password was not stored.'})
+    if mode_mismatch(x.server, mode):
+        raise HTTPException(422, detail={'code': 'ACCOUNT_MODE_SERVER_MISMATCH',
+            'message': f'{x.server} is not a {mode} server. Select the matching Demo/Live mode, or use the exact {mode} server from your broker account. Password was not stored.'})
     fernet = _account_fernet()
     account_id = str(uuid.uuid4())
     now = time.time()

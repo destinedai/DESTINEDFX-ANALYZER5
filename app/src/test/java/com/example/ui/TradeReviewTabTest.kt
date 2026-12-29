@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -66,7 +67,7 @@ class TradeReviewTabTest {
     )
 
     @Test
-    fun `Trade Review opens on the verified Bot account mode`() {
+    fun `Trade Review follows the Bot account with no own toggle`() {
         val context = ApplicationProvider.getApplicationContext<MyApplication>()
         val viewModel = DestinedFXViewModel(context)
         viewModel.adoptVerifiedMt5AccountProfile("FBS", "DEMO")
@@ -80,11 +81,19 @@ class TradeReviewTabTest {
         }
 
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithTag("trade_review_toggle_demo").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("trade_review_mode").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("trade_review_toggle_demo").assertIsSelected()
-        composeRule.onNodeWithTag("trade_review_toggle_real").performClick()
-        composeRule.onNodeWithTag("trade_review_toggle_real").assertIsSelected()
+        composeRule.onNodeWithTag("trade_review_mode").assertTextContains("DEMO")
+        assertNoTag("trade_review_toggle_demo")
+        assertNoTag("trade_review_toggle_real")
+        assertNoTag("trade_review_real_card")
+        assertNoTag("trade_review_demo_card")
+        // Bot account switch moves Review immediately.
+        viewModel.adoptVerifiedMt5AccountProfile("FBS", "LIVE")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("trade_review_today_card").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("trade_review_mode").assertTextContains("LIVE")
     }
 
     private fun closedDeal(ticket: String, symbol: String) = JSONObject()
@@ -98,13 +107,14 @@ class TradeReviewTabTest {
         .put("opened_at", Instant.now().minusSeconds(3600).toString())
         .put("closed_at", Instant.now().toString())
 
-    private fun setTab(loadSnapshot: suspend (String) -> MT5RemoteBridgeClient.Snapshot?) {
+    private fun setTab(loadSnapshot: suspend (String) -> MT5RemoteBridgeClient.Snapshot?): DestinedFXViewModel {
         val context = ApplicationProvider.getApplicationContext<MyApplication>()
         val viewModel = DestinedFXViewModel(context)
         viewModel.adoptVerifiedMt5AccountProfile("FBS", "DEMO")
         composeRule.setContent {
             TradeReviewTab(viewModel = viewModel, onOpenLogin = {}, loadSnapshot = loadSnapshot)
         }
+        return viewModel
     }
 
     private fun waitForTag(tag: String, timeoutMs: Long = 10_000) {
@@ -164,7 +174,7 @@ class TradeReviewTabTest {
 
     @Test
     fun `symbol filter does not leak across a mode switch`() {
-        setTab { mode ->
+        val viewModel = setTab { mode ->
             if (mode == "DEMO") {
                 snapshot(mode, "FBS-Demo", closedDeals = listOf(closedDeal("1", "BTCUSD")))
             } else {
@@ -176,7 +186,7 @@ class TradeReviewTabTest {
             .performScrollTo().performClick()
         composeRule.onNodeWithTag("trade_review_filter_symbol_BTCUSD").assertIsSelected()
 
-        composeRule.onNodeWithTag("trade_review_toggle_real").performClick()
+        viewModel.adoptVerifiedMt5AccountProfile("FBS", "LIVE")
 
         // The DEMO BTCUSD filter must reset instead of hiding every REAL trade.
         waitForTag("trade_review_filter_symbol_XAUUSD")

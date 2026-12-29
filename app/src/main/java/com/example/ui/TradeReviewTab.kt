@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -42,8 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +72,12 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
 
-/** One trade row for today, built only from MT5 bridge positions and closed deals. */
+/**
+ * One CLOSED trade row, built only from MT5 bridge closed deals.
+ * Scope note: the EA reports Bot-managed closed deals only, last
+ * 90 days, max 100 (history_scope BOT_MANAGED_MAGIC_90D_MAX100).
+ * Open positions are never Trade Review rows and never enter totals.
+ */
 data class TradeReviewRow(
     val ticket: String,
     val time: String,
@@ -120,23 +122,23 @@ data class TradeReviewSummary(
     val commission: Double get() = rows.sumOf { it.commission ?: 0.0 }
     val swap: Double get() = rows.sumOf { it.swap ?: 0.0 }
     val fees: Double get() = rows.sumOf { it.fees ?: 0.0 }
-    val grossProfit: Double get() = rows.sumOf { if (it.open) 0.0 else it.profit }
+    val grossProfit: Double get() = rows.sumOf { it.profit }
 
-    /** Net P/L: deal profit plus the broker commission, swap and fees. */
-    val netProfit: Double get() = rows.sumOf { if (it.open) it.profit else it.netProfit }
+    /** Net P/L: closed deal profit plus commission, swap and fees. */
+    val netProfit: Double get() = rows.sumOf { it.netProfit }
 
     val profitFactor: Double?
         get() {
-            val won = rows.filter { !it.open && it.profit > 0.0 }.sumOf { it.profit }
-            val lost = rows.filter { !it.open && it.profit < 0.0 }.sumOf { -it.profit }
+            val won = rows.filter { it.profit > 0.0 }.sumOf { it.profit }
+            val lost = rows.filter { it.profit < 0.0 }.sumOf { -it.profit }
             return if (lost > 0.0) won / lost else null
         }
 
     val avgWin: Double?
-        get() = rows.filter { !it.open && it.profit > 0.0 }.takeIf { it.isNotEmpty() }?.map { it.profit }?.average()
+        get() = rows.filter { it.profit > 0.0 }.takeIf { it.isNotEmpty() }?.map { it.profit }?.average()
 
     val avgLoss: Double?
-        get() = rows.filter { !it.open && it.profit < 0.0 }.takeIf { it.isNotEmpty() }?.map { it.profit }?.average()
+        get() = rows.filter { it.profit < 0.0 }.takeIf { it.isNotEmpty() }?.map { it.profit }?.average()
 
     /** Largest peak-to-trough fall of the running closed P/L curve. */
     val maxDrawdown: Double
@@ -150,6 +152,14 @@ data class TradeReviewSummary(
             return worst
         }
 }
+
+/** One close-day group with its P&L subtotal. */
+data class TradeReviewDay(
+    val date: LocalDate?,
+    val rows: List<TradeReviewRow>,
+    val netProfit: Double,
+    val profit: Double,
+)
 
 object TradeReviewCalculator {
     private fun JSONObject.doubleOrNull(key: String): Double? =
@@ -175,25 +185,23 @@ object TradeReviewCalculator {
         closedDeals: List<JSONObject>,
     ): TradeReviewSummary = summarizeInternal(positions, closedDeals, null)
 
-    /** Recompute totals for the rows that survive the pair/result/date filters. */
+    /** Recompute totals for the closed rows that survive the filters. */
     fun summarizeRows(rows: List<TradeReviewRow>): TradeReviewSummary {
-        val open = rows.filter { it.open }
         val closed = rows.filter { !it.open }
         val closedProfit = closed.sumOf { it.profit }
-        val openProfit = open.sumOf { it.profit }
         val winsList = closed.filter { it.profit > 0.0 }
         val lossList = closed.filter { it.profit < 0.0 }
         val equity = mutableListOf<Double>()
-        if (closed.isNotEmpty() || open.isNotEmpty()) {
+        if (closed.isNotEmpty()) {
             var running = 0.0
             equity += running
-            closed.forEach { running += it.profit; equity += running }
-            if (open.isNotEmpty()) equity += running + openProfit
+            closed.sortedBy { it.closedAtEpochSec ?: 0L }
+                .forEach { running += it.profit; equity += running }
         }
         return TradeReviewSummary(
-            rows = rows,
+            rows = closed,
             closedProfit = closedProfit,
-            openProfit = openProfit,
+            openProfit = 0.0,
             wins = winsList.size,
             losses = lossList.size,
             biggestWin = winsList.maxOfOrNull { it.profit },
@@ -202,8 +210,31 @@ object TradeReviewCalculator {
         )
     }
 
+    /** Closed rows grouped by close day (UTC), newest day first, each
+     * with its net P&L subtotal (profit + commission + swap + fees). */
+    fun groupByDay(rows: List<TradeReviewRow>): List<TradeReviewDay> =
+        rows.filter { !it.open }
+            .groupBy { row ->
+                row.closedAtEpochSec?.let {
+                    Instant.ofEpochSecond(it).atZone(ZoneOffset.UTC).toLocalDate()
+                }
+            }
+            .entries
+            .sortedWith(compareByDescending { it.key ?: LocalDate.MIN })
+            .map { (date, dayRows) ->
+                val sorted = dayRows.sortedByDescending { it.closedAtEpochSec ?: 0L }
+                TradeReviewDay(
+                    date = date,
+                    rows = sorted,
+                    netProfit = sorted.sumOf { it.netProfit },
+                    profit = sorted.sumOf { it.profit },
+                )
+            }
+
     private fun summarizeInternal(
-        positions: List<JSONObject>,
+        // Open positions are accepted for call-site shape only and are
+        // deliberately ignored: Trade Review is closed trades only.
+        @Suppress("UNUSED_PARAMETER") positions: List<JSONObject>,
         closedDeals: List<JSONObject>,
         today: LocalDate?,
     ): TradeReviewSummary {
@@ -229,43 +260,7 @@ object TradeReviewCalculator {
                 )
             }
             .sortedBy { it.closedAtEpochSec ?: 0L }
-        val open = positions.map { pos ->
-            TradeReviewRow(
-                ticket = pos.optString("ticket"),
-                time = "OPEN",
-                symbol = pos.optString("symbol"),
-                direction = pos.optString("direction").uppercase(Locale.US),
-                lot = pos.doubleOrNull("volume"),
-                entry = pos.doubleOrNull("open_price"),
-                exitOrCurrent = pos.doubleOrNull("current_price") ?: pos.doubleOrNull("price_current"),
-                profit = pos.doubleOrNull("floating_profit") ?: pos.doubleOrNull("profit") ?: 0.0,
-                open = true,
-                closedAtEpochSec = null,
-                stopLoss = pos.doubleOrNull("stop_loss"),
-                takeProfit = pos.doubleOrNull("take_profit"),
-            )
-        }
-        val closedProfit = closed.sumOf { it.profit }
-        val openProfit = open.sumOf { it.profit }
-        val equity = mutableListOf<Double>()
-        if (closed.isNotEmpty() || open.isNotEmpty()) {
-            var running = 0.0
-            equity += running
-            closed.forEach { running += it.profit; equity += running }
-            if (open.isNotEmpty()) equity += running + openProfit
-        }
-        val winsList = closed.filter { it.profit > 0.0 }
-        val lossList = closed.filter { it.profit < 0.0 }
-        return TradeReviewSummary(
-            rows = open + closed.reversed(),
-            closedProfit = closedProfit,
-            openProfit = openProfit,
-            wins = winsList.size,
-            losses = lossList.size,
-            biggestWin = winsList.maxOfOrNull { it.profit },
-            biggestLoss = lossList.minOfOrNull { it.profit },
-            equityPoints = equity,
-        )
+        return summarizeRows(closed.reversed())
     }
 }
 
@@ -330,7 +325,7 @@ private fun tradeCsv(rows: List<TradeReviewRow>, broker: String, mode: String, s
         appendLine(
             listOf(
                 csvField(row.ticket), csvField(row.symbol), csvField(row.direction),
-                csvField(if (row.open) "OPEN" else "CLOSED"), csvField(openIso), csvField(closeIso),
+                csvField("CLOSED"), csvField(openIso), csvField(closeIso),
                 csvField(price(row.entry)), csvField(price(row.exitOrCurrent)),
                 csvField(row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: ""),
                 csvField(price(row.stopLoss)), csvField(price(row.takeProfit)),
@@ -372,9 +367,10 @@ fun TradeReviewTab(
     // Open on the mode that is actually signed in: after a DEMO login the
     // Review must not open on an empty REAL "login to see" prompt (or the
     // reverse), even if the persisted Bot selection drifted.
-    var selectedMode by remember(selectedBotMode) {
-        mutableStateOf(tradeReviewInitialMode(selectedBotMode, viewModel.pairedMt5Modes()))
-    }
+    // No own REAL/DEMO toggle: Review follows the Bot-selected account
+    // immediately (or the only signed-in mode when the selected mode has
+    // no paired session, so a DEMO login never opens an empty REAL prompt).
+    val selectedMode = tradeReviewInitialMode(selectedBotMode, viewModel.pairedMt5Modes())
     // Seed from the live Bot monitor snapshot (the session login just
     // verified) so Review recognises the login immediately instead of
     // waiting on a fresh terminal round trip.
@@ -391,8 +387,7 @@ fun TradeReviewTab(
             mode,
         )
     }
-    var liveState by remember { mutableStateOf<ModeState>(cachedState("LIVE")) }
-    var demoState by remember { mutableStateOf<ModeState>(cachedState("DEMO")) }
+    var current by remember { mutableStateOf<ModeState>(ModeState.Loading) }
     var refreshTick by remember { mutableStateOf(0L) }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -445,54 +440,52 @@ fun TradeReviewTab(
         )
     }
 
-    suspend fun refreshBoth() {
-        refreshing = true
-        try {
-            coroutineScope {
-                val live = async { load("LIVE") }
-                val demo = async { load("DEMO") }
-                liveState = live.await()
-                demoState = demo.await()
-            }
-        } finally {
-            refreshing = false
-        }
-    }
-
-    LaunchedEffect(refreshTick) {
+    // Load only the followed account; keyed by mode so a Bot account
+    // switch reloads immediately instead of showing the other mode.
+    LaunchedEffect(selectedMode, refreshTick) {
+        current = cachedState(selectedMode)
         while (true) {
-            refreshBoth()
+            refreshing = true
+            try {
+                current = load(selectedMode)
+            } finally {
+                refreshing = false
+            }
             delay(3_000L)
         }
     }
-
-    val current = if (selectedMode == "LIVE") liveState else demoState
 
     Column(
         modifier = Modifier.fillMaxSize().background(DarkBackground).padding(horizontal = 16.dp, vertical = 12.dp).testTag("trade_review_tab"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.weight(1f).background(DarkSurface, RoundedCornerShape(10.dp)).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ModeToggle("REAL ACCOUNT", selectedMode == "LIVE", Modifier.weight(1f).testTag("trade_review_toggle_real")) { selectedMode = "LIVE" }
-                ModeToggle("DEMO ACCOUNT", selectedMode == "DEMO", Modifier.weight(1f).testTag("trade_review_toggle_demo")) { selectedMode = "DEMO" }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (selectedMode == "LIVE") "LIVE" else "DEMO",
+                    color = if (selectedMode == "LIVE") LossRed else TextPrimary,
+                    fontSize = 16.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.testTag("trade_review_mode"),
+                )
+                Text(
+                    "Closed trades only",
+                    color = TextMuted, fontSize = 11.sp,
+                )
             }
             IconButton(
                 onClick = { refreshTick++ },
                 modifier = Modifier.testTag("trade_review_refresh")
             ) {
                 if (refreshing) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = GoldPrimary)
-                else Icon(Icons.Default.Refresh, contentDescription = "Refresh from MT5", tint = TextSecondary)
+                else Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = TextSecondary)
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TodayPnlCard("REAL Today P/L", liveState, Modifier.weight(1f).testTag("trade_review_real_card"))
-            TodayPnlCard("DEMO Today P/L", demoState, Modifier.weight(1f).testTag("trade_review_demo_card"))
-        }
+        TodayPnlCard(
+            (if (selectedMode == "LIVE") "LIVE" else "DEMO") + " Today P/L",
+            current,
+            Modifier.fillMaxWidth().testTag("trade_review_today_card"),
+        )
 
         when (val state = current) {
             ModeState.Loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -502,19 +495,6 @@ fun TradeReviewTab(
             is ModeState.Error -> ErrorPrompt(state.message) { refreshTick++ }
             is ModeState.Ready -> ReadyContent(state)
         }
-    }
-}
-
-@Composable
-private fun ModeToggle(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .background(if (selected) DarkSurfaceVariant else Color.Transparent, RoundedCornerShape(8.dp))
-            .selectable(selected = selected, onClick = onClick, role = androidx.compose.ui.semantics.Role.Tab)
-            .padding(vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = if (selected) TextPrimary else TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -610,13 +590,9 @@ private fun ReadyContent(state: ModeState.Ready) {
         if (symbolFilter != "ALL" && symbols.none { it.equals(symbolFilter, true) }) symbolFilter = "ALL"
     }
     val rows = state.allSummary.rows.filter { row ->
-        (row.open || (row.closedAtEpochSec ?: 0L) >= cutoff) &&
+        ((row.closedAtEpochSec ?: 0L) >= cutoff) &&
             (symbolFilter == "ALL" || row.symbol.equals(symbolFilter, true)) &&
-            when (resultFilter) {
-                "OPEN" -> row.open
-                "CLOSED" -> !row.open
-                else -> true
-            }
+            !row.open
     }
     val s = TradeReviewCalculator.summarizeRows(rows)
 
@@ -648,7 +624,7 @@ private fun ReadyContent(state: ModeState.Ready) {
                 }
                 Text(tr("RESULT", "RÉSULTAT", "RESULTADO"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("ALL", "OPEN", "CLOSED").forEach { option ->
+                    listOf("ALL", "CLOSED").forEach { option ->
                         FilterChip(
                             selected = resultFilter == option,
                             onClick = { resultFilter = option },
@@ -690,9 +666,9 @@ private fun ReadyContent(state: ModeState.Ready) {
                 Text(
                     tr("Source", "Source", "Fuente") + ": Live MT5 - ${state.broker} ${state.mode} · ${state.snapshot.actualServer.ifBlank { tr("server unknown", "serveur inconnu", "servidor desconocido") }}" +
                         " · " + tr(
-                            "Closed: Bot trades only, last 90 days (max 100). Open: all account positions.",
-                            "Fermés : trades du Bot uniquement, 90 derniers jours (max 100). Ouverts : toutes les positions du compte.",
-                            "Cerradas: solo operaciones del Bot, últimos 90 días (máx. 100). Abiertas: todas las posiciones de la cuenta.",
+                            "Closed Bot trades only, last 90 days (max 100).",
+                            "Trades fermés du Bot uniquement, 90 derniers jours (max 100).",
+                            "Solo operaciones cerradas del Bot, últimos 90 días (máx. 100).",
                         ),
                     color = TextMuted,
                     fontSize = 10.sp,
@@ -717,7 +693,7 @@ private fun ReadyContent(state: ModeState.Ready) {
                                 appendLine("DestinedFX Trade Review · ${state.broker} ${state.mode}")
                                 appendLine("Total P/L: ${money(s.totalProfit, cur)} · Win rate: ${s.winRate?.let { String.format(Locale.US, "%.0f%%", it) } ?: "-"} · Trades: ${s.totalTrades}")
                                 rows.take(20).forEach { row ->
-                                    appendLine("${row.symbol} ${row.direction} ${row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-"} lot · ${money(row.profit, cur)} · ${if (row.open) "Open" else "Closed"}")
+                                    appendLine("${row.symbol} ${row.direction} ${row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-"} lot · ${money(row.profit, cur)} · Closed")
                                 }
                             }
                             val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -741,7 +717,6 @@ private fun ReadyContent(state: ModeState.Ready) {
                 StatRow(tr("Max Drawdown", "Perte maximale", "Drawdown máximo"), money(s.maxDrawdown, cur), if (s.maxDrawdown > 0) LossRed else TextPrimary)
                 StatRow(tr("Commission + Swap + Fees", "Commission + Swap + Frais", "Comisión + Swap + Cargos"), money(s.commission + s.swap + s.fees, cur), pnlColor(s.commission + s.swap + s.fees))
                 StatRow(tr("Net P/L (after costs)", "P/L net (après frais)", "P/L neto (tras costes)"), money(s.netProfit, cur), pnlColor(s.netProfit))
-                StatRow(tr("Open Positions P/L", "P/L positions ouvertes", "P/L posiciones abiertas"), money(s.openProfit, cur), pnlColor(s.openProfit))
             }
         }
         item { EquityCurve(s.equityPoints) }
@@ -749,7 +724,7 @@ private fun ReadyContent(state: ModeState.Ready) {
             item {
                 Text(
                     if (state.allSummary.rows.isEmpty())
-                        "No trades yet. Start Bot in Bot tab."
+                        "No closed trades yet on this account."
                     else tr("No trades match these filters", "Aucun trade pour ces filtres", "Ninguna operación con estos filtros"),
                     color = TextSecondary,
                     fontSize = 13.sp,
@@ -757,8 +732,29 @@ private fun ReadyContent(state: ModeState.Ready) {
                 )
             }
         } else {
-            items(s.rows, key = { "${it.open}-${it.ticket}" }) { row ->
-                TradeRowCard(row, cur) { selectedRow = row }
+            TradeReviewCalculator.groupByDay(s.rows).forEach { day ->
+                item(key = "day-${day.date}") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                            .testTag("trade_review_day_${day.date}"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            day.date?.toString() ?: "Date unknown",
+                            color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            money(day.netProfit, cur),
+                            color = pnlColor(day.netProfit), fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+                items(day.rows, key = { "closed-${it.ticket}" }) { row ->
+                    TradeRowCard(row, cur) { selectedRow = row }
+                }
             }
         }
     }
@@ -770,12 +766,12 @@ private fun ReadyContent(state: ModeState.Ready) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatRow(tr("Ticket", "Ticket", "Ticket"), row.ticket, TextPrimary)
-                    StatRow(tr("State", "État", "Estado"), if (row.open) tr("OPEN", "OUVERT", "ABIERTA") else tr("CLOSED", "FERMÉ", "CERRADA"), if (row.open) GoldPrimary else TextPrimary)
+                    StatRow(tr("State", "État", "Estado"), tr("CLOSED", "FERMÉ", "CERRADA"), TextPrimary)
                     StatRow(tr("Time", "Heure", "Hora"), row.time, TextPrimary)
                     StatRow(tr("Duration", "Durée", "Duración"), durationText(row.durationSeconds), TextPrimary)
                     StatRow(tr("Volume (lots)", "Volume (lots)", "Volumen (lotes)"), row.lot?.let { String.format(Locale.US, "%.2f", it) } ?: "-", TextPrimary)
                     StatRow(tr("Entry", "Entrée", "Entrada"), price(row.entry), TextPrimary)
-                    StatRow(if (row.open) tr("Current", "Actuel", "Actual") else tr("Exit", "Sortie", "Salida"), price(row.exitOrCurrent), TextPrimary)
+                    StatRow(tr("Exit", "Sortie", "Salida"), price(row.exitOrCurrent), TextPrimary)
                     StatRow(tr("Stop Loss", "Stop Loss", "Stop Loss"), price(row.stopLoss), TextPrimary)
                     StatRow("TP1", price(tradeLevels(row).tp1), TextPrimary)
                     StatRow("TP2", price(tradeLevels(row).tp2), TextPrimary)
@@ -851,8 +847,8 @@ private fun TradeRowCard(row: TradeReviewRow, currency: String, onClick: () -> U
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${row.time}  ·  #${row.ticket}", color = TextMuted, fontSize = 11.sp)
             Text(
-                "${price(row.entry)} -> ${price(row.exitOrCurrent)}  ·  ${if (row.open) "Open" else "Closed"}",
-                color = if (row.open) GoldPrimary else TextSecondary,
+                "${price(row.entry)} -> ${price(row.exitOrCurrent)}  ·  Closed",
+                color = TextSecondary,
                 fontSize = 11.sp
             )
         }

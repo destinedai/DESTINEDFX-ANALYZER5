@@ -248,14 +248,25 @@ def test_offline_server_catalog_covers_all_requested_mt5_brokers_and_save_thresh
     # Catalog moved to Mt5ServerCatalog.kt; UI selector locked to 4 brokers
     # (Mt5BotBrokerIds in Mt5AccountFlow.kt) even though catalog data also
     # carries XS rows that the picker never offers.
-    assert 'val Mt5BotBrokerIds = listOf("FBS", "EXNESS", "HFM", "DERIV")' in ACCOUNT_FLOW
+    assert 'val Mt5BotBrokerIds = listOf("DERIV", "FBS", "EXNESS", "HFM")' in ACCOUNT_FLOW
+    # Simple login only: Demo list + Live list, no extra picker surface.
+    for removed in ("SAVED ACCOUNTS", "8 SLOTS", "ADD ANOTHER ACCOUNT",
+                    "mt5_broker_search", "mt5_saved_", "mt5_add_account",
+                    "mt5_save_password", "Save password on this phone",
+                    "mt5BrokerSupportNote", "mt5_support_note",
+                    "MT4/MT5 account sign-in", "mt5_platform_mt4"):
+        assert removed not in ACCOUNT_FLOW, removed
+    assert 'testTag("mt5_${mode.lowercase()}_list")' in ACCOUNT_FLOW
     for broker in ("DERIV", "EXNESS", "FBS", "HFM"):
         assert f'"{broker}" to listOf(' in APP_CATALOG
     for removed in ("FTMO", "ICMARKETS", "PEPPERSTONE", "XM", "TICKMILL", "OCTAFX", "ROBOFOREX", "OANDA", "FOREXCOM"):
         assert f'"{removed}" to listOf(' not in APP_CATALOG
     for value in (
-        "Deriv-Demo", "Deriv-Server",
+        "Deriv-Demo", "Deriv-Server", "Deriv-Server-03",
+        "DerivSVG-Server", "DerivSVG-Server-02", "DerivSVG-Server-03",
         "Exness-MT5Trial", "Exness-MT5Trial10", "Exness-MT5Real10",
+        "Exness-MT5Trial2", "Exness-MT5Trial17", "Exness-MT5Real",
+        "Exness-MT5Real51",
         "FBS-Demo", "FBS-Real",
         "HFMarketsGlobal-Demo", "HFMarketsGlobal-Live1",
     ):
@@ -309,7 +320,6 @@ def test_login_persists_profile_only_after_bridge_verifies_and_fbs_signs_in():
     # No tested/not-tested labels in the login UI; exact-server guidance only.
     assert "Demo tested" not in ACCOUNT_FLOW
     assert "Not tested yet" not in ACCOUNT_FLOW
-    assert "mt5_platform_${value.name.lowercase()}" in ACCOUNT_FLOW
     assert "mt5PlatformBlockMessage" in ACCOUNT_FLOW
     assert "PLATFORM_MT4_UNSUPPORTED" in BRIDGE_CLIENT
     assert "Reconnecting…" not in WORKSTATION.split("internal fun friendlyMt5LoginError", 1)[1].split("private fun LoginField", 1)[0].replace('generic "Reconnecting…"', "")

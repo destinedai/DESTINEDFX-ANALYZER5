@@ -416,7 +416,6 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     var mt5Mode by remember { mutableStateOf(selectedMt5ModeFromViewModel) }
     var selectedMt5Broker by remember { mutableStateOf(selectedMt5BrokerFromViewModel) }
     var showAccountPicker by remember { mutableStateOf(true) }
-    var brokerQuery by remember { mutableStateOf("") }
     var savedAccounts by remember { mutableStateOf<List<MT5AccountSlot>>(emptyList()) }
     // Telegram account-picker deep link (destinedfx://account?...): the
     // pending selection is consumed once below. deepLinkServer keeps the
@@ -1074,52 +1073,20 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     if (!connected && !identityConnected && !sessionLatched) {
         if (showAccountPicker) {
             Mt5AccountPickerScreen(
-                selectedMode = mt5Mode,
-                query = brokerQuery,
-                savedAccounts = savedAccounts,
-                onModeChange = { mode ->
-                    mt5Mode = mode
-                    if (mode != selectedMt5ModeFromViewModel) viewModel.selectMt5Mode(mode)
-                    message = null
-                },
-                onQueryChange = { brokerQuery = it },
-                onSelectBroker = { brand ->
+                onSelectBroker = { brand, mode ->
+                    // Simple login: Demo list / Live list row seeds that
+                    // slot's own saved login/server, password blank.
                     selectedMt5Broker = brand
+                    mt5Mode = mode
                     broker = BrokerType.forBrand(brand)
                     viewModel.selectBroker(BrokerType.forBrand(brand))
-                    viewModel.selectMt5AccountProfile(brand, mt5Mode)
-                    val profile = "${brand}_${mt5Mode}"
+                    if (mode != selectedMt5ModeFromViewModel) viewModel.selectMt5Mode(mode)
+                    viewModel.selectMt5AccountProfile(brand, mode)
+                    val profile = "${brand}_$mode"
                     login = secrets.getManagedMT5AccountLogin(profile)
-                    server = secrets.getManagedMT5AccountServer(profile).ifBlank { defaultServer(brand, mt5Mode) }
+                    server = secrets.getManagedMT5AccountServer(profile).ifBlank { defaultServer(brand, mode) }
                     message = null
                     showAccountPicker = false
-                },
-                onSelectSaved = { slot ->
-                    selectedMt5Broker = slot.broker
-                    mt5Mode = slot.accountMode
-                    broker = BrokerType.forBrand(slot.broker)
-                    viewModel.selectBroker(BrokerType.forBrand(slot.broker))
-                    viewModel.selectMt5AccountProfile(slot.broker, slot.accountMode)
-                    login = slot.login
-                    server = slot.server.ifBlank { defaultServer(slot.broker, slot.accountMode) }
-                    message = null
-                    val active = mt5Snapshot
-                    if (active != null && active.actualLogin == slot.login &&
-                        active.actualServer == slot.server && active.actualAccountMode == slot.accountMode
-                    ) {
-                        viewModel.adoptVerifiedMt5AccountProfile(slot.broker, slot.accountMode)
-                        viewModel.startManagedMt5BridgeMonitor(
-                            mt5Client(slot.accountId, slot.accountMode, slot.broker),
-                            slot.accountId,
-                            slot.accountMode,
-                        )
-                    }
-                    showAccountPicker = false
-                },
-                onAddAccount = {
-                    brokerQuery = ""
-                    showAccountPicker = true
-                    message = null
                 },
             )
         } else {

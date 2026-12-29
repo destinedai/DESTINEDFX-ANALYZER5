@@ -27,11 +27,7 @@ class Mt5FlowScreenshotActivity : ComponentActivity() {
                         busy = false, message = null,
                         onModeChange = {}, onBack = {}, onSignIn = { _, _, _, _ -> },
                     )
-                    else -> Mt5AccountPickerScreen(
-                        selectedMode = "DEMO", query = "", savedAccounts = emptyList(),
-                        onModeChange = {}, onQueryChange = {}, onSelectBroker = {},
-                        onSelectSaved = {}, onAddAccount = {},
-                    )
+                    else -> Mt5AccountPickerScreen(onSelectBroker = { _, _ -> })
                 }
             }
         }

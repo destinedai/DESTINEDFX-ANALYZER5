@@ -172,7 +172,7 @@ fun QuickInfoDashboard(viewModel: DestinedFXViewModel) {
                 if (lastTelegramMessage > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                     .format(Date(lastTelegramMessage)) else "Never"
             )
-            DashboardLine("Last Telegram Test", telegramTestMessage ?: "Not tested")
+            DashboardLine("Last Telegram Test", telegramTestMessage ?: "Not run yet")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {

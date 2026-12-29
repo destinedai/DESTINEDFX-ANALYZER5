@@ -32,18 +32,21 @@ class Mt5ServerCatalogTest {
         assertTrue(Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.DEMO).contains("Exness-MT5Trial10"))
         assertFalse(Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.LIVE).contains("Exness-MT5Trial10"))
         assertTrue(Mt5ServerCatalog.contains("EXNESS", "exness-mt5trial10"))
-        // Pattern-consistent but unverified neighbours stay unlisted; the
-        // login screen's typed exact-server field covers them honestly.
-        listOf("Exness-MT5Trial6", "Exness-MT5Trial7", "Exness-MT5Trial8").forEach { guess ->
-            assertFalse(guess, Mt5ServerCatalog.allLabels().contains(guess))
+        // Measured main-entity ranges (2026-11 directory): Trial2-12,
+        // Trial14-17 listed; Trial13 does not exist and stays unlisted.
+        listOf(2, 3, 4, 6, 7, 8, 14, 15, 16, 17).forEach { n ->
+            assertTrue("Trial$n", Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.DEMO)
+                .contains("Exness-MT5Trial$n"))
         }
+        assertFalse(Mt5ServerCatalog.allLabels().contains("Exness-MT5Trial13"))
+        assertFalse(Mt5ServerCatalog.allLabels().contains("Exness-MT5Real13"))
     }
 
     @Test
     fun guessedOrStubLabelsAreNotOffered() {
         val forbidden = setOf(
             "HFM-Demo", "HFM-Real", "XS-Demo", "XS-Real", "Exness-MT5Demo",
-            "Exness-MT5Real", "Exness-Real", "Deriv-Real", "Deriv-Demo-02",
+            "Exness-Real", "Deriv-Real", "Deriv-Demo-02", "HFMarketsGlobal-Live22",
         )
         assertTrue(Mt5ServerCatalog.allLabels().none { it in forbidden })
     }
@@ -129,6 +132,27 @@ class Mt5ServerCatalogTest {
             Mt5ServerCatalog.searchLabels("EXNESS", LoginMode.DEMO, TradingPlatform.MT5, "real")
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun derivSvgAndExnessMainRangesAreModeCorrect() {
+        val derivLive = Mt5ServerCatalog.labelsForMode("DERIV", LoginMode.LIVE)
+        listOf("Deriv-Server-03", "DerivSVG-Server", "DerivSVG-Server-02", "DerivSVG-Server-03")
+            .forEach { assertTrue(it, derivLive.contains(it)) }
+        assertFalse(Mt5ServerCatalog.labelsForMode("DERIV", LoginMode.DEMO)
+            .any { it.contains("SVG") })
+        val exnessLive = Mt5ServerCatalog.labelsForMode("EXNESS", LoginMode.LIVE)
+        listOf("Exness-MT5Real", "Exness-MT5Real2", "Exness-MT5Real4", "Exness-MT5Real5",
+            "Exness-MT5Real6", "Exness-MT5Real9", "Exness-MT5Real16", "Exness-MT5Real44",
+            "Exness-MT5Real46", "Exness-MT5Real48", "Exness-MT5Real50", "Exness-MT5Real51")
+            .forEach { assertTrue(it, exnessLive.contains(it)) }
+        listOf(13, 45, 47, 49).forEach { n ->
+            assertFalse("Real$n", Mt5ServerCatalog.allLabels().contains("Exness-MT5Real$n"))
+        }
+        // Mode lookup for the login mismatch gate.
+        assertEquals(LoginMode.DEMO, Mt5ServerCatalog.modeForServer("EXNESS", "Exness-MT5Trial10"))
+        assertEquals(LoginMode.LIVE, Mt5ServerCatalog.modeForServer("DERIV", "DerivSVG-Server-03"))
+        assertEquals(null, Mt5ServerCatalog.modeForServer("EXNESS", "Exness-MT5Trial99"))
     }
 
     @Test

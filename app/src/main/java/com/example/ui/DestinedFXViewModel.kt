@@ -84,7 +84,7 @@ internal fun isExactLiveTypedConfirmation(typed: String, challengePhrase: String
     typed == LIVE_TYPED_CONFIRMATION_PHRASE && challengePhrase == LIVE_TYPED_CONFIRMATION_PHRASE
 
 /** Brands that can hold a paired MT5 session slot, in picker order. */
-internal val MT5_SESSION_BRANDS = listOf("DERIV", "EXNESS", "HFM", "FBS", "XS")
+internal val MT5_SESSION_BRANDS = listOf("DERIV", "FBS", "EXNESS", "HFM", "XS")
 
 /**
  * Paired session profiles for [mode], selected brand first. Trade Review
@@ -1338,7 +1338,7 @@ open class DestinedFXViewModel(
             telegramApiHash.value = app.secretsManager.getTelegramApiHash()
             telegramBotToken.value = app.secretsManager.getTelegramToken()
             telegramChatId.value = ""
-            telegramStatus.value = "Not tested"
+            telegramStatus.value = "Not run yet"
             telegramNotificationsEnabled.value = false
             telegramLastMessageAtMs.value = 0L
             telegramTestMessageResult.value = "Saved in encrypted Android Keystore-backed storage on this phone."

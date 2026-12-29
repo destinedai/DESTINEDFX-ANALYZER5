@@ -17,10 +17,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
-import com.example.data.mt5.MT5AccountSlot
 import com.example.ui.bot.Mt5AccountPickerScreen
 import com.example.ui.bot.Mt5BrokerLoginScreen
-import com.example.ui.bot.mt5BrokerSupportNote
+import com.example.ui.bot.Mt5BotBrokerIds
 import com.example.ui.bot.mt5ExactServerValid
 import com.example.ui.bot.mt5ServerIsCustom
 import com.example.ui.theme.DestinedFXTheme
@@ -41,82 +40,35 @@ class Mt5AccountFlowTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun slots(): List<MT5AccountSlot> = listOf("FBS", "EXNESS", "HFM", "DERIV").flatMap { brand ->
-        listOf("DEMO", "LIVE").map { mode ->
-            MT5AccountSlot(
-                accountId = "${brand}_$mode",
-                broker = brand,
-                platform = "MT5",
-                accountMode = mode,
-                login = if (brand == "FBS" && mode == "DEMO") "12345678" else "",
-                server = if (brand == "FBS" && mode == "DEMO") "FBS-Demo" else "",
-                accessType = "MASTER",
-                connected = false,
-                passwordSaved = false,
-            )
-        }
-    }
-
     @Test
-    fun pickerShowsFourBrokersAndEightSeparateDemoLiveSlots() {
+    fun pickerShowsDemoAndLiveListsInSpecOrderOnly() {
         var selected = ""
         composeRule.setContent {
             DestinedFXTheme {
                 Box(Modifier.width(360.dp).height(800.dp)) {
                     Mt5AccountPickerScreen(
-                        selectedMode = "DEMO",
-                        query = "",
-                        savedAccounts = slots(),
-                        onModeChange = {},
-                        onQueryChange = {},
-                        onSelectBroker = { selected = it },
-                        onSelectSaved = {},
-                        onAddAccount = {},
+                        onSelectBroker = { brand, mode -> selected = "$brand/$mode" },
                     )
                 }
             }
         }
-        listOf("FBS", "EXNESS", "HFM", "DERIV").forEach { brand ->
-            composeRule.onNodeWithTag("mt5_broker_$brand").assertExists()
+        assertEquals(listOf("DERIV", "FBS", "EXNESS", "HFM"), Mt5BotBrokerIds)
+        composeRule.onNodeWithTag("mt5_demo_list").assertExists()
+        composeRule.onNodeWithTag("mt5_live_list").assertExists()
+        listOf("DEMO", "LIVE").forEach { mode ->
+            Mt5BotBrokerIds.forEach { brand ->
+                composeRule.onNodeWithTag("mt5_broker_${mode}_$brand").assertExists()
+            }
         }
-        listOf("FBS_DEMO", "FBS_LIVE", "EXNESS_DEMO", "EXNESS_LIVE", "HFM_DEMO", "HFM_LIVE", "DERIV_DEMO", "DERIV_LIVE")
-            .forEach { id -> composeRule.onNodeWithTag("mt5_saved_$id").assertExists() }
-        // No tested/not-tested labels: exact-server guidance only.
-        composeRule.onNodeWithTag("mt5_broker_note_DERIV", useUnmergedTree = true).assertTextContains("exact server from your Deriv Demo account", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_EXNESS", useUnmergedTree = true).assertTextContains("exact server from your Exness Demo account", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_HFM", useUnmergedTree = true).assertTextContains("exact server from your HFM Demo account", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_note_FBS", useUnmergedTree = true).assertTextContains("exact server from your FBS Demo account", substring = true)
-        composeRule.onNodeWithTag("mt5_broker_EXNESS").performClick()
-        assertEquals("EXNESS", selected)
+        // No extra picker surface.
+        listOf("mt5_broker_search", "mt5_add_account", "mt5_saved_FBS_DEMO")
+            .forEach { composeRule.onNodeWithTag(it).assertDoesNotExist() }
+        composeRule.onNodeWithTag("mt5_broker_LIVE_EXNESS").performScrollTo().performClick()
+        assertEquals("EXNESS/LIVE", selected)
     }
 
     @Test
-    fun supportNotesAndExactServerValidationAreHonest() {
-        assertEquals(
-            "Use the exact server from your Deriv Demo account.",
-            mt5BrokerSupportNote("DERIV", "DEMO"),
-        )
-        assertEquals(
-            "Use the exact server from your Exness Demo account.",
-            mt5BrokerSupportNote("EXNESS", "DEMO"),
-        )
-        assertEquals(
-            "Use the exact server from your HFM Demo account.",
-            mt5BrokerSupportNote("HFM", "DEMO"),
-        )
-        assertEquals(
-            "Use the exact server from your FBS Demo account.",
-            mt5BrokerSupportNote("FBS", "DEMO"),
-        )
-        listOf("FBS" to "FBS", "DERIV" to "Deriv", "EXNESS" to "Exness", "HFM" to "HFM")
-            .forEach { (brand, name) ->
-                assertEquals(
-                    "Live account — real money. Use the exact server from your $name account; START requires typing CONFIRM REAL TRADE.",
-                    mt5BrokerSupportNote(brand, "LIVE"),
-                )
-                assertFalse(mt5BrokerSupportNote(brand, "DEMO").contains("tested", true))
-                assertFalse(mt5BrokerSupportNote(brand, "LIVE").contains("tested", true))
-            }
+    fun exactServerValidationIsHonest() {
         assertEquals(true, mt5ExactServerValid("Exness-MT5Trial10"))
         assertEquals(true, mt5ExactServerValid("  HFMarketsGlobal-Demo  "))
         assertEquals(false, mt5ExactServerValid(""))
@@ -151,8 +103,6 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_password_field").performTextInput("secret")
         composeRule.onNodeWithTag("mt5_sign_in").assertIsEnabled()
         composeRule.onNodeWithTag("mt5_server_dropdown").assertIsDisplayed()
-        composeRule.onNodeWithTag("mt5_support_note")
-            .assertTextContains("exact server from your Exness Demo account", substring = true)
     }
 
     @Test
@@ -175,8 +125,6 @@ class Mt5AccountFlowTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("mt5_support_note")
-            .assertTextContains("exact server from your HFM Demo account", substring = true)
         composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
         composeRule.onNodeWithTag("mt5_server_custom_option").performClick()
         composeRule.onNodeWithTag("mt5_server_custom_field").assertIsDisplayed()
@@ -205,15 +153,13 @@ class Mt5AccountFlowTest {
                 }
             }
         }
-        // Enabled like every broker: exact-server note, masked
-        // password field, exact-server dropdown, real SIGN IN button.
-        composeRule.onNodeWithTag("mt5_support_note")
-            .assertTextContains("exact server from your FBS Demo account", substring = true)
+        // Enabled like every broker: masked password field,
+        // exact-server dropdown, real SIGN IN button, no save checkbox.
         composeRule.onNodeWithTag("mt5_login_field").assertIsEnabled()
         composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
         composeRule.onNodeWithTag("mt5_server_dropdown").assertIsEnabled()
             .assertTextContains("FBS-Demo", substring = true)
-        composeRule.onNodeWithTag("mt5_save_password").assertIsEnabled()
+        composeRule.onNodeWithTag("mt5_save_password").assertDoesNotExist()
         composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_password_field").performTextInput("typed-secret")
         composeRule.onNodeWithTag("mt5_sign_in").performScrollTo()
@@ -223,7 +169,7 @@ class Mt5AccountFlowTest {
     }
 
     @Test
-    fun fbsLiveFormShowsTypedConfirmNoteAndCustomServer() {
+    fun fbsLiveFormShowsCustomServerAndNoSupportNote() {
         composeRule.setContent {
             DestinedFXTheme {
                 Box(Modifier.width(360.dp).height(800.dp)) {
@@ -235,8 +181,6 @@ class Mt5AccountFlowTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("mt5_support_note")
-            .assertTextContains("CONFIRM REAL TRADE", substring = true)
         composeRule.onNodeWithTag("mt5_server_dropdown").assertIsEnabled()
             .assertTextContains("FBS-Real", substring = true)
         composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
@@ -316,29 +260,17 @@ class Mt5AccountFlowTest {
     }
 
     @Test
-    fun addAnotherAccountClearsSearchAndShowsBrokers() {
-        var query by mutableStateOf("zzzz-no-such-broker")
-        var addTaps = 0
+    fun pickerHasNoSearchSavedOrAddAccountSurface() {
         composeRule.setContent {
             DestinedFXTheme {
                 Box(Modifier.width(360.dp).height(800.dp)) {
-                    Mt5AccountPickerScreen(
-                        selectedMode = "DEMO",
-                        query = query,
-                        savedAccounts = slots(),
-                        onModeChange = {},
-                        onQueryChange = { query = it },
-                        onSelectBroker = {},
-                        onSelectSaved = {},
-                        onAddAccount = { addTaps++ },
-                    )
+                    Mt5AccountPickerScreen(onSelectBroker = { _, _ -> })
                 }
             }
         }
-        composeRule.onNodeWithTag("mt5_broker_DERIV").assertDoesNotExist()
-        composeRule.onNodeWithTag("mt5_add_account").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { query.isEmpty() && addTaps == 1 }
-        composeRule.onNodeWithTag("mt5_broker_DERIV").assertExists()
+        composeRule.onNodeWithTag("mt5_broker_DEMO_DERIV").assertExists()
+        composeRule.onNodeWithTag("mt5_broker_search").assertDoesNotExist()
+        composeRule.onNodeWithTag("mt5_add_account").assertDoesNotExist()
     }
 
     @Test
@@ -397,7 +329,7 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_mode_live").performClick()
         // LIVE seeds its own saved login/server; demo password is gone.
         composeRule.onNodeWithTag("mt5_login_field").assertTextEquals("Login ID", "22222222")
-        composeRule.onNodeWithTag("mt5_server_custom_field")
+        composeRule.onNodeWithTag("mt5_server_dropdown")
             .assertTextContains("Exness-MT5Real9", substring = true)
         composeRule.onNodeWithTag("mt5_sign_in").assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_mode_demo").performClick()
@@ -449,7 +381,7 @@ class Mt5AccountFlowTest {
                 }
             }
         }
-        // Catalogued MT4 server opens on MT4 platform with exact error;
+        // Catalogued MT4 server opens with the exact platform error;
         // password is not collected and SIGN IN cannot submit.
         composeRule.onNodeWithTag("mt5_platform_block", useUnmergedTree = true)
             .assertTextContains("FBS-Real-5", substring = true)
@@ -460,32 +392,34 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_password_field").assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().assertIsNotEnabled()
         assertFalse(submitted)
-        // Switching to MT5 reseeds an MT5 server and re-enables password.
-        composeRule.onNodeWithTag("mt5_platform_mt5").performScrollTo().performClick()
+        // Choosing the MT5 server from the list clears the block and
+        // re-enables the password. No platform toggle exists.
+        composeRule.onNodeWithTag("mt5_platform_mt5").assertDoesNotExist()
+        composeRule.onNodeWithTag("mt5_platform_mt4").assertDoesNotExist()
+        composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mt5_server_FBS-Real").performClick()
         composeRule.onNodeWithTag("mt5_platform_block").assertDoesNotExist()
-        composeRule.onNodeWithTag("mt5_server_dropdown")
-            .assertTextContains("FBS-Real", substring = true)
         composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
     }
 
     @Test
-    fun mt4PlatformSelectionForOtherBrokersBlocksWithoutInventedServer() {
+    fun cataloguedServerUnderWrongModeBlocksPasswordBothWays() {
+        // DEMO selected with a Live server typed exactly.
         composeRule.setContent {
             DestinedFXTheme {
                 Box(Modifier.width(360.dp).height(800.dp)) {
                     Mt5BrokerLoginScreen(
-                        brand = "DERIV", mode = "DEMO", initialLogin = "12345678",
-                        initialServer = "Deriv-Demo", busy = false, message = null,
+                        brand = "EXNESS", mode = "DEMO", initialLogin = "12345678",
+                        initialServer = "Exness-MT5Real9", busy = false, message = null,
                         onModeChange = {}, onBack = {}, onSignIn = { _, _, _, _ -> },
                     )
                 }
             }
         }
-        composeRule.onNodeWithTag("mt5_password_field").performTextInput("demo-secret")
-        composeRule.onNodeWithTag("mt5_sign_in").assertIsEnabled()
-        composeRule.onNodeWithTag("mt5_platform_mt4").performScrollTo().performClick()
-        composeRule.onNodeWithTag("mt5_platform_block", useUnmergedTree = true)
-            .assertTextContains("MT4 account cannot sign in here", substring = true)
+        composeRule.onNodeWithTag("mt5_mode_mismatch", useUnmergedTree = true)
+            .assertTextContains("is Exness Live server, but Demo is selected", substring = true)
+        composeRule.onNodeWithTag("mt5_mode_mismatch", useUnmergedTree = true)
+            .assertTextContains("password was not sent", substring = true)
         composeRule.onNodeWithTag("mt5_password_field").assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().assertIsNotEnabled()
     }
