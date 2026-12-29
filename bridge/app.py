@@ -6553,6 +6553,25 @@ def _validate_file_position_command(x,claim,login,server,mode):
                 raise HTTPException(422,'DEMO TEST requires test_label DEMO_TEST')
             out['demo_test']=True
             out['test_label']='DEMO_TEST'
+        if cfg.get('htf_demo_test') is True:
+            # HTF Demo test (2026-12-29): DEMO ONLY hard-refuse
+            # LIVE, exact +1R plan, 0.25% risk cap. EA re-checks
+            # mode/plan/blended-RR/cost_R/$6 risk before sending.
+            # Never flips scan_only (autonomous brain stays off).
+            if mode!='DEMO':
+                raise HTTPException(422,'HTF Demo test is DEMO only; LIVE refused')
+            if cfg.get('management_plan')!='HTF_PARTIAL_BE_1R':
+                raise HTTPException(422,'HTF Demo test requires HTF_PARTIAL_BE_1R plan')
+            if float(cfg['risk_percent'])>0.25+1e-9:
+                raise HTTPException(422,'HTF Demo test risk exceeds 0.25% cap')
+            out['htf_demo_test']=True
+            out['test_label']='HTF_DEMO_TEST'
+        if isinstance(cfg.get('management_plan'),str) and cfg['management_plan']:
+            out['management_plan']=cfg['management_plan'][:64]
+        if finite_positive(cfg.get('planned_entry')):
+            out['planned_entry']=float(cfg['planned_entry'])
+        if cfg.get('shift_stops_to_fill') is True:
+            out['shift_stops_to_fill']=True
         return out
     if x.action=='TIGHTEN_POSITION_SL':
         ticket=snapshot_ticket(cfg.get('ticket')); position_id=snapshot_ticket(cfg.get('position_id'))

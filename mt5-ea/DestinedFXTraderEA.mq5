@@ -1281,6 +1281,24 @@ void ManageOpenPositions(){
          if(riskDist>0){GlobalVariableSet(riskKey,riskDist);GlobalVariablesFlush();}}
       if(riskDist<=0)continue;
       double profitR=(isBuy?(cur-openPrice):(openPrice-cur))/riskDist; // signed: loss never triggers BE/partial/trail
+      // HTF Demo test plan (HTF_PARTIAL_BE_1R): +1R partial 50% + BE
+      // only; NO Plan C, rotation, trail or session truncation.
+      // Identified by registered global var or order comment (restart).
+      if(GlobalVariableCheck("DFX_HTF_"+(string)ticket)||
+         PositionGetString(POSITION_COMMENT)=="DFX HTF DEMO"){
+         if(profitR>=1.0&&!PartialAlreadyDone(ticket)){
+            double mStep=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP);
+            double mMin=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN);
+            double want=vol*0.5; if(mStep>0)want=MathFloor(want/mStep)*mStep;
+            if(want>=mMin&&want<vol)trade.PositionClosePartial(ticket,want);
+            double be=NormalizeDouble(openPrice,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));
+            bool better=isBuy?be>sl:be<sl;
+            if(better&&trade.PositionModify(ticket,be,tp))
+               g_lastReason="HTF plan HTF_PARTIAL_BE_1R applied ticket "+(string)ticket+" at +1R: partial/BE";
+            MarkPartialDone(ticket);
+         }
+         continue;
+      }
       // Ultra rotation: bank winners, cut invalidated losers, exit stagnation,
       // then Scan picks the next best pair (close winning -> open another).
       {
@@ -3151,6 +3169,29 @@ bool FileStartReady(string &syms[],string &tfs[],string &why){
    if(!g_scanOnly&&!RiskDayOK()){why="DAILY RISK GUARD: START blocked";return false;}
    why="";return true;
 }
+// HTF Demo test gate (2026-12-29): Demo only, blended RR>=1.5
+// (TP2R>=2.0), cost_R=1.2*spread/risk<=0.10, actual risk incl.
+// spread <= $6.01 budget. No net-RR2/Plan C/trail truncation here:
+// management is the registered HTF_PARTIAL_BE_1R plan only.
+bool HtfDemoGate(string sym,string side,double vol,double entry,double sl,double tp){
+   if(g_expectedAccountMode!="DEMO"){g_lastError="FILECMD HTF_DEMO_TEST LIVE hard-refused";return false;}
+   if(entry<=0){g_lastError="FILECMD HTF_DEMO_TEST planned_entry required";return false;}
+   double riskDist=MathAbs(entry-sl),tpDist=MathAbs(tp-entry);
+   if(riskDist<=0||tpDist<=0){g_lastError="FILECMD HTF_DEMO_TEST invalid SL/TP distance";return false;}
+   double blended=0.5+0.5*(tpDist/riskDist);
+   if(blended<1.5-0.001){g_lastError="FILECMD HTF_DEMO_TEST blended RR "+DoubleToString(blended,3)+" < 1.5";return false;}
+   MqlTick q; if(!SymbolInfoTick(sym,q)||q.bid<=0||q.ask<=q.bid){g_lastError="FILECMD HTF_DEMO_TEST no valid quote";return false;}
+   double costR=1.2*(q.ask-q.bid)/riskDist;
+   if(costR>0.10){g_lastError="FILECMD HTF_DEMO_TEST cost_R "+DoubleToString(costR,3)+" > 0.10";return false;}
+   double loss=0,spreadVal=0;
+   ENUM_ORDER_TYPE ot=(side=="BUY")?ORDER_TYPE_BUY:ORDER_TYPE_SELL;
+   if(!OrderCalcProfit(ot,sym,vol,entry,sl,loss)||loss>=0){g_lastError="FILECMD HTF_DEMO_TEST risk calc failed";return false;}
+   if(!OrderCalcProfit(ot,sym,vol,q.bid,q.ask,spreadVal)){g_lastError="FILECMD HTF_DEMO_TEST spread calc failed";return false;}
+   double riskUsd=MathAbs(loss)+MathAbs(spreadVal);
+   if(riskUsd>6.01){g_lastError="FILECMD HTF_DEMO_TEST risk $"+DoubleToString(riskUsd,2)+" > $6.00 budget";return false;}
+   PrintFormat("HTF_DEMO_GATE ALLOW %s %s vol=%.2f risk_usd=%.2f blended=%.3f cost_r=%.3f",side,sym,vol,riskUsd,blended,costR);
+   return true;
+}
 void PollFileCommand(){
    if(!g_fileBridge||!FileIsExist(InpFileCommand))return;
    int h=FileOpen(InpFileCommand,FILE_READ|FILE_TXT|FILE_ANSI);
@@ -3249,6 +3290,56 @@ void PollFileCommand(){
       ExecutePhonePositionStopTighten(cfg,requestId,requestId,outcome,msg);
       if(outcome=="APPLIED"){g_lastError="";g_lastReason=msg;}
       else g_lastError="FILECMD tighten "+outcome+": "+msg;
+   }else if(action=="PLACE_MARKET_ORDER"&&JStr(ConfigObject(body),"htf_demo_test","")=="true"&&JStr(ConfigObject(body),"test_label","")=="HTF_DEMO_TEST"){
+      // HTF Demo test exception (2026-12-29): DEMO only, exact
+      // HTF_PARTIAL_BE_1R plan, risk<=0.25%; may pass while
+      // autonomous entries stay scan-only/paused, never flips
+      // g_scanOnly. Identity/permissions/stops/daily/news/forex
+      // gates re-checked here, then HtfDemoGate (blended RR>=1.5,
+      // cost_R<=0.10, risk incl. spread <=$6.01).
+      string cfg=ConfigObject(body); string sym=JStr(cfg,"symbol",""); string side=JStr(cfg,"side","");
+      double vol=JNum(cfg,"requested_volume",0),sl=JNum(cfg,"stop_loss",0),tp=JNum(cfg,"take_profit",0);
+      double htfEntry=JNum(cfg,"planned_entry",0);
+      MqlTick oq; bool haveTick=SymbolSelect(sym,true)&&SymbolInfoTick(sym,oq)&&oq.bid>0&&oq.ask>oq.bid;
+      bool stopsOk=haveTick&&((side=="BUY"&&sl<oq.ask&&tp>oq.ask)||(side=="SELL"&&tp<oq.bid&&sl>oq.bid));
+      if(g_expectedAccountMode!="DEMO"||JStr(cfg,"account_mode","")!="DEMO"){
+         g_lastError="FILECMD HTF_DEMO_TEST LIVE hard-refused: Demo only, no order submitted";}
+      else if(JStr(cfg,"management_plan","")!="HTF_PARTIAL_BE_1R"){
+         g_lastError="FILECMD HTF_DEMO_TEST requires HTF_PARTIAL_BE_1R plan";}
+      else if(JNum(cfg,"risk_percent",0)>0.25+0.000000001||JNum(cfg,"risk_percent",0)<=0){
+         g_lastError="FILECMD HTF_DEMO_TEST risk exceeds 0.25% cap";}
+      else if(JStr(cfg,"account_login","")!=g_expectedLogin||JStr(cfg,"account_server","")!=g_expectedServer||!AccountIdentityMatches()){
+         g_lastError="FILECMD HTF_DEMO_TEST account/server/mode mismatch";}
+      else if(!TerminalInfoInteger(TERMINAL_CONNECTED)||!MQLInfoInteger(MQL_TRADE_ALLOWED)||
+              !AccountInfoInteger(ACCOUNT_TRADE_ALLOWED)||!AccountInfoInteger(ACCOUNT_TRADE_EXPERT)){
+         g_lastError="FILECMD HTF_DEMO_TEST terminal/broker trade permission unavailable";}
+      else if(sym==""||(side!="BUY"&&side!="SELL")||vol<0.01||sl<=0||tp<=0||!stopsOk){
+         g_lastError="FILECMD HTF_DEMO_TEST invalid symbol/side/volume/SL/TP for current quote";}
+      else if(!RiskDayOK()){
+         g_lastError="FILECMD HTF_DEMO_TEST blocked: daily loss lock / daily risk data unavailable";}
+      else if(!NewsClear(sym)){
+         g_lastError="FILECMD HTF_DEMO_TEST blocked: "+g_newsDetail;}
+      else if(!ForexGateMirror(sym,side=="BUY",side=="BUY"?oq.ask:oq.bid,sl,tp,
+                               JNum(cfg,"risk_percent",0),vol,g_lastError)){
+         g_lastError="FILECMD HTF_DEMO_TEST blocked: "+g_lastError;}
+      else if(!HtfDemoGate(sym,side,vol,htfEntry,sl,tp)){/* g_lastError set by gate */}
+      else{
+         trade.SetExpertMagicNumber(InpMagic); trade.SetDeviationInPoints(InpDeviationPoints); trade.SetTypeFillingBySymbol(sym);
+         bool ok=(side=="BUY")?trade.Buy(vol,sym,0,sl,tp,"DFX HTF DEMO"):trade.Sell(vol,sym,0,sl,tp,"DFX HTF DEMO");
+         uint rc=trade.ResultRetcode();
+         PrintFormat("HTF_DEMO_ORDER_RESULT ok=%d retcode=%u deal=%I64u order=%I64u %s",
+            (int)ok,rc,trade.ResultDeal(),trade.ResultOrder(),trade.ResultRetcodeDescription());
+         if(ok&&(rc==TRADE_RETCODE_DONE||rc==TRADE_RETCODE_PLACED)){
+            ulong mticket=0;
+            for(int i=PositionsTotal()-1;i>=0;i--){ulong tk=PositionGetTicket(i);
+               if(tk>0&&PositionGetString(POSITION_SYMBOL)==sym&&
+                  (ulong)PositionGetInteger(POSITION_MAGIC)==(ulong)InpMagic){mticket=tk;break;}}
+            if(mticket>0){GlobalVariableSet("DFX_HTF_"+(string)mticket,1.0);
+               GlobalVariableSet("DFX_RISK_"+(string)mticket,MathAbs(htfEntry-sl));
+               GlobalVariablesFlush();}
+            g_lastError="";g_lastReason="HTF_DEMO_TEST "+side+" "+sym+" placed ticket="+(string)mticket;
+         }else g_lastError="FILECMD HTF_DEMO_TEST order failed retcode "+IntegerToString((int)rc)+": "+trade.ResultRetcodeDescription();
+      }
    }else if(action=="PLACE_MARKET_ORDER"&&JStr(ConfigObject(body),"demo_test","")=="true"&&JStr(ConfigObject(body),"test_label","")=="DEMO_TEST"){
       // Narrow labelled DEMO TEST exception (2026-12-28): may pass
       // while autonomous entries stay scan-only/paused, and never
