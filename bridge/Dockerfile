@@ -11,7 +11,7 @@ COPY mt5_server_catalog.py .
 COPY servers_dat_import.py .
 COPY catalogue_seed.py broker_proof.py .
 COPY catalogue_seeds ./catalogue_seeds
-COPY quantitative.py .
+COPY quantitative.py forex_rules.py .
 COPY host_lifecycle.py .
 COPY notifications.py .
 COPY discovery.py guards.py asgi.py .
