@@ -4083,7 +4083,7 @@ def fresh_terminal_broker_candles(beat, now_ms=None):
     accepted = []
     seen = set()
     supported = {'M1','M5','M15','M30','H1','H4','D1','W1'}
-    for row in rows[:3000]:
+    for row in rows[:8000]:
         if not isinstance(row,dict):
             continue
         symbol = row.get('symbol')
@@ -4819,7 +4819,7 @@ def _apply_analyzer_market_heartbeat(x, now_ms):
         )[:128]
         accepted_candles=fresh_terminal_broker_candles(
             {'broker_candles':[row.model_dump() for row in x.broker_candles]},now_ms
-        )[:3000]
+        )[:8000]
         symbols=[]
         seen=set()
         for value in x.symbols:
@@ -4918,10 +4918,58 @@ def analyzer_market_heartbeat(x:AnalyzerMarketHeartbeat, request:Request):
             'quote_count':quote_count,'candle_count':candle_count}
 
 
+def _load_trader_claim_market_feed(now_ms):
+    """Fall back to the Trader EA file claim when no Analyzer feed EA runs.
+
+    Only one expert attaches via MT5 StartUp (DestinedFXTraderEA), so
+    destinedfx_analyzer_feed.json is never written on the live terminal
+    while destinedfx_claim.json carries fresh quotes/candles/scanner.
+    /v1/app/state already treats the validated claim as the terminal
+    heartbeat under Wine; market-state must do the same or it reports
+    disconnected/empty while health shows AUTHORIZED. Identity is
+    validated by file_bridge.claim_state against the configured profile
+    (login/server/mode/broker + 15s freshness) before anything is used.
+    """
+    try:
+        profile_path=os.getenv('DESTINEDFX_FILE_BRIDGE_PROFILE',os.path.join(HOST_CONTROL_DIR,'ea_file_bridge.json'))
+        for profile in file_bridge.load_profiles(profile_path):
+            claim=file_bridge.claim_state(profile)
+            if not claim.get('connected') or claim.get('balance') is None:
+                continue
+            age=claim.get('heartbeat_age_seconds')
+            if age is None or age*1000>BROKER_QUOTE_MAX_AGE_MS:
+                continue
+            beat=AnalyzerMarketHeartbeat(
+                terminal_connected=True,
+                account_login=str(claim.get('login') or ''),
+                account_server=str(claim.get('server') or ''),
+                account_mode=str(claim.get('account_mode') or ''),
+                symbols=[str(s) for s in (claim.get('symbols') or [])][:128],
+                # EA quotes also carry forex-gate spec fields; keep only
+                # the heartbeat model's fields (extra=forbid) either way.
+                broker_quotes=[{k:v for k,v in q.items() if k in TerminalQuote.model_fields}
+                               for q in (claim.get('broker_quotes') or [])[:128]
+                               if isinstance(q,dict)],
+                broker_candles=[{k:v for k,v in c.items() if k in TerminalCandle.model_fields}
+                                for c in (claim.get('broker_candles') or [])[:8000]
+                                if isinstance(c,dict)],
+            )
+            _apply_analyzer_market_heartbeat(beat,now_ms)
+            return True
+    except Exception:
+        return False
+    return False
+
+
 @app.get('/v1/analyzer/market-state')
 def analyzer_market_state():
     now_ms=int(time.time()*1000)
-    _load_analyzer_file_feed(now_ms)
+    if not _load_analyzer_file_feed(now_ms):
+        with _ANALYZER_FEED_LOCK:
+            heartbeat_at=_ANALYZER_FEED_STATE.get('heartbeat_at_ms',0)
+        if not (isinstance(heartbeat_at,int) and 0<=now_ms-heartbeat_at<=BROKER_QUOTE_MAX_AGE_MS
+                and _ANALYZER_FEED_STATE.get('terminal_connected') is True):
+            _load_trader_claim_market_feed(now_ms)
     with _ANALYZER_FEED_LOCK:
         state={key:(list(value) if isinstance(value,list) else value)
                for key,value in _ANALYZER_FEED_STATE.items()}

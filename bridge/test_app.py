@@ -1237,8 +1237,15 @@ def test_worker_account_mode_unverified_failure_is_reported_safely(monkeypatch):
 def test_terminal_reported_mode_resolves_registration_not_mode_hint(monkeypatch):
     managed_env(monkeypatch)
     p, ah = managed_pair()
-    response = client.post('/v1/app/managed-account', headers=ah, json={
+    # Mode-marked server labels never cross the Demo/Live boundary.
+    mismatch = client.post('/v1/app/managed-account', headers=ah, json={
         'login':'556677', 'server':'FBS-Demo-Server', 'password':'fixture-secret',
+        'access_type':'MASTER', 'account_mode':'LIVE', 'broker_brand':'FBS', 'consent':True
+    })
+    assert mismatch.status_code == 422
+    assert mismatch.json()['detail']['code'] == 'ACCOUNT_MODE_SERVER_MISMATCH'
+    response = client.post('/v1/app/managed-account', headers=ah, json={
+        'login':'556677', 'server':'FBS-Server', 'password':'fixture-secret',
         'access_type':'MASTER', 'account_mode':'LIVE', 'broker_brand':'FBS', 'consent':True
     })
     assert response.status_code == 202
@@ -1248,7 +1255,7 @@ def test_terminal_reported_mode_resolves_registration_not_mode_hint(monkeypatch)
     assert client.get('/v1/app/state', headers=ah).json()['managed_execution']['account_mode'] == 'LIVE'
     assert client.post('/v1/app/commands', headers=ah, json=command_req('START')).status_code == 409
 
-    actual = {'login':'556677', 'server':'FBS-Demo-Server', 'company':'FBS Markets Inc.',
+    actual = {'login':'556677', 'server':'FBS-Server', 'company':'FBS Markets Inc.',
               'currency':'USD', 'account_mode':'DEMO'}
     wrong_server = {**actual, 'server':'FBS-Other-Server'}
     assert client.post('/v1/terminal/claim', json={

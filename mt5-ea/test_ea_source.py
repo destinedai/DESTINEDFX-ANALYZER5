@@ -748,7 +748,7 @@ def test_ultra_engine_homma_wyckoff_profile_playbook_rotation():
 def test_aplus_ranking_engine():
     source = Path(__file__).resolve().parent.joinpath("DestinedFXTraderEA.mq5").read_text()
     for concept in ["APLUS_THRESHOLD 80.0","APLUS_RISK_PERCENT 0.5","APLUS_MAX_OPEN 1",
-                    "APLUS_MAX_TRADES_DAY 3","APLUS_DAILY_STOP_PERCENT 1.5",
+                    "APLUS_MAX_TRADES_DAY 3","APLUS_DAILY_STOP_PERCENT 1.0",
                     '"XAUUSD","XAGUSD","EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","EURGBP","EURJPY","GBPJPY","BTCUSD","ETHUSD","US30","US100","SPX500"',
                     "AplusStrength","AplusHtfBias","AplusSessionOk","AplusSpreadRatio",
                     "Scanning — no A+ setup","BRAIN_SCAN","BRAIN_TRIGGER","BRAIN_ORDER",
@@ -770,7 +770,7 @@ def test_institutional_market_brain():
                     "Tier B","BrainJournalAppend","BrainStrategyWeight",
                     "auto-disabled until demo re-qualification","Invalidation close",
                     "Destination close","News protection close","Time stop",
-                    "g_cooldownUntil","g_lossBlockSym","trail behind M15 swing","Partial 50% at 1:1"]:
+                    "g_cooldownUntil","g_lossBlockSym","trail behind M15 swing","partial 50% at +2R + breakeven"]:
         assert concept in source, concept
 
 

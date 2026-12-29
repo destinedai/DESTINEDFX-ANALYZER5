@@ -101,6 +101,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "max_concurrent_positions": 0,
         "risk_percent": None,
         "broker_quotes": [],
+        "broker_candles": [],
         "scan_symbols": 0,
         "scan_only": False,
         "daily_pnl": None,
@@ -201,6 +202,7 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "sizing": claim.get("sizing") if isinstance(claim.get("sizing"), dict) else {},
         "scanner": claim.get("scanner") if isinstance(claim.get("scanner"), dict) else {},
         "broker_quotes": claim.get("broker_quotes")[:64] if isinstance(claim.get("broker_quotes"), list) else [],
+        "broker_candles": claim.get("broker_candles")[:8000] if isinstance(claim.get("broker_candles"), list) else [],
         "last_error": _text(claim.get("last_error"))[:240],
         "wait_reason": _text(claim.get("last_reason"))[:240],
         "sig_state": _text(claim.get("sig_state"))[:40],
@@ -212,7 +214,8 @@ def claim_state(profile: dict, now: float | None = None) -> dict:
         "history_scope": _text(claim.get("history_scope"))[:64],
         "managed_positions": sum(1 for q in positions if isinstance(q, dict) and q.get("managed_by_ea") is True),
         "live_lease_valid": claim.get("live_lease_valid") is True,
-        "scan_only": claim.get("scan_only") is True,
+        # EA claim is authoritative; missing field (old EA) stays scan-only.
+        "scan_only": claim.get("scan_only") is not False,
         # Forex gate evidence (EA-published; None/"" blocks entries).
         "daily_pnl": claim.get("daily_pnl") if isinstance(claim.get("daily_pnl"), (int, float)) and not isinstance(claim.get("daily_pnl"), bool) else None,
         "news_status": _text(claim.get("news_status")).upper()[:40],

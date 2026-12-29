@@ -260,3 +260,95 @@ def test_analyzer_feed_discovers_the_wine_terminal_file(tmp_path, monkeypatch):
     assert state["connected"] is True, state
     assert [(c["symbol"], c["timeframe"]) for c in state["broker_candles"]] == [("EURUSDm", "M15")]
 
+
+
+def test_market_state_falls_back_to_trader_ea_claim_without_analyzer_feed_ea(tmp_path, monkeypatch):
+    """Live-terminal regression: only DestinedFXTraderEA attaches via MT5
+    StartUp, so destinedfx_analyzer_feed.json never exists while the claim
+    carries fresh quotes/candles. Market-state must serve the validated
+    claim instead of disconnected/empty."""
+    _reset_feed()
+    now_ms = int(time.time() * 1000)
+    candles = []
+    for symbol in ("XAUUSD", "EURUSD", "US SP 500"):
+        for index in range(80):
+            candles.append({
+                "symbol": symbol, "timeframe": "M5",
+                "timestamp_ms": now_ms - (index + 1) * 300_000,
+                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5,
+                "volume": 10.0, "complete": True,
+            })
+    claim = {
+        "login": 12345678, "server": "Deriv-Demo", "mode": "DEMO",
+        "broker": "DERIV", "balance": 99999.8, "equity": 99999.8,
+        "ts": now_ms // 1000, "connected": True, "ea_state": "STOPPED",
+        "scan_only": True, "symbols": ["XAUUSD", "EURUSD", "US SP 500"],
+        "broker_quotes": [
+            {"symbol": "XAUUSD", "bid": 3611.69, "ask": 3611.85,
+             "digits": 2, "timestamp_ms": now_ms,
+             # EA forex-gate spec fields must not break the feed.
+             "tick_value": 1.0, "tick_size": 0.01, "contract_size": 100.0,
+             "min_lot": 0.01, "max_lot": 50.0, "lot_step": 0.01,
+             "stop_level_pts": 20, "freeze_level_pts": 3,
+             "margin_per_lot": 361.0, "unexpected_future_field": 1},
+            {"symbol": "EURUSD", "bid": 1.06657, "ask": 1.06666,
+             "digits": 5, "timestamp_ms": now_ms},
+        ],
+        "broker_candles": candles, "positions": [], "orders": [],
+    }
+    claim_path = tmp_path / "destinedfx_claim.json"
+    claim_path.write_text(json.dumps(claim), encoding="utf-8")
+    profile_path = tmp_path / "ea_file_bridge.json"
+    profile_path.write_text(json.dumps({"profiles": [{
+        "broker": "DERIV", "mode": "DEMO", "login": "12345678",
+        "server": "Deriv-Demo", "claim_path": str(claim_path),
+        "command_path": str(tmp_path / "destinedfx_command.json"),
+    }]}), encoding="utf-8")
+    monkeypatch.setenv("DESTINEDFX_FILE_BRIDGE_PROFILE", str(profile_path))
+    monkeypatch.delenv("DESTINEDFX_ANALYZER_FEED_FILE", raising=False)
+    monkeypatch.setenv("WINEPREFIX", str(tmp_path / "no-wine"))
+
+    client = TestClient(bridge.app, base_url="https://bridge.test",
+                        client=("127.0.0.1", 49152))
+    payload = client.get("/v1/analyzer/market-state").json()
+    assert payload["connected"] is True, payload
+    assert payload["heartbeat_fresh"] is True
+    assert payload["error_message"] == ""
+    assert payload["account_identity_sha256"] == hashlib.sha256(
+        b"12345678|Deriv-Demo|DEMO").hexdigest()
+    assert "12345678" not in json.dumps(payload)
+    gold = next(q for q in payload["broker_quotes"] if q["symbol"] == "XAUUSD")
+    assert gold["bid"] == 3611.69 and gold["ask"] == 3611.85
+    assert len(payload["broker_candles"]) == 240
+    assert {c["symbol"] for c in payload["broker_candles"]} == {
+        "XAUUSD", "EURUSD", "US SP 500"}
+
+
+def test_market_state_claim_fallback_rejects_stale_claim(tmp_path, monkeypatch):
+    _reset_feed()
+    now_ms = int(time.time() * 1000)
+    claim = {
+        "login": 12345678, "server": "Deriv-Demo", "mode": "DEMO",
+        "broker": "DERIV", "balance": 100.0, "equity": 100.0,
+        "ts": now_ms // 1000 - 3600, "connected": True,
+        "symbols": ["EURUSD"],
+        "broker_quotes": [{"symbol": "EURUSD", "bid": 1.1, "ask": 1.1002,
+                           "digits": 5, "timestamp_ms": now_ms}],
+        "broker_candles": [], "positions": [], "orders": [],
+    }
+    claim_path = tmp_path / "destinedfx_claim.json"
+    claim_path.write_text(json.dumps(claim), encoding="utf-8")
+    profile_path = tmp_path / "ea_file_bridge.json"
+    profile_path.write_text(json.dumps({"profiles": [{
+        "broker": "DERIV", "mode": "DEMO", "login": "12345678",
+        "server": "Deriv-Demo", "claim_path": str(claim_path),
+        "command_path": str(tmp_path / "cmd.json"),
+    }]}), encoding="utf-8")
+    monkeypatch.setenv("DESTINEDFX_FILE_BRIDGE_PROFILE", str(profile_path))
+    monkeypatch.delenv("DESTINEDFX_ANALYZER_FEED_FILE", raising=False)
+    monkeypatch.setenv("WINEPREFIX", str(tmp_path / "no-wine"))
+    client = TestClient(bridge.app, base_url="https://bridge.test",
+                        client=("127.0.0.1", 49152))
+    payload = client.get("/v1/analyzer/market-state").json()
+    assert payload["connected"] is False
+    assert payload["broker_quotes"] == []
