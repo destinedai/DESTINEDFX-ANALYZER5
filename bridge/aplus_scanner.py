@@ -122,3 +122,148 @@ def daily_pause(trades_today: int, losses_today: int, daily_pnl: float,
 
 def can_open(open_bot_trades: int) -> bool:
     return open_bot_trades < MAX_OPEN
+
+
+# ---------------------------------------------------------------------------
+# Stateful armed-setup tracker (opportunity-expansion lane, 2026-12-29).
+#
+# LOG-ONLY / SCAN-ONLY infrastructure. Backtest verdict (seen-data
+# exploratory, archived MT5 2019-2026, research_notes/
+# opportunity-expansion-20261229/): trend-aligned pullback-confirmation
+# (20 signals/~8y), armed pullback-limit (249 taken, -0.057R, PF 0.92) and
+# displacement breakout (370 taken, -0.075R, PF 0.90) ALL failed the
+# pre-registered acceptance gates; no expansion family is wired to entries.
+# This tracker exists so armed POI/pullback setups can be observed and
+# journalled in a labelled scan-only sample (sweep -> CHoCH -> retest with
+# expiry) without touching execution. Enabling any family for entries is a
+# new entry rule: it restarts the forward-demo clock per locked spec and
+# needs its own pre-registration + acceptance evidence first.
+#
+# Locked gates enforced at arm time, unchanged: score Tier B >= 70
+# (Tier A >= 80), RR >= MIN_RR, cost_R = spread/SL-distance <= 0.10,
+# spread_ratio <= SPREAD_MAX_RATIO, London/NY session. The tracker never
+# places, modifies or closes orders; it only emits events for logging.
+# ---------------------------------------------------------------------------
+TIER_B_MIN = 70.0
+MAX_COST_R = 0.10
+ARMED_EXPIRY_SECONDS = 8 * 900  # 8x M15 bars (2h), capped at session end by caller
+ARMED_COOLDOWN_SECONDS = 4 * 3600  # per symbol after fill/expiry/cancel
+
+
+def pullback_limit_levels(direction: int, ema20: float, atr: float,
+                          pivot_extreme: float, tp: float,
+                          spread: float) -> dict | None:
+    """Family-B geometry: limit at the trend mean, SL beyond the last
+    confirmed pivot, TP at the prior-range liquidity draw.
+
+    Returns levels + rr/cost_r, or None if geometry is invalid. Pure math;
+    gate checks live in ArmedSetupTracker.arm so rejects are logged."""
+    if direction not in (1, -1) or atr <= 0 or spread < 0:
+        return None
+    limit = ema20 + direction * 0.10 * atr
+    buffer_ = max(0.15 * atr, 2 * spread)
+    sl = pivot_extreme - direction * buffer_
+    dist = abs(limit - sl)
+    if dist <= 0 or (tp - limit) * direction <= 0:
+        return None
+    if dist < 0.4 * atr or dist > 2.0 * atr:
+        return None
+    return {"limit": limit, "sl": sl, "tp": tp, "dist": dist,
+            "rr": abs(tp - limit) / dist, "cost_r": spread / dist}
+
+
+class ArmedSetupTracker:
+    """One armed setup per symbol; fill / expiry / invalidation events.
+
+    Caller feeds closed-bar/tick observations via update(); HTF alignment
+    is re-checked at fill time (locked gate: direction + q >= 0.75)."""
+
+    def __init__(self, expiry_seconds: int = ARMED_EXPIRY_SECONDS,
+                 cooldown_seconds: int = ARMED_COOLDOWN_SECONDS):
+        self.expiry_seconds = expiry_seconds
+        self.cooldown_seconds = cooldown_seconds
+        self._armed: dict[str, dict] = {}
+        self._cooldown_until: dict[str, float] = {}
+        self.events: list[dict] = []
+
+    def _emit(self, kind: str, setup: dict, now: float, reason: str = "") -> dict:
+        event = {"event": kind, "symbol": setup["symbol"],
+                 "direction": setup["direction"], "family": setup["family"],
+                 "limit": setup["limit"], "sl": setup["sl"], "tp": setup["tp"],
+                 "score": setup["score"], "tier": setup["tier"],
+                 "armed_at": setup["armed_at"], "at": now, "reason": reason,
+                 "log_only": True}
+        self.events.append(event)
+        return event
+
+    def arm(self, symbol: str, direction: int, limit: float, sl: float,
+            tp: float, score: float, spread: float, spread_ratio: float,
+            hour_gmt: int, minute_gmt: int, now: float,
+            family: str = "armed_pullback_limit",
+            session_end: float | None = None) -> tuple[bool, str]:
+        """Validate locked gates and arm. Returns (armed, reject_reason)."""
+        if direction not in (1, -1):
+            return False, "invalid direction"
+        if symbol in self._armed:
+            return False, "already armed"
+        if now < self._cooldown_until.get(symbol, 0):
+            return False, "cooldown"
+        if not session_ok(hour_gmt, minute_gmt):
+            return False, "outside London/New York session"
+        if spread_ratio > SPREAD_MAX_RATIO:
+            return False, "spread ratio above 1.5"
+        if score < TIER_B_MIN:
+            return False, "score below Tier B 70"
+        dist = abs(limit - sl)
+        if dist <= 0 or (tp - limit) * direction <= 0 or (limit - sl) * direction <= 0:
+            return False, "invalid levels"
+        if abs(tp - limit) / dist < MIN_RR:
+            return False, "RR below 2"
+        if spread / dist > MAX_COST_R:
+            return False, "cost_R above 0.10"
+        expiry = now + self.expiry_seconds
+        if session_end is not None:
+            expiry = min(expiry, session_end)
+        setup = {"symbol": symbol, "direction": direction, "limit": limit,
+                 "sl": sl, "tp": tp, "score": score,
+                 "tier": "A" if score >= THRESHOLD else "B",
+                 "family": family, "armed_at": now, "expiry": expiry}
+        self._armed[symbol] = setup
+        self._emit("ARMED", setup, now)
+        return True, ""
+
+    def update(self, symbol: str, now: float, bar_high: float, bar_low: float,
+               m15_close: float | None = None, ema20: float | None = None,
+               atr: float | None = None, htf_bias: int = 0,
+               htf_quality: float = 0.0) -> dict | None:
+        """Advance one armed setup. Returns the terminal event or None.
+
+        Fill = price touches the limit; invalidation = M15 close through
+        EMA20 -/+ 0.5*ATR against the direction (trend break) checked
+        before fill on the same observation; HTF must still be aligned
+        with q >= 0.75 at fill or the setup is cancelled, not filled."""
+        setup = self._armed.get(symbol)
+        if setup is None:
+            return None
+        direction = setup["direction"]
+        terminal = None
+        if (m15_close is not None and ema20 is not None and atr is not None
+                and (m15_close - (ema20 - direction * 0.5 * atr)) * direction < 0):
+            terminal = self._emit("CANCELLED", setup, now, "trend break")
+        elif now >= setup["expiry"]:
+            terminal = self._emit("EXPIRED", setup, now, "expiry")
+        elif (direction == 1 and bar_low <= setup["limit"]) or \
+                (direction == -1 and bar_high >= setup["limit"]):
+            if htf_bias == direction and htf_quality >= 0.75:
+                terminal = self._emit("FILLED_LOG_ONLY", setup, now)
+            else:
+                terminal = self._emit("CANCELLED", setup, now,
+                                      "HTF no longer aligned at fill")
+        if terminal is not None:
+            del self._armed[symbol]
+            self._cooldown_until[symbol] = now + self.cooldown_seconds
+        return terminal
+
+    def armed(self, symbol: str) -> dict | None:
+        setup = self._armed.get(symbol)
+        return dict(setup) if setup else None

@@ -805,3 +805,21 @@ def test_ea_demo_test_narrow_gate():
     assert '"LIVE"' not in branch
     # Generic orders still go through the gated phone path.
     assert "ExecutePhoneMarketOrder(cfg,requestId,outcome,msg)" in source
+
+
+def test_ea_macro_context_log_only_and_poi_focus_gated():
+    source = (Path(__file__).resolve().parent
+              / "DestinedFXTraderEA.mq5").read_text()
+    # Numeric macro context in scanner JSON; unavailable stays null.
+    assert '\\"macro_score\\":%.3f' in source
+    assert '\\"macro_gold_24h_pct\\":%s' in source
+    assert 'g_brainGoldOk?DoubleToString(g_brainGold24hPct,3):"null"' in source
+    assert 'g_brainDxyOk?IntegerToString(g_brainDxyBias):"null"' in source
+    # Flat DXY neutral; non-USD pair renormalizes instead of forced 0.
+    assert "dxyBiasOut=mv>0?1:(mv<0?-1:0)" in source
+    assert "DXY:n/a-nonUSD" in source
+    # Old mislabel (gold claimed, never read) is gone.
+    assert "gold/USD-inverse strength" not in source
+    # POI price reported only for the focus symbol (stale cross-symbol bug).
+    assert "g_poiSym==g_focusSym?g_poiPrice:0" in source
+    assert '\\"poi_symbol\\":\\"%s\\"' in source

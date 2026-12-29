@@ -45,3 +45,27 @@ def test_production_release_requires_owner_upload_key_endpoints_and_emulator_acc
     assert "liveDemoPassAccepted && snapshot?.liveAuthorized != true" not in ui
     assert "authorizeLiveSession" in (ROOT / "app" / "src" / "main" / "java" / "com" / "example" / "data" / "trade" / "MT5RemoteBridgeClient.kt").read_text(encoding="utf-8")
     assert '"Emulator" to com.example.BuildConfig.DESTINEDFX_EMULATOR_ACCEPTED' not in preview_ui
+
+
+def test_no_tracked_credential_files_and_gitignore_covers_secret_material():
+    """Public repo: credential files must stay untracked and gitignored."""
+    import re
+    import subprocess
+
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    for pattern in (".env.*", "!.env.example", "*.p12", "*.pfx", "*.pem",
+                    "*.key", "key.properties", "accounts.dat", "*.jks",
+                    "*.keystore"):
+        assert pattern in gitignore, f".gitignore missing {pattern}"
+    if not (ROOT / ".git").exists():
+        return
+    tracked = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files"],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    forbidden = re.compile(
+        r"(^|/)(\.env($|\.(?!example$))|.*\.(jks|keystore|p12|pfx|pem|key)$"
+        r"|accounts\.dat|key\.properties|id_rsa.*|id_ed25519.*)$"
+    )
+    offenders = [f for f in tracked if forbidden.search(f)]
+    assert not offenders, f"tracked credential files: {offenders}"

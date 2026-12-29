@@ -138,19 +138,33 @@ def pattern_adjustment(pattern: dict, bias: int, dest_ok: bool,
 def macro_score(symbol: str, bias: int, dxy_bias: int | None,
                 gold_move: float | None, usd_strength: float,
                 strength_diff: float) -> dict:
-    """Unavailable modules report UNAVAILABLE and renormalize; never fabricate."""
+    """Macro context mirror of EA BrainMacro. Unavailable modules report
+    UNAVAILABLE and renormalize; never fabricate. Gold/USD-inverse is
+    LOG-ONLY context (``gold_context``), not a scored part: scoring it
+    needs a pre-registered test. The scored parts are DXY agreement
+    (USD-leg pairs only; flat DXY is neutral) + strength diff, which
+    bounded-double-counts the strength score (EA brainAdj cap 3pts).
+    Rates/yields have no terminal source and stay absent."""
     parts, available = [], []
+    usd_side = -1 if symbol[3:6] == "USD" else 1 if symbol[:3] == "USD" else 0
     if dxy_bias is None:
         available.append("DXY:UNAVAILABLE")
+    elif usd_side == 0:
+        available.append("DXY:n/a-nonUSD")  # renormalize, never forced 0
     else:
-        usd_side = -1 if symbol[3:6] == "USD" else 1 if symbol[:3] == "USD" else 0
-        parts.append(1.0 if bias * usd_side * dxy_bias > 0 else 0.0); available.append("DXY")
-    if gold_move is None:
-        available.append("GOLD:UNAVAILABLE")
-    else:
-        parts.append(1.0 if (gold_move > 0) == (usd_strength < 0) else 0.0); available.append("GOLD_USD_INVERSE")
-    parts.append(max(0.0, min(1.0, strength_diff / 2.0))); available.append("STRENGTH")
-    return {"score": round(sum(parts) / len(parts), 3) if parts else 0.0, "modules": available}
+        parts.append(0.5 if dxy_bias == 0 else
+                     1.0 if bias * usd_side * dxy_bias > 0 else 0.0)
+        available.append("DXY")
+    parts.append(max(0.0, min(1.0, strength_diff / 2.0)))
+    available.append("STRENGTH")
+    gold_context = None
+    if gold_move is not None:
+        gold_context = {"gold_24h_pct": gold_move,
+                        "usd_strength": usd_strength,
+                        "inverse_agree": (gold_move > 0) == (usd_strength < 0)}
+    return {"score": round(sum(parts) / len(parts), 3) if parts else 0.0,
+            "modules": available, "gold_context": gold_context,
+            "dxy_bias": dxy_bias, "strength_diff": strength_diff}
 
 def tier(score: float) -> str:
     return "A" if score >= TIER_A_MIN else "B" if score >= TIER_B_MIN else "WATCH"

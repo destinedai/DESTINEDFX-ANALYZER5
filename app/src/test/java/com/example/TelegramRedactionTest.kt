@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TelegramRedactionTest {
-    private val token = "123456789:AAE-abcdefghijklmnopqrstuvwxyz012345"
+    private val token = "123456789:" + "AA" + "a".repeat(33) // synthetic fixture, not a real bot token
 
     @Test
     fun exactTokenIsRemovedFromExceptionMessages() {
