@@ -883,7 +883,16 @@ bool FindSmcIctSetup(string sym,ENUM_TIMEFRAMES tf,bool &bull,double &entry,doub
  double atr=AtrClosed(sym,tf);if(!Finite(atr)||atr<=0){why="SMC/ICT candle range unavailable";return false;}
  MqlTick q;if(!SymbolInfoTick(sym,q)||q.bid<=0||q.ask<=q.bid||!QuoteFresh(sym,q)){why="SMC/ICT missing/stale quote";return false;}
  double mid=(q.bid+q.ask)/2.0,spread=q.ask-q.bid;
- if(spread>0.20*atr){why="SMC/ICT spread too wide vs candle range";return false;}
+ // No early spread-vs-M5-ATR gate: it double-counted spread against the
+ // locked guards that already bind every opening route (spreadRatio<=1.5
+ // in Scan/Place/PlacePoiLimit and forex-gate cost_R=spread/SL<=0.10).
+ // Gate-funnel replay 2026-12-29 (119,700 session M5 evals, 15 symbols,
+ // typical live spreads): spread>0.20*ATR was first-fail on 52.2% of
+ // evals (EURUSD 86.5%, NZDUSD 98.9%, XAUUSD 0%) and sole blocker on 603
+ // evals/323 episodes that passed every other trigger gate, 89 of them
+ // with cost_R<=0.10 — normal Deriv FX spread vs a small M5 ATR, not an
+ // abnormal spread. Abnormal spread is still cancelled by spreadRatio;
+ // expensive spread vs the actual stop is still cancelled by cost_R.
  // dealing range + swings (confirmed pivots, closed candles only)
  double rangeHi=-DBL_MAX,rangeLo=DBL_MAX;for(int i=0;i<40;i++){rangeHi=MathMax(rangeHi,r[i].high);rangeLo=MathMin(rangeLo,r[i].low);}
  double eq=(rangeHi+rangeLo)/2.0;
@@ -2441,7 +2450,7 @@ void Scan(){
       string sym=g_rankSym[i];if(sym==""||g_rankBias[i]==0)continue;
       if(sym==g_lossBlockSym&&TimeCurrent()<g_lossBlockUntil)continue;
       if(g_fileBridge)WriteClaimFile();
-      string why;bool bull;double en,sl,tp;datetime bt;
+      string why;bool bull=false;double en=0,sl=0,tp=0;datetime bt=0; // FindSmcIctSetup sets bull only after BOS; never read it uninitialized
       bool setup=FindSmcIctSetup(sym,PERIOD_M5,bull,en,sl,tp,why,bt,false);
       // Granular partial credit from the exact setup detail so the score
       // moves as confluences appear/disappear on each closed M5 candle.
