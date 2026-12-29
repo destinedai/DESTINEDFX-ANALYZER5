@@ -1897,6 +1897,39 @@ bool AplusSessionOk(){
 // point size cancels per symbol (XAU 0.01, JPY 0.001, FX 0.00001) — no
 // points-vs-pips factor. Baseline = rolling median of same-session M5 bar
 // spreads over ~5 days (London 08-12 / NY 13-17 / other GMT), true median.
+// Typical live spread in PRICE units, measured on Deriv-Demo in active
+// session (calibration audit 2026-12-29: EURUSD 11pts, GBPUSD 11, AUDUSD 7,
+// USDCAD 10, EURJPY 12, USDJPY 9, USDCHF 6, NZDUSD 11, GBPJPY 13,
+// XAUUSD 16 at Deriv point conventions; XAGUSD/EURGBP/indices/crypto from
+// live tick sampling on destiny the same day). MT5 bar-spread medians
+// understate live spread badly (EURUSD bar median 2pts vs live ~11pts, so
+// a normal live spread read ratio 5.50 against the 1.5 gate and even a
+// Tier A FX setup was spread-cancelled). The baseline is therefore floored
+// at 0.8*typical live spread, mirroring bridge/calibration.py. Price units
+// (not points) keep the floor correct across brokers with different point
+// sizes. Symbols not listed keep the unfloored bar-median baseline.
+// The 1.5 spread-ratio gate itself is unchanged.
+double AplusTypicalLiveSpreadPrice(string sym){
+   string s=sym;StringToUpper(s);
+   if(StringFind(s,"EURUSD")==0)return 0.00011;
+   if(StringFind(s,"GBPUSD")==0)return 0.00011;
+   if(StringFind(s,"AUDUSD")==0)return 0.00007;
+   if(StringFind(s,"NZDUSD")==0)return 0.00011;
+   if(StringFind(s,"USDCAD")==0)return 0.00010;
+   if(StringFind(s,"USDCHF")==0)return 0.00006;
+   if(StringFind(s,"EURGBP")==0)return 0.00007;
+   if(StringFind(s,"USDJPY")==0)return 0.009;
+   if(StringFind(s,"EURJPY")==0)return 0.012;
+   if(StringFind(s,"GBPJPY")==0)return 0.013;
+   if(StringFind(s,"XAUUSD")==0||StringFind(s,"GOLD")==0)return 0.16;
+   if(StringFind(s,"XAGUSD")==0||StringFind(s,"SILVER")==0)return 0.030;
+   if(StringFind(s,"BTCUSD")==0)return 18.42;
+   if(StringFind(s,"ETHUSD")==0)return 1.58;
+   if(StringFind(s,"WALL STREET 30")==0||StringFind(s,"WS30")==0||StringFind(s,"US30")==0)return 1.80;
+   if(StringFind(s,"US TECH 100")==0||StringFind(s,"USTEC")==0||StringFind(s,"NAS100")==0||StringFind(s,"US100")==0)return 0.90;
+   if(StringFind(s,"US SP 500")==0||StringFind(s,"SPX500")==0||StringFind(s,"US500")==0)return 0.36;
+   return 0.0;
+}
 double AplusSpreadBaseline(string sym,double &curOut){
    curOut=0;MqlTick q;if(!SymbolInfoTick(sym,q)||q.ask<=q.bid)return 0;
    double point=SymbolInfoDouble(sym,SYMBOL_POINT);if(point<=0)return 0;
@@ -1921,7 +1954,10 @@ double AplusSpreadBaseline(string sym,double &curOut){
    // sessions understates the London/NY baseline and admits wide spreads.
    if(n<30)return 0;
    ArraySort(spreads);
-   return (n%2==1)?spreads[n/2]:(spreads[n/2-1]+spreads[n/2])/2.0;
+   double median=(n%2==1)?spreads[n/2]:(spreads[n/2-1]+spreads[n/2])/2.0;
+   double typical=AplusTypicalLiveSpreadPrice(sym);
+   if(typical>0&&point>0)median=MathMax(median,0.8*typical/point);
+   return median;
 }
 double AplusSpreadRatio(string sym){
    double cur=0;double median=AplusSpreadBaseline(sym,cur);
@@ -2322,7 +2358,8 @@ void Scan(){
          double strPts=diff>0?APLUS_W_STRENGTH*MathMin(1.0,diff/2.0):0;
          double condPts=0;
          if(session)condPts+=6;
-         double sr=AplusSpreadRatio(sym);
+         double spreadCur=0;double spreadBase=AplusSpreadBaseline(sym,spreadCur);
+         double sr=(spreadBase>0&&spreadCur>0)?spreadCur/spreadBase:99; // same fail-closed semantics as AplusSpreadRatio
          if(sr<=APLUS_SPREAD_MAX_RATIO)condPts+=5;else if(sr<=2.0)condPts+=2;
          if(NewsClear(sym))condPts+=4;
          double above,below;dests[i]=BrainLiquidityDest(sym,bias,mid,above,below);
@@ -2335,8 +2372,8 @@ void Scan(){
          scores[i]=MathMin(60.0,htfPts+strPts+condPts+brainAdj); // calibration: base max60 + trigger25 + POI15 = 100
          if(!htfOk)scores[i]=MathMin(scores[i],58.0); // weak HTF cannot reach Tier B on base alone
          if(diff<=0)scores[i]=MathMin(scores[i],54.0);
-         whys[i]=StringFormat("%s %s dest %.5f HTF %.1f/25 strength %.1f/20 conditions %.0f/15 brain %.1f spreadRatio %.2f diff %.2f",
-            regimes[i],patterns[i],dests[i],htfPts,strPts,condPts,brainAdj,sr,diff);
+         whys[i]=StringFormat("%s %s dest %.5f HTF %.1f/25 strength %.1f/20 conditions %.0f/15 brain %.1f base %.1f spreadRatio %.2f spreadCur %.1f spreadBase %.1f diff %.2f",
+            regimes[i],patterns[i],dests[i],htfPts,strPts,condPts,brainAdj,scores[i],sr,spreadCur,spreadBase,diff);
          PrintFormat("BRAIN_SCAN %s bias=%d score=%.1f %s amd=%s macro=%s",sym,bias,scores[i],whys[i],BrainAmd(sym),macroLabel);
       }
       for(int a=0;a<total;a++)for(int b=a+1;b<total;b++)if(scores[b]>scores[a]){
@@ -2447,7 +2484,7 @@ void Scan(){
             g_focusBias>0?"buy":(g_focusBias<0?"sell":"neutral"),g_focusDest,
             g_brainPattern,g_brainAmd,g_brainHomma,g_brainMomentum,g_brainNews,g_brainCancel,g_brainNextCheckSec);
       }
-      PrintFormat("BRAIN_TRIGGER %s setup=%s score=%.1f tier=%s %s",sym,setup?"true":"false",total,
+      PrintFormat("BRAIN_TRIGGER %s setup=%s score=%.1f base=%.1f trig=%.1f poi=%.1f tier=%s %s",sym,setup?"true":"false",total,g_rankScore[i],trigPts,poiPts,
          total>=APLUS_THRESHOLD?"A":(total>=BRAIN_TIER_B_MIN?"B":"WATCH"),why);
       if(!setup){
          // Armed POI -> pending limit captures retest between M5 closes.
