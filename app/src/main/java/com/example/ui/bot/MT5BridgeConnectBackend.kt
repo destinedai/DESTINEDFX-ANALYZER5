@@ -139,7 +139,11 @@ class MT5BridgeConnectBackend(
                         (client as? MT5RemoteBridgeClient)?.touchHostActivity()
                         return
                     }
-                    throw ConnectSubmissionFailure("PAIRING_TERMINAL_ALREADY_ACTIVE")
+                    // Different account: fall through to registerManagedAccount,
+                    // whose shared switch policy signs out a flat/stopped
+                    // active account or fails closed with its identity and
+                    // the on-screen sign-out action. Pre-throwing here
+                    // trapped every broker/mode behind the stale session.
                 }
             }
             client.registerManagedAccount(

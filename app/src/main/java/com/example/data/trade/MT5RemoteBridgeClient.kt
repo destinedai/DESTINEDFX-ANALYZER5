@@ -218,10 +218,10 @@ internal fun mt5ServerCatalogRequestPath(broker: String, mode: String, query: St
 /** Mask credential-shaped detail out of a terminal/bridge error before it
  * is shown or logged: long digit runs (login IDs) become bullets and only
  * plain error characters survive. Server names are not secret and stay. */
-internal fun maskedMt5ErrorDetail(raw: String): String =
+internal fun maskedMt5ErrorDetail(raw: String, maxLength: Int = 140): String =
     raw.replace(Regex("[^A-Za-z0-9 _.:/-]"), " ")
         .replace(Regex("\\d{5,}"), "••••")
-        .replace(Regex("\\s+"), " ").trim().take(140)
+        .replace(Regex("\\s+"), " ").trim().take(maxLength)
 
 /**
  * Exact connect-attempt error from the managed worker job (e.g.
@@ -458,19 +458,50 @@ class MT5RemoteBridgeClient(
     private fun configuredServiceUrl(): String =
         validateBaseUrl(secrets.getManagedMT5ServiceUrl()).orEmpty()
     fun baseUrl(): String = configuredServiceUrl().trimEnd('/')
+    /**
+     * Pairing token under ANY broker/mode slot: one shared terminal, so
+     * reachability must not depend on which profile signs in first
+     * (FBS Live first sign-in previously hard-probed DNS while a paired
+     * Deriv Demo skipped the probe on the same endpoint).
+     */
+    fun hasAnyProfilePairing(): Boolean =
+        listOf("DERIV", "FBS", "EXNESS", "HFM", "XS").any { brand ->
+            listOf("DEMO", "LIVE").any { mode ->
+                secrets.getMT5BridgeAccountAppToken("${brand}_$mode").isNotBlank()
+            }
+        }
     private fun savedLightningPairingReady(): Boolean =
-        isLightningBridgeOrigin(configuredServiceUrl()) && hasPairing()
+        isLightningBridgeOrigin(configuredServiceUrl()) && hasAnyProfilePairing()
     fun managedConfigured(): Boolean =
         validateBaseUrl(configuredServiceUrl()) != null &&
             (mainDiscoveryOnline || savedLightningPairingReady())
 
+    /** Last reachability stage (DNS/TIMEOUT/CONNECT/HTTP/OFFLINE) for exact sign-in errors. */
+    @Volatile var lastBridgeReachabilityStage: String = ""
+        private set
+
     private fun probeHealth(origin: String): JSONObject? = try {
         val request = Request.Builder().url(origin.trimEnd('/') + "/health")
             .header("Accept", "application/json").get().build()
-        http.newCall(request).execute().use { response ->
-            if (response.isSuccessful) JSONObject(response.body?.string().orEmpty()) else null
-        }
-    } catch (_: Exception) { null }
+        // Fresh client per probe: a pooled connection / cached resolver
+        // result from a transient DNS failure must not strand sign-in.
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .addInterceptor(BridgeGateway.interceptor).build()
+            .newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    lastBridgeReachabilityStage = ""
+                    JSONObject(response.body?.string().orEmpty())
+                } else {
+                    lastBridgeReachabilityStage = "HTTP ${response.code}"
+                    null
+                }
+            }
+    } catch (error: Exception) {
+        lastBridgeReachabilityStage = bridgeReachabilityStage(error)
+        null
+    }
 
     /**
      * Keeps a saved Lightning URL only when it still answers /health. A moved
@@ -485,12 +516,12 @@ class MT5RemoteBridgeClient(
         // If that origin is stale the sign-in fails transiently and the
         // existing one-retry path re-enters with forceRediscovery=true,
         // which probes and rediscovers through Render as before.
-        if (!forceRediscovery && current != null && isSavedFunnelOrigin(current) && hasPairing()) {
+        if (!forceRediscovery && current != null && isSavedFunnelOrigin(current) && hasAnyProfilePairing()) {
             return@withContext true
         }
         if (current != null && isLightningBridgeOrigin(current) &&
             probeHealth(current)?.optString("status") == "ok") return@withContext true
-        repeat(2) { attempt ->
+        repeat(3) { attempt ->
             val discovery = runCatching { refreshMainBridgeDiscovery() }.getOrNull()
             val candidate = validServiceOrigin(discovery?.mainBridgeUrl.orEmpty())
                 ?: validServiceOrigin(secrets.getManagedMT5ServiceUrl())
@@ -498,7 +529,10 @@ class MT5RemoteBridgeClient(
                 isLightningBridgeOrigin(candidate) && probeHealth(candidate)?.optString("status") == "ok") {
                 return@withContext true
             }
-            if (attempt == 0) delay(750L)
+            // A phone-side DNS failure for the public Funnel hostname is
+            // usually transient (resolver/private-DNS hiccup): rediscover
+            // through Render and reprobe with backoff before failing.
+            if (attempt < 2) delay(if (attempt == 0) 750L else 2_000L)
         }
         false
     }
@@ -519,6 +553,7 @@ class MT5RemoteBridgeClient(
         // v1.0.15 shipped with an empty MT5_MANAGED_SERVICE_URL variable, so discovery returned
         // before any network call. Fall back to the deployed Render Support relay from render.yaml.
         val support = renderSupportOrigin()
+        var discoveryAnswered = false
         try {
             val discoveryRequest = Request.Builder().url("$support/bridge/discovery")
                 .header("Accept", "application/json").get().build()
@@ -531,6 +566,7 @@ class MT5RemoteBridgeClient(
                     if (!response.isSuccessful) throw IllegalStateException("Render Support discovery returned HTTP ${response.code}.")
                 }
             }
+            discoveryAnswered = true
             val status = discoveryBody.optString("status", "OFFLINE").uppercase()
             val lastHeartbeat = discoveryBody.optString("last_heartbeat")
             val codespaceName = discoveryBody.optString("codespace_name")
@@ -582,10 +618,14 @@ class MT5RemoteBridgeClient(
                 if (lightning) "Main Bridge ONLINE via Lightning AI" else "Main Bridge ONLINE via GitHub host",
                 supportOnline = true)
         } catch (error: Exception) {
+            // Record the exact stage: discovery answering ONLINE while the
+            // Main health probe fails DNS is a phone-resolver failure, not
+            // a dead bridge -- the sign-in error must say so.
+            lastBridgeReachabilityStage = bridgeReachabilityStage(error)
             mainDiscoveryOnline = false
             BridgeDiscovery("OFFLINE", autoWakeStatus = "AUTO_WAKE_IN_PROGRESS",
                 message = "Main Bridge is not ready yet. DestinedFX will check again automatically.",
-                supportOnline = false)
+                supportOnline = discoveryAnswered)
         }
     }
     data class AutoPairing(val bridgeUrl: String, val pairingToken: String, val expiresAt: String)
@@ -824,7 +864,10 @@ class MT5RemoteBridgeClient(
         val lightningHost = if (lightningCandidate) {
             ensureReachableLightningBridge(forceBridgeRediscovery).also {
                 if (!it) throw IllegalStateException(
-                    "BRIDGE_UNREACHABLE: ${configuredOrigin.ifBlank { "no saved Lightning URL" }} health/discovery failed"
+                    "BRIDGE_UNREACHABLE: sign-in service " +
+                        (lastBridgeReachabilityStage.ifBlank { "OFFLINE" }) +
+                        " at health/discovery stage for $brokerBrand $accountMode $exactServer; " +
+                        "password was not sent"
                 )
             }
         } else false
@@ -946,9 +989,12 @@ class MT5RemoteBridgeClient(
             accountMode = accountMode, credentialGeneration = nextGeneration,
             costModel = costModel, commissionPerLot = commissionPerLot, costEvidence = evidence,
         )
-        try {
+        suspend fun postLogin() {
             request("POST", "/v1/app/login", payload,
                 managementIdentityAssertion = managementIdentityAssertion)
+        }
+        try {
+            postLogin()
         } catch (failure: BridgeHttpException) {
             if (failure.status == 409 && failure.safeDescription == "PAIRING_TERMINAL_ALREADY_ACTIVE") {
                 val active = runCatching { state() }.getOrNull()
@@ -962,10 +1008,57 @@ class MT5RemoteBridgeClient(
                     persistPendingProfile(pendingProfile)
                     return state()
                 }
-                throw IllegalStateException(
-                    "PAIRING_TERMINAL_ALREADY_ACTIVE: another MT5 account is active. " +
-                        "Open ACCOUNT > SWITCH ACCOUNT before signing in to a different account."
+                // One shared terminal: signing in to a different account is
+                // an explicit switch request. When the active account is
+                // verified flat and the bot is stopped, sign it out
+                // (verified terminal shutdown), re-pair and retry once --
+                // for every broker/mode, so Demo is never trapped by a
+                // stale Live (or other-broker) session. Running bot, open
+                // positions/orders or unknown state fail closed below with
+                // the active identity and the on-screen sign-out action.
+                val decision = activeAccountSwitchDecision(
+                    activeLogin = active?.actualLogin.orEmpty(),
+                    activeServer = active?.actualServer.orEmpty(),
+                    activeMode = active?.actualAccountMode.orEmpty(),
+                    typedLogin = login.trim(), typedServer = exactServer,
+                    typedMode = accountMode,
+                    botState = active?.state.orEmpty(),
+                    positionCount = active?.positions?.size,
+                    orderCount = active?.activeOrders?.size,
+                    terminalOnline = active?.terminalOnline == true,
+                    heartbeatFresh = active?.heartbeatFresh == true,
                 )
+                if (decision == ActiveAccountSwitchDecision.AUTO_SWITCH_SAFE && active != null) {
+                    if (active.actualAccountMode == "LIVE") {
+                        runCatching { clearLiveAuthorization(force = true) }
+                    }
+                    revoke()
+                    if (isLightningBridgeOrigin(baseUrl())) {
+                        autoPairLightning(baseUrl())
+                    } else {
+                        val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+                        require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) {
+                            "A secure device identity is unavailable; automatic Bridge pairing was not attempted."
+                        }
+                        autoPairWithIdentity(deviceId, managementIdentityAssertion)
+                    }
+                    postLogin()
+                } else {
+                    throw IllegalStateException(
+                        activeAccountBlockedMessage(
+                            decision = decision,
+                            activeLogin = active?.actualLogin.orEmpty(),
+                            activeServer = active?.actualServer.orEmpty(),
+                            activeMode = active?.actualAccountMode.orEmpty(),
+                            activeCompany = active?.actualCompany.orEmpty(),
+                            botState = active?.state.orEmpty(),
+                            positionCount = active?.positions?.size,
+                            orderCount = active?.activeOrders?.size,
+                            brokerBrand = brokerBrand, accountMode = accountMode,
+                            server = exactServer,
+                        )
+                    )
+                }
             } else throw failure
         }
         // Queued/accepted is not proof: persist the slot only when
@@ -1928,8 +2021,13 @@ class MT5RemoteBridgeClient(
             ?: throw IllegalStateException("Bridge returned no LIVE lease expiry.")
     }
 
-    suspend fun clearLiveAuthorization() {
-        if (accountMode == "LIVE" && hasPairing()) request("DELETE", "/v1/app/live-authorization")
+    suspend fun clearLiveAuthorization(force: Boolean = false) {
+        // force: the ACTIVE terminal account is LIVE even though the
+        // selected slot is DEMO (switching away from Live) -- disarm it
+        // before sign-out so no Live session survives the switch.
+        if ((force || accountMode == "LIVE") && hasPairing()) {
+            request("DELETE", "/v1/app/live-authorization")
+        }
     }
 
     suspend fun isRevocationPending(): Boolean =
@@ -2109,6 +2207,82 @@ class MT5RemoteBridgeClient(
         /** Public helper for the Bot screen: is this a Lightning Bridge URL? */
         fun isLightningBridgeOrigin(raw: String): Boolean =
             com.example.data.codespaces.isLightningBridgeOrigin(raw)
+
+        enum class ActiveAccountSwitchDecision {
+            SAME_ACCOUNT, AUTO_SWITCH_SAFE, BLOCKED_BOT_RUNNING,
+            BLOCKED_OPEN_POSITIONS, BLOCKED_UNKNOWN_STATE,
+        }
+
+        /**
+         * Shared switch policy for every broker/mode/server on the one
+         * shared terminal. Auto-switch (sign out active, sign in typed)
+         * only when the active account is a different account, verified
+         * online/fresh, bot STOPPED and provably flat. Anything unknown
+         * fails closed; the UI then offers SIGN OUT ACTIVE ACCOUNT.
+         */
+        internal fun activeAccountSwitchDecision(
+            activeLogin: String, activeServer: String, activeMode: String,
+            typedLogin: String, typedServer: String, typedMode: String,
+            botState: String, positionCount: Int?, orderCount: Int?,
+            terminalOnline: Boolean, heartbeatFresh: Boolean,
+        ): ActiveAccountSwitchDecision {
+            if (activeLogin.isNotBlank() && activeLogin == typedLogin &&
+                activeServer == typedServer && activeMode == typedMode
+            ) return ActiveAccountSwitchDecision.SAME_ACCOUNT
+            if (!terminalOnline || !heartbeatFresh || activeLogin.isBlank() ||
+                positionCount == null || orderCount == null
+            ) return ActiveAccountSwitchDecision.BLOCKED_UNKNOWN_STATE
+            if (botState.uppercase() in setOf("RUNNING", "PAUSED")) {
+                return ActiveAccountSwitchDecision.BLOCKED_BOT_RUNNING
+            }
+            if (positionCount > 0 || orderCount > 0) {
+                return ActiveAccountSwitchDecision.BLOCKED_OPEN_POSITIONS
+            }
+            return ActiveAccountSwitchDecision.AUTO_SWITCH_SAFE
+        }
+
+        internal fun maskedLogin(login: String): String =
+            if (login.length <= 3) "***" else "***" + login.takeLast(3)
+
+        internal fun activeAccountBlockedMessage(
+            decision: ActiveAccountSwitchDecision,
+            activeLogin: String, activeServer: String, activeMode: String,
+            activeCompany: String, botState: String,
+            positionCount: Int?, orderCount: Int?,
+            brokerBrand: String, accountMode: String, server: String,
+        ): String {
+            val activeModeName = when (activeMode.uppercase()) {
+                "LIVE" -> "Live"; "DEMO" -> "Demo"; else -> "unknown mode"
+            }
+            val identity = listOf(
+                activeCompany.takeIf { it.isNotBlank() },
+                activeModeName,
+                activeServer.takeIf { it.isNotBlank() },
+                activeLogin.takeIf { it.isNotBlank() }?.let { "login ${maskedLogin(it)}" },
+            ).filterNotNull().joinToString(" ")
+            val reason = when (decision) {
+                ActiveAccountSwitchDecision.BLOCKED_BOT_RUNNING ->
+                    "the bot is ${botState.uppercase().ifBlank { "RUNNING" }} on that account"
+                ActiveAccountSwitchDecision.BLOCKED_OPEN_POSITIONS ->
+                    "that account has ${positionCount ?: 0} open position(s) and " +
+                        "${orderCount ?: 0} pending order(s)"
+                else -> "its live state could not be verified flat and stopped"
+            }
+            return "PAIRING_TERMINAL_ALREADY_ACTIVE: another MT5 account is active" +
+                (if (identity.isNotBlank()) " ($identity)" else "") +
+                " and $reason, so $brokerBrand $accountMode $server was not signed in. " +
+                "Tap SIGN OUT ACTIVE ACCOUNT on this screen, then tap SIGN IN again. " +
+                "Open positions stay at the broker with their SL/TP."
+        }
+
+        /** Exact transport stage for sign-in errors; never a raw hostname. */
+        internal fun bridgeReachabilityStage(error: Throwable): String = when (error) {
+            is UnknownHostException -> "DNS"
+            is SocketTimeoutException, is InterruptedIOException -> "TIMEOUT"
+            is ConnectException -> "CONNECT"
+            is BridgeHttpException -> "HTTP ${error.status}"
+            else -> "OFFLINE"
+        }
 
         fun describeHostError(error: Throwable): String = when (error) {
             is SocketTimeoutException, is InterruptedIOException -> "timeout"

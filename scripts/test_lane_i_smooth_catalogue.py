@@ -64,7 +64,8 @@ def test_start_single_state_before_post_gates_kept():
 def test_login_probe_skip_saved_funnel_pairing_rediscovery_on_retry():
     assert "internal fun isSavedFunnelOrigin(raw: String): Boolean" in CLIENT
     assert 'host.endsWith(".ts.net")' in CLIENT
-    assert "if (!forceRediscovery && current != null && isSavedFunnelOrigin(current) && hasPairing())" in CLIENT
+    assert "if (!forceRediscovery && current != null && isSavedFunnelOrigin(current) && hasAnyProfilePairing())" in CLIENT
+    assert "fun hasAnyProfilePairing(): Boolean" in CLIENT
     # Probe + discovery path still exists for every other case.
     assert "probeHealth(current)" in CLIENT
     assert "refreshMainBridgeDiscovery()" in CLIENT

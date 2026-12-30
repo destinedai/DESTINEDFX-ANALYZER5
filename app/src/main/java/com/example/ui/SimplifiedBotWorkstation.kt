@@ -104,6 +104,7 @@ import com.example.ui.bot.botTradingUi
 import com.example.ui.bot.loadBotHistory
 import com.example.ui.bot.DerivOptionsLoginVerifier
 import com.example.ui.bot.CTraderLoginVerifier
+import com.example.ui.bot.ActiveMt5AccountUi
 import com.example.ui.bot.Mt5AccountPickerScreen
 import com.example.ui.bot.Mt5BrokerLoginScreen
 import com.example.ui.bot.Mt5BotBrokerIds
@@ -1070,9 +1071,82 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
         }
     }
 
+    // Active terminal account that is NOT the selected slot: visible on
+    // the picker/login screens with a working sign-out, for every
+    // broker/mode. Without this the 409 error directed users to a
+    // dashboard ACCOUNT tab that only exists once connected.
+    val activeMt5Account: ActiveMt5AccountUi? = mt5Snapshot?.takeIf { snap ->
+        snap.actualLogin.isNotBlank() && snap.terminalOnline && (
+            snap.actualLogin != secrets.getManagedMT5AccountLogin(mt5Profile) ||
+                snap.actualServer != secrets.getManagedMT5AccountServer(mt5Profile) ||
+                snap.actualAccountMode != mt5Mode
+            )
+    }?.let { snap ->
+        ActiveMt5AccountUi(
+            brokerLabel = snap.actualCompany.ifBlank {
+                com.example.ui.bot.mt5BotBrokerName(selectedMt5Broker)
+            },
+            modeLabel = when (snap.actualAccountMode.uppercase()) {
+                "LIVE" -> "Live"; "DEMO" -> "Demo"; else -> snap.actualAccountMode
+            },
+            server = snap.actualServer,
+            maskedLogin = MT5RemoteBridgeClient.maskedLogin(snap.actualLogin),
+            botState = snap.state,
+            positionCount = snap.positions?.size,
+            orderCount = snap.activeOrders?.size,
+        )
+    }
+    // If the terminal identity is not yet readable (provisioning/unknown
+    // state) the error still directs to SIGN OUT ACTIVE ACCOUNT, so the
+    // panel must exist with a generic identity rather than dead-end.
+    val activeMt5AccountPanel: ActiveMt5AccountUi? = activeMt5Account
+        ?: if (message?.contains("SIGN OUT ACTIVE ACCOUNT", ignoreCase = true) == true) {
+            ActiveMt5AccountUi(
+                brokerLabel = "MT5", modeLabel = "", server = "active account",
+                maskedLogin = "***", botState = mt5Snapshot?.state.orEmpty(),
+                positionCount = mt5Snapshot?.positions?.size,
+                orderCount = mt5Snapshot?.activeOrders?.size,
+            )
+        } else null
+    val signOutActiveMt5Account: () -> Unit = {
+        if (!busy) scope.launch {
+            busy = true
+            try {
+                // The pairing token may live under another broker/mode
+                // slot (one shared terminal): find whichever slot holds it.
+                val client = bridge?.takeIf { it.hasPairing() }
+                    ?: listOf("DERIV", "FBS", "EXNESS", "HFM", "XS").firstNotNullOfOrNull { brand ->
+                        listOf("DEMO", "LIVE").firstNotNullOfOrNull { mode ->
+                            mt5Client("${brand}_$mode", mode, brand)
+                                .takeIf { it.hasPairing() }
+                        }
+                    }
+                    ?: bridge
+                if (client == null || !client.hasPairing()) {
+                    message = "No active MT5 session found on this phone. Tap SIGN IN to continue."
+                } else {
+                    if (mt5Snapshot?.actualAccountMode == "LIVE") {
+                        runCatching { client.clearLiveAuthorization(force = true) }
+                    }
+                    client.revoke()
+                    viewModel.clearManagedMt5BridgeMonitor()
+                    mt5Snapshot = null
+                    sessionLatched = false
+                    message = "Active account signed out. Sign in to any Demo or Live account now."
+                }
+            } catch (e: Exception) {
+                message = "Sign-out did not complete: ${e.message?.take(160) ?: "unknown error"}"
+            } finally {
+                busy = false
+            }
+        }
+    }
     if (!connected && !identityConnected && !sessionLatched) {
         if (showAccountPicker) {
             Mt5AccountPickerScreen(
+                activeAccount = activeMt5AccountPanel,
+                activeAccountBusy = busy,
+                onSignOutActive = signOutActiveMt5Account,
                 onSelectBroker = { brand, mode ->
                     // Simple login: Demo list / Live list row seeds that
                     // slot's own saved login/server, password blank.
@@ -1117,6 +1191,8 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                         showAccountPicker = true
                         message = null
                     },
+                    activeAccount = activeMt5AccountPanel,
+                    onSignOutActive = signOutActiveMt5Account,
                     onSignIn = { typedLogin, typedPassword, typedServer, save ->
                         if (!busy) scope.launch {
                             busy = true
@@ -1484,7 +1560,8 @@ internal fun friendlyMt5LoginError(
             "Terminal could not connect to $broker$onServer. Check the exact server and mode, then tap SIGN IN again. You are not signed in."
         code("ACCOUNT_OR_SERVER_MISMATCH") || code("MT5_ACCOUNT_PROFILE_MISMATCH") ||
             code("TERMINAL_IDENTITY_MISMATCH") ->
-            "Terminal account or server did not match this $broker sign-in. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
+            "Terminal account or server did not match this $broker $modeName sign-in$onServer. " +
+                "Tap SIGN OUT ACTIVE ACCOUNT on this screen, then tap SIGN IN again. You are not signed in."
         code("ACCOUNT_MODE_UNVERIFIED") ->
             "Terminal could not verify whether this account is Demo or Live. Check the mode and exact server, then try again."
         code("TERMINAL_VERSION_UNSUPPORTED") ->
@@ -1493,7 +1570,16 @@ internal fun friendlyMt5LoginError(
             "$broker sign-in failed on the terminal for an unclassified reason. " +
                 "Check login ID, password, mode and exact server$onServer, then try again. You are not signed in."
         code("PAIRING_TERMINAL_ALREADY_ACTIVE") || code("TERMINAL_BUSY") ->
-            "Another MT5 account is active. Open ACCOUNT > SWITCH ACCOUNT, then sign in."
+            // Client message already names the active identity, reason and
+            // the on-screen sign-out action; keep it, masked.
+            com.example.data.trade.maskedMt5ErrorDetail(
+                raw.substringAfter("PAIRING_TERMINAL_ALREADY_ACTIVE:").trim()
+                    .ifBlank { raw }, maxLength = 420
+            ).let { detail ->
+                if (detail.contains("SIGN OUT ACTIVE ACCOUNT", true)) detail
+                else "Another MT5 account is active, so $broker $modeName$onServer was not signed in. " +
+                    "Tap SIGN OUT ACTIVE ACCOUNT on this screen, then tap SIGN IN again."
+            }
         code("PAIRING_MIGRATION_PENDING") ->
             "Previous MT5 terminal is still shutting down. Wait for cleanup to finish, then tap SIGN IN again. You are not signed in."
         code("PAIRING_MIGRATION_FAILED") || code("PAIRING_MIGRATION_UNVERIFIED") ||
@@ -1533,10 +1619,17 @@ internal fun friendlyMt5LoginError(
         code("HOST_SHUTDOWN_PENDING") ->
             "Terminal host is restarting. Wait a few seconds, then tap SIGN IN again. You are not signed in."
         code("BRIDGE_UNREACHABLE") || code("MAIN_BRIDGE_OFFLINE") || code("HOST_STATUS_UNAVAILABLE") ->
-            "Sign-in service unreachable for $broker $modeName$onServer" +
-                (http?.let { " (HTTP $it)" }.orEmpty()) +
-                ": " + com.example.data.trade.maskedMt5ErrorDetail(raw).take(100) +
-                ". Check your internet, then tap SIGN IN again. You are not signed in."
+            if (code("DNS") || failure is java.net.UnknownHostException) {
+                "Sign-in service address could not be resolved (DNS) for $broker $modeName$onServer " +
+                    "at the health/discovery stage. Your password was not sent. " +
+                    "Check your internet connection, turn off VPN/private DNS if it blocks " +
+                    "the service, then tap SIGN IN again. You are not signed in."
+            } else {
+                "Sign-in service unreachable for $broker $modeName$onServer" +
+                    (http?.let { " (HTTP $it)" }.orEmpty()) +
+                    ": " + com.example.data.trade.maskedMt5ErrorDetail(raw).take(100) +
+                    ". Check your internet, then tap SIGN IN again. You are not signed in."
+            }
         code("SERVICE_CONFIGURATION_NOT_READY") || code("CONFIGURATION_REQUIRED") ||
             code("PER_USER_TERMINAL_ISOLATION") || code("MANAGEMENT_API_ORIGIN") ||
             code("not configured in this APK") || code("INVALID_RESPONSE") ||
@@ -1547,7 +1640,7 @@ internal fun friendlyMt5LoginError(
                 ". Your password was not accepted; tap SIGN IN again in a minute. You are not signed in."
         code("NO_ERROR_DETAIL") ->
             "Sign-in did not complete for $broker $modeName$onServer and the terminal returned no error detail. " +
-                "Tap SIGN IN again; if it repeats, switch account and sign in fresh. You are not signed in."
+                "Tap SIGN IN again; if it repeats, tap SIGN OUT ACTIVE ACCOUNT on this screen and sign in fresh. You are not signed in."
         failure is MT5RemoteBridgeClient.BridgeHttpException ->
             "Sign-in failed for $broker $modeName$onServer (HTTP ${failure.status}): " +
                 com.example.data.trade.maskedMt5ErrorDetail(raw).take(100) +

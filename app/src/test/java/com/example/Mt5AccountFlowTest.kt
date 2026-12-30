@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import com.example.ui.bot.ActiveMt5AccountUi
 import com.example.ui.bot.Mt5AccountPickerScreen
 import com.example.ui.bot.Mt5BrokerLoginScreen
 import com.example.ui.bot.Mt5BotBrokerIds
@@ -424,5 +425,62 @@ class Mt5AccountFlowTest {
             .assertTextContains("password was not sent", substring = true)
         composeRule.onNodeWithTag("mt5_password_field").assertIsNotEnabled()
         composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun activeAccountPanelShowsIdentityAndSignOutWorksOnPickerAndLogin() {
+        var signedOut = 0
+        val active = ActiveMt5AccountUi(
+            brokerLabel = "Deriv.com Limited", modeLabel = "Demo",
+            server = "Deriv-Demo", maskedLogin = "***066",
+            botState = "STOPPED", positionCount = 0, orderCount = 0,
+        )
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5AccountPickerScreen(
+                        onSelectBroker = { _, _ -> },
+                        activeAccount = active,
+                        onSignOutActive = { signedOut++ },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_active_account_panel").assertExists()
+        composeRule.onNodeWithTag("mt5_active_account_identity", useUnmergedTree = true)
+            .assertTextContains("Deriv-Demo", substring = true)
+        composeRule.onNodeWithTag("mt5_sign_out_active_account")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("mt5_sign_out_active_confirm").performClick()
+        assertEquals(1, signedOut)
+    }
+
+    @Test
+    fun loginScreenShowsActiveAccountPanelForOtherBrokerMode() {
+        var signedOut = 0
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "FBS", mode = "LIVE", initialLogin = "",
+                        initialServer = "FBS-Real", busy = false,
+                        message = "Another MT5 account is active.",
+                        onModeChange = {}, onBack = {},
+                        onSignIn = { _, _, _, _ -> },
+                        activeAccount = ActiveMt5AccountUi(
+                            brokerLabel = "Deriv.com Limited", modeLabel = "Demo",
+                            server = "Deriv-Demo", maskedLogin = "***066",
+                            botState = "STOPPED", positionCount = 0, orderCount = 0,
+                        ),
+                        onSignOutActive = { signedOut++ },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_active_account_panel").assertExists()
+        composeRule.onNodeWithTag("mt5_sign_out_active_account")
+            .performScrollTo().performClick()
+        composeRule.onNodeWithTag("mt5_sign_out_active_confirm").performClick()
+        assertEquals(1, signedOut)
     }
 }

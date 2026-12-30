@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -176,12 +177,115 @@ private fun BrokerBadge(brand: String, size: Int = 38) {
 }
 
 /**
+ * The MT5 account currently active on the shared terminal when it is not
+ * the account being signed in to. Shown on the picker and login screens
+ * with a real SIGN OUT ACTIVE ACCOUNT action, so a stale session (any
+ * broker, Demo or Live) can never trap sign-in behind a dashboard the
+ * user cannot reach while disconnected.
+ */
+data class ActiveMt5AccountUi(
+    val brokerLabel: String,
+    val modeLabel: String,
+    val server: String,
+    val maskedLogin: String,
+    val botState: String = "",
+    val positionCount: Int? = null,
+    val orderCount: Int? = null,
+) {
+    val identityLine: String
+        get() = listOf(brokerLabel, modeLabel, server, "login $maskedLogin")
+            .filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+@Composable
+fun ActiveMt5AccountPanel(
+    active: ActiveMt5AccountUi,
+    busy: Boolean,
+    onSignOutActive: () -> Unit,
+) {
+    var confirmSignOut by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().background(DarkSurface, RoundedCornerShape(9.dp))
+            .border(1.dp, WarningAmber, RoundedCornerShape(9.dp))
+            .padding(12.dp).testTag("mt5_active_account_panel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "ACTIVE MT5 ACCOUNT",
+            color = WarningAmber, fontSize = 11.sp, fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace, letterSpacing = 1.sp,
+        )
+        Text(
+            active.identityLine,
+            color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.testTag("mt5_active_account_identity"),
+        )
+        val detail = buildList {
+            if (active.botState.isNotBlank()) add("Bot ${active.botState.uppercase()}")
+            active.positionCount?.let { add("$it open position(s)") }
+            active.orderCount?.let { add("$it pending order(s)") }
+        }.joinToString(" · ")
+        if (detail.isNotBlank()) {
+            Text(detail, color = TextSecondary, fontSize = 11.sp)
+        }
+        Text(
+            "Signing in to a different account signs this account out first. " +
+                "Open positions stay at the broker with their SL/TP.",
+            color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
+        )
+        Button(
+            onClick = { confirmSignOut = true },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(46.dp)
+                .testTag("mt5_sign_out_active_account"),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = WarningAmber, contentColor = DarkBackground,
+            ),
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Text(
+                if (busy) "SIGNING OUT..." else "SIGN OUT ACTIVE ACCOUNT",
+                fontWeight = FontWeight.Black, fontSize = 13.sp,
+            )
+        }
+    }
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out active account?", fontWeight = FontWeight.Black) },
+            text = {
+                Text(
+                    "Sign out ${active.identityLine}? The bot stops and the terminal " +
+                        "shuts down. Open positions stay at the broker with their SL/TP. " +
+                        "You can then sign in to any Demo or Live account."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSignOut = false
+                        onSignOutActive()
+                    },
+                    modifier = Modifier.testTag("mt5_sign_out_active_confirm"),
+                ) { Text("SIGN OUT", fontWeight = FontWeight.Black) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text("CANCEL") }
+            },
+        )
+    }
+}
+
+/**
  * Simple account picker: a Demo list and a Live list, each Deriv / FBS /
  * Exness / HFM. Tapping a row opens that broker's sign-in in that mode.
  */
 @Composable
 fun Mt5AccountPickerScreen(
     onSelectBroker: (brand: String, mode: String) -> Unit,
+    activeAccount: ActiveMt5AccountUi? = null,
+    activeAccountBusy: Boolean = false,
+    onSignOutActive: () -> Unit = {},
 ) {
     Column(
         Modifier.fillMaxSize().background(DarkBackground)
@@ -190,6 +294,9 @@ fun Mt5AccountPickerScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("ACCOUNTS", color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Black)
+        activeAccount?.let {
+            ActiveMt5AccountPanel(it, activeAccountBusy, onSignOutActive)
+        }
         listOf("DEMO" to "Demo", "LIVE" to "Live").forEach { (mode, label) ->
             Text(
                 label.uppercase(),
@@ -236,6 +343,8 @@ fun Mt5BrokerLoginScreen(
     onModeChange: (String) -> Unit,
     onBack: () -> Unit,
     onSignIn: (login: String, password: String, server: String, savePassword: Boolean) -> Unit,
+    activeAccount: ActiveMt5AccountUi? = null,
+    onSignOutActive: () -> Unit = {},
 ) {
     val name = mt5BotBrokerName(brand)
     val loginMode = if (mode == "LIVE") LoginMode.LIVE else LoginMode.DEMO
@@ -337,6 +446,9 @@ fun Mt5BrokerLoginScreen(
                     shape = RoundedCornerShape(8.dp),
                 ) { Text(label, fontWeight = FontWeight.Black) }
             }
+        }
+        activeAccount?.let {
+            ActiveMt5AccountPanel(it, busy, onSignOutActive)
         }
         if (platformBlocked) {
             Text(

@@ -44,8 +44,15 @@ object BridgeGateway {
     val interceptor: Interceptor = Interceptor { chain ->
         val response = try {
             chain.proceed(prepare(chain.request()))
-        } catch (_: UnknownHostException) {
-            throw BridgeGatewayException(BridgeGatewayFailure.BRIDGE_URL_CHANGED)
+        } catch (error: UnknownHostException) {
+            // Only a Codespaces forwarded host that stops resolving means
+            // "URL changed". A public Funnel (ts.net) DNS failure is a
+            // phone-resolver failure and must keep its exact DNS cause.
+            val host = chain.request().url.host.lowercase()
+            if (host.endsWith(".app.github.dev")) {
+                throw BridgeGatewayException(BridgeGatewayFailure.BRIDGE_URL_CHANGED)
+            }
+            throw error
         }
         try { inspect(response) } catch (e: BridgeGatewayException) { response.close(); throw e }
     }

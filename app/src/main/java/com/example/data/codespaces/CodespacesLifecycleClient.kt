@@ -87,7 +87,14 @@ internal fun isLightningBridgeOrigin(raw: String): Boolean {
             uri.query != null || uri.fragment != null ||
             uri.path.orEmpty().trimEnd('/').isNotEmpty() ||
             uri.port !in setOf(-1, 443, 8000)) return false
-        if (uri.port == 8000) return true
+        // Funnel (ts.net) is public HTTPS on 443 only; a ts.net:8000 or
+        // arbitrary-host:8000 origin is not a trusted bridge endpoint.
+        if (host.endsWith(".ts.net")) return uri.port in setOf(-1, 443)
+        if (uri.port == 8000) {
+            return DESTINEDFX_LIGHTNING_FORWARDING_DOMAINS
+                .filter { it != "ts.net" }
+                .any { host.endsWith(".$it") }
+        }
         DESTINEDFX_LIGHTNING_FORWARDING_DOMAINS.any { host.endsWith(".$it") }
     } catch (_: Exception) {
         false

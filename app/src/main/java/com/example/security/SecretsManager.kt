@@ -981,7 +981,16 @@ class SecretsManager internal constructor(
         if (raw.isBlank() || raw.any(Char::isWhitespace)) return false
         val origin = if (raw.contains("://")) raw else "https://$raw"
         val parsed = runCatching { java.net.URI(origin) }.getOrNull() ?: return false
-        if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
+        // Bare public HTTPS origin only: no http, path, query, fragment,
+        // userinfo or non-standard port may be persisted as the endpoint.
+        val host = parsed.host?.lowercase().orEmpty()
+        val loopback = host in setOf("localhost", "127.0.0.1", "::1")
+        if (host.isBlank() || parsed.userInfo != null || parsed.query != null ||
+            parsed.fragment != null || parsed.path.orEmpty().trimEnd('/').isNotEmpty() ||
+            parsed.port !in setOf(-1, 443, 8000) ||
+            (parsed.scheme != "https" && !(parsed.scheme == "http" && loopback)) ||
+            (host.endsWith(".ts.net") && parsed.port == 8000)
+        ) return false
         return prefs.edit().putString(MT5_MANAGED_SERVICE_URL, origin).commit()
     }
 

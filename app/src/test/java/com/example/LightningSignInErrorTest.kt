@@ -12,9 +12,14 @@ import org.junit.Test
 class LightningSignInErrorTest {
     @Test fun alreadyActiveAccountTellsUserToSwitch() {
         val message = friendlyMt5LoginError(
-            MT5RemoteBridgeClient.BridgeHttpException(409, "PAIRING_TERMINAL_ALREADY_ACTIVE")
+            MT5RemoteBridgeClient.BridgeHttpException(409, "PAIRING_TERMINAL_ALREADY_ACTIVE"),
+            brand = "DERIV", server = "Deriv-Demo", mode = "DEMO",
         )
-        assertTrue(message.contains("SWITCH ACCOUNT"))
+        // Recovery must be the on-screen action, not a dashboard tab that
+        // only exists once connected.
+        assertTrue(message.contains("SIGN OUT ACTIVE ACCOUNT"))
+        assertTrue(message.contains("Deriv Demo Deriv-Demo"))
+        assertFalse(message.contains("ACCOUNT > SWITCH ACCOUNT"))
     }
 
     @Test fun unreachableHostShowsExactMaskedErrorNotGenericReconnecting() {

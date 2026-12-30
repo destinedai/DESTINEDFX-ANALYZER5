@@ -145,7 +145,7 @@ class MT5BridgeConnectBackendTest {
     }
 
     @Test
-    fun retryCannotReplaceAnotherActiveAccountInTheSameBrokerPairing() = runBlocking {
+    fun differentActiveAccountDelegatesToSharedSwitchPolicy() = runBlocking {
         val gateway = FakeGateway()
         gateway.pairingAvailable = true
         gateway.currentSnapshot = snapshot().copy(
@@ -166,13 +166,11 @@ class MT5BridgeConnectBackendTest {
             password = "fixture-broker-password", server = "Fixture-Demo",
         )
 
-        try {
-            backend.submit(spec, form)
-            throw AssertionError("A different active broker account must not be overwritten.")
-        } catch (failure: ConnectSubmissionFailure) {
-            assertEquals("PAIRING_TERMINAL_ALREADY_ACTIVE", failure.code)
-        }
-        assertNull(gateway.submitted)
+        // No pre-throw trap: the shared client switch policy signs out a
+        // flat/stopped active account or fails closed with its identity.
+        backend.submit(spec, form)
+        assertEquals("123456", gateway.submitted?.login)
+        assertEquals("DEMO", gateway.submitted?.accountMode)
     }
 
     @Test

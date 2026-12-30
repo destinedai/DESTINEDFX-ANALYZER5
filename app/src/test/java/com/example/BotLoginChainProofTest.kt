@@ -72,7 +72,8 @@ class BotLoginChainProofTest {
             friendlyMt5LoginError(MT5RemoteBridgeClient.BridgeHttpException(401, "WRONG_CREDENTIALS")),
         )
         assertEquals(
-            "Terminal account or server did not match this MT5 sign-in. Open ACCOUNT > SWITCH ACCOUNT, then sign in.",
+            "Terminal account or server did not match this MT5 Demo sign-in. " +
+                "Tap SIGN OUT ACTIVE ACCOUNT on this screen, then tap SIGN IN again. You are not signed in.",
             friendlyMt5LoginError(
                 IllegalStateException("MT5_ACCOUNT_PROFILE_MISMATCH: selected login/server differs"),
             ),

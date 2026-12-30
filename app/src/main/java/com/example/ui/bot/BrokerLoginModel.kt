@@ -255,7 +255,7 @@ object ConnectFailures {
         "SECURE_STORAGE_UNAVAILABLE" to "Secure device storage is unavailable; provider login is blocked.",
         "CONNECT_TIMEOUT" to "No connection — Check internet. Try again.",
         "HOST_CAPACITY_TIMEOUT" to "No connection — Check internet. Try again.",
-        "PAIRING_TERMINAL_ALREADY_ACTIVE" to "This broker profile already has another account provisioning or connected. Revoke it and wait for verified cleanup before switching accounts.",
+        "PAIRING_TERMINAL_ALREADY_ACTIVE" to "Another MT5 account is active on the shared terminal. Tap SIGN OUT ACTIVE ACCOUNT on the account screen, then sign in again. Open positions stay at the broker with their SL/TP.",
         "FORM_INCOMPLETE" to "Fill in every field first.",
         "LOGIN_FAILED_UNCLASSIFIED" to "Broker did not confirm the login. Check: account number (digits), MT5 trading password, exact server name. Then tap Login again.",
         "ACCOUNT_BALANCE_UNAVAILABLE" to "MT5 returned a zero or unavailable balance. The account is DISCONNECTED; no balance is shown.",
