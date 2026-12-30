@@ -120,12 +120,20 @@ def test_hfm_live21_official_catalogue():
 
 
 def test_robot_icon_generated_res_builtby_and_fail_loud():
-    # CI #3077 bootstrap/JVM: generated robot-icon resources must be a
-    # real task dependency (builtBy), not only preBuild ordering, and
-    # decode must fail loud if assets are missing instead of silently
+    # CI #3080 root: AGP 9 makes res.srcDir a deprecation ERROR and the
+    # generated `java` accessor shadows java.util.Base64, so the build
+    # script itself failed to compile before any test/APK task. Generated
+    # robot-icon resources must use directories.add plus explicit
+    # dependsOn ordering (directories has no builtBy), not only preBuild,
+    # and decode must fail loud if assets are missing instead of silently
     # producing zero resources (AAPT/Kotlin unresolved icon).
     gradle = read("app/build.gradle.kts")
-    assert "builtBy(decodeRobotIcon)" in gradle
+    assert "import java.util.Base64" in gradle
+    assert "java.util.Base64" not in gradle.replace("import java.util.Base64", "")
+    assert not [ln for ln in gradle.splitlines() if ".srcDir(" in ln and not ln.strip().startswith("//")]
+    assert 'res.directories.add(' in gradle
+    assert "dependsOn(decodeRobotIcon)" in gradle
+    assert "(merge|process|package|generate).*Resources|compile.*Kotlin" in gradle
     assert gradle.index("val decodeRobotIcon") < gradle.index("\nandroid {")
     assert "Robot icon assets missing or unexpected" in gradle
     assert "decoded empty" in gradle

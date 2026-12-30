@@ -165,6 +165,9 @@ class TradeReviewTabTest {
     fun `ready account with no trades is empty, not an error`() {
         setTab { mode -> snapshot(mode, if (mode == "DEMO") "FBS-Demo" else "FBS-Real") }
         waitForTag("trade_review_list")
+        // Closed-only spec: no dead ALL/CLOSED RESULT filter chips.
+        assertNoTag("trade_review_filter_result_ALL")
+        assertNoTag("trade_review_filter_result_CLOSED")
         composeRule.onNodeWithTag("trade_review_list")
             .performScrollToNode(hasTestTag("trade_review_no_trades"))
         composeRule.onNodeWithTag("trade_review_no_trades").assertExists()

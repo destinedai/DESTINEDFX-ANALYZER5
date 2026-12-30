@@ -60,14 +60,18 @@ def test_scan_only_bridge_and_ea_gates():
     assert "'scan_only':claim.get('scan_only') is True" in APP
     # EA: claim reports scan_only; Place still refuses every order.
     assert '\\"scan_only\\":%s' in EA
-    assert 'g_scanOnly?"true":"false",AplusScannerJson()' in EA
+    # Claim carries scan_only before daily_pnl/scanner (field order grew).
+    assert 'g_scanOnly?"true":"false",dailyPnlJson' in EA
+    assert "AplusScannerJson());" in EA
     assert "SCAN_ONLY: zero-balance LIVE mode; no order submitted" in EA
 
 
 def test_server_search_in_login_dropdown():
     assert "fun searchLabels(" in CATALOG
     assert 'testTag("mt5_server_search")' in FLOW
-    assert "Mt5ServerCatalog.searchLabels(brand, loginMode, platform, serverQuery)" in FLOW
+    # Simple login searches the mode-scoped catalogue rows in place.
+    assert "val visibleServers = remember(brand, mode, serverQuery)" in FLOW
+    assert "servers.filter { it.lowercase()" in FLOW
     assert "visibleServers.forEach" in FLOW
     # Typed exact server remains available alongside search.
     assert 'testTag("mt5_server_custom_option")' in FLOW
@@ -123,8 +127,10 @@ def test_password_blank_on_mode_switch_and_mt4_not_sent():
     assert 'var password by remember(brand, mode) { mutableStateOf("") }' in FLOW
     assert "key(selectedMt5Broker, mt5Mode, accountDeepLinkEpoch)" in WORK
     assert "if (Mt5ServerCatalog.isMt4OnlyServer(brand, option)) password = \"\"" in FLOW
-    assert "enabled = !busy && !platformBlocked" in FLOW
-    assert "val canSubmit = !platformBlocked" in FLOW
+    # Blocked = MT4-only OR catalogue mode mismatch (stronger than before).
+    assert "val blocked = platformBlocked || modeMismatch" in FLOW
+    assert "enabled = !busy && !blocked" in FLOW
+    assert "val canSubmit = !blocked" in FLOW
     # Client platform gate runs before any network/password use.
     assert CLIENT.index("isMt4OnlyServer(brokerBrand, exactServer)") < CLIENT.index(
         "val configuredOrigin = baseUrl()")

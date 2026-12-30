@@ -560,7 +560,9 @@ private fun ReadyContent(state: ModeState.Ready) {
     // switch, where it would silently hide every trade.
     val accountKey = "${state.mode}|${state.snapshot.actualLogin}|${state.snapshot.actualServer}"
     var symbolFilter by remember(accountKey) { mutableStateOf("ALL") }
-    var resultFilter by remember(accountKey) { mutableStateOf("ALL") }
+    // No RESULT filter: Trade Review is closed-only by spec (rows below
+    // already exclude open trades), so an ALL/CLOSED chip would be a dead
+    // control that changes nothing.
     var dateFilter by remember(accountKey) { mutableStateOf("TODAY") }
     var selectedRow by remember(accountKey) { mutableStateOf<TradeReviewRow?>(null) }
     val context = LocalContext.current
@@ -619,23 +621,6 @@ private fun ReadyContent(state: ModeState.Ready) {
                                 labelColor = TextSecondary,
                             ),
                             modifier = Modifier.testTag("trade_review_filter_symbol_$option")
-                        )
-                    }
-                }
-                Text(tr("RESULT", "RÉSULTAT", "RESULTADO"), color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("ALL", "CLOSED").forEach { option ->
-                        FilterChip(
-                            selected = resultFilter == option,
-                            onClick = { resultFilter = option },
-                            label = { Text(tr(when (option) { "ALL" -> "ALL"; "OPEN" -> "OPEN"; else -> "CLOSED" }, when (option) { "ALL" -> "TOUT"; "OPEN" -> "OUVERT"; else -> "FERMÉ" }, when (option) { "ALL" -> "TODO"; "OPEN" -> "ABIERTA"; else -> "CERRADA" }), fontSize = 9.sp, fontWeight = FontWeight.Bold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = GoldPrimary,
-                                selectedLabelColor = DarkBackground,
-                                containerColor = DarkSurfaceVariant,
-                                labelColor = TextSecondary,
-                            ),
-                            modifier = Modifier.testTag("trade_review_filter_result_$option")
                         )
                     }
                 }

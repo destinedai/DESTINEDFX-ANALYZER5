@@ -1,5 +1,6 @@
 import java.net.URI
 import java.net.InetAddress
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
@@ -120,8 +121,12 @@ val destinedFxEmulatorAccepted = when (emulatorAcceptedRaw.lowercase()) {
 // DestinedFX Bot robot icon: exact owner artwork stored as text (base64) in
 // icon-assets/ and decoded into generated resources at build time, so the
 // launcher/adaptive/splash/in-app icon is the robot with no golden emblem.
-// Registered before android{} so the main source set can declare builtBy:
-// every resource/Kotlin task then depends on the decode, not only preBuild.
+// AGP 9 note: res.srcDir(...) is a deprecation ERROR and the generated
+// `java` accessor shadows the java.* package in this script, so this task
+// uses an imported Base64 and the source set below uses directories.add.
+// directories is a plain Set<String> with no builtBy, therefore every
+// resource/Kotlin task explicitly dependsOn this decode (see after
+// android{}); preBuild alone does not order merge/process resources.
 val decodeRobotIcon by tasks.registering {
   val inputDir = layout.projectDirectory.dir("icon-assets")
   val outputDir = layout.buildDirectory.dir("generated/robotIconRes")
@@ -154,7 +159,7 @@ val decodeRobotIcon by tasks.registering {
       val (resDir, fileName) = targetName.split("__", limit = 2)
       val target = outRoot.resolve(resDir).resolve(fileName)
       target.parentFile.mkdirs()
-      val bytes = java.util.Base64.getMimeDecoder().decode(file.readText())
+      val bytes = Base64.getMimeDecoder().decode(file.readText())
       check(bytes.isNotEmpty()) { "Robot icon asset decoded empty: ${file.name}" }
       target.writeBytes(bytes)
     }
@@ -283,11 +288,11 @@ android {
   // The auto-bot acceptance suite is pure Kotlin + JUnit, so one copy runs on the JVM (fast check)
   // and on the API 34 emulator (connectedDebugAndroidTest) with identical assertions.
   sourceSets {
-    getByName("main").res.srcDir(
-      files(layout.buildDirectory.dir("generated/robotIconRes")).builtBy(decodeRobotIcon)
+    getByName("main").res.directories.add(
+      layout.buildDirectory.dir("generated/robotIconRes").get().asFile.absolutePath
     )
-    getByName("test").java.srcDir("src/sharedTest/java")
-    getByName("androidTest").java.srcDir("src/sharedTest/java")
+    getByName("test").java.directories.add("src/sharedTest/java")
+    getByName("androidTest").java.directories.add("src/sharedTest/java")
   }
   lint {
     abortOnError = false
@@ -296,6 +301,20 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+// Robot icon decode must run before anything that reads main resources:
+// merge/process/package/generate *Resources (AAPT link), Kotlin/KSP
+// compilation (R.drawable.destinedfx_robot_icon) and lint. Without this,
+// a clean build can merge an empty generated/robotIconRes and fail with
+// unresolved @mipmap/ic_launcher / @drawable/destinedfx_robot_icon, or
+// silently package without the robot icon. Fail-loud decode is retained.
+tasks.configureEach {
+  if (name == "preBuild" ||
+    name.matches(Regex("(merge|process|package|generate).*Resources|compile.*Kotlin|ksp.*|lint.*"))
+  ) {
+    dependsOn(decodeRobotIcon)
   }
 }
 
