@@ -1178,7 +1178,7 @@ internal suspend fun performBotSettingsLogout(
         throw cancelled
     } catch (error: Exception) {
         "Logout did not complete. The terminal may still be running — " +
-            "use ACCOUNT > LOGOUT and keep the app open until it confirms."
+            "open the Bot tab, tap SIGN OUT ACTIVE ACCOUNT, and keep the app open until it confirms."
     }
 }
 

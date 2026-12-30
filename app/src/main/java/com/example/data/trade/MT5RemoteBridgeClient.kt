@@ -993,6 +993,77 @@ class MT5RemoteBridgeClient(
             request("POST", "/v1/app/login", payload,
                 managementIdentityAssertion = managementIdentityAssertion)
         }
+        fun decisionFor(active: Snapshot?) = activeAccountSwitchDecision(
+            activeLogin = active?.actualLogin.orEmpty(),
+            activeServer = active?.actualServer.orEmpty(),
+            activeMode = active?.actualAccountMode.orEmpty(),
+            typedLogin = login.trim(), typedServer = exactServer,
+            typedMode = accountMode,
+            botState = active?.state.orEmpty(),
+            positionCount = active?.positions?.size,
+            orderCount = active?.activeOrders?.size,
+            terminalOnline = active?.terminalOnline == true,
+            heartbeatFresh = active?.heartbeatFresh == true,
+        )
+        fun blocked(active: Snapshot?, decision: ActiveAccountSwitchDecision) =
+            IllegalStateException(
+                activeAccountBlockedMessage(
+                    decision = decision,
+                    activeLogin = active?.actualLogin.orEmpty(),
+                    activeServer = active?.actualServer.orEmpty(),
+                    activeMode = active?.actualAccountMode.orEmpty(),
+                    activeCompany = active?.actualCompany.orEmpty(),
+                    botState = active?.state.orEmpty(),
+                    positionCount = active?.positions?.size,
+                    orderCount = active?.activeOrders?.size,
+                    brokerBrand = brokerBrand, accountMode = accountMode,
+                    server = exactServer,
+                )
+            )
+        suspend fun switchOutActive(active: Snapshot) {
+            if (active.actualAccountMode == "LIVE") {
+                runCatching { clearLiveAuthorization(force = true) }
+            }
+            revoke()
+            if (isLightningBridgeOrigin(baseUrl())) {
+                autoPairLightning(baseUrl())
+            } else {
+                val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
+                require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) {
+                    "A secure device identity is unavailable; automatic Bridge pairing was not attempted."
+                }
+                autoPairWithIdentity(deviceId, managementIdentityAssertion)
+            }
+        }
+        // Preflight before any password is transmitted: if a different
+        // account is active and cannot be safely switched, fail here with
+        // its identity; if flat/stopped, sign it out first, then POST once.
+        if (hasPairing()) {
+            val active = runCatching { state() }.getOrNull()
+            val managed = active?.raw?.optJSONObject("managed_execution")
+            val requestedSameAccount = managed != null &&
+                managed.optString("broker_brand").equals(brokerBrand, true) &&
+                managed.optString("account_mode").equals(accountMode, true) &&
+                managed.optString("requested_login") == login.trim() &&
+                managed.optString("requested_server") == exactServer
+            val activeDifferent = active != null && !requestedSameAccount &&
+                (active.actualLogin.isNotBlank() &&
+                    (active.actualLogin != login.trim() ||
+                        active.actualServer != exactServer ||
+                        active.actualAccountMode != accountMode) ||
+                    (active.actualLogin.isBlank() &&
+                        active.workerStatus.uppercase() in setOf(
+                            "QUEUED", "AWAITING_ATTESTATION", "LEASED",
+                            "PROVISIONING", "AUTHENTICATING", "READY")))
+            if (activeDifferent && active != null) {
+                val decision = decisionFor(active)
+                if (decision == ActiveAccountSwitchDecision.AUTO_SWITCH_SAFE) {
+                    switchOutActive(active)
+                } else {
+                    throw blocked(active, decision)
+                }
+            }
+        }
         try {
             postLogin()
         } catch (failure: BridgeHttpException) {
@@ -1016,48 +1087,12 @@ class MT5RemoteBridgeClient(
                 // stale Live (or other-broker) session. Running bot, open
                 // positions/orders or unknown state fail closed below with
                 // the active identity and the on-screen sign-out action.
-                val decision = activeAccountSwitchDecision(
-                    activeLogin = active?.actualLogin.orEmpty(),
-                    activeServer = active?.actualServer.orEmpty(),
-                    activeMode = active?.actualAccountMode.orEmpty(),
-                    typedLogin = login.trim(), typedServer = exactServer,
-                    typedMode = accountMode,
-                    botState = active?.state.orEmpty(),
-                    positionCount = active?.positions?.size,
-                    orderCount = active?.activeOrders?.size,
-                    terminalOnline = active?.terminalOnline == true,
-                    heartbeatFresh = active?.heartbeatFresh == true,
-                )
+                val decision = decisionFor(active)
                 if (decision == ActiveAccountSwitchDecision.AUTO_SWITCH_SAFE && active != null) {
-                    if (active.actualAccountMode == "LIVE") {
-                        runCatching { clearLiveAuthorization(force = true) }
-                    }
-                    revoke()
-                    if (isLightningBridgeOrigin(baseUrl())) {
-                        autoPairLightning(baseUrl())
-                    } else {
-                        val deviceId = secrets.getOrCreateMT5BridgeDeviceId()
-                        require(deviceId.matches(Regex("[a-fA-F0-9-]{36}"))) {
-                            "A secure device identity is unavailable; automatic Bridge pairing was not attempted."
-                        }
-                        autoPairWithIdentity(deviceId, managementIdentityAssertion)
-                    }
+                    switchOutActive(active)
                     postLogin()
                 } else {
-                    throw IllegalStateException(
-                        activeAccountBlockedMessage(
-                            decision = decision,
-                            activeLogin = active?.actualLogin.orEmpty(),
-                            activeServer = active?.actualServer.orEmpty(),
-                            activeMode = active?.actualAccountMode.orEmpty(),
-                            activeCompany = active?.actualCompany.orEmpty(),
-                            botState = active?.state.orEmpty(),
-                            positionCount = active?.positions?.size,
-                            orderCount = active?.activeOrders?.size,
-                            brokerBrand = brokerBrand, accountMode = accountMode,
-                            server = exactServer,
-                        )
-                    )
+                    throw blocked(active, decision)
                 }
             } else throw failure
         }
@@ -2033,13 +2068,27 @@ class MT5RemoteBridgeClient(
     suspend fun isRevocationPending(): Boolean =
         request("GET", "/v1/app/pairing/revocation-status").optString("status", "NOT_REQUESTED") != "NOT_REQUESTED"
 
+    /**
+     * The host pairing token is one shared token copied under whichever
+     * profile signed in; revoking must clear every copy or other slots
+     * stay "paired" to a revoked pairing and restore keeps trying it.
+     */
+    private fun clearAllProfilePairingCopies() {
+        for (brand in listOf("DERIV", "FBS", "EXNESS", "HFM", "XS")) {
+            for (mode in listOf("DEMO", "LIVE")) {
+                val slot = "${brand}_$mode"
+                secrets.clearMT5BridgeAccountAppToken(slot)
+                secrets.clearMT5BridgeAccountPendingCommand(slot)
+                secrets.clearMT5BridgeAccountSafetyStop(slot)
+            }
+        }
+    }
+
     suspend fun revoke() {
         var status = request("GET", "/v1/app/pairing/revocation-status")
             .optString("status", "NOT_REQUESTED")
         if (status == "REVOKED") {
-            secrets.clearMT5BridgeAccountAppToken(profile)
-            secrets.clearMT5BridgeAccountPendingCommand(profile)
-            secrets.clearMT5BridgeAccountSafetyStop(profile)
+            clearAllProfilePairingCopies()
             return
         }
         if (status !in setOf("QUEUED", "LEASED", "PROVISIONING", "AUTHENTICATING")) {
@@ -2056,9 +2105,7 @@ class MT5RemoteBridgeClient(
                     require(current.optBoolean("terminal_stopped", false)) {
                         "Worker reported revocation without confirming MT5 terminal shutdown."
                     }
-                    secrets.clearMT5BridgeAccountAppToken(profile)
-                    secrets.clearMT5BridgeAccountPendingCommand(profile)
-                    secrets.clearMT5BridgeAccountSafetyStop(profile)
+                    clearAllProfilePairingCopies()
                     return
                 }
                 "FAILED" -> throw IllegalStateException(

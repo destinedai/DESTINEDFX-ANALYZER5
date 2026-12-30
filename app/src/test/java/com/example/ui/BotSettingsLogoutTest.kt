@@ -38,7 +38,7 @@ class BotSettingsLogoutTest {
         )
         assertFalse(monitorCleared)
         assertTrue(error!!.contains("did not complete"))
-        assertTrue(error.contains("ACCOUNT > LOGOUT"))
+        assertTrue(error.contains("SIGN OUT ACTIVE ACCOUNT"))
     }
 
     @Test

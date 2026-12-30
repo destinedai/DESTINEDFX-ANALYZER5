@@ -892,9 +892,9 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                 actualServer = it.actualServer,
                 expectedServer = secrets.getManagedMT5AccountServer(mt5Profile),
             )
-        } == true) || (derivAccountReady &&
-            derivAccount?.let { it.mode.equals(derivMode, true) && it.accountType.equals(derivMode, true) &&
-                (selectedDerivAccountId.isBlank() || selectedDerivAccountId == it.loginId) } == true)
+        } == true)
+        // Deriv Options API readiness is a separate path: it must not
+        // satisfy MT5 connected/dashboard for any broker/mode.
         else -> connectionStatus == com.example.data.broker.BrokerConnectionStatus.CONNECTED
     }
     val identityConnected = mt5Snapshot?.let {
@@ -906,8 +906,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
     LaunchedEffect(connected, identityConnected, mt5Snapshot?.actualLogin, mt5Snapshot?.actualServer) {
         if (connected || identityConnected) sessionLatched = true
         val snap = mt5Snapshot
-        if (snap != null && snap.actualLogin.isNotBlank() &&
-            snap.actualLogin != secrets.getManagedMT5AccountLogin(mt5Profile)) sessionLatched = false
+        if (snap != null && snap.actualLogin.isNotBlank() && (
+            snap.actualLogin != secrets.getManagedMT5AccountLogin(mt5Profile) ||
+                snap.actualServer != secrets.getManagedMT5AccountServer(mt5Profile) ||
+                snap.actualAccountMode != mt5Mode
+            )) sessionLatched = false
         refreshSavedAccounts()
     }
     // Consume a Telegram account-picker selection once: prefill the login
@@ -1267,7 +1270,11 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     // failed attempt, FBS included).
                                     viewModel.adoptVerifiedMt5AccountProfile(brand, mode)
                                 }
-                                if ((snapshot.connected || snapshot.identityConnected) && snapshot.terminalOnline) {
+                                if ((snapshot.connected || snapshot.identityConnected) &&
+                                    snapshot.terminalOnline && snapshot.heartbeatFresh &&
+                                    snapshot.actualLogin == typedLogin &&
+                                    snapshot.actualServer == typedServer &&
+                                    snapshot.actualAccountMode == mode) {
                                                 login = typedLogin
                                     server = typedServer
                                     val elapsed = System.currentTimeMillis() - startedAt

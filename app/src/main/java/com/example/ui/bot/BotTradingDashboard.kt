@@ -568,11 +568,17 @@ fun BotTradingDashboard(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (isLiveAccount) "BOT · LIVE TRADING" else "BOT · DEMO TRADING",
+                    when {
+                        isLiveAccount -> "BOT · LIVE TRADING"
+                        ui.account.mode.equals("DEMO", ignoreCase = true) -> "BOT · DEMO TRADING"
+                        else -> "BOT · MT5"
+                    },
                     color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 15.sp,
                 )
                 Text(
-                    "${ui.account.broker.ifBlank { "MT5" }} • ${ui.account.mode.ifBlank { "—" }} • ${ui.account.login.ifBlank { "—" }} • ${ui.account.server.ifBlank { "Not connected" }}",
+                    "${ui.account.broker.ifBlank { "MT5" }} • ${ui.account.mode.ifBlank { "—" }} • " +
+                        "${ui.account.login.takeIf { it.isNotBlank() }?.let { "***" + it.takeLast(3) } ?: "—"} • " +
+                        ui.account.server.ifBlank { "Not connected" },
                     color = if (ui.account.connected) ProfitGreen else LossRed,
                     fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
