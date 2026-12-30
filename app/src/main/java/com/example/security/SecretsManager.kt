@@ -207,7 +207,7 @@ class SecretsManager internal constructor(
         if (!prefs.contains(BOT_TIMEFRAME)) (old["timeframe"] as? String)?.takeIf { it.isNotBlank() }?.let { edit.putString(BOT_TIMEFRAME, it) }
         if (!prefs.contains(BOT_RISK_PERCENT)) {
             (old["risk_percent"] as? String)?.toDoubleOrNull()
-                ?.takeIf { it.isFinite() && it > 0.0 && it <= 1.0 }
+                ?.takeIf { it.isFinite() && it > 0.0 && it <= 0.5 }
                 ?.let { edit.putString(BOT_RISK_PERCENT, it.toString()) }
         }
         if (!prefs.contains(BOT_THEME_MODE)) {

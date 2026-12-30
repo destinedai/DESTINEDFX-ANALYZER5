@@ -188,7 +188,7 @@ internal fun botStartConfiguration(
         "Strategy is not enabled for managed execution."
     }
     require(com.destinedfx.core.risk.RiskEngine.isValidRiskPercent(riskPercent)) {
-        "Risk must be greater than 0 and no more than 1 percent."
+        "Risk must be greater than 0 and no more than 0.5 percent."
     }
     require(lot.isFinite() && lot >= 0.01 && lot <= 100.0) {
         "Lot must be between 0.01 and 100.00."
@@ -2039,18 +2039,18 @@ open class DestinedFXViewModel(
             )
         }
         val riskBase = minOf(balance, equity)
-        val maxRiskDollar = riskBase * 0.01
+        val maxRiskDollar = riskBase * 0.005 // locked 0.5% cap
         val acc = com.destinedfx.core.risk.AccountState(
             balance = balance, equity = equity, freeMargin = freeMargin,
             leverage = leverage, currency = currency
         )
-        val sizing = com.destinedfx.core.risk.RiskEngine.positionSize(acc, 1.0, entryPrice, stopLoss, spec)
+        val sizing = com.destinedfx.core.risk.RiskEngine.positionSize(acc, 0.5, entryPrice, stopLoss, spec)
         when (sizing) {
             is SizingResult.Sized -> {
                 if (sizing.moneyRiskActual > maxRiskDollar + 1e-6) {
                     return@withContext PreExecutionCheck(
                         false, sizing.lots, sizing.moneyRiskActual,
-                        "Estimated loss (${currency} ${String.format(java.util.Locale.US, "%.2f", sizing.moneyRiskActual)}) exceeds 1% limit (${currency} ${String.format(java.util.Locale.US, "%.2f", maxRiskDollar)})."
+                        "Estimated loss (${currency} ${String.format(java.util.Locale.US, "%.2f", sizing.moneyRiskActual)}) exceeds 0.5% limit (${currency} ${String.format(java.util.Locale.US, "%.2f", maxRiskDollar)})."
                     )
                 }
                 return@withContext PreExecutionCheck(true, sizing.lots, sizing.moneyRiskActual, "Safety checks verified.")

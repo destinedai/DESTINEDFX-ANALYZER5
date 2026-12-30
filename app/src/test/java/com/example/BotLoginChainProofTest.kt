@@ -27,7 +27,7 @@ import java.util.UUID
  * history chain payloads exactly as the app sends and parses them.
  */
 class BotLoginChainProofTest {
-    private val brokers = listOf("FBS", "EXNESS", "HFM", "DERIV")
+    private val brokers = listOf("DERIV", "FBS", "EXNESS", "HFM") // spec order, = Mt5BotBrokerIds
     private val modes = listOf("DEMO", "LIVE")
 
     @Test

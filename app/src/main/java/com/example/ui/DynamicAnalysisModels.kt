@@ -167,7 +167,7 @@ fun mapTradeSignalToUiModel(signal: TradeSignal): DynamicAnalysisInfo {
         elliottWave = "N/A (not implemented)",
         marketStructureNote = signal.rationale,
         keyLevels = signal.keyLevels,
-        riskNote = if (signal.executable) "Risk sized by RiskEngine (max 1% of equity)." else "Analysis only; trading blocked or quote unconfirmed.",
+        riskNote = if (signal.executable) "Risk sized by RiskEngine (max 0.5% of equity)." else "Analysis only; trading blocked or quote unconfirmed.",
         sessionBias = signal.sessionLabel.ifBlank { "N/A" },
         mtf1M = signal.mtfPerTimeframe["M1"] ?: "N/A",
         mtf5M = signal.mtfPerTimeframe["M5"] ?: "N/A",

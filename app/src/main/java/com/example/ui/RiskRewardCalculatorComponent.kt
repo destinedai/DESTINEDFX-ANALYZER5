@@ -44,7 +44,7 @@ fun RiskRewardCalculatorComponent(
     viewModel: DestinedFXViewModel,
     symbol: String,
     defaultBalance: Double = 0.0,
-    defaultRisk: Double = 1.0,
+    defaultRisk: Double = 0.5,
     verifiedAccount: BrokerAccountSnapshot? = null,
     modifier: Modifier = Modifier
 ) {
@@ -79,7 +79,7 @@ fun RiskRewardCalculatorComponent(
     }
     val equity = equityText.toDoubleOrNull() ?: 0.0
     val riskPct = riskPercentText.toDoubleOrNull() ?: 0.0
-    val riskIsValid = riskPct.isFinite() && riskPct in 0.1..1.0
+    val riskIsValid = riskPct.isFinite() && riskPct in 0.1..0.5
     val entry = entryPriceText.toDoubleOrNull() ?: 0.0
     val sl = stopLossText.toDoubleOrNull() ?: 0.0
     val tp = takeProfitText.toDoubleOrNull() ?: 0.0
@@ -154,7 +154,7 @@ fun RiskRewardCalculatorComponent(
                             color = CyanPrimary
                         )
                         Text(
-                            text = "$symbol • Max 1% Risk Enforcement",
+                            text = "$symbol • Max 0.5% Risk Enforcement",
                             fontSize = 10.sp,
                             color = TextSecondary
                         )
@@ -248,7 +248,7 @@ fun RiskRewardCalculatorComponent(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column {
-                    Text(if (liveAccount != null) "Max broker risk budget (1%):" else "Scenario max loss (1%):", fontSize = 11.sp, color = TextSecondary)
+                    Text(if (liveAccount != null) "Max broker risk budget (0.5%):" else "Scenario max loss (0.5%):", fontSize = 11.sp, color = TextSecondary)
                     Text(
                         "$accountCurrency ${String.format(Locale.US, "%.2f", maxRiskDollars)}",
                         fontSize = 15.sp,

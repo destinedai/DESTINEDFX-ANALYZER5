@@ -1323,7 +1323,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                     if (!viewModel.app.secretsManager.isSecureStorageAvailable) Text("Secure storage unavailable. Login cannot be saved.", color = LossRed, fontSize = 10.sp)
                     if (bridgeMode && !bridgeReady) Text("Connect MT5 before START.", color = LossRed, fontSize = 10.sp)
                     if (bridgeMode && !supportedStrategy) Text("START blocked: strategy not available.", color = LossRed, fontSize = 10.sp)
-                    if (bridgeMode && !validBridgeRisk) Text("START BLOCKED — risk must be finite and greater than 0 and no more than 1%; no clamping is applied.", color = LossRed, fontSize = 10.sp)
+                    if (bridgeMode && !validBridgeRisk) Text("START BLOCKED — risk must be finite and greater than 0 and no more than 0.5%; no clamping is applied.", color = LossRed, fontSize = 10.sp)
                     if (bridgeCommandPending && bridgeMessage.contains("No confirmed response")) Text("Request status unknown. Do not resend.", color = LossRed, fontSize = 10.sp)
                     Text(if (bridgeMode) "MT5 must stay online." else "Auto Trade off.", color = TextSecondary, fontSize = 10.sp)
                     }
@@ -1742,7 +1742,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                         }
                     }
 
-                    Text("4. RISK PER TRADE • hard maximum 1%", fontSize = 9.sp,
+                    Text("4. RISK PER TRADE • hard maximum 0.5%", fontSize = 9.sp,
                         fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0.25, 0.5).forEach { risk ->

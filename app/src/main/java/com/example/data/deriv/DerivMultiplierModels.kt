@@ -105,7 +105,7 @@ object DerivMultiplierRules {
         if (!intent.stake.isFinite() || intent.stake <= 0.0) return invalid("STAKE_INVALID: stake must be positive")
         val minimumStake = DerivContractLimits.getMinimumStake(intent.symbol, intent.product.contractType)
         if (intent.stake + 1e-9 < minimumStake) return invalid("STAKE_INVALID: stake=${intent.stake} is below the known Deriv minimum=${minimumStake} for ${intent.symbol}")
-        if (intent.stake > accountBalance * MAX_RISK_PERCENT / 100.0 + 1e-9) return invalid("RISK_LIMIT: maximum loss exceeds 1% of the verified account balance")
+        if (intent.stake > accountBalance * MAX_RISK_PERCENT / 100.0 + 1e-9) return invalid("RISK_LIMIT: maximum loss exceeds 0.5% of the verified account balance")
         if (intent.multiplier !in MIN_MULTIPLIER..MAX_MULTIPLIER) return invalid("MULTIPLIER_INVALID: unsupported multiplier")
         if (!intent.stopLossAmount.isFinite() || intent.stopLossAmount <= 0.0 || intent.stopLossAmount > intent.stake + 1e-9) return invalid("PROTECTION_INVALID: stop_loss must be a positive cash amount no greater than stake")
         if (!intent.takeProfitAmount.isFinite() || intent.takeProfitAmount < intent.stopLossAmount * MIN_REWARD_TO_RISK - 1e-9) return invalid("PROTECTION_INVALID: take_profit must represent at least 2x the cash loss limit")

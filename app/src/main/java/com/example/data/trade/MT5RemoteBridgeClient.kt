@@ -2309,7 +2309,7 @@ class MT5RemoteBridgeClient(
             }
             val normalizedSide = side.trim().uppercase()
             require(normalizedSide in setOf("BUY", "SELL"))
-            require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= 1.0)
+            require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= 0.5) // locked spec
             require(stopLoss.isFinite() && takeProfit.isFinite() && stopLoss > 0.0 && takeProfit > 0.0)
             // File-bridge state carries no configuration object; default cap
             // matches the smart-AUTO max volume the EA enforces itself.
