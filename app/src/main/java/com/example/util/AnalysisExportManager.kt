@@ -42,7 +42,7 @@ object AnalysisExportManager {
         context: Context,
         analysis: DynamicAnalysisInfo,
         accountCapital: Double,
-        riskPct: Double = 1.0,
+        riskPct: Double = 0.5,
         lotSize: Double = 0.05
     ): ExportResult {
         return try {
@@ -140,7 +140,7 @@ object AnalysisExportManager {
         context: Context,
         analysis: DynamicAnalysisInfo,
         accountCapital: Double,
-        riskPct: Double = 1.0,
+        riskPct: Double = 0.5,
         lotSize: Double = 0.05
     ): ExportResult {
         return try {

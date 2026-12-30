@@ -819,7 +819,7 @@ open class DestinedFXViewModel(
             // back to the first configured symbol.
             val config = MT5RemoteBridgeClient.marketOrderConfig(
                 before, side = side, stopLoss = stopLoss, takeProfit = takeProfit,
-                riskPercent = minOf(cap, 1.0), requestedVolume = volume,
+                riskPercent = minOf(cap, 0.5), requestedVolume = volume,
                 requestedSymbol = symbol
             )
             require(secrets.getMT5BridgeAccountPendingCommandId(profile).isBlank()) {

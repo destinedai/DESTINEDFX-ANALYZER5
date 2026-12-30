@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 data class RiskUiState(
-    val maxDrawdownLimit: Double  = 3.0, val currentDrawdown: Double  = 0.0,
-    val fixedRiskPerTrade: Double = 1.0, val isNfpShieldActive: Boolean = true,
+    val maxDrawdownLimit: Double  = 1.0, val currentDrawdown: Double  = 0.0,
+    val fixedRiskPerTrade: Double = 0.5, val isNfpShieldActive: Boolean = true,
     val themeMode: String         = "System"
 )
 
@@ -47,8 +47,8 @@ class RiskViewModel(
         }
     }
 
-    fun updateRiskPercent(v: Double) { _s.value = _s.value.copy(fixedRiskPerTrade=v.coerceIn(0.1,1.0)); persist() }
-    fun updateMaxDrawdown(v: Double) { _s.value = _s.value.copy(maxDrawdownLimit=v.coerceIn(1.0,10.0)); persist() }
+    fun updateRiskPercent(v: Double) { _s.value = _s.value.copy(fixedRiskPerTrade=v.coerceIn(0.1,0.5)); persist() }
+    fun updateMaxDrawdown(v: Double) { _s.value = _s.value.copy(maxDrawdownLimit=v.coerceIn(0.1,1.0)); persist() }
     fun toggleNfpShield() { nfpShieldActive.value=!nfpShieldActive.value; _s.value=_s.value.copy(isNfpShieldActive=nfpShieldActive.value) }
     fun setTheme(m: String) { themeMode.value=m; _s.value=_s.value.copy(themeMode=m) }
     fun calculateLotSize(bal: Double, entry: Double, sl: Double, rPct: Double, symbol: String = "") =
@@ -71,12 +71,12 @@ class RiskViewModel(
         val ui = _s.value
         val current = risk.getRiskProfile()
         risk.updateRiskProfile(current.copy(
-            fixedRiskPercentage = ui.fixedRiskPerTrade.coerceIn(0.1, 1.0),
-            maxDailyDrawdownPercentage = ui.maxDrawdownLimit.coerceIn(1.0, 10.0),
-            maxWeeklyDrawdownPercentage = ui.maxDrawdownLimit.coerceIn(1.0, 10.0) * 2.0,
+            fixedRiskPercentage = ui.fixedRiskPerTrade.coerceIn(0.1, 0.5),
+            maxDailyDrawdownPercentage = ui.maxDrawdownLimit.coerceIn(0.1, 1.0),
+            maxWeeklyDrawdownPercentage = ui.maxDrawdownLimit.coerceIn(0.1, 1.0) * 2.0,
             isTradingHalted = current.isTradingHalted ||
-                current.currentDailyDrawdown >= ui.maxDrawdownLimit.coerceIn(1.0, 10.0) ||
-                current.currentWeeklyDrawdown >= ui.maxDrawdownLimit.coerceIn(1.0, 10.0) * 2.0
+                current.currentDailyDrawdown >= ui.maxDrawdownLimit.coerceIn(0.1, 1.0) ||
+                current.currentWeeklyDrawdown >= ui.maxDrawdownLimit.coerceIn(0.1, 1.0) * 2.0
         ))
     }
 }

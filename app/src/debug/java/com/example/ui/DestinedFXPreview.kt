@@ -23,7 +23,7 @@ import com.example.ui.workstations.CalendarTab
  * - EUR/USD M15
  * - Institutional SMC Trade Plan (STRONG_BUY, Entry 1.08750, SL 1.08500, TP 1.09250, 1:2.0R, 50.0 pips)
  * - 15 realistic M15 candlesticks
- * - Demo $10 equity with 1% risk ($0.10 max loss)
+ * - Demo $10 equity with 0.5% risk ($0.05 max loss)
  * - Zero network, Supabase, Deriv, MetaApi, or SecretsManager calls
  */
 fun createPreviewViewModel(app: Application): DestinedFXViewModel {
@@ -31,7 +31,7 @@ fun createPreviewViewModel(app: Application): DestinedFXViewModel {
 
     vm.selectTicker("EUR/USD")
     vm.selectTimeframe("M15")
-    vm.setRiskPercent(1.0)
+    vm.setRiskPercent(0.5)
     vm.selectScreen(DestinedFXScreen.Analyzer)
 
     // High-fidelity sample candles for EUR/USD M15

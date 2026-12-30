@@ -43,8 +43,8 @@ class RiskRepositoryEncryptionTest {
         val profile = repository.getRiskProfile()
 
         assertEquals(2_500.0, profile.accountBalance, 0.0)
-        assertEquals(0.75, profile.fixedRiskPercentage, 0.0)
-        assertEquals(3.0, profile.maxDailyDrawdownPercentage, 0.0)
+        assertEquals(0.5, profile.fixedRiskPercentage, 0.0) // legacy 0.75 clamped to locked 0.5% cap
+        assertEquals(1.0, profile.maxDailyDrawdownPercentage, 0.0) // legacy 3.0 clamped to locked 1.0% daily cap
         assertEquals(6.0, profile.maxWeeklyDrawdownPercentage, 0.0)
         assertEquals(0.5, profile.currentDailyDrawdown, 0.0)
         assertEquals(1.25, profile.currentWeeklyDrawdown, 0.0)
@@ -67,7 +67,7 @@ class RiskRepositoryEncryptionTest {
 
         val profile = repository.getRiskProfile()
         assertEquals(0.0, profile.accountBalance, 0.0)
-        assertEquals(1.0, profile.fixedRiskPercentage, 0.0)
+        assertEquals(0.5, profile.fixedRiskPercentage, 0.0)
         assertFalse(repository.validateTradeRisk(10.0))
         assertTrue("Only plaintext copy must remain intact until encrypted migration succeeds", legacy.data.first().asMap().isNotEmpty())
         assertFalse(unavailable.saveEncryptedRiskProfile(profile))

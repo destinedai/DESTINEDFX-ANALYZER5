@@ -143,23 +143,23 @@ fun RiskManagementTab(viewModel: DestinedFXViewModel) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("CURRENT CONFIGURATION", fontSize = 9.sp, color = TextSecondary,
                                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
-                            Text("${riskPercent.coerceAtMost(1.0)}% risk configured", fontSize = 18.sp,
-                                color = if (riskPercent <= 1.0) ProfitGreen else LossRed, fontWeight = FontWeight.Black)
+                            Text("${riskPercent.coerceAtMost(0.5)}% risk configured", fontSize = 18.sp,
+                                color = if (riskPercent <= 0.5) ProfitGreen else LossRed, fontWeight = FontWeight.Black)
                         }
                         Box(Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(if (riskPercent <= 1.0) ProfitGreen.copy(alpha = 0.12f) else LossRed.copy(alpha = 0.15f))
+                            .background(if (riskPercent <= 0.5) ProfitGreen.copy(alpha = 0.12f) else LossRed.copy(alpha = 0.15f))
                             .padding(horizontal = 10.dp, vertical = 7.dp)) {
-                            Text(if (riskPercent <= 1.0) "WITHIN CAP" else "BREACH", fontSize = 9.sp,
+                            Text(if (riskPercent <= 0.5) "WITHIN CAP" else "BREACH", fontSize = 9.sp,
                                 fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace,
-                                color = if (riskPercent <= 1.0) ProfitGreen else LossRed)
+                                color = if (riskPercent <= 0.5) ProfitGreen else LossRed)
                         }
                     }
                     Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(5.dp)).background(DarkSurfaceVariant)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(riskPercent.coerceIn(0.0, 1.0).toFloat())
-                            .clip(RoundedCornerShape(5.dp)).background(if (riskPercent <= 1.0) ElectricCyan else LossRed))
+                        Box(Modifier.fillMaxHeight().fillMaxWidth((riskPercent / 0.5).coerceIn(0.0, 1.0).toFloat())
+                            .clip(RoundedCornerShape(5.dp)).background(if (riskPercent <= 0.5) ElectricCyan else LossRed))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        StatChip(label = "MAX PER TRADE", value = "1.0%", modifier = Modifier.weight(1f), color = WarningAmber)
+                        StatChip(label = "MAX PER TRADE", value = "0.5%", modifier = Modifier.weight(1f), color = WarningAmber)
                         StatChip(label = "MIN PLAN RR", value = "2.0R", modifier = Modifier.weight(1f), color = ProfitGreen)
                     }
                     HorizontalDivider(color = CardBorder)

@@ -12,7 +12,7 @@ import kotlin.math.sqrt
 
 data class BacktestConfig(
     val startingBalance: Double,                         // no default: caller must choose
-    val riskPercent: Double = 1.0, val spec: InstrumentSpec,
+    val riskPercent: Double = 0.5, val spec: InstrumentSpec,
     val fixedSpread: Double? = null,                     // used only when candles carry no spread
     val commissionPerLotRoundTurn: Double = 0.0, val slippage: Double = 0.0,   // slippage in price units, applied against the trader
     val swapPerLotPerDayLong: Double = 0.0, val swapPerLotPerDayShort: Double = 0.0,

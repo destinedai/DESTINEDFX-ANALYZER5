@@ -53,7 +53,7 @@ object DerivMultiplierRules {
     fun isVerifiedDemoAccount(account: DerivAccountInfo?): Boolean =
         isVerifiedAccount(account) && account?.mode == "demo"
 
-    /** Floor monetary stake to cents so rounding can never push worst-case loss over the 1% cap. */
+    /** Floor monetary stake to cents so rounding can never push worst-case loss over the 0.5% cap. */
     fun safeStakeForBalance(balance: Double): Double {
         if (!balance.isFinite() || balance <= 0.0) return 0.0
         return java.math.BigDecimal.valueOf(balance)

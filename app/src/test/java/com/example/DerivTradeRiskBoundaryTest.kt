@@ -6,6 +6,8 @@ import com.example.domain.model.CanonicalTradePlan
 import com.example.domain.model.SignalDirection
 import com.example.data.deriv.selectDerivOptionsAccount
 import com.example.data.deriv.selectDerivDemoOptionsAccount
+import com.example.data.deriv.DerivMultiplierRules
+import com.example.domain.risk.TradingSafetyLimits
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -15,7 +17,7 @@ import org.junit.Test
  * Dedicated Boundary Tests for Trade Sizing & Deriv Contract-Specific Risk Limits:
  * 1. DerivContractLimits minimum stake lookup per asset class
  * 2. Worst-case loss calculation
- * 3. 1% Risk Budget ceiling calculation
+ * 3. Locked 0.5% risk budget ceiling calculation
  * 4. Account balance non-positive rejection simulation
  * 5. Minimum stake exceeding risk budget boundary logic (CANNOT_SIZE_WITHIN_RISK_LIMIT)
  * 6. Instrument resolution boundary logic
@@ -63,20 +65,21 @@ class DerivTradeRiskBoundaryTest {
     }
 
     @Test
-    fun testRiskBudgetEnforcesOnePercentLimit() {
+    fun testRiskBudgetEnforcesLockedHalfPercentLimit() {
         val balance = 1000.0
-        val riskPercent = 1.0
-        val maxAllowedRisk = balance * (riskPercent / 100.0)
-        assertEquals(10.0, maxAllowedRisk, 1e-9)
+        assertEquals(0.5, TradingSafetyLimits.MAX_TRADE_RISK_PERCENT, 0.0)
+        val maxAllowedRisk = balance * (TradingSafetyLimits.MAX_TRADE_RISK_PERCENT / 100.0)
+        assertEquals(5.0, maxAllowedRisk, 1e-9)
+        assertEquals(5.0, DerivMultiplierRules.safeStakeForBalance(balance), 1e-9)
     }
 
     @Test
-    fun testSmallAccountWhereMinStakeExceedsOnePercentCeiling() {
+    fun testSmallAccountWhereMinStakeExceedsLockedCeiling() {
         // Account balance = $20.00
-        // 1% max risk budget = $0.20
+        // Locked 0.5% max risk budget = $0.10
         // Deriv min stake for EUR/USD (frxEURUSD) is $0.50
         val balance = 20.0
-        val maxAllowedRisk = balance * (1.0 / 100.0) // 0.20
+        val maxAllowedRisk = DerivMultiplierRules.safeStakeForBalance(balance) // 0.10
         val derivSymbol = DerivInstrumentResolver.resolve("EUR/USD")!!
         val minBrokerStake = DerivContractLimits.getMinimumStake(derivSymbol) // 0.50
 
@@ -88,10 +91,10 @@ class DerivTradeRiskBoundaryTest {
 
     @Test
     fun testTargetStakeBelowMinimumBrokerStakeRejection() {
-        // Account balance = $1000.00 -> 1% ceiling is $10.00
+        // Account balance = $1000.00 -> locked 0.5% ceiling is $5.00
         // Target stake provided in plan is $0.20 (below $0.50 min stake)
         val balance = 1000.0
-        val maxAllowedRisk = balance * (1.0 / 100.0)
+        val maxAllowedRisk = DerivMultiplierRules.safeStakeForBalance(balance)
         val targetStake = 0.20
         val derivSymbol = DerivInstrumentResolver.resolve("EUR/USD")!!
         val minBrokerStake = DerivContractLimits.getMinimumStake(derivSymbol)

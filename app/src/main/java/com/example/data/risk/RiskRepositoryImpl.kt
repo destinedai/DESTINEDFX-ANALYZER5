@@ -36,8 +36,8 @@ class RiskRepositoryImpl(
 
     private fun defaultProfile() = RiskProfile(
         accountBalance = 0.0,
-        fixedRiskPercentage = 1.0,
-        maxDailyDrawdownPercentage = 3.0,
+        fixedRiskPercentage = 0.5,
+        maxDailyDrawdownPercentage = 1.0,
         maxWeeklyDrawdownPercentage = 6.0,
         currentDailyDrawdown = 0.0,
         currentWeeklyDrawdown = 0.0,
@@ -61,8 +61,8 @@ class RiskRepositoryImpl(
                     (legacy[key] ?: fallback).takeIf { it.isFinite() && it >= 0.0 } ?: fallback
                 val migrated = RiskProfile(
                     accountBalance = finiteNonNegative(BAL, 0.0),
-                    fixedRiskPercentage = (legacy[RISK] ?: 1.0).takeIf { it.isFinite() }?.coerceIn(0.1, 1.0) ?: 1.0,
-                    maxDailyDrawdownPercentage = (legacy[DD_DAY] ?: 3.0).takeIf { it.isFinite() }?.coerceIn(0.1, 100.0) ?: 3.0,
+                    fixedRiskPercentage = (legacy[RISK] ?: 0.5).takeIf { it.isFinite() }?.coerceIn(0.1, 0.5) ?: 0.5,
+                    maxDailyDrawdownPercentage = (legacy[DD_DAY] ?: 1.0).takeIf { it.isFinite() }?.coerceIn(0.1, 1.0) ?: 1.0,
                     maxWeeklyDrawdownPercentage = (legacy[DD_WK] ?: 6.0).takeIf { it.isFinite() }?.coerceIn(0.1, 100.0) ?: 6.0,
                     currentDailyDrawdown = finiteNonNegative(CUR_DD, 0.0),
                     currentWeeklyDrawdown = finiteNonNegative(CUR_WDD, 0.0),

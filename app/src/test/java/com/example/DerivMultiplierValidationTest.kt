@@ -39,11 +39,11 @@ class DerivMultiplierValidationTest {
     }
 
     @Test fun forexMappingIsRejected() {
-        assertFalse(DerivMultiplierRules.validate(intent(symbol = "frxEURUSD"), 100.0, "USD").valid)
+        assertFalse(DerivMultiplierRules.validate(intent(symbol = "frxEURUSD"), 200.0, "USD").valid)
     }
 
     @Test fun wrongProductDirectionIsRejected() {
-        assertFalse(DerivMultiplierRules.validate(intent(direction = SignalDirection.SHORT), 100.0, "USD").valid)
+        assertFalse(DerivMultiplierRules.validate(intent(direction = SignalDirection.SHORT), 200.0, "USD").valid)
     }
 
     @Test fun stakeAboveHalfPercentCapIsRejected() {
@@ -51,8 +51,8 @@ class DerivMultiplierValidationTest {
     }
 
     @Test fun currencyAndStaleSignalAreRejected() {
-        assertFalse(DerivMultiplierRules.validate(intent(currency = "EUR"), 100.0, "USD").valid)
-        assertFalse(DerivMultiplierRules.validate(intent(signalTimestampMs = System.currentTimeMillis() - 31_000), 100.0, "USD").valid)
+        assertFalse(DerivMultiplierRules.validate(intent(currency = "EUR"), 200.0, "USD").valid)
+        assertFalse(DerivMultiplierRules.validate(intent(signalTimestampMs = System.currentTimeMillis() - 31_000), 200.0, "USD").valid)
     }
 
     @Test fun AndroidBotAcceptsOnlyExplicitlyVerifiedDemoAccount() {

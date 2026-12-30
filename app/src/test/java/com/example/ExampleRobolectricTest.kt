@@ -180,7 +180,7 @@ class ExampleRobolectricTest {
     // fail at the broker connection boundary (not because a Supabase session is missing).
     context.secretsManager.saveDerivApiToken("")
     AppSecurityGuard.unlock()
-    val result = botEngine.startBot("EURUSD", "smc-confluence-1.0.0", "H1", 1.0)
+    val result = botEngine.startBot("EURUSD", "smc-confluence-1.0.0", "H1", 0.5)
     assertTrue(result.isFailure)
     val reason = result.exceptionOrNull()?.message.orEmpty()
     assertTrue("Expected missing broker credentials to block activation, got: " + reason,

@@ -68,7 +68,7 @@ class GlobalMarketMatrixEngine(
     private var scanJob: Job? = null
     private val snapshots = LinkedHashMap<String, InstrumentSnapshot>()
     private var accountEquity = 0.0
-    private var configuredRiskPercent = 1.0
+    private var configuredRiskPercent = 0.5
     private var configuredStopDistance = 0.0
     private var configuredTargetDistance = 0.0
 
@@ -77,7 +77,7 @@ class GlobalMarketMatrixEngine(
         // Store only sane configuration. Position sizing remains unavailable until a real broker
         // specification is supplied to the authoritative RiskEngine elsewhere in the app.
         accountEquity = investment.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-        configuredRiskPercent = risk.takeIf { it.isFinite() && it in 0.0..1.0 } ?: 0.0
+        configuredRiskPercent = risk.takeIf { it.isFinite() && it in 0.0..0.5 } ?: 0.0
         configuredStopDistance = rawSlDistance.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         configuredTargetDistance = rawTpDistance.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
     }

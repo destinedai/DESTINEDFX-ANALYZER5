@@ -480,8 +480,8 @@ class SecretsManager internal constructor(
             )
             profile.takeIf {
                 listOf(balance, risk, maxDay, maxWeek, currentDay, currentWeek, minimumRr).all { v -> v.isFinite() } &&
-                    balance >= 0.0 && risk in 0.1..1.0 &&
-                    maxDay in 0.1..100.0 && maxWeek in 0.1..100.0 &&
+                    balance >= 0.0 && risk in 0.1..0.5 &&
+                    maxDay in 0.1..1.0 && maxWeek in 0.1..100.0 &&
                     currentDay >= 0.0 && currentWeek >= 0.0 && minimumRr >= 2.0
             }
         }.getOrNull()
@@ -495,8 +495,8 @@ class SecretsManager internal constructor(
             profile.currentDailyDrawdown, profile.currentWeeklyDrawdown, profile.minimumRR
         )
         if (values.any { !it.isFinite() } || profile.accountBalance < 0.0 ||
-            profile.fixedRiskPercentage !in 0.1..1.0 ||
-            profile.maxDailyDrawdownPercentage !in 0.1..100.0 ||
+            profile.fixedRiskPercentage !in 0.1..0.5 ||
+            profile.maxDailyDrawdownPercentage !in 0.1..1.0 ||
             profile.maxWeeklyDrawdownPercentage !in 0.1..100.0 ||
             profile.currentDailyDrawdown < 0.0 || profile.currentWeeklyDrawdown < 0.0 ||
             profile.minimumRR < 2.0

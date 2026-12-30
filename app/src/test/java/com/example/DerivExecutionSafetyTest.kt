@@ -35,7 +35,7 @@ class DerivExecutionSafetyTest {
             stopLoss = 1.09,
             takeProfit = 1.12,
             rr = 2.0,
-            riskPercent = 1.0,
+            riskPercent = 0.5,
             riskAmount = 1.0,
             positionSize = 0.01,
             invalidation = 1.09,

@@ -41,7 +41,7 @@ data class BotStatusSummary(
     val selectedSymbol: String = "EURUSD",
     val selectedStrategy: String = "smc-confluence-1.0.0",
     val timeframe: String = "H1",
-    val riskPercent: Double = 1.0,
+    val riskPercent: Double = 0.5,
     val marketState: String = "DISCONNECTED",
     val currentSignal: String = "WAIT",
     val lastAction: String = "Idle",
@@ -58,7 +58,7 @@ data class BotStatusSummary(
  * 3. The selected strategy is implemented
  * 4. Signal is VALID (not WAIT / INVALIDATED)
  * 5. Economic calendar news gate is CLEAR
- * 6. Risk is no more than 1.0%
+ * 6. Risk is no more than 0.5%
  * 7. Reward-to-risk is at least 2.0R
  * 8. No duplicate position exists on the active instrument
  *
@@ -137,7 +137,7 @@ class AutonomousBotEngine(
             // A failed risk reconfiguration must not leave a previous bot job trading unnoticed.
             botJob?.cancelAndJoin()
             botJob = null
-            val err = "RISK_LIMIT: risk percent must be finite, greater than 0 and no higher than 1.0%; rejected value: $riskPercent"
+            val err = "RISK_LIMIT: risk percent must be finite, greater than 0 and no higher than 0.5%; rejected value: $riskPercent"
             _status.value = _status.value.copy(
                 state = BotLifecycleState.ERROR,
                 isRunning = false,
