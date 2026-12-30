@@ -683,9 +683,18 @@ class MT5RemoteBridgeClientTest {
     }
 
     @Test fun buildsRequireExplicitBridgeConfigurationAndSavedUrlOverridesIt() {
-        // Standard (non-bootstrap) builds embed the public Render fallback;
-        // only the locked Codespaces bootstrap APK carries the placeholder.
-        assertEquals("https://destinedfx-managed-bridge.onrender.com", BuildConfig.MT5_MANAGED_SERVICE_URL)
+        // Standard (non-bootstrap) builds embed a real public HTTPS origin:
+        // the Render fallback, or the CI-injected vars.MT5_MANAGED_SERVICE_URL
+        // override (app/build.gradle.kts lets env win over the fallback, and
+        // the JVM job injects that variable). Only the locked Codespaces
+        // bootstrap APK carries the placeholder. The exact fallback string
+        // stays asserted against build.gradle.kts in the Python wiring tests.
+        val embeddedOrigin = BuildConfig.MT5_MANAGED_SERVICE_URL
+        assertTrue(embeddedOrigin, embeddedOrigin.startsWith("https://"))
+        assertTrue(embeddedOrigin, embeddedOrigin.length > "https://".length)
+        assertFalse(embeddedOrigin, embeddedOrigin.contains("CONFIGURATION_REQUIRED", true))
+        assertFalse(embeddedOrigin, embeddedOrigin.contains("placeholder", true))
+        assertFalse(embeddedOrigin, embeddedOrigin.any { it.isWhitespace() })
         assertEquals(BuildConfig.MT5_MANAGED_SERVICE_URL, MT5RemoteBridgeClient.initialServiceUrl("", BuildConfig.MT5_MANAGED_SERVICE_URL))
         assertEquals("https://saved.example.org", MT5RemoteBridgeClient.initialServiceUrl(
             "https://saved.example.org", BuildConfig.MT5_MANAGED_SERVICE_URL

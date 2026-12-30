@@ -184,8 +184,9 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_server_dropdown").assertIsEnabled()
             .assertTextContains("FBS-Real", substring = true)
         composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
-        // FBS Live list is long (MT5 + MT4 rows): custom option is last.
-        composeRule.onNodeWithTag("mt5_server_custom_option").performScrollTo().performClick()
+        // FBS Live list is long (MT5 + MT4 rows): custom option is first,
+        // above the fold, so it is clickable without scrolling the menu.
+        composeRule.onNodeWithTag("mt5_server_custom_option").performClick()
         composeRule.onNodeWithTag("mt5_server_custom_field").assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
     }

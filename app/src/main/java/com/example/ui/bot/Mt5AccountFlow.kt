@@ -456,6 +456,16 @@ fun Mt5BrokerLoginScreen(
                     Text("▼", color = ElectricCyan, fontSize = 11.sp)
                 }
                 DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
+                    // Custom-server entry first: with long catalogues (FBS Live,
+                    // Exness) it must not sit below the fold at the menu bottom.
+                    DropdownMenuItem(
+                        text = { Text("Type exact server…", fontWeight = FontWeight.Bold) },
+                        onClick = {
+                            customServer = true
+                            serverMenu = false
+                        },
+                        modifier = Modifier.testTag("mt5_server_custom_option"),
+                    )
                     if (visibleServers.isEmpty()) {
                         DropdownMenuItem(
                             text = { Text("No server matches this search") },
@@ -477,14 +487,6 @@ fun Mt5BrokerLoginScreen(
                             modifier = Modifier.testTag("mt5_server_$option"),
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("Type exact server…", fontWeight = FontWeight.Bold) },
-                        onClick = {
-                            customServer = true
-                            serverMenu = false
-                        },
-                        modifier = Modifier.testTag("mt5_server_custom_option"),
-                    )
                 }
             }
             Text(
