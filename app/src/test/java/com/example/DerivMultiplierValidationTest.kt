@@ -34,7 +34,8 @@ class DerivMultiplierValidationTest {
     )
 
     @Test fun validSyntheticMultiplierIntentPasses() {
-        assertTrue(DerivMultiplierRules.validate(intent(), 100.0, "USD").valid)
+        // Locked cap is 0.5%: stake 1.0 is exactly at cap on a 200.0 balance.
+        assertTrue(DerivMultiplierRules.validate(intent(), 200.0, "USD").valid)
     }
 
     @Test fun forexMappingIsRejected() {
@@ -45,8 +46,8 @@ class DerivMultiplierValidationTest {
         assertFalse(DerivMultiplierRules.validate(intent(direction = SignalDirection.SHORT), 100.0, "USD").valid)
     }
 
-    @Test fun stakeAboveOnePercentIsRejected() {
-        assertFalse(DerivMultiplierRules.validate(intent(stake = 1.01), 100.0, "USD").valid)
+    @Test fun stakeAboveHalfPercentCapIsRejected() {
+        assertFalse(DerivMultiplierRules.validate(intent(stake = 1.01), 200.0, "USD").valid)
     }
 
     @Test fun currencyAndStaleSignalAreRejected() {
@@ -72,10 +73,10 @@ class DerivMultiplierValidationTest {
         ))
     }
 
-    @Test fun safeStakeFloorsToCentsAndNeverExceedsOnePercentCap() {
+    @Test fun safeStakeFloorsToCentsAndNeverExceedsHalfPercentCap() {
         val balance = 123.45
         val stake = DerivMultiplierRules.safeStakeForBalance(balance)
-        assertEquals(1.23, stake, 0.0)
+        assertEquals(0.61, stake, 0.0) // 123.45 * 0.5% = 0.61725, floored to cents
         assertTrue(stake <= balance * DerivMultiplierRules.MAX_RISK_PERCENT / 100.0)
         assertEquals(0.0, DerivMultiplierRules.safeStakeForBalance(Double.NaN), 0.0)
         assertEquals(0.0, DerivMultiplierRules.safeStakeForBalance(-10.0), 0.0)

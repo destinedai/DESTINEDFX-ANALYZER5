@@ -700,7 +700,12 @@ class MT5RemoteBridgeClientTest {
             "https://saved.example.org", BuildConfig.MT5_MANAGED_SERVICE_URL
         ))
         assertEquals("", MT5RemoteBridgeClient.initialServiceUrl("", "__CONFIGURATION_REQUIRED__"))
-        assertEquals(BuildConfig.MT5_MANAGED_SERVICE_URL, MT5RemoteBridgeClient.resolveServiceOrigin("", BuildConfig.MT5_MANAGED_SERVICE_URL))
+        // resolveServiceOrigin normalizes (lowercase host, no trailing slash/path),
+        // so compare against the normalized embedded origin, not the raw env value.
+        assertEquals(
+            MT5RemoteBridgeClient.validServiceOrigin(BuildConfig.MT5_MANAGED_SERVICE_URL),
+            MT5RemoteBridgeClient.resolveServiceOrigin("", BuildConfig.MT5_MANAGED_SERVICE_URL)
+        )
         assertEquals("https://new-tunnel.trycloudflare.com", MT5RemoteBridgeClient.resolveServiceOrigin(
             "https://new-tunnel.trycloudflare.com", BuildConfig.MT5_MANAGED_SERVICE_URL
         ))

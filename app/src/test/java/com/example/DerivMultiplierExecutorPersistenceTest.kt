@@ -160,7 +160,7 @@ class DerivMultiplierExecutorPersistenceTest {
         assertTrue(executor.submit(intent("missing-balance")).isFailure)
         assertEquals(0, gateway.purchaseAttempts)
 
-        gateway.metrics.value = AccountMetrics(100.0, 100.0, 0.0, 100.0, 0.0, "USD")
+        gateway.metrics.value = AccountMetrics(200.0, 200.0, 0.0, 200.0, 0.0, "USD")
         gateway.metricsUpdated.value = System.currentTimeMillis() - 60_000L
         assertTrue(executor.submit(intent("stale-balance")).isFailure)
         assertEquals(0, gateway.purchaseAttempts)
@@ -270,11 +270,12 @@ class DerivMultiplierExecutorPersistenceTest {
     private class FakeDerivGateway : DerivMultiplierGateway {
         private val now = System.currentTimeMillis()
         private val _account = MutableStateFlow(
-            DerivAccountInfo("D123", "USD", 100.0, "", "demo", true, "demo")
+            // Balance 200.0: stake 1.0 is exactly the locked 0.5% cap.
+            DerivAccountInfo("D123", "USD", 200.0, "", "demo", true, "demo")
         )
         override val accountInfo: StateFlow<DerivAccountInfo?> = _account
         val metrics = MutableStateFlow<AccountMetrics?>(
-            AccountMetrics(100.0, 100.0, 0.0, 100.0, 0.0, "USD")
+            AccountMetrics(200.0, 200.0, 0.0, 200.0, 0.0, "USD")
         )
         override val accountMetrics: StateFlow<AccountMetrics?> = metrics
         val metricsUpdated = MutableStateFlow(now)

@@ -90,10 +90,13 @@ class TradeReviewTabTest {
         assertNoTag("trade_review_demo_card")
         // Bot account switch moves Review immediately.
         viewModel.adoptVerifiedMt5AccountProfile("FBS", "LIVE")
+        // Wait for the mode text itself to flip; today_card already exists
+        // in DEMO, so waiting on it would race the recomposition.
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodesWithTag("trade_review_today_card").fetchSemanticsNodes().isNotEmpty()
+            runCatching {
+                composeRule.onNodeWithTag("trade_review_mode").assertTextContains("LIVE")
+            }.isSuccess
         }
-        composeRule.onNodeWithTag("trade_review_mode").assertTextContains("LIVE")
     }
 
     private fun closedDeal(ticket: String, symbol: String) = JSONObject()
