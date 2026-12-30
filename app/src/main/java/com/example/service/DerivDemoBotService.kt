@@ -138,7 +138,9 @@ class DerivDemoBotService : Service() {
         }
 
         fun start(context: android.content.Context, symbol: String, strategy: String, timeframe: String, riskPercent: Double = 0.25) {
-            require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= 0.5) { "Risk must be greater than 0 and no more than 0.5 percent." }
+            require(riskPercent.isFinite() && riskPercent > 0.0 && riskPercent <= TradingSafetyLimits.MAX_TRADE_RISK_PERCENT) {
+                "Risk must be greater than 0 and no more than ${TradingSafetyLimits.MAX_TRADE_RISK_PERCENT} percent."
+            }
             if (!hasNotificationPermission(context)) {
                 val reason = "NOT RUNNING — enable DestinedFX notifications, then tap Start again."
                 recordStartBlocked(context, reason)
@@ -238,7 +240,8 @@ class DerivDemoBotService : Service() {
                 if (symbol.isBlank() || strategy.isBlank() || timeframe.isBlank() ||
                     !DerivMultiplierRules.isSupportedUnderlying(symbol) ||
                     strategy !in StrategyRegistry.managedStrategyIds ||
-                    Timeframe.parse(timeframe) == null || !riskPercent.isFinite() || riskPercent <= 0.0 || riskPercent > 0.5) {
+                    Timeframe.parse(timeframe) == null || !riskPercent.isFinite() || riskPercent <= 0.0 ||
+                    riskPercent > TradingSafetyLimits.MAX_TRADE_RISK_PERCENT) {
                     (application as? MyApplication)?.secretsManager?.setDerivBotRecoveryEnabled(false)
                     stopSafely("NOT RUNNING — incomplete or unsupported start intent; trading remains stopped")
                     return START_NOT_STICKY

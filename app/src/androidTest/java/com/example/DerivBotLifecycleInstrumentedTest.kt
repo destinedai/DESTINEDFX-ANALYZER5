@@ -3,6 +3,7 @@ package com.example
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
@@ -33,6 +34,7 @@ import com.example.domain.model.Position
 import com.example.domain.model.SignalDirection
 import com.example.domain.model.TradeSignal
 import com.example.domain.repository.AccountMetrics
+import com.example.domain.risk.TradingSafetyLimits
 import com.example.security.AppSecurityGuard
 import com.example.service.DerivDemoBotLifecycleHarness
 import com.example.service.DerivDemoBotService
@@ -54,6 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -77,10 +80,15 @@ class DerivBotLifecycleInstrumentedTest {
     private var managedCycleCount = 0
     private val openTradeRows = ConcurrentHashMap<String, JSONObject>()
     private val manageTradeRows = ConcurrentHashMap<String, JSONObject>()
-    private val accountId = "D-CI-FAKE-1001"
+    // A fresh fake account and signal namespace make reruns on the same install idempotent:
+    // settled Room intents and the prior UTC day risk baseline cannot poison this run.
+    private val runNonce = UUID.randomUUID().toString()
+    private val accountId = "D-CI-FAKE-" + runNonce.take(8).uppercase(Locale.US)
     private val currency = "USD"
     private val sessionId = "destinedfx-ci-fake-session"
     private val rows = JSONArray()
+    // Exercise the locked production boundary exactly; never a stale fixture-only cap.
+    private val lifecycleRiskPercent = TradingSafetyLimits.MAX_TRADE_RISK_PERCENT
 
     @Before
     fun setUp() {
@@ -93,6 +101,10 @@ class DerivBotLifecycleInstrumentedTest {
             "pm grant " + context.packageName + " android.permission.POST_NOTIFICATIONS"
         )
         ParcelFileDescriptor.AutoCloseInputStream(permission).bufferedReader().use { it.readText() }
+        assertEquals(
+            PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+        )
         // startActivitySync waits for a fully idle main looper, which the TCG emulator never
         // reaches while Compose animates the live connection dot. The foreground service only
         // needs the activity RESUMED, so wait for that lifecycle stage instead.
@@ -178,7 +190,13 @@ class DerivBotLifecycleInstrumentedTest {
         if (::context.isInitialized) {
             if (DerivDemoBotService.state.value != "STOPPED") {
                 runCatching { DerivDemoBotService.stop(context) }
-                SystemClock.sleep(250L)
+                val stopDeadline = SystemClock.elapsedRealtime() + 15_000L
+                while (
+                    DerivDemoBotService.state.value != "STOPPED" &&
+                    SystemClock.elapsedRealtime() < stopDeadline
+                ) {
+                    SystemClock.sleep(50L)
+                }
             }
             runCatching { secrets.setDerivBotRecoveryEnabled(false) }
             runCatching { secrets.clearPathDemoAcceptance(identity) }
@@ -192,7 +210,7 @@ class DerivBotLifecycleInstrumentedTest {
     @Test
     fun demoBotForegroundServiceCompletesLifecycleWithoutDuplicateOrAutomaticRestart() {
         val beforeStart = DerivDemoBotService.state.value
-        DerivDemoBotService.start(context, "1HZ100V", StrategyRegistry.BREAKOUT_MOMENTUM.id, "M1", 1.0)
+        startLifecycleBot()
         // Service onCreate runs on the main thread, which the TCG CI emulator can hold for
         // well over 15s while Compose renders; allow the cold first start more time.
         await("initial demo execution", timeoutMs = 90_000L) {
@@ -206,7 +224,7 @@ class DerivBotLifecycleInstrumentedTest {
         val initialBuys = gateway.purchaseAttempts.get()
         val firstContract = gateway.purchasedContractIds.last()
         awaitPersistedContract(firstContract)
-        DerivDemoBotService.start(context, "1HZ100V", StrategyRegistry.BREAKOUT_MOMENTUM.id, "M1", 1.0)
+        startLifecycleBot()
         SystemClock.sleep(250L)
         assertEquals(1, DerivDemoBotLifecycleHarness.runStarts.get())
         assertEquals(initialBuys, gateway.purchaseAttempts.get())
@@ -224,7 +242,7 @@ class DerivBotLifecycleInstrumentedTest {
         assertEquals("PAUSED", DerivDemoBotService.state.value)
 
         val beforeResume = DerivDemoBotService.state.value
-        DerivDemoBotService.resume(context)
+        resumeLifecycleBot()
         await("Resume execution") {
             gateway.purchaseAttempts.get() >= initialBuys + 1 && DerivDemoBotService.state.value == "RUNNING"
         }
@@ -271,7 +289,7 @@ class DerivBotLifecycleInstrumentedTest {
         val connectsBeforeRestart = gateway.events.count { it.startsWith("CONNECT_DEMO|") }
 
         val beforeRestart = DerivDemoBotService.state.value
-        DerivDemoBotService.start(context, "1HZ100V", StrategyRegistry.BREAKOUT_MOMENTUM.id, "M1", 1.0)
+        startLifecycleBot()
         await("explicit restart after Stop") {
             gateway.purchaseAttempts.get() >= buysAfterStop + 1 && DerivDemoBotService.state.value == "RUNNING"
         }
@@ -322,7 +340,7 @@ class DerivBotLifecycleInstrumentedTest {
         gateway.settleByBroker(unownedAtEmergency)
 
         val beforeSecondRestart = DerivDemoBotService.state.value
-        DerivDemoBotService.start(context, "1HZ100V", StrategyRegistry.BREAKOUT_MOMENTUM.id, "M1", 1.0)
+        startLifecycleBot()
         await("explicit restart after Emergency-Stop") {
             gateway.purchaseAttempts.get() >= buysAfterEmergency + 1 && DerivDemoBotService.state.value == "RUNNING"
         }
@@ -365,7 +383,7 @@ class DerivBotLifecycleInstrumentedTest {
             gateway.nextDirection = direction.name
             fakeAnalyzerSignal(symbol, timeframe, strategyId, sequence, direction)
         }
-        DerivDemoBotService.start(context, "1HZ100V", StrategyRegistry.BREAKOUT_MOMENTUM.id, "M1", 1.0)
+        startLifecycleBot()
         await("five new complete managed DEMO cycles and the following opening", timeoutMs = 25_000L) {
             val fifthCycleIndex = managedCycleStartIndex + 4
             tradeCycles.length() > fifthCycleIndex &&
@@ -395,7 +413,7 @@ class DerivBotLifecycleInstrumentedTest {
             "Pause after five cycles remained PAUSED for the observation window; no new purchase increase was expected.")
         assertEquals("Pause must not create a new contract", buysDuringPause, gateway.purchaseAttempts.get())
 
-        DerivDemoBotService.resume(context)
+        resumeLifecycleBot()
         await("Resume after managed cycle pause") {
             gateway.purchaseAttempts.get() > buysDuringPause && DerivDemoBotService.state.value == "RUNNING"
         }
@@ -602,6 +620,25 @@ class DerivBotLifecycleInstrumentedTest {
         Log.i("DestinedFXBotLifecycle", "EVIDENCE_FLUSHED|internal=${evidenceFile.absolutePath}|shared=Downloads/DestinedFX/bot-lifecycle-evidence.json|bytes=${bytes.size}")
     }
 
+    private fun startLifecycleBot() {
+        // The production sensitive-action lease is five minutes. Refresh it only at an
+        // explicit test start so a slow emulator cannot turn elapsed time into a
+        // REAUTHENTICATION_REQUIRED failure; the production lease itself is unchanged.
+        AppSecurityGuard.unlock()
+        DerivDemoBotService.start(
+            context,
+            "1HZ100V",
+            StrategyRegistry.BREAKOUT_MOMENTUM.id,
+            "M1",
+            lifecycleRiskPercent
+        )
+    }
+
+    private fun resumeLifecycleBot() {
+        AppSecurityGuard.unlock()
+        DerivDemoBotService.resume(context)
+    }
+
     private fun fakeAnalyzerSignal(
         symbol: String,
         timeframe: String,
@@ -611,7 +648,7 @@ class DerivBotLifecycleInstrumentedTest {
     ): TradeSignal {
         val isLong = direction == SignalDirection.LONG
         return TradeSignal(
-            id = "ci-only-test-signal-$sequence",
+            id = "ci-only-test-signal-$runNonce-$sequence",
             symbol = symbol,
             timeframe = timeframe,
             direction = direction,
