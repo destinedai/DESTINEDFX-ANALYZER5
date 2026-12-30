@@ -7,20 +7,20 @@ import org.junit.Test
 
 class DerivDailyRiskMonitorTest {
     @Test fun normalAndWarningThresholdsUseTheConfiguredDailyLimit() {
-        val normal = DerivDailyRiskMonitor.evaluate(1_000.0, 990.0)
+        val normal = DerivDailyRiskMonitor.evaluate(1_000.0, 995.0)
         assertEquals(DerivDailyRiskSnapshot.Status.NORMAL, normal.status)
 
-        val warning80 = DerivDailyRiskMonitor.evaluate(1_000.0, 984.0)
+        val warning80 = DerivDailyRiskMonitor.evaluate(1_000.0, 992.0)
         assertEquals(DerivDailyRiskSnapshot.Status.WARNING_80, warning80.status)
         assertEquals(80.0, warning80.limitUsedPercent, 1e-9)
 
-        val warning90 = DerivDailyRiskMonitor.evaluate(1_000.0, 982.0)
+        val warning90 = DerivDailyRiskMonitor.evaluate(1_000.0, 991.0)
         assertEquals(DerivDailyRiskSnapshot.Status.WARNING_90, warning90.status)
         assertEquals(90.0, warning90.limitUsedPercent, 1e-9)
     }
 
     @Test fun fullLimitLocksAndCannotBeClearedByEquityRecovery() {
-        val breached = DerivDailyRiskMonitor.evaluate(1_000.0, 980.0)
+        val breached = DerivDailyRiskMonitor.evaluate(1_000.0, 990.0)
         assertEquals(DerivDailyRiskSnapshot.Status.LOCKED, breached.status)
         val recovered = DerivDailyRiskMonitor.evaluate(1_000.0, 995.0, alreadyLocked = true)
         assertEquals(DerivDailyRiskSnapshot.Status.LOCKED, recovered.status)

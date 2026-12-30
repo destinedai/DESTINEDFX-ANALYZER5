@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "note": "Exact server catalogue is bundled in the app (dropdown/search + typed exact server) and the bridge installs the merged terminal catalogue automatically before sign-in. DNS/TCP only where provider publishes a host:port; otherwise catalogue-in-app, handshake proven by terminal sign-in, no owner file/env hunt.",
+  "note": "Exact server catalogue is bundled in the app (dropdown/search + typed exact server) and the bridge installs the merged terminal catalogue automatically before sign-in. Every broker/mode is validated: catalogue exact-match + seed integrity always; DNS/TCP additionally where the provider publishes a host:port (HFM). No profile is skipped and no owner server/file/env step is needed.",
   "brokers": [
     {
       "spec_id": "FBS_MT5",
@@ -14,7 +14,7 @@
           "FBSOceania-Demo"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
@@ -25,11 +25,12 @@
           "FBSOceania-Real"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://fbs.com/fbs-academy/trading-tutorials/how-to-video-guides/three-steps-to-start-trading-on-your-desktop"
-      ]
+      ],
+      "endpoint_research": "FBS official MT5 tutorial instructs entering the server label (FBS-Real / FBS-Demo) copied from the Personal Area login-details popup; no DNS host:port is published. Labels are account/entity-specific and resolved by the MT5 terminal catalogue, so DNS/TCP probing the label is not applicable."
     },
     {
       "spec_id": "EXNESS_MT5",
@@ -60,7 +61,7 @@
           "ExnessCY-Demo"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
@@ -139,12 +140,13 @@
           "ExnessCY-LP_Real1"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://get.exness.help/hc/en-us/articles/360012578619-Trading-account-login-and-server-details",
         "https://get.exness.help/hc/en-us/articles/12232298502684-Available-trading-servers"
-      ]
+      ],
+      "endpoint_research": "Exness Help Center: the exact server and login are shown on the account card in the Personal Area and are fixed per account; MT5 login selects that server after searching 'Exness Technologies Ltd'. No DNS host:port is published; Trial/Real labels are resolved by the MT5 terminal catalogue."
     },
     {
       "spec_id": "HFM_MT5",
@@ -200,7 +202,8 @@
       },
       "source_urls": [
         "https://www.hfm.com/int/en/platforms/mt5-how-to-connect"
-      ]
+      ],
+      "endpoint_research": "HFM publishes a Europe1 cluster host with per-server ports (Demo 1950, Live1 1951), so DNS/TCP probing is applicable and required here."
     },
     {
       "spec_id": "DERIV_MT5",
@@ -211,7 +214,7 @@
           "DerivBVI-Demo"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
@@ -226,12 +229,13 @@
           "DerivSVG-Server-03"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
         "https://deriv.com/help-centre-question/how-to-log-in-to-deriv-mt5-account",
         "https://experts.deriv.com/insights/your-guide-to-deriv-mt5-the-world-famous-cfd-trading-platform"
-      ]
+      ],
+      "endpoint_research": "Deriv help directs MT5 login by exact server label (Deriv-Demo / Deriv-Server family) from the account; no reusable DNS host:port is published. Labels are resolved by the MT5 terminal catalogue."
     },
     {
       "spec_id": "XS_MT5",
@@ -242,7 +246,7 @@
           "XSMarkets-DEMO"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "real": {
         "server_names": [
@@ -252,11 +256,12 @@
           "XSMarkets-REAL-1"
         ],
         "network_endpoints": [],
-        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label, so DNS/TCP is catalogue-only here; authenticated handshake is proven by in-app terminal sign-in."
+        "network_note": "Exact servers in app catalogue dropdown/search (typed exact server also accepted); bridge catalogue seed installs automatically. Provider publishes no reusable DNS host:port for this label (it is an MT5 server label, not a hostname), so this profile is validated by catalogue exact-match + bundled terminal catalogue seed integrity; authenticated handshake is proven by in-app terminal sign-in."
       },
       "source_urls": [
-        "https://www.xs.com/"
-      ]
+        "https://www.xs.com/en/platforms/metatrader-5-desktop/"
+      ],
+      "endpoint_research": "XS MT5 material identifies accounts by exact server label (XSFintech/XSMarkets DEMO/REAL family); no reusable DNS host:port is published. Labels are resolved by the MT5 terminal catalogue."
     }
   ]
 }

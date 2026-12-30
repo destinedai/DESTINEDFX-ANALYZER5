@@ -21,14 +21,14 @@ class PortfolioRiskLimitsTest {
     }
 
     @Test
-    fun defaultPortfolioLimitsBlockAtTwoPercentDailyLoss() {
+    fun defaultPortfolioLimitsBlockAtOnePercentDailyLoss() {
         val now = 1_790_000_000_000L
         val limits = PortfolioLimits()
         val candidate = OpenRisk("EURUSD", true, 0.5, "EUR", "USD")
 
         val belowLimit = PortfolioRiskEngine.evaluate(
             startBalance = 1_000.0,
-            closed = listOf(RealizedPnl(now, -19.99)),
+            closed = listOf(RealizedPnl(now, -9.99)),
             floatingPnl = 0.0,
             open = emptyList(),
             candidate = candidate,
@@ -37,7 +37,7 @@ class PortfolioRiskLimitsTest {
         )
         val atLimit = PortfolioRiskEngine.evaluate(
             startBalance = 1_000.0,
-            closed = listOf(RealizedPnl(now, -20.0)),
+            closed = listOf(RealizedPnl(now, -10.0)),
             floatingPnl = 0.0,
             open = emptyList(),
             candidate = candidate,

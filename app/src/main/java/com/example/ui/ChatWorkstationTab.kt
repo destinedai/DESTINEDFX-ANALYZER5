@@ -148,7 +148,7 @@ fun ChatWorkstationTab(viewModel: DestinedFXViewModel) {
             // Risk management
             listOf("risk", "lot", "sizing", "stop loss", "sl", "tp", "reward", "drawdown").any(q::contains) ->
                 "DestinedFX Core Risk Rules:\n" +
-                "1. Maximum 1% risk per trade on your account balance.\n" +
+                "1. Maximum 0.5% risk per trade on your account balance.\n" +
                 "2. Minimum 1:2.0 Risk-to-Reward ratio on all algorithmic signals.\n" +
                 "3. Invalidation Stop Loss must be placed structurally behind the identifying Order Block or swing pivot.\n" +
                 "4. Dynamic Lot Sizing: Use the Risk tab to automatically compute position volume based on your broker's contract size and stop distance in points."

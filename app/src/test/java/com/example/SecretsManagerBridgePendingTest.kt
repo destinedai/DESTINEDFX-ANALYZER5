@@ -44,7 +44,7 @@ class SecretsManagerBridgePendingTest {
         manager.saveBotStrategy("smc-confluence-1.0.0")
         manager.saveBotTimeframe("H1")
         assertTrue(manager.saveBotRiskPercent(0.5))
-        assertFalse(manager.saveBotRiskPercent(1.01))
+        assertFalse(manager.saveBotRiskPercent(0.51))
 
         val restored = SecretsManager(ApplicationProvider.getApplicationContext())
         assertEquals("ict-silver-bullet", manager.getSelectedStrategy())

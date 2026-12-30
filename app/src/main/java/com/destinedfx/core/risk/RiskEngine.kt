@@ -74,7 +74,7 @@ object RiskEngine {
         }
         if (stepped < requiredMinimum - 1e-12) {
             return SizingResult.Rejected(
-                "Risk budget %.2f buys %.4f lots, below broker minimum / required 0.01-lot policy (%.4f). Not rounding up because that could exceed the 1%% risk cap."
+                "Risk budget %.2f buys %.4f lots, below broker minimum / required 0.01-lot policy (%.4f). Not rounding up because that could exceed the 0.5%% risk cap."
                     .format(target, raw, requiredMinimum)
             )
         }

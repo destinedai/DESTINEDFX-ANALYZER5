@@ -56,11 +56,11 @@ class TradingCoreValidationTest {
 
 
     @Test
-    fun testRiskBudgetEnforcement_TenDollars_OnePercent() {
-        val account = AccountState(balance = 10.0, equity = 10.0, freeMargin = 10.0, leverage = 100, currency = "USD")
+    fun testRiskBudgetEnforcement_TwentyDollars_HalfPercent() {
+        val account = AccountState(balance = 20.0, equity = 20.0, freeMargin = 20.0, leverage = 100, currency = "USD")
         val result = RiskEngine.positionSize(
             account = account,
-            riskPercent = 1.0, // 1% of $10.0 = $0.10
+            riskPercent = 0.5, // locked-spec cap: 0.5% of $20.0 = $0.10
             entry = 1.0850,
             stopLoss = 1.0840, // 10 pips (100 ticks) stop distance
             spec = eurUsdSpec
@@ -69,7 +69,7 @@ class TradingCoreValidationTest {
         // Sizing should target or limit actual money risk <= $0.10
         when (result) {
             is SizingResult.Sized -> {
-                assertTrue("Actual risk amount (${result.moneyRiskActual}) exceeds budget 1% of $10.0 ($0.10)", result.moneyRiskActual <= 0.10)
+                assertTrue("Actual risk amount (${result.moneyRiskActual}) exceeds budget 0.5% of $20.0 ($0.10)", result.moneyRiskActual <= 0.10)
             }
             is SizingResult.Rejected -> {
                 // If rejected due to minimum volume step, that's correct since $0.10 / 100 ticks = 0.001 lots (below 0.01 volumeMin)
@@ -81,10 +81,10 @@ class TradingCoreValidationTest {
     @Test
     fun testMinimumExecutionLotIsAtLeast001WhenRiskBudgetAllows() {
         val spec = eurUsdSpec.copy(volumeMin = 0.001, volumeStep = 0.001)
-        val account = AccountState(balance = 1000.0, equity = 1000.0, freeMargin = 1000.0, leverage = 100, currency = "USD")
+        val account = AccountState(balance = 2000.0, equity = 2000.0, freeMargin = 2000.0, leverage = 100, currency = "USD")
         val result = RiskEngine.positionSize(
             account = account,
-            riskPercent = 1.0,
+            riskPercent = 0.5,
             entry = 1.0807,
             stopLoss = 1.0800,
             spec = spec
@@ -92,7 +92,7 @@ class TradingCoreValidationTest {
         when (result) {
             is SizingResult.Sized -> {
                 assertTrue("Execution lot must be at least 0.01", result.lots >= 0.01 - 1e-12)
-                assertTrue("Actual risk may not exceed the 1% budget", result.moneyRiskActual <= 10.0 + 1e-9)
+                assertTrue("Actual risk may not exceed the 0.5% budget", result.moneyRiskActual <= 10.0 + 1e-9)
             }
             is SizingResult.Rejected -> fail("Budget should permit >= 0.01 lots: ${result.reason}")
         }
@@ -101,10 +101,10 @@ class TradingCoreValidationTest {
     @Test
     fun testMinimumExecutionLotRejectsRoundingUpBeyondRiskBudget() {
         val spec = eurUsdSpec.copy(volumeMin = 0.001, volumeStep = 0.001)
-        val account = AccountState(balance = 50.0, equity = 50.0, freeMargin = 50.0, leverage = 100, currency = "USD")
+        val account = AccountState(balance = 100.0, equity = 100.0, freeMargin = 100.0, leverage = 100, currency = "USD")
         val result = RiskEngine.positionSize(
             account = account,
-            riskPercent = 1.0,
+            riskPercent = 0.5,
             entry = 1.0900,
             stopLoss = 1.0800,
             spec = spec
@@ -114,11 +114,11 @@ class TradingCoreValidationTest {
     }
 
     @Test
-    fun testRiskBudgetEnforcement_FourHundredDollars_OnePercent() {
-        val account = AccountState(balance = 400.0, equity = 400.0, freeMargin = 400.0, leverage = 100, currency = "USD")
+    fun testRiskBudgetEnforcement_EightHundredDollars_HalfPercent() {
+        val account = AccountState(balance = 800.0, equity = 800.0, freeMargin = 800.0, leverage = 100, currency = "USD")
         val result = RiskEngine.positionSize(
             account = account,
-            riskPercent = 1.0, // 1% of $400.0 = $4.00
+            riskPercent = 0.5, // locked-spec cap: 0.5% of $800.0 = $4.00
             entry = 1.0850,
             stopLoss = 1.0840, // 10 pips (100 ticks) stop distance
             spec = eurUsdSpec
@@ -136,27 +136,29 @@ class TradingCoreValidationTest {
     }
 
     @Test
-    fun testRiskEngineRejectsRiskGreaterThanOnePercent() {
+    fun testRiskEngineRejectsRiskGreaterThanHalfPercent() {
         val account = AccountState(balance = 100.0, equity = 100.0, freeMargin = 100.0, leverage = 100, currency = "USD")
         val result = RiskEngine.positionSize(
             account = account,
-            riskPercent = 1.5, // > 1% is strictly rejected by production risk policy
+            riskPercent = 0.5001, // just above the locked 0.5% cap: strictly rejected, never clamped
             entry = 1.0850,
             stopLoss = 1.0840,
             spec = eurUsdSpec
         )
-        assertTrue("Risk engine must strictly reject risk percent > 1.0%", result is SizingResult.Rejected)
+        assertTrue("Risk engine must strictly reject risk percent > 0.5%", result is SizingResult.Rejected)
+        assertTrue((result as SizingResult.Rejected).reason.contains("0.5% per-trade cap"))
     }
 
     @Test
     fun testRiskEngineRejectsNegativeOrNonFiniteTradingCosts() {
         val account = AccountState(balance = 1000.0, equity = 1000.0, freeMargin = 1000.0, leverage = 100, currency = "USD")
-        val negativeCommission = RiskEngine.positionSize(account, 1.0, 1.0850, 1.0840, eurUsdSpec, commissionPerLotRoundTurn = -1.0)
-        val negativeSlippage = RiskEngine.positionSize(account, 1.0, 1.0850, 1.0840, eurUsdSpec, estimatedSlippagePerLot = -0.1)
-        val infiniteCommission = RiskEngine.positionSize(account, 1.0, 1.0850, 1.0840, eurUsdSpec, commissionPerLotRoundTurn = Double.POSITIVE_INFINITY)
-        assertTrue(negativeCommission is SizingResult.Rejected)
-        assertTrue(negativeSlippage is SizingResult.Rejected)
-        assertTrue(infiniteCommission is SizingResult.Rejected)
+        val negativeCommission = RiskEngine.positionSize(account, 0.5, 1.0850, 1.0840, eurUsdSpec, commissionPerLotRoundTurn = -1.0)
+        val negativeSlippage = RiskEngine.positionSize(account, 0.5, 1.0850, 1.0840, eurUsdSpec, estimatedSlippagePerLot = -0.1)
+        val infiniteCommission = RiskEngine.positionSize(account, 0.5, 1.0850, 1.0840, eurUsdSpec, commissionPerLotRoundTurn = Double.POSITIVE_INFINITY)
+        listOf(negativeCommission, negativeSlippage, infiniteCommission).forEach { result ->
+            assertTrue(result is SizingResult.Rejected)
+            assertTrue((result as SizingResult.Rejected).reason.contains("finite, non-negative"))
+        }
     }
 
     @Test
@@ -206,14 +208,14 @@ class TradingCoreValidationTest {
 
     @Test
     fun testRiskEngineFloorsLotsDownward() {
-        val account = AccountState(balance = 1000.0, equity = 1000.0, freeMargin = 1000.0, leverage = 100, currency = "USD")
-        // Target budget = $10.00
+        val account = AccountState(balance = 2000.0, equity = 2000.0, freeMargin = 2000.0, leverage = 100, currency = "USD")
+        // Target budget = 0.5% of $2000 = $10.00
         // Sl distance 7 ticks
         // Loss per lot = 7 * 1 = $7
         // Raw lots = 10.0 / 7.0 = 1.42857 lots
         val result = RiskEngine.positionSize(
             account = account,
-            riskPercent = 1.0,
+            riskPercent = 0.5,
             entry = 1.0807,
             stopLoss = 1.0800,
             spec = eurUsdSpec
@@ -257,12 +259,13 @@ class TradingCoreValidationTest {
         val tooCloseSl = 1.0849 // 1 pip (0.0001) - closer than min stop distance
         
         val account = AccountState(100.0, 100.0, 100.0, 100, "USD")
-        val result = RiskEngine.positionSize(account, 1.0, entry, tooCloseSl, eurUsdSpec)
+        val result = RiskEngine.positionSize(account, 0.5, entry, tooCloseSl, eurUsdSpec)
         
         // Print result status for debug
         System.out.println("testMinimumStopDistanceValidation result: $result")
         
         assertTrue(result is SizingResult.Rejected)
+        assertTrue((result as SizingResult.Rejected).reason.contains("minimum stop distance"))
     }
 
     // --- 3. REWARD-TO-RISK (RR >= 2.0) TESTS ---

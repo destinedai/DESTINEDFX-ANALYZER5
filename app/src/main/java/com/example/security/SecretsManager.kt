@@ -790,12 +790,12 @@ class SecretsManager internal constructor(
     fun saveBotTimeframe(v: String) { if (isSecureStorageAvailable && v.isNotBlank()) prefs.edit().putString(BOT_TIMEFRAME, v.trim()).apply() }
     fun getBotTimeframe(): String = if (isSecureStorageAvailable) prefs.getString(BOT_TIMEFRAME, "M15") ?: "M15" else "M15"
     fun saveBotRiskPercent(v: Double): Boolean {
-        if (!isSecureStorageAvailable || !v.isFinite() || v <= 0.0 || v > 1.0) return false
+        if (!isSecureStorageAvailable || !v.isFinite() || v <= 0.0 || v > 0.5) return false
         return prefs.edit().putString(BOT_RISK_PERCENT, v.toString()).commit()
     }
     fun getBotRiskPercent(): Double = if (isSecureStorageAvailable) {
         prefs.getString(BOT_RISK_PERCENT, "0.25")?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() && it > 0.0 && it <= 1.0 } ?: 0.25
+            ?.takeIf { it.isFinite() && it > 0.0 && it <= 0.5 } ?: 0.25
     } else 0.25
     fun saveBotLot(value: Double): Boolean = isSecureStorageAvailable &&
         value.isFinite() && value >= 0.01 && value <= 100.0 &&

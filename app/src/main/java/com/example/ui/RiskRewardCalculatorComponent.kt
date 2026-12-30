@@ -340,7 +340,7 @@ fun RiskRewardCalculatorComponent(
                                     color = LossRed
                                 )
                                 Text(
-                                    text = if (gatedSizingResult.reason.contains("below broker minimum")) "Minimum broker volume exceeds the 1% risk limit." else gatedSizingResult.reason,
+                                    text = if (gatedSizingResult.reason.contains("below broker minimum")) "Minimum broker volume exceeds the 0.5% risk limit." else gatedSizingResult.reason,
                                     fontSize = 10.sp,
                                     color = TextPrimary
                                 )

@@ -2058,7 +2058,7 @@ open class DestinedFXViewModel(
             is SizingResult.Rejected -> {
                 return@withContext PreExecutionCheck(
                     false, 0.0, 0.0,
-                    "CANNOT_SIZE_WITHIN_RISK_LIMIT: ${if (sizing.reason.contains("below broker minimum")) "Minimum broker volume exceeds the 1% risk limit." else sizing.reason}"
+                    "CANNOT_SIZE_WITHIN_RISK_LIMIT: ${if (sizing.reason.contains("below broker minimum")) "Minimum broker volume exceeds the 0.5% risk limit." else sizing.reason}"
                 )
             }
         }

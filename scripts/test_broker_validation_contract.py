@@ -50,17 +50,25 @@ class BrokerValidationContractTests(unittest.TestCase):
             live,
         )
 
-    def test_catalogue_brokers_are_catalogue_only_without_failing_gate(self):
+    def test_catalogue_brokers_pass_on_catalogue_evidence_not_skipped(self):
+        # FBS/Exness/Deriv/XS publish server labels, not hostnames, so
+        # there is no DNS/TCP probe to run; the required validation is
+        # catalogue exact-match + bundled seed integrity, and it PASSes
+        # explicitly. Without that evidence it must FAIL, never skip.
+        self.assertTrue(VALIDATOR.verify_catalogue_seed()["ok"])
         for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5", "XS_MT5"):
             for mode in ("demo", "real"):
                 with self.subTest(broker=spec_id, mode=mode):
                     entry = self.by_id[spec_id][mode]
                     self.assertEqual([], entry["network_endpoints"])
-                    result = VALIDATOR.probe_mode(entry, 1.0)
-                    self.assertEqual(VALIDATOR.SKIPPED, result["result"])
-                    self.assertEqual("SKIPPED", result["dns"])
-                    self.assertEqual("SKIPPED", result["tcp"])
+                    result = VALIDATOR.probe_mode(entry, 1.0, catalogue_pass=True)
+                    self.assertEqual(VALIDATOR.CATALOGUE_PASS, result["result"])
+                    self.assertTrue(result["result"].startswith("PASS"))
+                    self.assertEqual("N/A (label)", result["dns"])
+                    self.assertEqual("N/A (label)", result["tcp"])
                     self.assertEqual([], result["probes"])
+                    unevidenced = VALIDATOR.probe_mode(entry, 1.0)
+                    self.assertEqual("FAIL", unevidenced["result"])
 
     def test_transport_only_and_no_order_api(self):
         source = SCRIPT.read_text(encoding="utf-8")
@@ -75,8 +83,61 @@ class BrokerValidationContractTests(unittest.TestCase):
     def test_catalogue_only_servers_are_not_network_failures(self):
         for spec_id in ("FBS_MT5", "EXNESS_MT5", "DERIV_MT5", "XS_MT5"):
             for mode in ("demo", "real"):
-                result = VALIDATOR.probe_mode(self.by_id[spec_id][mode], 1.0)
+                result = VALIDATOR.probe_mode(
+                    self.by_id[spec_id][mode], 1.0, catalogue_pass=True)
                 self.assertNotEqual("FAIL", result["result"])
+
+    def test_bundled_catalogue_seed_matches_its_pin(self):
+        seed = VALIDATOR.verify_catalogue_seed()
+        self.assertTrue(seed["ok"], seed)
+        self.assertEqual(seed["pinned_size"], seed["size"])
+        self.assertEqual(seed["pinned_sha256_prefix"], seed["sha256_prefix"])
+        self.assertTrue(seed["genuine_header"])
+
+    def test_every_broker_carries_endpoint_research_evidence(self):
+        for broker in self.data["brokers"]:
+            with self.subTest(broker=broker["spec_id"]):
+                self.assertTrue(broker["endpoint_research"].strip())
+                self.assertTrue(broker["source_urls"])
+                self.assertTrue(all(
+                    url.startswith("https://") for url in broker["source_urls"]))
+
+    def test_label_drift_from_app_catalogue_fails_validation(self):
+        import copy
+        drifted = copy.deepcopy(self.data)
+        for broker in drifted["brokers"]:
+            if broker["spec_id"] == "FBS_MT5":
+                broker["demo"]["server_names"] = ["FBS-Demo"]
+        errors = VALIDATOR.validate_catalog(drifted)
+        self.assertTrue(any("FBS_MT5 demo" in e for e in errors), errors)
+
+    def test_rendered_report_has_no_skipped_profiles(self):
+        seed = VALIDATOR.verify_catalogue_seed()
+        brokers = []
+        for spec_id in VALIDATOR.ORDER:
+            broker = self.by_id[spec_id]
+            entry = {"spec_id": spec_id, "name": VALIDATOR.LABELS[spec_id],
+                     "source_urls": broker["source_urls"],
+                     "endpoint_research": broker["endpoint_research"]}
+            for mode in ("demo", "real"):
+                if broker[mode]["network_endpoints"]:
+                    # HFM network probe is CI's job; render-only stub.
+                    result = {"server_names": broker[mode]["server_names"],
+                              "dns": "YES", "tcp": "YES", "port_tested": "1950",
+                              "probes": [], "result": "PASS", "note": ""}
+                else:
+                    result = VALIDATOR.probe_mode(
+                        broker[mode], 1.0, catalogue_pass=seed["ok"])
+                entry[mode] = result
+            brokers.append(entry)
+        report = {"timestamp_utc": "test", "commit": "test",
+                  "brokers": brokers, "catalogue_seed": seed}
+        markdown = VALIDATOR.render(report)
+        self.assertNotIn("SKIPPED", markdown)
+        self.assertNotIn("NEEDS OWNER", markdown)
+        self.assertIn("FBS", markdown)
+        self.assertIn(VALIDATOR.CATALOGUE_PASS, markdown)
+        self.assertIn("Endpoint research:", markdown)
 
     def test_fbs_exness_labels_exactly_match_app_catalogue(self):
         labels=VALIDATOR.app_catalog_labels()
