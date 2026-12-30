@@ -399,7 +399,7 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_platform_mt5").assertDoesNotExist()
         composeRule.onNodeWithTag("mt5_platform_mt4").assertDoesNotExist()
         composeRule.onNodeWithTag("mt5_server_dropdown").performScrollTo().performClick()
-        composeRule.onNodeWithTag("mt5_server_FBS-Real").performClick()
+        composeRule.onNodeWithTag("mt5_server_FBS-Real").performScrollTo().performClick()
         composeRule.onNodeWithTag("mt5_platform_block").assertDoesNotExist()
         composeRule.onNodeWithTag("mt5_password_field").assertIsEnabled()
     }

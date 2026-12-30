@@ -256,7 +256,10 @@ class TradingCoreValidationTest {
         assertEquals(0.0002, minStop, 1e-9)
 
         val entry = 1.0850
-        val tooCloseSl = 1.0849 // 1 pip (0.0001) - closer than min stop distance
+        // 0.00015: above one tick (0.0001) so the one-tick branch cannot
+        // fire first (abs(1.0850-1.0849) is 9.999...e-05 in binary FP),
+        // but below the 0.0002 broker minimum stop distance.
+        val tooCloseSl = 1.08485
         
         val account = AccountState(100.0, 100.0, 100.0, 100, "USD")
         val result = RiskEngine.positionSize(account, 0.5, entry, tooCloseSl, eurUsdSpec)

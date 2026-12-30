@@ -11,8 +11,16 @@ plugins {
   id("com.google.protobuf") version "0.10.1"
 }
 
-fun String?.usableOrigin(): String? = this?.trim()?.takeIf {
-  it.isNotBlank() && !it.contains("CONFIGURATION_REQUIRED", true) && !it.contains("placeholder", true)
+fun String?.usableOrigin(): String? {
+  val raw = this?.trim().orEmpty()
+  if (raw.isBlank() || raw.contains("CONFIGURATION_REQUIRED", true) ||
+    raw.contains("placeholder", true) || raw.any { it.isWhitespace() }) return null
+  val uri = runCatching { URI(raw) }.getOrNull() ?: return null
+  val host = uri.host?.lowercase().orEmpty()
+  if (!uri.scheme.equals("https", true) || host.isBlank() || uri.userInfo != null ||
+    uri.query != null || uri.fragment != null || uri.path.orEmpty().trimEnd('/').isNotBlank() ||
+    uri.port == 0 || uri.port !in -1..65535) return null
+  return if (uri.port == -1) "https://$host" else "https://$host:${uri.port}"
 }
 val endpointLockRaw = providers.gradleProperty("destinedfxEndpointsLocked").orNull?.trim()
   ?: System.getenv("DESTINEDFX_ENDPOINTS_LOCKED")?.trim().orEmpty()
