@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -451,6 +452,12 @@ class Mt5AccountFlowTest {
             .assertTextContains("Deriv-Demo", substring = true)
         composeRule.onNodeWithTag("mt5_sign_out_active_account")
             .performScrollTo().performClick()
+        // AlertDialog lives in its own window: wait for its semantics to
+        // register under Robolectric before clicking (full-suite load).
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("mt5_sign_out_active_confirm")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("mt5_sign_out_active_confirm").performClick()
         assertEquals(1, signedOut)
     }
@@ -480,6 +487,12 @@ class Mt5AccountFlowTest {
         composeRule.onNodeWithTag("mt5_active_account_panel").assertExists()
         composeRule.onNodeWithTag("mt5_sign_out_active_account")
             .performScrollTo().performClick()
+        // AlertDialog lives in its own window: wait for its semantics to
+        // register under Robolectric before clicking (full-suite load).
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("mt5_sign_out_active_confirm")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("mt5_sign_out_active_confirm").performClick()
         assertEquals(1, signedOut)
     }
