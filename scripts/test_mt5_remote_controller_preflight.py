@@ -71,7 +71,24 @@ class RemoteControllerPreflightTests(unittest.TestCase):
         self.assertIn('request("GET", "/v1/app/pairing/revocation-status")', registration)
         self.assertIn('request("DELETE", "/v1/app/pairing")', registration)
         self.assertIn("PAIRING_MIGRATION_PENDING", registration)
-        self.assertNotIn("revoke()", registration)
+        # Shared-terminal switch (all brokers/modes): revoke is allowed only
+        # through switchOutActive, gated on the AUTO_SWITCH_SAFE decision
+        # (active account verified flat + bot stopped), and the preflight
+        # decision runs before the password POST so a blocked switch never
+        # transmits the typed password.
+        self.assertIn("suspend fun switchOutActive(active: Snapshot)", registration)
+        self.assertEqual(registration.count("revoke()"), 1)
+        self.assertLess(
+            registration.index("suspend fun switchOutActive"),
+            registration.index("revoke()"),
+        )
+        self.assertIn(
+            "if (decision == ActiveAccountSwitchDecision.AUTO_SWITCH_SAFE)",
+            registration,
+        )
+        self.assertIn("throw blocked(active, decision)", registration)
+        preflight = registration.index("if (activeDifferent && active != null)")
+        self.assertLess(preflight, registration.index("postLogin()\n        } catch"))
 
     def test_codespaces_main_discovery_is_automated_single_route_and_bounded(self):
         bridge = (ROOT / "bridge/app.py").read_text(encoding="utf-8")

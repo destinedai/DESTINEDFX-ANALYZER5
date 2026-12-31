@@ -219,7 +219,7 @@ internal fun mt5ServerCatalogRequestPath(broker: String, mode: String, query: St
  * is shown or logged: long digit runs (login IDs) become bullets and only
  * plain error characters survive. Server names are not secret and stay. */
 internal fun maskedMt5ErrorDetail(raw: String, maxLength: Int = 140): String =
-    raw.replace(Regex("[^A-Za-z0-9 _.:/-]"), " ")
+    raw.replace(Regex("[^A-Za-z0-9 _.:/*-]"), " ")
         .replace(Regex("\\d{5,}"), "••••")
         .replace(Regex("\\s+"), " ").trim().take(maxLength)
 
@@ -2223,6 +2223,14 @@ class MT5RemoteBridgeClient(
         val endpoint: String = ""
     ) : Exception(safeDescription)
 
+    // Class-level (not companion) so callers/tests can name
+    // MT5RemoteBridgeClient.ActiveAccountSwitchDecision; a type nested in
+    // a companion object is not accessible through the outer class.
+    enum class ActiveAccountSwitchDecision {
+        SAME_ACCOUNT, AUTO_SWITCH_SAFE, BLOCKED_BOT_RUNNING,
+        BLOCKED_OPEN_POSITIONS, BLOCKED_UNKNOWN_STATE,
+    }
+
     companion object {
         /** Deployed Render Support relay (render.yaml DESTINEDFX_RENDER_SUPPORT_URL). Discovery only. */
         const val RENDER_SUPPORT_DEFAULT_ORIGIN = "https://destinedfx-managed-bridge.onrender.com"
@@ -2254,11 +2262,6 @@ class MT5RemoteBridgeClient(
         /** Public helper for the Bot screen: is this a Lightning Bridge URL? */
         fun isLightningBridgeOrigin(raw: String): Boolean =
             com.example.data.codespaces.isLightningBridgeOrigin(raw)
-
-        enum class ActiveAccountSwitchDecision {
-            SAME_ACCOUNT, AUTO_SWITCH_SAFE, BLOCKED_BOT_RUNNING,
-            BLOCKED_OPEN_POSITIONS, BLOCKED_UNKNOWN_STATE,
-        }
 
         /**
          * Shared switch policy for every broker/mode/server on the one

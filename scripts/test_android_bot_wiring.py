@@ -147,14 +147,24 @@ def test_mt5_login_credentials_and_mode_are_passed_through_to_the_same_terminal(
 
 
 def test_mt5_profile_switch_is_blocked_without_logout_and_home_has_no_bypass():
+    # Browsing/selecting another broker/mode is always allowed (refusing
+    # selection while callers ignored the result diverged the persisted
+    # profile and trapped sign-in behind a stale active account). The
+    # switch itself is enforced at sign-in by the shared switch policy:
+    # flat/stopped active account is signed out first, anything else
+    # fails closed with the on-screen SIGN OUT ACTIVE ACCOUNT action.
     profile_selection = VIEWMODEL.split("fun selectMt5AccountProfile", 1)[1].split(
         "fun selectMt5Mode", 1
     )[0]
     mode_selection = VIEWMODEL.split("fun selectMt5Mode", 1)[1].split(
         "fun selectScreen", 1
     )[0]
-    assert "getMT5BridgeAccountAppToken(currentProfile).isNotBlank()" in profile_selection
-    assert "getMT5BridgeAccountAppToken(currentProfile).isNotBlank()" in mode_selection
+    assert "getMT5BridgeAccountAppToken(currentProfile).isNotBlank()" not in profile_selection
+    assert "getMT5BridgeAccountAppToken(currentProfile).isNotBlank()" not in mode_selection
+    assert "activeAccountSwitchDecision(" in BRIDGE_CLIENT
+    assert "AUTO_SWITCH_SAFE" in BRIDGE_CLIENT
+    assert "SIGN OUT ACTIVE ACCOUNT" in BRIDGE_CLIENT
+    assert "SIGN OUT ACTIVE ACCOUNT" in WORKSTATION
     if HOME is not None:
         assert "selectedMt5ProfilePaired" in HOME
         assert "enabled = !selectedMt5ProfilePaired" in HOME
@@ -171,7 +181,11 @@ def test_mt5_profile_switch_is_blocked_without_logout_and_home_has_no_bypass():
     assert '"/v1/app/pairing/revocation-status"' in revoke_client
     assert '"/v1/app/pairing"' in revoke_client and '"REVOKED"' in revoke_client
     assert "delay(1_000L)" in revoke_client
-    assert revoke_client.index('"REVOKED"') < revoke_client.index("secrets.clearMT5BridgeAccountAppToken(profile)")
+    # Revoking clears every profile copy of the shared pairing token, and
+    # only after the REVOKED/terminal-stopped confirmation.
+    assert "clearAllProfilePairingCopies()" in revoke_client
+    assert revoke_client.index('"REVOKED"') < revoke_client.index("clearAllProfilePairingCopies()")
+    assert "clearMT5BridgeAccountAppToken(slot)" in BRIDGE_CLIENT
     assert "def pairing_revocation_status" in BRIDGE_API
     assert "terminal_stopped':status=='REVOKED'" in BRIDGE_API
     assert "allow_revoked=True" in BRIDGE_API

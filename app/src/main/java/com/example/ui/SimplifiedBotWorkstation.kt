@@ -1625,7 +1625,8 @@ internal fun friendlyMt5LoginError(
             "MT5 terminal WebRequest allowlist is not configured, so sign-in cannot be verified yet. You are not signed in."
         code("HOST_SHUTDOWN_PENDING") ->
             "Terminal host is restarting. Wait a few seconds, then tap SIGN IN again. You are not signed in."
-        code("BRIDGE_UNREACHABLE") || code("MAIN_BRIDGE_OFFLINE") || code("HOST_STATUS_UNAVAILABLE") ->
+        code("BRIDGE_UNREACHABLE") || code("MAIN_BRIDGE_OFFLINE") || code("HOST_STATUS_UNAVAILABLE") ||
+            failure is java.net.UnknownHostException ->
             if (code("DNS") || failure is java.net.UnknownHostException) {
                 "Sign-in service address could not be resolved (DNS) for $broker $modeName$onServer " +
                     "at the health/discovery stage. Your password was not sent. " +
