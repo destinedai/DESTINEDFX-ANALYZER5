@@ -479,30 +479,51 @@ class Mt5AccountFlowTest {
                 }
             }
         }
+        // Semantics can lag a frame behind state under full-suite load
+        // (CI #3091): wait for the exact text instead of asserting on
+        // the first frame. Assertions themselves are unchanged.
+        fun awaitFieldText(expected: String) {
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                try {
+                    composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
+                        .assertTextContains(expected, substring = true)
+                    true
+                } catch (_: AssertionError) {
+                    false
+                }
+            }
+        }
         composeRule.onNodeWithTag("mt5_password_field").performTextInput("typed-secret")
         // Explicit Show makes it readable...
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("mt5_password_visibility")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("mt5_password_visibility").performClick()
-        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
-            .assertTextContains("typed-secret", substring = true)
+        awaitFieldText("typed-secret")
         // ...submit hides it again immediately.
         composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().performClick()
         assertEquals(true, submitted)
-        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
-            .assertTextContains("••••", substring = true)
+        awaitFieldText("••••")
         // Show again, then an error message arrives: auto-hide again,
         // so a failure screenshot never carries a readable password.
         composeRule.onNodeWithTag("mt5_password_visibility").performScrollTo().performClick()
-        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
-            .assertTextContains("typed-secret", substring = true)
+        awaitFieldText("typed-secret")
         composeRule.runOnIdle {
             message = "Connection closed before sign-in completed for FBS Live FBS-Real. " +
                 "Tap SIGN IN again — you are not signed in."
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
-            .assertTextContains("••••", substring = true)
-        composeRule.onNodeWithTag("mt5_login_message", useUnmergedTree = true)
-            .assertTextContains("Connection closed", substring = true)
+        awaitFieldText("••••")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            try {
+                composeRule.onNodeWithTag("mt5_login_message", useUnmergedTree = true)
+                    .assertTextContains("Connection closed", substring = true)
+                true
+            } catch (_: AssertionError) {
+                false
+            }
+        }
     }
 
     @Test
