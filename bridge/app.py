@@ -3053,7 +3053,7 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
     # In-app catalogue parity: seed the merged server list ourselves
     # before the sign-in attempt, so FBS (and every broker) signs in
     # from the app alone -- no upload, no manual file, no password resend.
-    _ensure_catalogue_seed('login')
+    seed_result=_ensure_catalogue_seed('login')
     _claim_pre,_prof_pre=_file_claim_match(brand,x.account_mode or '',x.login,x.server)
     if _claim_pre:
         _candidates=_host_credential_candidates(brand,x.account_mode or '',x.login,x.server)
@@ -3112,7 +3112,13 @@ def managed_account(request:Request, x:ManagedAccount, authorization:str|None=He
                               (job_id,attestation['id']))
             if updated.rowcount != 1:
                 raise HTTPException(409,'Isolation attestation was consumed concurrently')
-    return {'job_id':job_id,'status':'READY' if _claim else ('AWAITING_WORKER_ATTESTATION' if isolation_pending else 'QUEUED')}
+    # Additive only: surface the seed outcome (bounded code, no paths)
+    # instead of log-only, so a refused seed is visible to the app when
+    # sign-in then fails server-not-found. Existing keys unchanged.
+    return {'job_id':job_id,'status':'READY' if _claim else ('AWAITING_WORKER_ATTESTATION' if isolation_pending else 'QUEUED'),
+            'catalogue_seed':{'installed':bool(seed_result.get('installed')),
+                              'already_installed':bool(seed_result.get('already_installed')),
+                              'reason':str(seed_result.get('reason') or '')[:64]}}
 
 
 @app.post('/v1/operator/workers',status_code=201)

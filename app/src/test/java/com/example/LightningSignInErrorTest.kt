@@ -1,9 +1,14 @@
 package com.example
 
 import com.example.data.trade.MT5RemoteBridgeClient
+import com.example.ui.MT5_SIGN_IN_POLL_BUDGET_MS
 import com.example.ui.friendlyMt5LoginError
 import com.example.ui.bot.mt5PlatformBlockMessage
+import com.example.ui.mt5LoginRetryNeedsJobGuard
 import com.example.ui.mt5LoginRetryable
+import com.example.ui.mt5SignInStageMessage
+import com.example.ui.mt5SignInStageTimeoutMessage
+import com.example.ui.mt5SignInTerminalFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -167,6 +172,106 @@ class LightningSignInErrorTest {
         )
         assertFalse(message.contains("12345678"))
         assertTrue(message.contains("••••"))
+    }
+
+    @Test fun connectionClosedIsTransportNeverMt5Said() {
+        // v1.0.92 phone proof: FBS Live FBS-Real showed
+        // "MT5 said: connection closed" for a bridge transport close.
+        val raw = friendlyMt5LoginError(
+            java.io.IOException("connection closed"),
+            brand = "FBS", server = "FBS-Real", mode = "LIVE",
+        )
+        assertEquals(
+            "Connection closed before sign-in completed for FBS Live FBS-Real. " +
+                "Tap SIGN IN again — you are not signed in.",
+            raw,
+        )
+        assertFalse(raw.contains("MT5 said"))
+        val wrapped = MT5RemoteBridgeClient.wrapBridgeTransport(
+            "/v1/app/login", java.io.IOException("connection closed"),
+        )
+        assertTrue(wrapped is MT5RemoteBridgeClient.BridgeTransportException)
+        assertTrue(wrapped.message!!.contains("BRIDGE_TRANSPORT_CLOSED"))
+        assertTrue(wrapped.message!!.contains("stage=LOGIN"))
+        assertEquals(raw, friendlyMt5LoginError(
+            wrapped, brand = "FBS", server = "FBS-Real", mode = "LIVE",
+        ))
+        // Terminal-side NO_CONNECTION keeps its exact meaning.
+        val terminal = friendlyMt5LoginError(
+            IllegalStateException("NO_CONNECTION: Connection closed"),
+            brand = "FBS", server = "FBS-Real", mode = "LIVE",
+        )
+        assertTrue(terminal.startsWith("Terminal could not connect to FBS FBS-Real"))
+    }
+
+    @Test fun transportCloseIsRetryableOnlyWithJobGuard() {
+        val wrapped = MT5RemoteBridgeClient.wrapBridgeTransport(
+            "/v1/app/login", java.net.SocketException("Connection reset"),
+        )
+        assertTrue(mt5LoginRetryable(wrapped))
+        assertTrue(mt5LoginRetryNeedsJobGuard(wrapped))
+        assertTrue(mt5LoginRetryable(java.io.EOFException("unexpected end of stream")))
+        assertTrue(mt5LoginRetryNeedsJobGuard(java.io.EOFException()))
+        assertTrue(mt5LoginRetryable(javax.net.ssl.SSLException("handshake failed")))
+        // Pre-password DNS/unreachable: retryable, no job guard needed.
+        assertTrue(mt5LoginRetryable(java.net.UnknownHostException("stale")))
+        assertFalse(mt5LoginRetryNeedsJobGuard(java.net.UnknownHostException("stale")))
+        assertFalse(mt5LoginRetryNeedsJobGuard(
+            IllegalStateException("BRIDGE_UNREACHABLE: DNS at health/discovery stage")))
+        // Definitive answers stay non-retryable.
+        assertFalse(mt5LoginRetryable(IllegalStateException("NO_CONNECTION")))
+    }
+
+    @Test fun activeJobGuardMatchesExactIdentityOnly() {
+        fun guard(worker: String, login: String = "12345678", server: String = "FBS-Real") =
+            MT5RemoteBridgeClient.activeJobMatchesIdentity(
+                workerStatus = worker, managedBrand = "FBS", managedMode = "LIVE",
+                requestedLogin = login, requestedServer = server,
+                brand = "FBS", mode = "LIVE", login = "12345678", server = "FBS-Real",
+            )
+        assertTrue(guard("QUEUED"))
+        assertTrue(guard("AUTHENTICATING"))
+        assertTrue(guard("READY"))
+        assertFalse(guard("FAILED"))
+        assertFalse(guard("QUEUED", login = "87654321"))
+        assertFalse(guard("QUEUED", server = "FBS-Demo"))
+    }
+
+    @Test fun authenticatingPollsWithStageTextNeverMismatch() {
+        assertEquals(90_000L, MT5_SIGN_IN_POLL_BUDGET_MS)
+        assertTrue(MT5RemoteBridgeClient.signInInProgress("AUTHENTICATING", ""))
+        assertTrue(MT5RemoteBridgeClient.signInInProgress("", "QUEUED"))
+        assertFalse(MT5RemoteBridgeClient.signInInProgress("READY", "READY"))
+        // In-progress is never a terminal failure, even with a stale
+        // mismatch/heartbeat code attached.
+        assertFalse(mt5SignInTerminalFailure(
+            "AUTHENTICATING", "AUTHENTICATING", "MT5_ACCOUNT_PROFILE_MISMATCH"))
+        assertFalse(mt5SignInTerminalFailure("QUEUED", "QUEUED", ""))
+        assertFalse(mt5SignInTerminalFailure("READY", "READY", "MT5_HEARTBEAT_STALE"))
+        assertTrue(mt5SignInTerminalFailure("FAILED", "FAILED", "WRONG_CREDENTIALS"))
+        assertTrue(mt5SignInTerminalFailure(
+            "READY", "READY", "MT5_ACCOUNT_PROFILE_MISMATCH"))
+        val stage = mt5SignInStageMessage(
+            brand = "FBS", mode = "LIVE", server = "FBS-Real",
+            workerStatus = "AUTHENTICATING", managedState = "AUTHENTICATING",
+            elapsedSeconds = 12,
+        )
+        assertTrue(stage.contains("FBS Live FBS-Real"))
+        assertTrue(stage.contains("terminal authenticating"))
+        assertFalse(stage.contains("SIGN OUT"))
+        val timeout = mt5SignInStageTimeoutMessage(
+            brand = "FBS", mode = "LIVE", server = "FBS-Real",
+            workerStatus = "AUTHENTICATING", managedState = "AUTHENTICATING",
+        )
+        assertTrue(timeout.contains("has not completed"))
+        assertTrue(timeout.contains("you are not signed in"))
+        assertFalse(timeout.contains("SIGN OUT"))
+        val inProgress = friendlyMt5LoginError(
+            IllegalStateException("MT5_SIGN_IN_IN_PROGRESS: terminal sign-in is still in progress."),
+            brand = "FBS", server = "FBS-Real", mode = "LIVE",
+        )
+        assertTrue(inProgress.contains("still in progress"))
+        assertFalse(inProgress.contains("SIGN OUT ACTIVE ACCOUNT"))
     }
 
     @Test fun fbsDemoMt4BlockDirectsToDemoMt5NeverLive() {

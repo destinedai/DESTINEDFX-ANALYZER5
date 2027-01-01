@@ -80,16 +80,52 @@ def test_seed_creates_both_dirs_when_missing(tmp_path):
 
 
 def test_seed_never_downgrades_larger_genuine_catalogue(tmp_path):
+    # Divergence: config/ grew larger, Config/ is missing. The larger
+    # copy is preserved untouched and the missing sibling is healed;
+    # one grown copy no longer blocks seeding the other location.
     larger = _genuine(SEED_SIZE + 4096, seed=b"grown")
     folder = tmp_path / "config"
     folder.mkdir()
     (folder / "servers.dat").write_bytes(larger)
     result = ensure_catalogue_seed(tmp_path)
+    assert result["installed"] is True
+    assert result["reason"] == "INSTALLED"
+    assert result["largest_current_size"] == len(larger)
+    assert result["healed_locations"] == 1
+    assert result["preserved_larger_locations"] == 1
+    assert (folder / "servers.dat").read_bytes() == larger
+    healed = (tmp_path / "Config" / "servers.dat").read_bytes()
+    assert hashlib.sha256(healed).hexdigest() == SEED_SHA256
+
+
+def test_seed_skips_only_when_every_location_is_larger_or_identical(tmp_path):
+    larger = _genuine(SEED_SIZE + 4096, seed=b"grown")
+    for dirname in ("Config", "config"):
+        folder = tmp_path / dirname
+        folder.mkdir()
+        (folder / "servers.dat").write_bytes(larger)
+    result = ensure_catalogue_seed(tmp_path)
     assert result["installed"] is False
     assert result["reason"] == "LARGER_GENUINE_CATALOGUE_PRESENT"
-    assert result["largest_current_size"] == len(larger)
-    assert (folder / "servers.dat").read_bytes() == larger
-    assert not (tmp_path / "Config" / "servers.dat").exists()
+    assert result["preserved_larger_locations"] == 2
+    for dirname in ("Config", "config"):
+        assert (tmp_path / dirname / "servers.dat").read_bytes() == larger
+
+
+def test_seed_heals_stale_sibling_beside_identical_copy(tmp_path):
+    from catalogue_seed import load_seed
+
+    (tmp_path / "Config").mkdir()
+    (tmp_path / "Config" / "servers.dat").write_bytes(load_seed())
+    (tmp_path / "config").mkdir()
+    stale = _genuine(21880, seed=b"stale")
+    (tmp_path / "config" / "servers.dat").write_bytes(stale)
+    result = ensure_catalogue_seed(tmp_path)
+    assert result["installed"] is True
+    assert result["healed_locations"] == 1
+    assert result["backups"] == 1
+    installed = (tmp_path / "config" / "servers.dat").read_bytes()
+    assert hashlib.sha256(installed).hexdigest() == SEED_SHA256
 
 
 def test_tampered_seed_refused_by_pin(tmp_path):

@@ -321,6 +321,14 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
         isConnectingBroker = false
     }
 
+    // A shown MT5 password never stays readable across submit/busy or
+    // a connection message; Show must be tapped again explicitly.
+    LaunchedEffect(isConnectingBroker, brokerConnectionMessage) {
+        if (isConnectingBroker || brokerConnectionMessage != null) {
+            showMt5Password = false
+        }
+    }
+
     // Render Support is the only discovery origin. Main URL changes are persisted
     // into encrypted app storage automatically; every client request uses Main only.
     LaunchedEffect(bridgeClient, codespacesLifecycleClient) {
@@ -2696,6 +2704,7 @@ fun BotWorkstationTab(viewModel: DestinedFXViewModel) {
                                     brokerConnectionMessage = "Authentication is unavailable; sensitive action denied."
                                     return@Button
                                 }
+                                showMt5Password = false
                                 isConnectingBroker = true
                                 activity.requestSensitiveAuthentication(
                                     onSuccess = {

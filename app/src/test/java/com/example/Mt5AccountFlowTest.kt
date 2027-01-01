@@ -23,6 +23,7 @@ import com.example.ui.bot.Mt5AccountPickerScreen
 import com.example.ui.bot.Mt5BrokerLoginScreen
 import com.example.ui.bot.Mt5BotBrokerIds
 import com.example.ui.bot.mt5ExactServerValid
+import com.example.ui.bot.mt5LoginMessageIsError
 import com.example.ui.bot.mt5ServerIsCustom
 import com.example.ui.theme.DestinedFXTheme
 import org.junit.Assert.assertEquals
@@ -460,6 +461,62 @@ class Mt5AccountFlowTest {
         }
         composeRule.onNodeWithTag("mt5_sign_out_active_confirm").performClick()
         assertEquals(1, signedOut)
+    }
+
+    @Test
+    fun shownPasswordAutoHidesOnSubmitAndOnErrorMessage() {
+        var message by mutableStateOf<String?>(null)
+        var submitted = false
+        composeRule.setContent {
+            DestinedFXTheme {
+                Box(Modifier.width(360.dp).height(800.dp)) {
+                    Mt5BrokerLoginScreen(
+                        brand = "FBS", mode = "LIVE", initialLogin = "12345678",
+                        initialServer = "FBS-Real", busy = false, message = message,
+                        onModeChange = {}, onBack = {},
+                        onSignIn = { _, _, _, _ -> submitted = true },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("mt5_password_field").performTextInput("typed-secret")
+        // Explicit Show makes it readable...
+        composeRule.onNodeWithTag("mt5_password_visibility").performClick()
+        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
+            .assertTextContains("typed-secret", substring = true)
+        // ...submit hides it again immediately.
+        composeRule.onNodeWithTag("mt5_sign_in").performScrollTo().performClick()
+        assertEquals(true, submitted)
+        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
+            .assertTextContains("••••", substring = true)
+        // Show again, then an error message arrives: auto-hide again,
+        // so a failure screenshot never carries a readable password.
+        composeRule.onNodeWithTag("mt5_password_visibility").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
+            .assertTextContains("typed-secret", substring = true)
+        composeRule.runOnIdle {
+            message = "Connection closed before sign-in completed for FBS Live FBS-Real. " +
+                "Tap SIGN IN again — you are not signed in."
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mt5_password_field", useUnmergedTree = true)
+            .assertTextContains("••••", substring = true)
+        composeRule.onNodeWithTag("mt5_login_message", useUnmergedTree = true)
+            .assertTextContains("Connection closed", substring = true)
+    }
+
+    @Test
+    fun transportFailureMessageIsErrorStageTextIsNot() {
+        assertEquals(true, mt5LoginMessageIsError(
+            "Connection closed before sign-in completed for FBS Live FBS-Real. " +
+                "Tap SIGN IN again — you are not signed in."))
+        assertEquals(true, mt5LoginMessageIsError(
+            "Server not found: FBS-Real is not the exact server for this FBS Live account."))
+        assertEquals(false, mt5LoginMessageIsError(
+            "Signing in to FBS Live FBS-Real — terminal authenticating… 12s"))
+        assertEquals(false, mt5LoginMessageIsError(
+            "Sign-in service did not answer. Retrying once automatically…"))
+        assertEquals(false, mt5LoginMessageIsError("Signed in in 3.2s"))
     }
 
     @Test

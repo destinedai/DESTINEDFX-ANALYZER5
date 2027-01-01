@@ -79,6 +79,9 @@ def classify_mt5_journal_failure(text: str, since_epoch: float | None = None) ->
         code = "WRONG_CREDENTIALS"
     elif any(term in compact for term in (
         "no connection", "connection failed", "connection lost",
+        "connection closed", "connection reset", "connection aborted",
+        "connection was closed", "connection was reset",
+        "connection was aborted",
     )):
         code = "NO_CONNECTION"
     elif any(term in compact for term in (

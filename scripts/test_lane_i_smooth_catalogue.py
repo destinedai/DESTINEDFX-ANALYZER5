@@ -37,9 +37,12 @@ def test_commands_route_timeout_outlasts_bridge():
     # Bridge side unchanged: 15 s route timeout for commands only.
     assert "_timeout=15.0 if (request.method.upper()=='POST'" in BRIDGE
     assert "request.url.path=='/v1/app/commands') else 5.0" in BRIDGE
-    # App side: 20 s for POST /v1/app/commands, 5 s elsewhere.
+    # App side: 20 s commands/login, 15 s state, 5 s elsewhere
+    # (v1.0.93: 5 s login/state cut FBS Live as "connection closed").
     assert "internal fun callTimeoutSecondsFor(method: String, path: String): Long" in CLIENT
-    assert 'path.substringBefore(\'?\') == "/v1/app/commands") 20L else 5L' in CLIENT
+    assert 'route == "/v1/app/commands" -> 20L' in CLIENT
+    assert 'route == "/v1/app/login" -> 20L' in CLIENT
+    assert 'route == "/v1/app/state" -> 15L' in CLIENT
     assert "val callTimeout = callTimeoutSecondsFor(method, path)" in CLIENT
     assert ".callTimeout(callTimeout, TimeUnit.SECONDS).build()" in CLIENT
     # Base client stays fast for every other route.
@@ -76,8 +79,11 @@ def test_login_probe_skip_saved_funnel_pairing_rediscovery_on_retry():
     # Stale-origin transport failures reach that retry.
     assert "failure is java.net.UnknownHostException" in WORK
     assert "failure is java.net.ConnectException" in WORK
-    # Definitive answers still never auto-retried.
-    assert 'listOf("BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE")' in WORK
+    # Definitive answers still never auto-retried; transport close is
+    # retryable only behind the state() job guard (v1.0.93).
+    assert '"BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE", "BRIDGE_TRANSPORT_CLOSED"' in WORK
+    assert "mt5LoginRetryNeedsJobGuard" in WORK
+    assert "activeJobMatchesIdentity" in WORK
 
 
 def test_sign_in_stage_text_after_3s():

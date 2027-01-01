@@ -55,6 +55,16 @@ def test_real_format_reason_mapping_is_conservative():
     assert worker.classify_terminal_journal("2026.11.08 07:08:00.000 Network status: network not allowed") == "LOGIN_FAILED_UNCLASSIFIED"
 
 
+def test_connection_closed_reset_aborted_map_to_no_connection():
+    for reason in ("Connection closed", "Connection reset", "Connection aborted"):
+        line = (
+            "2026.11.08 07:02:30.000 Network '00000000': authorization on "
+            f"Fixture-Real failed ({reason})"
+        )
+        assert mt5_journal.classify_mt5_journal(line) == "NO_CONNECTION"
+        assert worker.classify_terminal_journal(line) == "NO_CONNECTION"
+
+
 def test_unknown_real_format_reason_maps_to_unclassified_not_generic_auth_failure():
     line = "2026.11.08 07:05:00.000 Network '00000000': authorization on Fixture-Demo failed (Synthetic unrecognized reason)"
     assert mt5_journal.classify_mt5_journal(line) == "LOGIN_FAILED_UNCLASSIFIED"

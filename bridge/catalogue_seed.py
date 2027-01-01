@@ -13,10 +13,11 @@ Safety, in order:
   below, then pass the same structural header/entropy validation as an
   imported catalogue (``servers_dat_import``). A tampered or truncated
   seed is refused, never installed.
-* Monotonic: if a larger genuine catalogue is already installed in
-  either location, the seed is skipped entirely -- a seed must never
-  downgrade a server list the terminal has since grown (that could
-  remove a working broker server).
+* Monotonic per location: a larger genuine catalogue in one location
+  is preserved untouched, while the other location is still healed --
+  a seed must never downgrade a server list the terminal has since
+  grown (that could remove a working broker server), and one grown
+  copy must not leave its diverged sibling stale/missing.
 * Backup-first, both locations: ``Config/servers.dat`` and
   ``config/servers.dat`` are both updated (Wine terminals carry both
   spellings and they diverge), each existing file backed up first,
@@ -162,26 +163,50 @@ def ensure_catalogue_seed(
     targets = [root / dirname / "servers.dat" for dirname in CATALOGUE_DIRNAMES]
     current_sizes = [_genuine_size(target) for target in targets]
     largest = max(current_sizes, default=0)
-    if largest > SEED_SIZE:
-        # Monotonic: never downgrade a larger genuine catalogue.
+    # Heal each location independently: a larger genuine catalogue is
+    # preserved in its own location only; it no longer blocks seeding
+    # the diverged sibling (Config/ vs config/ on Wine terminals).
+    backups = []
+    healed = 0
+    preserved_larger = 0
+    already = 0
+    for target, current_size in zip(targets, current_sizes):
+        if current_size > SEED_SIZE:
+            preserved_larger += 1
+            continue
+        if (
+            target.is_file()
+            and not target.is_symlink()
+            and hashlib.sha256(target.read_bytes()).hexdigest() == SEED_SHA256
+        ):
+            already += 1
+            continue
+        backups.append(_install_one(target, raw, SEED_SHA256))
+        healed += 1
+    if healed:
+        return {
+            **base,
+            "installed": True,
+            "backups": len([name for name in backups if name]),
+            "reason": "INSTALLED",
+            "largest_current_size": largest,
+            "healed_locations": healed,
+            "preserved_larger_locations": preserved_larger,
+        }
+    if preserved_larger and already == 0:
+        # Every location already holds a larger genuine catalogue.
         return {
             **base,
             "reason": "LARGER_GENUINE_CATALOGUE_PRESENT",
             "largest_current_size": largest,
+            "healed_locations": 0,
+            "preserved_larger_locations": preserved_larger,
         }
-    identical = [
-        target.is_file()
-        and not target.is_symlink()
-        and hashlib.sha256(target.read_bytes()).hexdigest() == SEED_SHA256
-        for target in targets
-    ]
-    if all(identical):
-        return {**base, "already_installed": True, "reason": "ALREADY_INSTALLED"}
-    backups = [_install_one(target, raw, SEED_SHA256) for target in targets]
     return {
         **base,
-        "installed": True,
-        "backups": len([name for name in backups if name]),
-        "reason": "INSTALLED",
+        "already_installed": True,
+        "reason": "ALREADY_INSTALLED",
         "largest_current_size": largest,
+        "healed_locations": 0,
+        "preserved_larger_locations": preserved_larger,
     }

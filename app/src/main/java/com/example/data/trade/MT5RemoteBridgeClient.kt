@@ -20,12 +20,16 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.EOFException
+import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URI
 import java.net.InetAddress
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.math.BigInteger
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -333,6 +337,9 @@ class MT5RemoteBridgeClient(
     )
     @Volatile private var pendingVerifiedProfile: PendingVerifiedProfile? = null
 
+    /** Bounded seed outcome from the last login POST (code only). */
+    @Volatile private var lastCatalogueSeedReason: String = ""
+
     private fun persistPendingProfile(pending: PendingVerifiedProfile) {
         check(secrets.saveManagedMT5AccountProfile(
             profile, pending.login, pending.server, pending.accessType,
@@ -450,7 +457,9 @@ class MT5RemoteBridgeClient(
          * balance requirement: a zero-balance Live account is connected
          * for scan-only proof even though execution stays blocked.
          */
-        val identityConnected: Boolean = false
+        val identityConnected: Boolean = false,
+        /** Bounded catalogue-seed outcome code from the login POST, if any. */
+        val catalogueSeedReason: String = ""
     )
 
     // Saved origin is always the automatically discovered Codespaces Main URL.
@@ -683,7 +692,8 @@ class MT5RemoteBridgeClient(
                 if (attempt == 0) delay(1_500L)
             }
         }
-        throw lastError ?: IllegalStateException("Bridge auto-pair failed.")
+        throw (lastError as? IOException)?.let { wrapBridgeTransport("/v1/pairing/auto", it) }
+            ?: lastError ?: IllegalStateException("Bridge auto-pair failed.")
     }
 
     /**
@@ -990,8 +1000,23 @@ class MT5RemoteBridgeClient(
             costModel = costModel, commissionPerLot = commissionPerLot, costEvidence = evidence,
         )
         suspend fun postLogin() {
-            request("POST", "/v1/app/login", payload,
+            val body = request("POST", "/v1/app/login", payload,
                 managementIdentityAssertion = managementIdentityAssertion)
+            lastCatalogueSeedReason = body.optJSONObject("catalogue_seed")
+                ?.optString("reason").orEmpty().trim().uppercase()
+                .takeIf { it.matches(Regex("[A-Z0-9_]{3,64}")) }.orEmpty()
+        }
+        fun activeJobMatches(snapshot: Snapshot?): Boolean {
+            val managed = snapshot?.raw?.optJSONObject("managed_execution")
+            return snapshot != null && activeJobMatchesIdentity(
+                workerStatus = snapshot.workerStatus,
+                managedBrand = managed?.optString("broker_brand").orEmpty(),
+                managedMode = managed?.optString("account_mode").orEmpty(),
+                requestedLogin = managed?.optString("requested_login").orEmpty(),
+                requestedServer = managed?.optString("requested_server").orEmpty(),
+                brand = brokerBrand, mode = accountMode,
+                login = login.trim(), server = exactServer,
+            )
         }
         fun decisionFor(active: Snapshot?) = activeAccountSwitchDecision(
             activeLogin = active?.actualLogin.orEmpty(),
@@ -1064,8 +1089,24 @@ class MT5RemoteBridgeClient(
                 }
             }
         }
+        // Arm the pending profile immediately before the password POST
+        // (after preflight, so an already-active account cannot persist
+        // before password verification): if the POST response is lost to
+        // a transport close after the bridge queued the job, state()
+        // polling can still persist the slot when this exact account
+        // connects. Definitive HTTP failures clear it below.
+        pendingVerifiedProfile = pendingProfile
         try {
             postLogin()
+        } catch (failure: BridgeTransportException) {
+            // The login POST may have reached the bridge before the
+            // connection closed. Never blindly re-POST the password:
+            // if a queued/active job for this exact identity exists,
+            // adopt its snapshot and let the caller poll it; otherwise
+            // surface the coded transport failure for a guarded retry.
+            val active = runCatching { state() }.getOrNull()
+            if (activeJobMatches(active)) return active!!
+            throw failure
         } catch (failure: BridgeHttpException) {
             if (failure.status == 409 && failure.safeDescription == "PAIRING_TERMINAL_ALREADY_ACTIVE") {
                 val active = runCatching { state() }.getOrNull()
@@ -1077,6 +1118,7 @@ class MT5RemoteBridgeClient(
                     // connected account: persist, then re-read so identity
                     // matches.
                     persistPendingProfile(pendingProfile)
+                    pendingVerifiedProfile = null
                     return state()
                 }
                 // One shared terminal: signing in to a different account is
@@ -1090,16 +1132,28 @@ class MT5RemoteBridgeClient(
                 val decision = decisionFor(active)
                 if (decision == ActiveAccountSwitchDecision.AUTO_SWITCH_SAFE && active != null) {
                     switchOutActive(active)
-                    postLogin()
+                    try {
+                        postLogin()
+                    } catch (retryFailure: BridgeTransportException) {
+                        val retried = runCatching { state() }.getOrNull()
+                        if (activeJobMatches(retried)) return retried!!
+                        throw retryFailure
+                    } catch (retryFailure: BridgeHttpException) {
+                        pendingVerifiedProfile = null
+                        throw retryFailure
+                    }
                 } else {
+                    pendingVerifiedProfile = null
                     throw blocked(active, decision)
                 }
-            } else throw failure
+            } else {
+                pendingVerifiedProfile = null
+                throw failure
+            }
         }
         // Queued/accepted is not proof: persist the slot only when
         // state() observes this exact account connected (see
         // pendingVerifiedProfile). Until then the saved slot is untouched.
-        pendingVerifiedProfile = pendingProfile
         return state()
     }
 
@@ -1273,19 +1327,36 @@ class MT5RemoteBridgeClient(
         val managedJobError = mt5ManagedJobError(
             managed?.optString("error_code"), managed?.optString("error_message"),
         )
+        val managedState = managed?.let { it.optString("status", it.optString("state", "")) }.orEmpty().uppercase()
+        val workerStatus = managed?.optString("worker_status", "UNKNOWN").orEmpty().uppercase()
+        // A queued/authenticating job has no readable terminal identity
+        // yet: it must never render as a profile mismatch (which told
+        // the user to sign out the account they were signing in to).
+        // Transient heartbeat/offline job codes during authentication
+        // are stage noise, not a terminal verdict; definitive codes
+        // (credentials/server/disabled) still surface exactly.
+        val signInInProgress = signInInProgress(workerStatus, managedState)
+        val effectiveJobError = if (signInInProgress &&
+            managedJobError?.substringBefore(":") in setOf(
+                "TERMINAL_HEARTBEAT_STALE", "MT5_HEARTBEAT_STALE",
+                "MT5_TERMINAL_OFFLINE", "TERMINAL_OFFLINE", "EA_OFFLINE",
+            )
+        ) null else managedJobError
         val verifiedConnected = online && freshness && terminalConnected && verified &&
             brokerIdentityVerified && localIdentityMatches && actualMode == accountMode
         val connectionErrorCode = obj.optJSONObject("connection_error")?.optString("code")
             ?.takeIf { it.isNotBlank() }
-            ?: if (!verifiedConnected && managedJobError != null)
-                managedJobError.substringBefore(":")
+            ?: if (!verifiedConnected && effectiveJobError != null)
+                effectiveJobError.substringBefore(":")
             else if (online && terminalConnected && verified && brokerIdentityVerified && accountBalanceUnavailable)
                 "ACCOUNT_BALANCE_UNAVAILABLE" else ""
         val connectionWarning = when {
             // Exact terminal job error first (masked): e.g. an FBS attempt
             // whose server is missing from the terminal server list must
             // say so, not hide behind a generic mismatch/offline note.
-            !verifiedConnected && managedJobError != null -> managedJobError
+            !verifiedConnected && effectiveJobError != null -> effectiveJobError
+            signInInProgress && !verifiedConnected ->
+                "MT5_SIGN_IN_IN_PROGRESS: terminal sign-in is still in progress."
             !localIdentityMatches -> "MT5_ACCOUNT_PROFILE_MISMATCH: selected login/server differs from broker-reported identity."
             !brokerIdentityVerified -> "MT5_BROKER_IDENTITY_UNVERIFIED: broker company/server identity did not pass validation."
             !online -> "MT5_TERMINAL_OFFLINE: no fresh authenticated MT5 heartbeat."
@@ -1321,8 +1392,6 @@ class MT5RemoteBridgeClient(
         )
         val brokerCandles = parseVerifiedBrokerCandles(obj.optJSONArray("broker_candles"), System.currentTimeMillis())
         val chartSelection = parseVerifiedBrokerChartSelection(obj.optString("active_chart_symbol"), obj.optString("active_chart_timeframe"))
-        val managedState = managed?.let { it.optString("status", it.optString("state", "")) }.orEmpty().uppercase()
-        val workerStatus = managed?.optString("worker_status", "UNKNOWN").orEmpty().uppercase()
         val access = managed?.optString("access_type", "").orEmpty().uppercase()
         val mode = managed?.optString("account_mode", "").orEmpty().uppercase()
         val hostProfile = when (obj.optString("BRIDGE_HOST_PROFILE", obj.optString("host_profile")).uppercase()) {
@@ -1358,7 +1427,8 @@ class MT5RemoteBridgeClient(
             activeChartTimeframe = chartSelection.timeframe.ifBlank { "M15" },
             scanOnly = obj.optJSONObject("configuration")?.optBoolean("scan_only", false) == true,
             identityConnected = online && freshness && terminalConnected && verified &&
-                brokerIdentityVerified && localIdentityMatches && actualMode == accountMode
+                brokerIdentityVerified && localIdentityMatches && actualMode == accountMode,
+            catalogueSeedReason = lastCatalogueSeedReason
         )
     }
 
@@ -2159,8 +2229,11 @@ class MT5RemoteBridgeClient(
         when (method) { "GET" -> builder.get(); "DELETE" -> builder.delete(); else -> builder.method(method, (body ?: JSONObject()).toString().toRequestBody(jsonType)) }
         val callTimeout = callTimeoutSecondsFor(method, path)
         val callClient = if (callTimeout == 5L) http else http.newBuilder()
+            .connectTimeout(minOf(callTimeout, 10L), TimeUnit.SECONDS)
             .readTimeout(callTimeout, TimeUnit.SECONDS)
+            .writeTimeout(callTimeout, TimeUnit.SECONDS)
             .callTimeout(callTimeout, TimeUnit.SECONDS).build()
+        try {
         callClient.newCall(builder.build()).execute().use { response ->
             val text = response.body?.string().orEmpty().take(256 * 1024)
             if (!response.isSuccessful) {
@@ -2200,6 +2273,13 @@ class MT5RemoteBridgeClient(
             }
             if (text.isBlank()) JSONObject() else try { JSONObject(text) } catch (_: Exception) { throw IllegalStateException("Bridge returned invalid JSON.") }
         }
+        } catch (failure: IOException) {
+            // Never leak a raw transport IOException ("connection
+            // closed") to the UI, where it rendered as "MT5 said: ...".
+            // Wrap it coded + stage-tagged; gateway failures keep
+            // their own exact code.
+            throw wrapBridgeTransport(path, failure)
+        }
     }
 
     private fun validateBaseUrl(raw: String): String? {
@@ -2223,6 +2303,21 @@ class MT5RemoteBridgeClient(
         val endpoint: String = ""
     ) : Exception(safeDescription)
 
+    /**
+     * Coded, stage-tagged transport failure (connection closed/reset,
+     * EOF, SSL, socket): the bridge/terminal never answered, so this
+     * is never an "MT5 said" terminal verdict.
+     */
+    class BridgeTransportException(
+        val stage: String,
+        cause: IOException,
+    ) : IOException(
+        "BRIDGE_TRANSPORT_CLOSED: stage=$stage " +
+            "cause=${cause::class.java.simpleName} " +
+            maskedMt5ErrorDetail(cause.message.orEmpty(), maxLength = 100),
+        cause,
+    )
+
     // Class-level (not companion) so callers/tests can name
     // MT5RemoteBridgeClient.ActiveAccountSwitchDecision; a type nested in
     // a companion object is not accessible through the outer class.
@@ -2241,13 +2336,81 @@ class MT5RemoteBridgeClient(
         /**
          * Per-request call budget. POST /v1/app/commands waits on the
          * bridge for the EA file-bridge ack (up to ~10 s) inside the
-         * bridge's 15 s route timeout, so the app must allow 20 s for
-         * that route only; every other route keeps the fast 5 s budget
-         * so a dead host still fails quickly.
+         * bridge's 15 s route timeout, so the app must allow 20 s.
+         * POST /v1/app/login seeds the server catalogue and verifies
+         * credentials before queueing, and GET /v1/app/state ingests
+         * the trade ledger: both outgrew the fast 5 s budget (a 5 s
+         * login/state cut surfaced as "connection closed"), so login
+         * gets 20 s and state 15 s. Every other route keeps 5 s so a
+         * dead host still fails quickly.
          */
-        internal fun callTimeoutSecondsFor(method: String, path: String): Long =
-            if (method.equals("POST", ignoreCase = true) &&
-                path.substringBefore('?') == "/v1/app/commands") 20L else 5L
+        internal fun callTimeoutSecondsFor(method: String, path: String): Long {
+            val route = path.substringBefore('?')
+            return when {
+                method.equals("POST", ignoreCase = true) &&
+                    route == "/v1/app/commands" -> 20L
+                method.equals("POST", ignoreCase = true) &&
+                    route == "/v1/app/login" -> 20L
+                method.equals("GET", ignoreCase = true) &&
+                    route == "/v1/app/state" -> 15L
+                else -> 5L
+            }
+        }
+
+        /** Stage tag for a transport failure, from the route only. */
+        internal fun bridgeTransportStageForPath(path: String): String =
+            when (path.substringBefore('?')) {
+                "/v1/app/login" -> "LOGIN"
+                "/v1/app/state" -> "STATE"
+                "/v1/app/commands" -> "COMMAND"
+                "/v1/pairing/auto", "/v1/app/auto-pair" -> "AUTO_PAIR"
+                else -> "REQUEST"
+            }
+
+        /** Wrap a raw transport IOException coded; already-coded
+         * transport/gateway failures pass through unchanged. */
+        internal fun wrapBridgeTransport(path: String, failure: IOException): IOException =
+            when (failure) {
+                is BridgeTransportException, is BridgeGatewayException -> failure
+                else -> BridgeTransportException(bridgeTransportStageForPath(path), failure)
+            }
+
+        /** True while a sign-in job is queued/authenticating: identity
+         * is not readable yet and must never render as a mismatch. */
+        internal fun signInInProgress(workerStatus: String, managedState: String): Boolean {
+            val inProgress = setOf(
+                "QUEUED", "AWAITING_ATTESTATION", "LEASED",
+                "PROVISIONING", "AUTHENTICATING",
+            )
+            return workerStatus.uppercase() in inProgress ||
+                managedState.uppercase() in inProgress
+        }
+
+        /**
+         * Guard before any login re-POST after a transport close: a
+         * queued/active job for this exact identity means the first
+         * POST reached the bridge, so the password must not be resent
+         * (that only earns a duplicate/409).
+         */
+        internal fun activeJobMatchesIdentity(
+            workerStatus: String,
+            managedBrand: String,
+            managedMode: String,
+            requestedLogin: String,
+            requestedServer: String,
+            brand: String,
+            mode: String,
+            login: String,
+            server: String,
+        ): Boolean =
+            workerStatus.uppercase() in setOf(
+                "QUEUED", "AWAITING_ATTESTATION", "LEASED",
+                "PROVISIONING", "AUTHENTICATING", "READY",
+            ) &&
+                managedBrand.equals(brand, ignoreCase = true) &&
+                managedMode.equals(mode, ignoreCase = true) &&
+                requestedLogin == login.trim() &&
+                requestedServer == server.trim()
 
         /** Saved Tailscale Funnel origin (stable *.ts.net HTTPS host). */
         internal fun isSavedFunnelOrigin(raw: String): Boolean = try {
@@ -2330,6 +2493,8 @@ class MT5RemoteBridgeClient(
             is UnknownHostException -> "DNS"
             is SocketTimeoutException, is InterruptedIOException -> "TIMEOUT"
             is ConnectException -> "CONNECT"
+            is BridgeTransportException -> "TRANSPORT_CLOSED_${error.stage}"
+            is EOFException, is SSLException, is SocketException -> "TRANSPORT_CLOSED"
             is BridgeHttpException -> "HTTP ${error.status}"
             else -> "OFFLINE"
         }
@@ -2667,6 +2832,8 @@ class MT5RemoteBridgeClient(
                     "Main could not be reached. DestinedFX will rediscover its address and retry."
                 is ConnectException ->
                     "Main is not ready yet. Connection and terminal state remain unverified."
+                is BridgeTransportException, is EOFException, is SSLException, is SocketException ->
+                    "Connection closed before the bridge answered. DestinedFX will retry; no account connection is confirmed."
                 else ->
                     "Bridge connection check failed. Pairing and terminal state remain unverified."
             }

@@ -1225,22 +1225,60 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     savePasswordLocally = save,
                                     )
                                 } catch (first: Exception) {
-                                    val raw = first.message.orEmpty()
                                     // Definitive terminal answers are never auto-retried
                                     // (that would just resend the password): wrong
                                     // credentials, a server missing from the terminal
                                     // server list, disabled account.
-                                    val recovering = mt5LoginRetryable(first)
-                                    if (!recovering) throw first
-                                    message = "Sign-in service did not answer (" +
-                                        com.example.data.trade.maskedMt5ErrorDetail(raw).take(80) +
-                                        "). Retrying once automatically…"
+                                    if (!mt5LoginRetryable(first)) throw first
+                                    message = "Sign-in service did not answer. Retrying once automatically…"
                                     delay(2_000L)
-                                    // Fresh client + forced rediscovery: the first
-                                    // attempt may have skipped the health probe on
-                                    // a saved Funnel origin, so a stale/blocked
-                                    // tunnel URL must not strand sign-in on retry.
-                                    mt5Client(profile, mode, brand).registerManagedAccount(
+                                    // Transport close after the login POST may
+                                    // mean the bridge already queued this exact
+                                    // job: guard with state() before any
+                                    // re-POST. Active same-identity job ->
+                                    // poll it, never resend the password.
+                                    // Guard itself unreachable -> surface the
+                                    // transport error, no blind re-POST.
+                                    val guarded = if (mt5LoginRetryNeedsJobGuard(first)) {
+                                        val guardState = runCatching { client.state() }
+                                            .getOrElse { throw first }
+                                        val managed = guardState.raw
+                                            .optJSONObject("managed_execution")
+                                        // A definitive FAILED verdict for this
+                                        // attempt must not earn a password
+                                        // re-POST either.
+                                        if (guardState.workerStatus.uppercase() == "FAILED" &&
+                                            guardState.connectionErrorCode.uppercase() in setOf(
+                                                "WRONG_CREDENTIALS", "INVALID_ACCOUNT",
+                                                "INVALID_LOGIN", "AUTH_FAILED",
+                                                "SERVER_NOT_FOUND", "ACCOUNT_DISABLED",
+                                                "PLATFORM_MT4_UNSUPPORTED",
+                                                "LOGIN_FAILED_UNCLASSIFIED",
+                                                "MT5_ACCOUNT_PROFILE_MISMATCH",
+                                            )
+                                        ) {
+                                            throw IllegalStateException(
+                                                guardState.connectionErrorCode + " " +
+                                                    guardState.connectionWarning
+                                            )
+                                        }
+                                        if (MT5RemoteBridgeClient.activeJobMatchesIdentity(
+                                                workerStatus = guardState.workerStatus,
+                                                managedBrand = managed?.optString("broker_brand").orEmpty(),
+                                                managedMode = managed?.optString("account_mode").orEmpty(),
+                                                requestedLogin = managed?.optString("requested_login").orEmpty(),
+                                                requestedServer = managed?.optString("requested_server").orEmpty(),
+                                                brand = brand, mode = mode,
+                                                login = typedLogin, server = typedServer,
+                                            )
+                                        ) guardState else null
+                                    } else null
+                                    // Same client (pending profile survives) +
+                                    // forced rediscovery: the first attempt
+                                    // may have skipped the health probe on a
+                                    // saved Funnel origin, so a stale/blocked
+                                    // tunnel URL must not strand sign-in.
+                                    guarded ?: client.registerManagedAccount(
                                         login = typedLogin,
                                         password = typedPassword,
                                         server = typedServer,
@@ -1253,13 +1291,44 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                 mt5Snapshot = snapshot
                                 mt5SnapshotReceivedAtMs = System.currentTimeMillis()
                                 viewModel.startManagedMt5BridgeMonitor(client, profile, mode)
-                                val deadline = System.currentTimeMillis() + 10_000L
+                                // Poll until a terminal job state or the
+                                // 90 s budget: worker auth can take far
+                                // longer than the old 10 s, which then
+                                // misreported AUTHENTICATING as a profile
+                                // mismatch. Stage text keeps it alive;
+                                // poll transport errors surface as
+                                // transport, never mismatch.
+                                var lastPollFailure: Exception? = null
+                                val deadline = System.currentTimeMillis() + MT5_SIGN_IN_POLL_BUDGET_MS
                                 while (System.currentTimeMillis() < deadline) {
                                     if ((snapshot.connected || snapshot.identityConnected) && snapshot.terminalOnline && snapshot.heartbeatFresh) break
-                                    delay(350L)
-                                    snapshot = runCatching { client.state() }.getOrElse { snapshot }
-                                    mt5Snapshot = snapshot
-                                    mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                                    if (mt5SignInTerminalFailure(
+                                            snapshot.workerStatus, snapshot.managedState,
+                                            snapshot.connectionErrorCode,
+                                        )
+                                    ) break
+                                    message = mt5SignInStageMessage(
+                                        brand = brand, mode = mode, server = typedServer,
+                                        workerStatus = snapshot.workerStatus,
+                                        managedState = snapshot.managedState,
+                                        elapsedSeconds = (System.currentTimeMillis() - startedAt) / 1000L,
+                                    )
+                                    delay(750L)
+                                    try {
+                                        snapshot = client.state()
+                                        lastPollFailure = null
+                                        mt5Snapshot = snapshot
+                                        mt5SnapshotReceivedAtMs = System.currentTimeMillis()
+                                    } catch (pollFailure: Exception) {
+                                        if (!mt5LoginRetryable(pollFailure) &&
+                                            pollFailure !is MT5RemoteBridgeClient.BridgeTransportException
+                                        ) throw pollFailure
+                                        lastPollFailure = pollFailure
+                                        message = friendlyMt5LoginError(
+                                            pollFailure, brand = brand,
+                                            server = typedServer, mode = mode,
+                                        ) + " Still checking…"
+                                    }
                                 }
                                 if ((snapshot.connected || snapshot.identityConnected) &&
                                     snapshot.terminalOnline &&
@@ -1287,16 +1356,31 @@ fun SimplifiedBotWorkstation(viewModel: DestinedFXViewModel) {
                                     refreshSavedAccounts()
                                     showAccountPicker = false
                                 } else {
-                                    message = friendlyMt5LoginError(
-                                        IllegalStateException(
-                                            snapshot.connectionErrorCode.ifBlank {
-                                                snapshot.connectionWarning.ifBlank {
-                                                    "NO_ERROR_DETAIL"
-                                                }
-                                            } + " " + snapshot.connectionWarning
-                                        ),
-                                        brand = brand, server = typedServer, mode = mode,
-                                    )
+                                    message = when {
+                                        lastPollFailure != null -> friendlyMt5LoginError(
+                                            lastPollFailure!!,
+                                            brand = brand, server = typedServer, mode = mode,
+                                        )
+                                        MT5RemoteBridgeClient.signInInProgress(
+                                            snapshot.workerStatus, snapshot.managedState,
+                                        ) -> mt5SignInStageTimeoutMessage(
+                                            brand = brand, mode = mode, server = typedServer,
+                                            workerStatus = snapshot.workerStatus,
+                                            managedState = snapshot.managedState,
+                                        )
+                                        else -> friendlyMt5LoginError(
+                                            IllegalStateException(
+                                                snapshot.connectionErrorCode.ifBlank {
+                                                    snapshot.connectionWarning.ifBlank {
+                                                        "NO_ERROR_DETAIL"
+                                                    }
+                                                } + " " + snapshot.connectionWarning
+                                            ),
+                                            brand = brand, server = typedServer, mode = mode,
+                                        )
+                                    } + if (snapshot.catalogueSeedReason.startsWith("CATALOGUE_SEED")) {
+                                        " Server-list seed failed (${snapshot.catalogueSeedReason})."
+                                    } else ""
                                     com.example.autobot.AutoBotRuntime.loginAudit(
                                         broker = brand, server = typedServer, login = typedLogin,
                                         elapsedMs = System.currentTimeMillis() - startedAt,
@@ -1520,12 +1604,113 @@ internal fun mt5LoginRetryable(failure: Throwable): Boolean {
             listOf("BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE", "HOST_STATUS_UNAVAILABLE")
                 .any { raw.contains(it, true) }
     }
-    return listOf("BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE")
-        .any { raw.contains(it, true) } ||
+    return listOf(
+        "BRIDGE_UNREACHABLE", "MAIN_BRIDGE_OFFLINE", "BRIDGE_TRANSPORT_CLOSED",
+        "connection closed", "connection reset", "connection aborted",
+        "unexpected end of stream", "broken pipe",
+    ).any { raw.contains(it, true) } ||
+        failure is MT5RemoteBridgeClient.BridgeTransportException ||
         failure is java.net.SocketTimeoutException ||
         failure is java.net.UnknownHostException ||
         failure is java.net.ConnectException ||
+        failure is java.net.SocketException ||
+        failure is java.io.EOFException ||
+        failure is javax.net.ssl.SSLException ||
         failure is java.io.InterruptedIOException
+}
+
+/**
+ * True when a retryable failure may already have delivered the login
+ * POST to the bridge (transport closed/reset/EOF/SSL at or after the
+ * POST), so a state() job guard must pass before any re-POST.
+ * Pre-password failures (DNS/unreachable at health/discovery) need no
+ * guard: the password was not sent.
+ */
+internal fun mt5LoginRetryNeedsJobGuard(failure: Throwable): Boolean {
+    if (failure is MT5RemoteBridgeClient.BridgeTransportException) return true
+    val raw = failure.message.orEmpty()
+    return listOf(
+        "BRIDGE_TRANSPORT_CLOSED", "connection closed", "connection reset",
+        "connection aborted", "unexpected end of stream", "broken pipe",
+    ).any { raw.contains(it, true) } ||
+        failure is java.io.EOFException ||
+        failure is javax.net.ssl.SSLException ||
+        failure is java.net.SocketException
+}
+
+/** Sign-in poll budget: worker auth budget is minutes, not 10 s. */
+internal const val MT5_SIGN_IN_POLL_BUDGET_MS = 90_000L
+
+/**
+ * True only for a terminal sign-in verdict worth stopping the poll
+ * for: a FAILED/REVOKED job, or a definitive error code once the job
+ * is no longer queued/authenticating. In-progress states and
+ * transient heartbeat/offline codes keep polling.
+ */
+internal fun mt5SignInTerminalFailure(
+    workerStatus: String,
+    managedState: String,
+    connectionErrorCode: String,
+): Boolean {
+    if (workerStatus.uppercase() in setOf("FAILED", "REVOKED") ||
+        managedState.uppercase() in setOf("FAILED", "REVOKED")
+    ) return true
+    if (MT5RemoteBridgeClient.signInInProgress(workerStatus, managedState)) return false
+    return connectionErrorCode.uppercase() in setOf(
+        "WRONG_CREDENTIALS", "INVALID_ACCOUNT", "INVALID_LOGIN", "AUTH_FAILED",
+        "SERVER_NOT_FOUND", "ACCOUNT_DISABLED", "PLATFORM_MT4_UNSUPPORTED",
+        "LOGIN_FAILED_UNCLASSIFIED", "NO_CONNECTION", "TERMINAL_AUTH_TIMEOUT",
+        "ACCOUNT_OR_SERVER_MISMATCH", "MT5_ACCOUNT_PROFILE_MISMATCH",
+        "TERMINAL_IDENTITY_MISMATCH", "ACCOUNT_MODE_UNVERIFIED",
+        "TERMINAL_VERSION_UNSUPPORTED", "PAIRING_TERMINAL_ALREADY_ACTIVE",
+    )
+}
+
+private fun mt5SignInStageLabel(workerStatus: String, managedState: String): String =
+    when {
+        workerStatus.uppercase() == "AUTHENTICATING" ||
+            managedState.uppercase() == "AUTHENTICATING" -> "terminal authenticating"
+        workerStatus.uppercase() in setOf("PROVISIONING", "LEASED") ||
+            managedState.uppercase() in setOf("PROVISIONING", "LEASED") -> "terminal starting"
+        workerStatus.uppercase() == "READY" || managedState.uppercase() == "READY" ->
+            "verifying account"
+        else -> "waiting for terminal"
+    }
+
+/** Alive stage text while sign-in polls; never a mismatch verdict. */
+internal fun mt5SignInStageMessage(
+    brand: String,
+    mode: String,
+    server: String,
+    workerStatus: String,
+    managedState: String,
+    elapsedSeconds: Long,
+): String {
+    val broker = com.example.ui.bot.mt5BotBrokerName(brand.ifBlank { "MT5" })
+    val modeName = if (mode.uppercase() == "LIVE") "Live" else "Demo"
+    val onServer = server.trim().takeIf {
+        it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))
+    }?.let { " $it" }.orEmpty()
+    return "Signing in to $broker $modeName$onServer — " +
+        "${mt5SignInStageLabel(workerStatus, managedState)}… ${elapsedSeconds}s"
+}
+
+/** Poll budget exhausted while still queued/authenticating. */
+internal fun mt5SignInStageTimeoutMessage(
+    brand: String,
+    mode: String,
+    server: String,
+    workerStatus: String,
+    managedState: String,
+): String {
+    val broker = com.example.ui.bot.mt5BotBrokerName(brand.ifBlank { "MT5" })
+    val modeName = if (mode.uppercase() == "LIVE") "Live" else "Demo"
+    val onServer = server.trim().takeIf {
+        it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))
+    }?.let { " $it" }.orEmpty()
+    return "Sign-in is still ${mt5SignInStageLabel(workerStatus, managedState)} " +
+        "for $broker $modeName$onServer after 90s and has not completed. " +
+        "Tap SIGN IN again — you are not signed in."
 }
 
 /**
@@ -1565,6 +1750,25 @@ internal fun friendlyMt5LoginError(
             "$broker reported this account as disabled. Check the account in your $broker area, then try again."
         code("NO_CONNECTION") ->
             "Terminal could not connect to $broker$onServer. Check the exact server and mode, then tap SIGN IN again. You are not signed in."
+        // Transport close (bridge never answered) is not a terminal
+        // verdict: never "MT5 said: connection closed".
+        code("BRIDGE_TRANSPORT_CLOSED") ||
+            code("connection closed") || code("connection reset") ||
+            code("connection aborted") || code("unexpected end of stream") ||
+            code("broken pipe") ||
+            failure is MT5RemoteBridgeClient.BridgeTransportException ||
+            failure is java.io.EOFException ||
+            failure is javax.net.ssl.SSLException ||
+            failure is java.net.SocketException ->
+            "Connection closed before sign-in completed for $broker $modeName$onServer. " +
+                "Tap SIGN IN again — you are not signed in."
+        code("MT5_SIGN_IN_IN_PROGRESS") ->
+            "Sign-in is still in progress for $broker $modeName$onServer. " +
+                "Wait for the terminal to finish, then tap SIGN IN again — you are not signed in yet."
+        code("CATALOGUE_SEED") ->
+            "Server list could not be prepared for $broker $modeName$onServer " +
+                "(${com.example.data.trade.maskedMt5ErrorDetail(raw).take(60)}). " +
+                "Tap SIGN IN again. You are not signed in."
         code("ACCOUNT_OR_SERVER_MISMATCH") || code("MT5_ACCOUNT_PROFILE_MISMATCH") ||
             code("TERMINAL_IDENTITY_MISMATCH") ->
             "Terminal account or server did not match this $broker $modeName sign-in$onServer. " +

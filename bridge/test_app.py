@@ -1121,6 +1121,11 @@ def test_app_login_alias_attempts_owner_supplied_fbs_and_deriv_servers(monkeypat
             'broker_brand': brand, 'consent': True,
         })
         assert response.status_code == 202
+        # Seed outcome is surfaced (bounded code), not log-only.
+        seed = response.json()['catalogue_seed']
+        assert set(seed) == {'installed', 'already_installed', 'reason'}
+        assert seed['reason']
+        assert 'fixture-secret' not in response.text
         state = client.get('/v1/app/state', headers=ah).json()['managed_execution']
         assert state['requested_server'] == server
         assert state['broker_brand'] == brand

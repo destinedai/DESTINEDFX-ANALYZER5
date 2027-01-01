@@ -101,6 +101,11 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
             }
         }
     }
+    // A shown token never stays readable across submit/busy or a
+    // result message; Show must be tapped again explicitly.
+    LaunchedEffect(busy, message) {
+        if (busy || message.isNotBlank()) showToken = false
+    }
     val accountReady = gateway.isAccountReadyForTrading(accountSnapshot, unresolvedExecutionCount, readinessNowMs)
     val realArmed = remember(accountSnapshot, readinessNowMs, armStatusRevision) {
         accountSnapshot?.takeIf { it.mode == "real" }?.let {
@@ -248,6 +253,7 @@ fun DerivDemoAccountCard(viewModel: DestinedFXViewModel) {
                 Button(
                     enabled = !busy && secrets.isSecureStorageAvailable && appId.isNotBlank() && token.isNotBlank(),
                     onClick = {
+                        showToken = false
                         busy = true
                         message = ""
                         scope.launch {

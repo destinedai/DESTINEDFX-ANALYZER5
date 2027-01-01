@@ -18,13 +18,17 @@ import org.junit.Test
 /** Lane I: smooth/fast fixes + catalogue hint fixes. */
 class LaneISmoothCatalogueTest {
 
-    @Test fun commandsRouteGets20sCallBudgetOthersStay5s() {
+    @Test fun commandsLoginStateRoutesGetRaisedCallBudgetsOthersStay5s() {
         // Bridge holds POST /v1/app/commands up to its 15 s route timeout
         // waiting for the EA ack (~10 s); the app must outlast it.
+        // Login seeds the catalogue + verifies credentials and state
+        // ingests the ledger: the old 5 s budget cut both as
+        // "connection closed" (FBS Live, v1.0.92 phone proof).
         assertEquals(20L, MT5RemoteBridgeClient.callTimeoutSecondsFor("POST", "/v1/app/commands"))
         assertEquals(5L, MT5RemoteBridgeClient.callTimeoutSecondsFor("GET", "/v1/app/commands"))
-        assertEquals(5L, MT5RemoteBridgeClient.callTimeoutSecondsFor("POST", "/v1/app/login"))
-        assertEquals(5L, MT5RemoteBridgeClient.callTimeoutSecondsFor("GET", "/v1/app/state"))
+        assertEquals(20L, MT5RemoteBridgeClient.callTimeoutSecondsFor("POST", "/v1/app/login"))
+        assertEquals(15L, MT5RemoteBridgeClient.callTimeoutSecondsFor("GET", "/v1/app/state"))
+        assertEquals(5L, MT5RemoteBridgeClient.callTimeoutSecondsFor("GET", "/health"))
     }
 
     @Test fun savedFunnelOriginDetectionIsStrict() {

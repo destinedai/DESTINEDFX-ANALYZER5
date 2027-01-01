@@ -149,6 +149,27 @@ fun mt5ServerIsCustom(brand: String, mode: String, server: String): Boolean {
         }
 }
 
+/**
+ * True when a sign-in message is a failure (rendered red). Stage and
+ * retry progress stay amber; transport failures ("connection closed
+ * before sign-in completed") are failures, not warnings.
+ */
+fun mt5LoginMessageIsError(message: String): Boolean {
+    val text = message.trim()
+    if (text.startsWith("Signing in to", ignoreCase = true) ||
+        text.startsWith("Sign-in service did not answer", ignoreCase = true) ||
+        text.startsWith("Signed in", ignoreCase = true)
+    ) return false
+    return listOf(
+        "wrong", "failed", "not matched", "does not match",
+        "not found on the terminal", "server not found", "could not connect",
+        "different account", "connection closed", "not signed in",
+        "unreachable", "did not complete", "has not completed",
+        "password was not sent",
+        "cannot sign in", "is not the exact server",
+    ).any { text.contains(it, ignoreCase = true) }
+}
+
 fun mt5BotBrokerColor(brand: String): Color = when (brand.uppercase()) {
     "DERIV" -> Color(0xFF27AE60)
     "FBS" -> Color(0xFF2F80ED)
@@ -407,6 +428,12 @@ fun Mt5BrokerLoginScreen(
             slowSignIn = true
         }
     }
+    // A shown password never stays readable across submit/busy or an
+    // error message (screenshot evidence: failure left it readable).
+    // The user may explicitly tap Show again afterwards to check it.
+    LaunchedEffect(busy, message) {
+        if (busy || message != null) passwordVisible = false
+    }
 
     Column(
         Modifier.fillMaxSize().background(DarkBackground).verticalScroll(rememberScrollState())
@@ -485,7 +512,11 @@ fun Mt5BrokerLoginScreen(
             ),
             enabled = !busy && !blocked,
             trailingIcon = {
-                IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy && !blocked) {
+                IconButton(
+                    onClick = { passwordVisible = !passwordVisible },
+                    enabled = !busy && !blocked,
+                    modifier = Modifier.testTag("mt5_password_visibility"),
+                ) {
                     Icon(
                         if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                         contentDescription = if (passwordVisible) "Hide password" else "Show password",
@@ -609,11 +640,7 @@ fun Mt5BrokerLoginScreen(
         message?.let {
             Text(
                 it,
-                color = if (it.contains("Wrong", true) || it.contains("failed", true) ||
-                    it.contains("not matched", true) || it.contains("does not match", true) ||
-                    it.contains("not found on the terminal", true) ||
-                    it.contains("could not connect", true) || it.contains("different account", true)
-                ) LossRed else WarningAmber,
+                color = if (mt5LoginMessageIsError(it)) LossRed else WarningAmber,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.testTag("mt5_login_message"),
@@ -623,7 +650,10 @@ fun Mt5BrokerLoginScreen(
             // No save-password checkbox: the password is never saved from
             // this screen. Session restore uses the paired session, not a
             // stored password.
-            onClick = { onSignIn(login.trim(), password, server.trim(), false) },
+            onClick = {
+                passwordVisible = false
+                onSignIn(login.trim(), password, server.trim(), false)
+            },
             enabled = canSubmit,
             modifier = Modifier.fillMaxWidth().height(54.dp).testTag("mt5_sign_in"),
             colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = DarkBackground),
